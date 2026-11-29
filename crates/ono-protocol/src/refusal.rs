@@ -61,11 +61,6 @@ pub(crate) fn details_for_the_wire(refusal: &ErrorValue) -> Map<String, Json> {
         .collect()
 }
 
-/// The structured error a client reports for a refusal with `code`, `message` and `details`.
-///
-/// Every detail the contract does not name for `code`, or that does not have the shape the
-/// contract's key has, is dropped rather than believed: what arrives here came from a peer that
-/// just refused to serve us, and it may have been written by anyone.
 /// The longest refusal sentence a client keeps from the wire, in bytes (review SEC-5): `details`
 /// is bounded by the census, and the sentence is bounded here rather than by the frame limit.
 pub const MAX_REFUSAL_MESSAGE: usize = 1024;
@@ -82,6 +77,11 @@ fn bounded(message: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(format!("{}…", &message[..end]))
 }
 
+/// The structured error a client reports for a refusal with `code`, `message` and `details`.
+///
+/// Every detail the contract does not name for `code`, or that does not have the shape the
+/// contract's key has, is dropped rather than believed: what arrives here came from a peer that
+/// just refused to serve us, and it may have been written by anyone.
 pub(crate) fn refusal_from_the_wire(
     code: Option<ErrorCode>,
     message: &str,
