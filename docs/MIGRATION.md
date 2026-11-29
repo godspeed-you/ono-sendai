@@ -667,7 +667,7 @@ answers that are richer or arrive differently.
 ## 16. What changes with v0.6.6
 
 *(the milestone `v0.6.6`; ADR-1040 … ADR-1045, ADR-1055 … ADR-1058, ADR-1065 … ADR-1068,
-ADR-1080 … ADR-1084, ADR-1095 … ADR-1099, ADR-1115, ADR-1125; `docs/releases/v0.6.6.md`)*
+ADR-1080 … ADR-1084, ADR-1095 … ADR-1099, ADR-1115, ADR-1125, ADR-1126; `docs/releases/v0.6.6.md`)*
 
 What v0.6.6 changes for someone upgrading from v0.6.5. The first six entries can make something
 that ran before refuse or end differently; the rest describe answers that are richer, stricter or

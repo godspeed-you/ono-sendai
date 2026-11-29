@@ -38,8 +38,8 @@ git push origin implementation && git push origin --tags
 **implemented on `implementation`**, every one of its 22 milestone issues met. Four are met in a
 form an ADR records: #181 with the handshake deadline ADR-1057 states as a spec deviation (a peer
 that has not completed TLS is closed without an Ono code), #291 as `set package <name> --latest`
-(ADR-1084, a spec deviation), its contract example still exempted from the conformance run for a
-new reason, #309 without the real two-host fixture the issue names (ADR-1098), and #219 (c), which
+(ADR-1084, a spec deviation), its contract example running in the conformance suite against a fake
+package database (ADR-1126), #309 without the real two-host fixture the issue names (ADR-1098), and #219 (c), which
 ADR-0942 had already delivered and this release pins with a test. Its note, with the traceability
 of all 22 issues, is `docs/releases/v0.6.6.md`, and its run record
 `docs/runs/v0.6.6-2026-11-24.md`. Thirteen of the issues are closed in the tracker; #140, #144,
