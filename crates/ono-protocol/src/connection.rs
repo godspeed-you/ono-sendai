@@ -19,10 +19,12 @@
 //! An agent also writes frames that no credit governs, because its peer asked for them and they
 //! cost the peer nothing to ask: the answer to a probe (ADR-1095) and the refusal of a stream
 //! beyond `max_streams`. A peer that asks for them and never reads would grow the queue without
-//! limit. So they are counted: at most [`MAX_UNCREDITED_FRAMES`](crate::MAX_UNCREDITED_FRAMES) may wait to be written at once,
-//! and a sink asked for one more refuses it with [`Overrun`] — the session then ends with
-//! a structured refusal (ADR-1115). An honest peer, which reads what it asked for, never comes near
-//! the allowance.
+//! limit. So they are counted: at most
+//! [`Limits::max_uncredited_frames`](crate::Limits::max_uncredited_frames) may wait to be written
+//! at once, and a sink asked for one more refuses it with [`Overrun`] — the agent then ends the
+//! session with its own error (E0602) and an audit record; nothing more is written to a peer that
+//! is not reading (ADR-1115). An honest peer, which reads what it asked for, never comes near the
+//! allowance.
 //!
 //! # Why the writer has deadlines
 //!

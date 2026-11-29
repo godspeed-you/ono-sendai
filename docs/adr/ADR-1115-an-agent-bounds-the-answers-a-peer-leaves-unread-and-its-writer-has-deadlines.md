@@ -31,7 +31,9 @@ still owns the socket and the queue, outside every ceiling. That part predates v
 connection with `ProtocolError::UnreadAnswers` — `remote.protocol_mismatch` (E0602), the code the
 link's other enforced bounds (`CreditExceeded`, `TooManyStreams`, oversized frames) already carry,
 not retryable — and records `connection.limit_denied` with that code, the audit kind §14.1's
-trail already has for a connection ended at a limit. No new error code, no new audit kind. The
+trail already has for a connection ended at a limit. That error is the agent's own and the
+record its trail's: nothing is written to the peer, which is not reading what it is sent anyway
+(review R2R-9). No new error code, no new audit kind. The
 probe's answer and both frames of a stream refusal count; credited data and the client's control
 frames (cancel, credit) do not — they are bounded by credit and by the peer's own window, and a
 full queue must never block a cancel (§18.5). An honest peer reads what it asks for and never
