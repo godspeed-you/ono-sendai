@@ -5,8 +5,8 @@ section last. **Two migrations on it are required, each for some people only**: 
 listening agent over TCP needs one step (§2), and every compiled KUANG/11 component needs one
 `kuang-compile` after an upgrade that changes the WebAssembly engine (§10) — v0.6.2 to v0.6.3 is
 such an upgrade, and so is v0.6.3 to v0.6.4; v0.6.4 to v0.6.5 needs no recompile, because
-wasmtime stays at 48.0.8. Everything else here is either automatic or a description of a refusal
-you may now meet.
+wasmtime stays at 48.0.8; v0.6.5 to v0.6.6 is such an upgrade again (wasmtime 48.0.10). Everything
+else here is either automatic or a description of a refusal you may now meet.
 
 Sections 1–5 are v0.4.1's, and they are v0.4.1 §63's five in its order: a hardening release that
 adds no language and changes no schema you can see, and changes what the shell refuses. Sections
@@ -21,7 +21,10 @@ see differently; v0.6.3 also moves wasmtime from 47 to 48, so §10's recompile i
 component. Section 14 is v0.6.4: one more recompile, what a job and a plan mean by a path, and what
 the system and spatial model answer differently. Section 15 is v0.6.5: no recompile, and what the
 KUANG/11 extension model now holds a package to — a destructive contribution's `--confirm`, a
-declared risk, the session's shared instances and the contributed places and relations.
+declared risk, the session's shared instances and the contributed places and relations. Section
+16 is v0.6.6: one more recompile, a listening agent that reads its configuration and refuses what
+it cannot read, refusals that say why over the wire, links that are probed when a view shows them,
+a ledger that says what happened and bounds its work, and package names held to one package.
 
 ## 1. Ordinary local use — nothing to do
 
@@ -328,7 +331,8 @@ compiled form of it, written by the SDK's `kuang-compile` into `~/.cache/ono/kua
   the major version and are refused once. **v0.6.3 moved from wasmtime 47.0.4 to 48.0.5**
   (8327c34f), so after upgrading from v0.6.2 each compiled component is refused once with
   `Ono-Sendai-K11105`, naming the `kuang-compile` command that fixes it. The release after v0.6.3
-  moves to 48.0.8 (80499901, 5b920caf) and asks once more (§14).
+  moves to 48.0.8 (80499901, 5b920caf) and asks once more (§14); v0.6.5 keeps 48.0.8, and v0.6.6
+  moves to 48.0.10 (d1b631d4) and asks once more (§16).
 - The store follows the shell session's environment (ADR-0917): after
   `set env XDG_CACHE_HOME = …`, `load plugin`, `inspect plugin` and `install plugin` use the
   store it names, and `install plugin` runs `kuang-compile` with the session's environment and
@@ -659,6 +663,175 @@ answers that are richer or arrive differently.
   `LoadedPlugin::running_invocations()` (ADR-0998) and `invoke_with_consent` /
   `query_with_consent`, which carry the invoking evaluator's consent source (ADR-1023); `invoke`
   and `query` keep their signatures.
+
+## 16. What changes with v0.6.6
+
+*(the milestone `v0.6.6`; ADR-1040 … ADR-1045, ADR-1055 … ADR-1058, ADR-1065 … ADR-1068,
+ADR-1080 … ADR-1084, ADR-1095 … ADR-1099, ADR-1115, ADR-1125, ADR-1126; `docs/releases/v0.6.6.md`)*
+
+What v0.6.6 changes for someone upgrading from v0.6.5. The first six entries can make something
+that ran before refuse or end differently; the rest describe answers that are richer, stricter or
+arrive differently.
+
+- **Recompile compiled KUANG/11 components once more.** wasmtime moves from 48.0.8 to 48.0.10 for
+  nine advisories against wasmtime and wasmtime-wasi (RUSTSEC-2026-0566 … -0573, -0587), and url
+  to 2.5.9 for RUSTSEC-2026-0592 (d1b631d4). An artifact is keyed on the exact wasmtime release
+  (§10, ADR-0916), so each compiled component is refused once with `Ono-Sendai-K11105`, naming the
+  `kuang-compile` command. Native-process packages are unaffected.
+- **A listening agent reads `config.ono` and refuses to start on any configuration problem**
+  (#190, ADR-1042). `ono --agent --listen` evaluates `/etc/ono/config.ono`, then the user's
+  `config.ono` (or the file `--config` / `ONO_CONFIG` names), then the `ONO_*` environment, as the
+  shell does, and enforces the `limits.remote_*` they set — an agent that ran with Appendix A's
+  figures because v0.6.5 read only the environment now runs with the operator's. Any problem in
+  any layer — an unknown key such as `set config no.such.key = 1`, a file that cannot be read or
+  does not parse, a value out of range or of the wrong type — is printed and the agent exits
+  before it opens a socket, where v0.6.5 warned and listened. A broken `/etc/ono/config.ono`
+  therefore stops every user's listener. `--no-config` before `--agent` reads no file and still
+  applies `ONO_LIMITS_REMOTE_*`. The shell, `--agent` over stdio and every other setting keep
+  reporting and continuing.
+- **Package names and versions are held to one package before any manager runs** (#291,
+  ADR-1084). `add`, `remove` and `set package`, whatever way the name arrives — a selector, a
+  piped record, `resolve` — refuse with `Ono-Sendai-E0201 type.mismatch`, before the root check: a
+  name beginning with `-`; on dpkg/apt anything outside deb-control(5)'s grammar, and a name
+  ending in `-` or `+` or holding a `.` unless dpkg has exactly that package installed or
+  `apt-cache pkgnames` knows exactly that name (`g++`, `python3.11` pass; `curl-`, `xz.` are
+  refused); on rpm hosts globs, provides and paths (`*`, `cu*`, `/usr/bin/curl`,
+  `pkgconfig(x)`); a version outside letters, digits and `.+~:-_^`. `plan` refuses the same names
+  and versions with the same code. Every built command puts `--` before the package; every
+  `apt-get` and `apt-mark` mutation carries `-o APT::Cmd::Pattern-Only=true`, and apt installs
+  carry `--no-remove`, so an install that would remove another package fails instead. A script
+  that relied on apt's pattern or `name-` forms through Ono has to name packages.
+- **`changes` refuses a window of more than 50,000 events** (#150, ADR-1067) with
+  `Ono-Sendai-E1101 resource.item_limit` and status 1; its metadata names the stage, the limit and
+  the window, and its help says to narrow `--since`/`--until` or name a target. A v0.6.5 script
+  `changes --since 1d` over a busy host got the first 500 changes of a window read whole; it now
+  gets an error. When the 500-change limit cuts an answer, `changes` prints the first 500 and says
+  on the diagnostic stream that more changed. `look --changes` over a window that large answers
+  the rest of the view and reports its change section as `state: unknown` with the refusal as the
+  section's `reason` (`ono.change-summary/1`, a new nullable field).
+- **The temporal store's whole-file check moved off the open path** (#147, ADR-1068, ADR-1125).
+  Opening reads a fixed handful of pages of the ledger's own tables and indexes, so it costs the
+  same whatever the store holds; damage a later read meets is `temporal.store_corrupt` (E1308),
+  where v0.6.5 reported `temporal.store_unavailable` (E1307). The whole-file check runs on a
+  thread of its own in a recording shell, at a maintenance turn at least 30 s after the recorder
+  started, when a recorder ended without `stop recorder`, when no check has passed, when another
+  version's check passed, or a week after the last pass. A store written by v0.6.5 has no recorded
+  check, so the first recording shell that runs that long checks it once. A store that fails is
+  refused from then on — `get recorder` reads `failed` with the reason, a recorder running in
+  another shell stops appending at its next turn, and `remove temporal-history` recovers. What the
+  open no longer finds: a table and its indexes that disagree, which no read detects, is found
+  only by that check; a store only ever written by shells that end within 30 s is never checked;
+  and no command runs the check on request.
+- **`ono --agent` over stdio exits 0 after refusing a caller that never said hello** (ADR-1057):
+  the `E1502` refusal is on stdout, where v0.6.5 exited 1 with the timeout on stderr. A caller that
+  hangs up before saying hello still gives status 1 (`remote.unreachable`). A wrapper such as
+  `ssh host ono --agent` reads the refusal from the wire and the status as whether the agent
+  could deliver it.
+- **The link protocol stays version 1 and interoperates with v0.6.5 in both directions** (ADR-1056's
+  extension rule). Frame kinds 15 `probe`, 16 `list-links` and 17 `link-table` are new, announced as
+  `ono.link.probe/1` and `ono.link.links/1` in `Accept.capabilities` and sent only where
+  negotiated: against a v0.6.5 agent a latency reads `latency_status: not_offered` and its far
+  links `not_offered`. `Reject` gains an optional `details` that a v0.6.5 client ignores. A
+  v0.6.5 client meets a stricter v0.6.6 agent: the next entries.
+- **One handshake deadline, and authorization before admission** (#161, #181, ADR-1055,
+  ADR-1057). `limits.remote_handshake_timeout_ms` runs from accept for TLS and the hello together,
+  where the hello got a second full figure. A peer that completed TLS and sent no hello in time
+  receives `Ono-Sendai-E1502 remote.handshake_timeout` with `timeout_ms`, and is let go within one
+  more deadline; one that has not completed TLS is closed at the deadline. A key the store does not
+  list is refused with E1202 right after TLS, holding only a pending-handshake slot; an unreadable
+  store is refused the same way. An opening the agent cannot read is refused as
+  `Ono-Sendai-E0602 remote.protocol_mismatch` (ADR-1058). New audit lines:
+  `connection.limit_denied` with `remote.handshake_timeout`, `connection.unknown_client_refused`,
+  `connection.protocol_mismatch`, `connection.disconnected` for an opening lost to the connection;
+  no `connection_id=revoked` line for a client nothing was granted to.
+- **A refusal says what its census row lets cross the wire** (#182, ADR-1056). A refused client's
+  error carries `peer_fingerprint` and `store_present` (E1202; `store_present` is true when the
+  store names at least one client, so an emptied store reads as empty), `ceiling` and `limit`
+  (E1501), `timeout_ms` (E1502) and `denied_because`; E1501 and E1502 are `retryable: true` at the
+  client, where every refusal was `false`. A refused peer is no longer told where the agent keeps
+  its store or shown its bad line; the agent's own diagnostic still is. A refusal's sentence is
+  kept to 1 KiB at the client.
+- **A connection that leaves 1,024 answers unread is ended, and a stalled write ends the
+  connection** (ADR-1115). Answers no credit governs — a probe's, a stream refusal's two frames —
+  may wait at most 1,024 at once; the next ends the connection with E0602 and a
+  `connection.limit_denied` audit line. A write that makes no progress for 30 s ends the
+  connection; after a session ends, its queue gets at most the handshake timeout. An agent-held
+  link that stalls re-dials.
+- **Both trust stores are written `0600` under a lock** (#195, ADR-1041). `trusted_hosts` and
+  `authorized_clients` are replaced by one writer under a lock on the configuration directory; a
+  leftover `<store>.tmp`, or a link planted at that name, is removed, never followed. A store that
+  cannot be read refuses the update and is left as it was. A lock another process holds for more
+  than 3 s refuses the update with `Ono-Sendai-E0305 io.busy` naming the directory, and nothing is
+  written. `remove host-key` of a host that is not pinned no longer rewrites the file. The
+  directory's own mode is unchanged.
+- **`set client-key --allow` repeats** (#194, ADR-1043): `--allow process.signal --allow
+  service.manage` grants both, where only one was kept. `--allow "a,b"` keeps its meaning through
+  the 0.6 line, the two forms mix, and `--allow ""` still clears the list.
+- **`get peer-key` is new** (#201, ADR-1045): `ono.peer-key/1` records of `link_identity.pem` and a
+  legacy `host_key.pem` by fingerprint, with `same_as_link_identity`; it never creates an
+  identity. A listening agent started with `--host-key` prints one more startup line, after
+  `host key`, when that key and the link identity differ or the link identity could not be read
+  to compare.
+- **`ono.link/1`'s `transport_trust` no longer lists `newly_pinned`** (#200, ADR-1044), a value no
+  released Ono produced; a script that matched on it matched nothing. `ono.link/1` gains `streams`
+  — the streams a link carries, `[]` for an idle agent link, null where nothing multiplexes — and
+  `trace link` draws each as an `ono.link-stream/1` node (#219, ADR-1099).
+- **The link map measures a latency when it is drawn** (#308, ADR-1095). `look` at a root and
+  `map links` probe every connected agent link (at most 2 s, reused for 5 s); an idle shell sends
+  nothing. `ono.link-place/1` gains `latency`, `latency_measured_at` and `latency_status`
+  (`measured`, `timed_out`, `not_offered`, `unavailable`); `round_trip` keeps its meaning, and
+  `look` prints it only as `<n> at handshake` where no probe answered.
+- **`get host` probes the links it holds** (#219, ADR-1096). Reading the host table waits up to
+  2 s for the probes of the held agent links, side by side, and shows a reachability column;
+  `ono.host/1` gains `reachability` (`reachable`, `unreachable`, `unknown`),
+  `reachability_reason` and `reachability_since`. Nothing is dialled: a host without a held link is
+  `unknown`, and `test host` is what dials. `watch host` emits a `changed` event when reachability
+  changes, at most one probe per link per 5 s whatever `--every` says.
+- **`map links` gains `--depth` and `--connections`; `ono --agent` gains `--link`** (#310, #309,
+  ADR-1097, ADR-1098). `--depth 2` asks each connected agent link for its link table (at most 32
+  peers, 5 s each) and draws the far links as `inferred` edges; `--depth 0` and `--depth 3` are
+  refused (`type.mismatch`). `--connections` reads each far side's socket and address tables and
+  draws `connection.reaches_host` edges, a new relation; a connection place gains a `hosts` exit
+  whose detail names `map links --connections`. `ono.spatial-map/1` gains `federation` and
+  `correlations`. `ono --agent --listen <addr> --link <name>=<host:port>` (repeatable, at most 64,
+  TCP only) holds links to next hops this agent's trust store pins and whose agents authorize it;
+  `--link` without `--listen`, or one name given twice, is a usage error, and nothing is dialled
+  before the configuration is validated. A far agent's table is a read that agent authorizes as
+  `get link`.
+- **An event lookup says what happened** (#142, ADR-1065). `at event`, `inspect event` and
+  `why event` answer E1306 `temporal.ambiguous_event` with the candidates, the store's own
+  refusal, E1303 `temporal.out_of_retention` for an event this session showed and the ledger
+  dropped, or E1307 `temporal.store_unavailable` when recording was asked for and could not start,
+  where v0.6.5 answered E1301 for all of them. A configured start whose store opened and whose first
+  writes failed reads `health: failed` with its reason, where it read `stopped`.
+- **`why <target>` is about the target** (#148, ADR-1066). The subject is the target's spatial
+  identity; a target that does not resolve is `Ono-Sendai-E1001 spatial.not_found`, so
+  `why service nginx` on a host without nginx is refused; at a past coordinate a target the history
+  does not hold is E1302 `temporal.not_recorded`. `why … --at` and `changes … --at` honour the
+  stage's own coordinate, which v0.6.5 ignored for the anchor.
+- **A recovery store that cannot be opened is named** (#144, ADR-1082). The coverage matrix lists
+  `ono.recovery.file-copy` as unavailable with the store's error, and the plan is `unprotected`,
+  where the provider was missing without a word.
+- **`set package <name> --latest` is new** (#291, ADR-1084): it moves an installed package to the
+  newest version its repositories offer, as root (`io.permission_denied` otherwise), and
+  `plan set package <name> --latest` plans it. With `--version`, or with nothing to change, it is
+  refused with E0201 at plan time and directly; a package that is not installed is `io.not_found`
+  directly and `change.target_unresolved` at plan time. A `--latest` plan says the destination is
+  resolved at apply time and not covered by the seal. `--protection require` refuses every package
+  plan with E1807, whose help now names the uncovered domains: no first-party provider maps a
+  package's files to a persistence domain.
+- **`copy file <from> <to>` is unchanged** (#292, ADR-1083): ADR-0813's `copy file <from> to <to>`
+  was never accepted, and the documentation now spells the form that runs.
+- **A plan of many targets reports more impact boundaries** (#140, ADR-1081): two per restarted
+  unit, the sum of its targets', on every run; v0.6.5's count was nondeterministic above about 25
+  targets and could hide most dependents of a fifty-unit restart.
+- **A Rust consumer of the libraries** sees: `EventAnchors::instant_of` returning
+  `Result<Option<Timestamp>, ErrorValue>` (ADR-1065); `ono_protocol::write_store` removed and
+  `update_store` new (ADR-1041); `Reject::refusing`, `Reject::to_error`, `handshake_timeout_refusal`,
+  `refuse_by` and `ServerConfig::with_handshake_deadline` new (ADR-1056, ADR-1057);
+  `Link::probe`, `Link::open_streams` and the weak `Prober` handle new (ADR-1095, ADR-1099);
+  `LedgerRead::count_events`, with a default (ADR-1067); and `ono_recorder::StartOutcome` without
+  its status (ADR-1068).
 
 ## What to read next
 

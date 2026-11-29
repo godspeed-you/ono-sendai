@@ -439,6 +439,71 @@ fn should_refuse_a_may_be_empty_entry_without_a_reason() {
     );
 }
 
+// --- #291: an example that needs a world the harness can fake meets the fake, not the host -----
+
+#[test]
+fn should_carry_an_examples_fixture_into_the_suite() {
+    let repo = command_registries();
+    repo.write(
+        "docs/contracts/conformance/command_examples.yaml",
+        "version: 1\nexemptions: []\nfixtures:\n  - command: ono.process.get\n    example: get process 4419\n    fixture: package-database\n    reason: reads the package database.\n",
+    );
+    let suite = command_suite(&repo);
+    assert!(
+        suite.contains("fixture: Some(harness::Fixture::PackageDatabase),"),
+        "an example with a fixture runs against the fixture the harness provides:\n{suite}"
+    );
+    assert!(
+        suite.contains("fixture: None,"),
+        "every other example meets the scratch environment alone:\n{suite}"
+    );
+}
+
+#[test]
+fn should_refuse_a_fixture_the_harness_does_not_provide() {
+    let repo = command_registries();
+    repo.write(
+        "docs/contracts/conformance/command_examples.yaml",
+        "version: 1\nexemptions: []\nfixtures:\n  - command: ono.process.get\n    example: get process 4419\n    fixture: process-table\n    reason: needs process 4419.\n",
+    );
+    let error = generate(repo.path()).expect_err("an unknown fixture must stop generation");
+    assert!(
+        error.detail.contains("process-table") && error.detail.contains("package-database"),
+        "the refusal names the unknown fixture and the ones the harness provides: {}",
+        error.detail
+    );
+}
+
+#[test]
+fn should_refuse_a_fixture_for_an_example_no_command_runs() {
+    let repo = command_registries();
+    repo.write(
+        "docs/contracts/conformance/command_examples.yaml",
+        "version: 1\nexemptions: []\nfixtures:\n  - command: ono.process.get\n    example: get process 1\n    fixture: package-database\n    reason: stale.\n",
+    );
+    let error = generate(repo.path()).expect_err("a stale fixture must stop generation");
+    assert!(
+        error.detail.contains("get process 1") && error.detail.contains("fixtures"),
+        "the refusal names the stale entry: {}",
+        error.detail
+    );
+}
+
+#[test]
+fn should_refuse_a_fixture_entry_without_a_reason() {
+    let repo = command_registries();
+    repo.write(
+        "docs/contracts/conformance/command_examples.yaml",
+        "version: 1\nexemptions: []\nfixtures:\n  - command: ono.process.get\n    example: get process 4419\n    fixture: package-database\n",
+    );
+    let error = generate(repo.path()).expect_err("an entry without a reason must stop generation");
+    assert!(
+        error.detail.contains("reason"),
+        "the refusal says what is missing: {}",
+        error.detail
+    );
+}
+
 #[test]
 fn should_report_a_committed_command_suite_that_drifted_from_the_contracts() {
     let repo = command_registries();

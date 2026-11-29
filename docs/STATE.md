@@ -23,7 +23,7 @@ git switch --detach phase-a   # the tree exactly as that phase left it
 ```
 
 Tags so far: `phase-a` … `phase-j` (H, I and J share `63a23ece`); the releases after them are tagged
-by version, `v0.2.0` … `v0.6.4`.
+by version, `v0.2.0` … `v0.6.5`.
 
 **Push after every commit.** AGENTS.md §12.1 leaves `main` alone until the user asks for it, and
 §12.2 asks that `implementation` be pushed freely so work is not lost; the branch and its phase
@@ -34,14 +34,25 @@ request.
 git push origin implementation && git push origin --tags
 ```
 
-**The workspace declares `0.6.5`.** `v0.6.5`, KUANG/11 Ecosystem Stabilization over `v0.6.4`, is
-**tagged, published (2026-11-11) and on `main`** (`4bfbd890`; release run 43067684227). Its note,
-with the traceability of all 13 milestone issues, is `docs/releases/v0.6.5.md`, and its run record
-`docs/runs/v0.6.5-2026-11-10.md`. The milestone is closed: all 13 issues met and closed — #224 in
-all seven parts, the `subscribe` half of its sixth rejected by ADR-0588 and ADR-1013. `v0.6.4`,
-System and Spatial Model Stabilization (`42a9875e`, 2026-11-10), keeps **#187** (selector-miss
-latency, not met) open outside its milestone as debt. Every earlier release has its note beside it
-in `docs/releases/`, and `gh release list` shows what is published.
+**The workspace declares `0.6.6`.** `v0.6.6`, Remote and Change Stabilization over `v0.6.5`, is
+**implemented on `implementation`**, every one of its 22 milestone issues met. Four are met in a
+form an ADR records: #181 with the handshake deadline ADR-1057 states as a spec deviation (a peer
+that has not completed TLS is closed without an Ono code), #291 as `set package <name> --latest`
+(ADR-1084, a spec deviation), its contract example running in the conformance suite against a fake
+package database (ADR-1126), #309 without the real two-host fixture the issue names (ADR-1098), and #219 (c), which
+ADR-0942 had already delivered and this release pins with a test. Its note, with the traceability
+of all 22 issues, is `docs/releases/v0.6.6.md`, and its run record
+`docs/runs/v0.6.6-2026-11-24.md`. Thirteen of the issues are closed in the tracker; #140, #144,
+#219, #291, #292, #300, #308, #309 and #310 wait for their closing comments, which the run's token
+cannot write. Release qualification is the orchestrator's last step:
+<!-- ORCHESTRATOR: qualification result -->. `v0.6.6` is **not tagged, not published and not on
+`main`**; promoting it is the user's decision (AGENTS.md §12.1).
+
+`v0.6.5`, KUANG/11 Ecosystem Stabilization, is **tagged, published (2026-11-11) and on `main`**
+(`4bfbd890`; release run 43067684227), its milestone closed with all 13 issues met. `v0.6.4`, System
+and Spatial Model Stabilization (`42a9875e`, 2026-11-10), keeps **#187** (selector-miss latency,
+not met) open outside its milestone as debt. Every earlier release has its note beside it in
+`docs/releases/`, and `gh release list` shows what is published.
 
 **`implementation` past v0.6.3.** Thirty-one commits up to `cd125fd7` (2026-10-16), then the
 documentation pass that brings the repository's documents to v0.6.3:
@@ -79,14 +90,15 @@ them, the cross-release architecture specification
 `docs/architecture/security-spec-01-governed-execution.md` is checksummed in the same file and just
 as immutable (ADR-1035).
 
-**Build order for what remains: v0.6.6, then v0.7, v0.8, v0.9 and v0.10.**
-v0.4.1, v0.5, v0.6, v0.6.1, v0.6.2, v0.6.3 and v0.6.4 are implemented and released (`v0.4.1` …
-`v0.6.4`); v0.6.5 is implemented and in release qualification. Of three stabilization tranches one
-remains, each a GitHub milestone that is its authoritative inventory, as v0.6.2's and v0.6.3's were
-(ADR-0862, ADR-0929): `v0.6.4` — System and Spatial Model Stabilization (providers, adapters and
-process execution; spatial navigation and the map), `v0.6.5` — KUANG/11 Ecosystem Stabilization
-(plugins, contributed providers, plugin and provider conformance), and `v0.6.6` — Remote and
-Change Stabilization (remote links and trust; the temporal ledger and change planning). The
+**Build order for what remains: v0.7, v0.8, v0.9 and v0.10.**
+v0.4.1, v0.5, v0.6, v0.6.1, v0.6.2, v0.6.3, v0.6.4 and v0.6.5 are implemented and released
+(`v0.4.1` … `v0.6.5`); v0.6.6 is implemented and in release qualification. The three
+stabilization tranches are complete, each a GitHub milestone that is its authoritative inventory,
+as v0.6.2's and v0.6.3's were (ADR-0862, ADR-0929): `v0.6.4` — System and Spatial Model
+Stabilization (providers, adapters and process execution; spatial navigation and the map),
+`v0.6.5` — KUANG/11 Ecosystem Stabilization (plugins, contributed providers, plugin and provider
+conformance), and `v0.6.6` — Remote and Change Stabilization (remote links and trust; the temporal
+ledger and change planning). The
 presentation releases follow them: each of v0.7 … v0.10's own §0.1 progression diagram names the
 one before it as its prerequisite, so for those four arrival order and build order coincide.
 
@@ -98,9 +110,10 @@ profiles and constrained view tree into a production-quality rich terminal path,
 `HistoryEntry`/`ResultRef` and the v0.4–v0.6 context surfaced consistently near the prompt. Its
 own §0.5 states it exists so a later Deck workspace has something solid to compose, and must
 stay valuable even if that workspace is never built. Merged into `implementation`, checksummed
-(`docs/specs/spec.sha256`) and enumerated (AGENTS.md §5/§5.2), **not implemented**, and **the first
-presentation tranche**, after the v0.6.4–v0.6.6 stabilization milestones. It has no `docs/ACCEPTANCE.md` checklist yet; writing one is its first task, and it
-claims §4.13 (§4.12 is v0.6's).
+(`docs/specs/spec.sha256`) and enumerated (AGENTS.md §5/§5.2), **not implemented**, and **the next
+tranche**: the first presentation release, now that the v0.6.4–v0.6.6 stabilization milestones are
+done. It has no `docs/ACCEPTANCE.md` checklist yet; writing one is its first task, and it claims
+§4.13 (§4.12 is v0.6's).
 
 **v0.8 arrived on `main` the same day** as
 `docs/specs/ono_sendai_shell_spec_v0.8_deck_workspace_composition.md` — Deck Workspace Composition &
@@ -161,22 +174,27 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## What is left, and why
 
-**`v0.6.6` — Remote and Change Stabilization — is the next tranche**, then v0.7 (above); `v0.6.5`
-— KUANG/11 Ecosystem Stabilization — is implemented, every one of its 13 issues met, and waits for
-its tag. The known problems are in the tracker, and most of them by release milestone (`v0.6.6` …
-`v0.10.0`). What v0.6.5 found outside its issues is under *Found, not yet filed* → *Found during
-the v0.6.5 run*. What v0.6.4 left: **#187** (a selector miss at Profile M is 577 ms p95 against
+**v0.7 — Presentation Consolidation & Rich TTY — is the next tranche** (above). It has no
+`docs/ACCEPTANCE.md` checklist yet, and writing one is its first task; its tracker milestone is
+`v0.7.0`. `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
+met, and waits for its release qualification and its tag. The known problems are in the tracker,
+and most of them by release milestone (`v0.7.0` … `v0.10.0`). What v0.6.6 found outside its issues
+is under *Found, not yet filed* → *Found during the v0.6.6 run*, and what it states as limits —
+#309 without a two-host proof, §32.3's whole-process budgets missed on the run's host, the
+whole-file check's reach, `--protection require` refusing every package plan — is in
+`docs/releases/v0.6.6.md` → *Deferred and not met*. What v0.6.5 found is under *Found during the
+v0.6.5 run*. What v0.6.4 left: **#187** (a selector miss at Profile M is 577 ms p95 against
 250 ms; the sweep still enumerates every process's descriptors to find socket owners) has no
 milestone and waits for triage; so do **#306** ("unusually high traffic" needs a provider-stated
 rate) and **#307** (`high_memory` against a cgroup's memory limit), split out of #209;
-**#308–#310** (live link latency, two-sided cross-host correlation, a second hop on `map links`),
-split out of #213, are in `v0.6.6`. `enter container` as an execution context is rejected for
-good by ADR-0114 and ADR-0968 (#221). `v0.6.2` — the test suite, the harness, CI, packaging,
-release tooling and binary size — `v0.6.3` — command contracts, errors and diagnostics, the shell
-language, pipelines and completion — and `v0.6.4` — providers, adapters, process execution,
-spatial navigation and the map — are implemented and released.
+**#308–#310**, split out of #213, are delivered in `v0.6.6`. `enter container` as an execution
+context is rejected for good by ADR-0114 and ADR-0968 (#221). `v0.6.2` — the test suite, the
+harness, CI, packaging, release tooling and binary size — `v0.6.3` — command contracts, errors and
+diagnostics, the shell language, pipelines and completion — `v0.6.4` — providers, adapters,
+process execution, spatial navigation and the map — and `v0.6.5` — plugins, contributed providers
+and their conformance — are implemented and released.
 
-**PTY reliability hardening (2026-11-15), on `implementation` after v0.6.5, not released.**
+**PTY reliability hardening (2026-11-15), on `implementation` after v0.6.5, part of v0.6.6.**
 **#311** is fixed: the prompt dropped the current place, and `cd` left the place behind, whenever
 the read behind the prompt (ADR-0984) or a late horizon answer (ADR-0982) held the spatial state.
 That was the PTY flake that kept `scripts/release-check.sh` from completing for v0.6.5. Every
@@ -224,6 +242,15 @@ only what finished since the last release and has no issue of its own.
   longer queue behind gigabytes of write-back (`576ebc24`, ADR-1033).
 - [x] Acceptance case 249 names its events by identity once the answer gave it, rather than by a
   short reference later shells can make ambiguous (`298cec9b`).
+- [x] wasmtime 48.0.10 and url 2.5.9 for ten advisories published after v0.6.5 (`d1b631d4`), and
+  curve25519-dalek 5.1.0 for RUSTSEC-2026-0620, published while the v0.6.6 run was paused
+  (`f49050e5`).
+- [x] Two tests that read the v0.6.6 run's host: `identity.rs` announces a skip when `trace user root`
+  meets its node limit (`2f1c4380`, `ca5885da`), and the denied search anchor of
+  `spatial_identity.rs` is the test's own directory, not `/root` (`3430ff06`).
+- [x] A stream opened while its link fails is refused or told, never left waiting on a dead link — a
+  race older than v0.6.6 that the re-run of #161's exit test exposed (`18d86e0b`, ADR-1099 amended).
+- [x] The `ono-cli` suites' scratch homes get scratch data, state and cache homes too (`92f0f02b`).
 
 ---
 
@@ -246,6 +273,232 @@ gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
 
+**Found during the v0.6.6 run (2026-11-24 … 2026-11-29).** Outside the milestone's issues, or the
+part of one that was left; each checked against the tracker (no existing issue) and against the
+tree at `f49050e5`. Most come from the five independent reviews of `a96442bf` and the second
+review of the temporal and change remediation; the findings those reviews raised against the
+milestone's own work are fixed and listed in `docs/releases/v0.6.6.md`. Entries of earlier runs
+that this run added evidence to are extended where they stand.
+
+*Security, pre-existing:*
+
+- Audit-trail injection (review SEC-6): a peer-chosen target or operation reaches
+  `AuditEvent::render` (`crates/ono-protocol/src/audit.rs`, around line 222) unescaped through
+  `with_requested_capability(format!("get {}", …))` in `service.rs`'s query, subscribe and act
+  denials, so a `\n` in a target name forges audit lines. Needs an authorized key. Severity
+  medium. Exit: target and operation validated at decode and free-text fields escaped in `render`;
+  a denied query for target `x\nono-audit event=…` yields exactly one audit line.
+- The authorization and trust stores are read without checking their mode or owner (SEC-8):
+  `AuthorizedClients::open` (`authorization.rs`) and the trust store's reader honour a group- or
+  world-writable file, so any local account that can write `authorized_clients` authorizes itself;
+  `PeerIdentity` refuses an exposed key, the stores do not, and the directory's mode is never
+  checked (ADR-1041's amendment leaves it). Severity medium. Exit: a store that is group/other
+  writable or owned by another uid is refused, with a migration note for `0755` directories.
+- The revocation sweep fails open while the authorization store is unreadable (SEC-9, deliberate
+  in ADR-0466): `let Ok(store) = authorization() else { continue; }` keeps every session. Severity
+  low. Exit: at least an audit event per failed sweep, or an ADR revisiting ADR-0466.
+- `ono_protocol::trust::decide(TrustPolicy::Unauthenticated, Some(key))` calls `store.verify`,
+  which records an unknown key on first use: an "unauthenticated" policy over a transport that
+  reports a key pins silently. Unreachable from the CLI today (subprocess transports report no
+  key; `agent_links.rs` and `context.rs` use `Pinned`). Found by the remote-trust workstream and
+  SEC-11. Severity low. Exit: the arm refuses.
+- A hostile agent exceeding its credit can make a cut stream read as complete at the client
+  (SEC-12): `LinkInner::fail`'s `try_send` into a full channel (`crates/ono-protocol/src/link.rs`,
+  around line 313) drops the failure. Severity low–medium. Exit: the failure is delivered or the
+  stream's end is withheld, with a test against an agent that overruns credit.
+- The temporal store accepts planted schema objects (SEC2-1, reproduced): `open_with` sets no
+  `trusted_schema=OFF` and no `DBCONFIG_DEFENSIVE` and compares nothing with the known schema. An
+  `AFTER INSERT ON events … DELETE FROM events` trigger leaves `start recorder` `running`,
+  `healthy`, with nothing kept; a recursive-CTE trigger hangs `start recorder`. Owner-only (`0600`
+  / `0700`). Severity low. Exit: a store holding a trigger, view or table outside the known schema
+  is `temporal.store_corrupt`; trusted schema off; a deadline on recorder writes.
+- An event row whose body does not decode disappears without trace (SEC2-2, reproduced): seven
+  rows in the store, `find event` lists six, `get recorder` healthy; `note_corrupt` records a
+  zero-width gap. Severity low–medium (an honest-history gap). Exit: the gap has the row's extent
+  and `get recorder`'s health reads degraded.
+- `read_action` and `read_coverage` in `crates/ono-temporal-ledger/src/store.rs` drop an
+  undecodable row without `note_corrupt` (SEC-C-3, by reading): history can read as complete, and a
+  lost `unavailable` coverage row can let an overlapping `complete` one win. Severity low–medium.
+  Exit: both call `note_corrupt`; a `corruption.rs` case damaging one coverage row.
+- Store roots follow symbolic links and never check their owner (SEC2-3, reproduced): with
+  `~/.local/share/ono/change/recovery` a link to a `0755` directory, Ono chmods the target to `0700`
+  and uses it; the ledger path likewise (`ono-recovery-files` `create_private_directory`,
+  `ono-temporal-ledger` `path.rs`). The fail-closed cases (root-owned target, a regular file, a
+  FIFO) are correct. Severity low. Exit: `O_NOFOLLOW`/`lstat` and an owner check.
+- A plan is labelled `protected` by `zfs-dataset` for a user who cannot snapshot (SEC2): the ZFS
+  provider's availability asks only `zfs version`, and `recovery.zfs.enabled` is on by default. On
+  the run's ZFS-root host `plan copy file <scratch>/a <scratch>/b --overwrite` as an unprivileged
+  user was sealed `protected` by "zfs-dataset covers rpool/ROOT/…", and `apply` would attempt a
+  snapshot of the root dataset (it fails without `zfs allow`, and `apply` then refuses). No
+  snapshot was ever made (`zfs list -t snapshot` empty; `zfs allow` shows no delegation). Severity
+  medium (a false protection claim). Exit: availability includes the permission to snapshot the
+  covering dataset, or the plan says the protection is unverified.
+- `belongs_to` (`crates/ono-graph/src/kernel/service.rs`, around line 148) matches
+  `…/user@1000.service/app.slice/nginx.service`, so a user's `nginx.service` user unit makes that
+  user's processes members of the system `nginx.service` (SEC2). Over-reports risk. Severity low.
+  Exit: a unit's cgroup is matched as the system manager's or the user manager's, not by its last
+  component.
+
+*Remote and distributed:*
+
+- `crates/ono-protocol/src/trust.rs` `io_error` maps every I/O error other than `WouldBlock`,
+  `NotFound` and `PermissionDenied` — `InvalidData` from a store that is not UTF-8, among them — to
+  `io.not_found`. Still a refusal, with a misleading code. Severity low. Exit: such a store is
+  refused with a code that says it could not be read as a store (`parse.syntax`), naming it.
+- `ono.host/1`'s `transport` enum is `[ssh, local]` (`docs/contracts/schemas/host.v1.yaml`), but a
+  held link can be `tcp`, so a tcp host record carries a value the schema does not declare (ADR-1096,
+  *Consequences*). Severity low. Exit: `tcp` in the enum, with a conformance case over a tcp link.
+- A refusal can still be lost to a reset after an oversized opening (review COR-R7, not
+  reproduced over TCP): `refuse_within` drains frames and stops at the first framing error, so
+  unread bytes behind an oversized length can turn the close into a reset. A real-TCP test written
+  in the remediation did not go red. Severity low. Exit: the drain reads raw bytes, bounded by the
+  same deadline.
+- Remote test gaps the remediation left (TST-19, TST-21, ARC-2, ARC-8): the `remote-handshake` fuzz
+  target asserts at most two details, no `store_path` and short text, not that the keys are a
+  subset of the row's `over_the_wire`, and its three `reject-*.json` seeds are hand-written rather
+  than from `fuzz/corpus/generate.py`; no acceptance case shows `transport_trust` without
+  `newly_pinned` (feasible with `type get link`); no test holds that a `look` completes while
+  `map links` waits on a frozen peer; none that the cycle check of `--depth 2` compares against
+  the session's own link identity. Severity low. Exit: each as a test.
+- Acceptance cases 455 p3 and 456 d3 assume an unloaded container: 455 p3 needs two or three
+  `look --json` inside the 5 s probe-reuse window, 456 d3 that no probe of a live agent takes more
+  than 2 s. Severity low (a false red under load). Exit: a configurable reuse window, or the
+  frozen-peer form the Rust suites use.
+- A federation entry's `reason` can quote a far agent's error message, bounded by the 1 MiB frame
+  limit and sanitised only when rendered (`crates/ono-cli/src/spatial/federation.rs`); `0d58f203`
+  bounds a `Reject`'s sentence at 1 KiB, not a stream failure's. Severity low. Exit: the reason
+  bounded where it is read, as a refusal's sentence is.
+- A store update on the handshake's path can hold a tokio worker for up to the 3 s lock bound
+  (ADR-1041's amendment; PRF-10's remainder), and correlation lets a far side whose tables could
+  not be read at all leave a unique verdict standing (deliberate in ADR-1098, which says so).
+  Severity low. Exit: the update moved to a blocking task; for the second, a decision whether an
+  unreadable far side contests.
+- Agent-held links are invisible to the local operator except on standard error (review ARC-12
+  (c)): `ono --agent --link` writes `held link … connected to` / `went down` lines and no audit
+  event. Severity low. Exit: an audit kind for a held link's state, or an ADR declining it.
+- `spatial::links` keeps `MEASURED` (the latest probe per link name), `PASS` and `PENDING` as
+  process-wide state that is never pruned, bounded only by the number of link names (ARC-18).
+  Severity cosmetic. Exit: entries of links the session no longer holds dropped.
+- `crates/ono-cli/tests/federated_map.rs` and case 457 synchronise on the wording of agent standard
+  error (`held link … connected to`) as barriers (TST-20). Severity low. Exit: a structured
+  readiness signal, such as the far agent's `get link`.
+- #309's address basis has no end-to-end proof (ADR-1098): the run's host has no unprivileged user
+  namespaces, so no test has a second network stack, and the non-loopback `two_sided` and the
+  `address` bases are proven by the grading's unit contract and by far sides the test writes.
+  Severity low (proof, not behaviour). Exit: a fixture with a second network namespace, or the
+  remote acceptance profile, correlating a real connection between two stacks.
+
+*Temporal:*
+
+- A temporal store written only by short-lived shells is never given its whole-file check
+  (ADR-1125): the check begins at the first maintenance turn at least 30 s after a recorder
+  start, so a `-c` shell or a script that ends sooner pays nothing and checks nothing, where v0.6.5
+  checked at every open. No command runs the check on request (no verb–target pair fits; none was
+  invented), no CLI-level test drives the detection (`Recorder::wait_for_whole_file_check` is a
+  public test seam), and `get recorder` shows no check state (R2C-7). If recording
+  `integrity_failed` itself fails, the next open does not refuse (R2C-6). A store a v0.6.6 shell
+  checked, then v0.6.5 wrote, then v0.6.6 opens within seven days is not re-checked for v0.6.5's
+  writes (R2C-10). Severity low–medium. Exit: an explicit check reachable from the shell, or a
+  decision recorded in an ADR, and the failure mark retried.
+- Historical reconstruction reads to *now* (review PRF-6; ADR-1067 corrected in `958432ed`):
+  `Reconstructor::reconstruct` reads from the nearest trusted checkpoint with `until: None`, so
+  `at -23h; look` reads 23 hours of events, and with no trusted checkpoint (`historical.rs` and
+  `providers.rs` never set `since`) the scope's whole history; `find place` at a past coordinate
+  reads up to retention (24 h / 512 MiB by default). The read past the coordinate feeds v0.5 §9.2's
+  "next observed", so a cut at a count or a time changes answers. Severity medium (cost grows with
+  the store). Exit: a bounded look-ahead for "next observed" and a checkpoint lookup after the
+  coordinate, with a benchmark over a 24 h store.
+- §32.3's whole-process budgets are missed on the run's host (ADR-1068): `changes --since 1h` is
+  175 ms at 7,000 events in the window and 384 ms at 20,000 against 150 ms, and
+  `timeline --since 15m` 192 ms at 100,000 events against 100 ms (release build, i7-6600U under
+  load 3–7). The budget holds up to windows of about 5,000 events. Severity low–medium. Exit: a
+  measurement on the reference machine; if it misses there, a query that costs less than its
+  window.
+- `look`'s change section and the full-screen timeline's return-to-now summary receive `limit + 1`
+  changes and do not say when the 500-change limit cut them, as `changes` now does (ADR-1067,
+  *Consequences*). Severity low. Exit: both say so.
+- `Ledger::retention()` reads its count and bounds with `.ok()`, so a store that fails the query
+  reports zero events, and it counts the whole table: `get recorder` and `start recorder` still pay
+  O(store) for the figures they print (ADR-1065, ADR-1068). `LedgerRead::retention` is infallible
+  by signature (27 call sites). Severity low. Exit: a fallible `retention`, and figures read
+  without a full count.
+- A refused write leaves no coverage gap (ADR-1065): `record_action`'s `let _ = record_into(…)`,
+  the observation `append`, `record_coverage` and `maintain`'s `let _ = maintenance(…)` drop the
+  refusal deliberately (§16.5), and nothing records the lost stretch, so a later timeline can read
+  it as quiet. Severity low–medium. Exit: a refused write opens a gap with the refusal as its
+  reason.
+- The retention sweep runs three full-scan `DELETE`s after every recorded action, even when nothing
+  is due (PRF-11, `store.rs` around lines 657–765), and the subject filter's subquery has no time
+  range, so `look --changes` materialises its subjects' whole history (PRF-12). By reading.
+  Severity low. Exit: the sweep asks first whether anything is due; the subject filter bounded by
+  the window.
+
+*Change and packages:*
+
+- Package mutations resolve no persistence domain, so v0.6 §30.2's root-filesystem protection is
+  never proposed and `--protection require` refuses every package plan with E1807 (ADR-1084).
+  Severity medium (a feature gap the release states). Exit: a package's files mapped to the root
+  domain, and a package plan sealed `protected` where a provider covers it.
+- `crates/ono-change-actions/src/intent.rs` still treats `to`, `from`, `into`, `onto`, `with`,
+  `as` and `at` as connectives in the plan statements it parses, and its own tests use `copy file ./a to /etc/b`
+  (ARC-11, SEC-C-4): a second plan grammar against ADR-1083, unreachable from the product (only
+  `ProviderChangeProvider` uses it, and `ono-cli` never constructs one). It would also drop a
+  package called `at` or `as`. Severity low. Exit: the connectives removed, or the dormant parser.
+- ADR-0820's body (line 43) and `docs/releases/v0.6.0.md` (line 97) still show `copy file … to …`.
+  ADR-0813's status line names ADR-1083; ADR-0820's does not. Severity cosmetic. Exit: ADR-0820's
+  status line names ADR-1083 for that spelling.
+- The systemd provider reads a unit twice when queried by name: `LoadUnit` and two `GetAll`, then
+  again, because `load_unit`'s properties are discarded. Found by the change workstream with the
+  fixture's request counters. Severity low (cost). Exit: one read per named unit, held by the
+  fixture's counters.
+- A table-rendered failed action row hides its error: `set package dpkg --latest --version 1.0`
+  prints only `failed`; `| to json` shows why. Severity low. Exit: the table shows the error's code
+  and sentence.
+- The recovery store's open failure is `change.plan_store_unavailable` with the headline "the plan
+  store cannot be read" (`ono_change_core::error::store_unavailable`, used by
+  `ono-recovery-files`' `create_private_directory`), although the store that failed is the recovery
+  store; the help names the right path. Severity low. Exit: a recovery-store code or headline.
+- `change_gates.rs`'s acknowledged bulk apply is asserted up to the privilege gate
+  (`change.privilege_required`, no fixture job), because the fifty recorded restarts would need
+  root; run as root, the fifty jobs reach the fixture and the test's expectation no longer holds
+  (COR-C6, R2C-9). Severity low. Exit: a privileged run asserts the fifty recorded jobs.
+- #140's benchmark counts D-Bus requests at the fixture's boundary; the process-table half of "one
+  observation per plan" — `/proc` enumeration and the cgroup memo in `ono-graph`'s
+  `SharedSnapshots` — is held by `391c39a5` only in part (PRF-3, R2C). Severity low. Exit: a count
+  of `/proc` reads the test controls.
+- `crates/ono-cli/tests/*` suites apply copy-file plans in scratch homes under `/tmp` with
+  `recovery.zfs.enabled` at its default (`change_gates.rs::should_apply_an_ordinary_plan_without_any_acknowledgement`
+  and others); on the run's host `/tmp` is on the ZFS root dataset, so such an apply asks for a
+  snapshot of it (the ZFS entry above). Severity medium on a ZFS-root developer machine. Exit: the
+  suites confine recovery to the scratch home explicitly.
+
+*Harness and host:*
+
+- The local gate lints only `--all-features` (`scripts/gate.sh`), and CI's core build
+  (`cargo clippy -p ono-cli --no-default-features --features core`) caught dead code under the
+  core feature set twice in this run: an unused import in `identity.rs` (`2f1c4380`, fixed in
+  `ca5885da`) and the remote-only `streams_of` and `Reachability` in `session_provider.rs`
+  (`a96442bf`, fixed in `b66087f4`). Severity low (a red CI after a green gate). Exit: the gate
+  lints the core feature set too.
+- The 30 s liveness watchdog of `ono-testkit` is too tight on a 2-core host:
+  `acquisition.rs::should_install_a_signed_system_payload_unattended_and_state_its_trust_as_unknown`
+  takes 24 s alone (the debug Cranelift compiling the component) and the watchdog fires with four
+  test threads; the scaling reads the load at start only. The run used `RUST_TEST_THREADS=2`
+  throughout. Severity low. Exit: the bound scales with the host's cores and the load during the
+  test, or the component is compiled once per suite.
+- `find place --near <path>` answers `spatial.ambiguous_selector` for a denied path that is also a
+  mount point, where `enter <path>` answers `spatial.permission_denied`: on the run's host `/root`
+  is its own ZFS dataset, and `find place --near /root secret` named three places (Mount,
+  Filesystem, Directory). v0.4 §27.1 (one selector grammar), §35.1. The test that met it now uses a
+  denied directory of its own (`3430ff06`). Severity low. Exit: a path selector resolves the same
+  way for `--near` as for `enter`.
+- `options_and_selectors.rs::should_trace_the_connection_that_does_have_the_requested_remote`
+  failed once in a full run (2026-11-24, load ~5): the graph of `trace connection --remote
+  127.0.0.1` held a socket with remote `140.82.121.3:443` (inode 8337858, process null) while a
+  concurrent `git push` ran; it passed three of three alone. Hypothesis: the socket table is read
+  more than once and joined by inode, and the inode was reused between the reads. Severity low.
+  Exit: one snapshot per trace, or the join re-checks the peer.
+
 **Found during the PTY reliability hardening (2026-11-15).** Outside #311; each checked against the
 tracker (no existing issue):
 
@@ -255,7 +508,10 @@ tracker (no existing issue):
   spatial state and then takes the temporal one. A background job running one beside a foreground
   command running the other can deadlock both. Found by the #311 review; not reproduced. Severity
   medium (a hang, needs a job). Exit: one order everywhere, or the inner borrow taken after the outer
-  one is released, with a test that runs both at once.
+  one is released, with a test that runs both at once. v0.6.6's `why` no longer nests them
+  (ADR-1066); the review of the v0.6.6 tree found the inversion unchanged elsewhere, a configured
+  recorder start (`apply_pending`) now run under the temporal guard, and `try_temporal_session`
+  in `providers.rs` still turning a busy state into an empty `available` (ARC-17).
 - `temporal_view.rs`'s terminal does not answer the cursor-position report the shell asks for
   before the prompt after a command (ADR-0861), so the first such prompt of every test waits out
   the two-second bound. `spatial_interactive.rs` answers it. Severity low (two seconds per test).
@@ -303,6 +559,8 @@ against the tracker (no existing issue):
   a disconnected link's `last_seen` is lost (v0.4 §35.2). Severity low–medium; needs `remote` links
   and a job. Exit: no global publish when `execution.background_job` is set; a test holding a link
   in the foreground while a job runs a pipeline, then `get link` still shows it with `last_seen`.
+  Since v0.6.6 the probe pass (`look` at a root, `map links`, `get host`, `watch host`) and
+  `map links --depth 2` read the same table, so inside a job they inherit it (review ARC-18).
 - A contributed *command's* answer is still collected whole before the rest of the line runs: a
   foreground `echo:count-forever | count` grows the shell's memory until interrupted (it can be
   interrupted since ADR-0998). Targets stream since ADR-0588 and ADR-1011; a command's answer
@@ -327,7 +585,11 @@ against the tracker (no existing issue):
   `~/.local/state/ono/kuang/audit.jsonl` (about 2,860 lines on 2026-11-10). Reproduce:
   `cargo test -p ono-cli --test plugins`, then `grep credential-plugin
   ~/.local/state/ono/kuang/audit.jsonl`. Severity low (test isolation, AGENTS.md §11). Exit: every
-  plugin suite runs under a scratch state home.
+  plugin suite runs under a scratch state home. The v0.6.6 run met the same family:
+  `ono_testkit::ono()` (`Shell::new()`) sets no XDG home, and a `watch host` test saw an unrelated
+  host of the developer's own host sources first; the remote suites moved to scratch homes, and
+  `92f0f02b` gives `ono-cli`'s `support::ono_at_home` and the peers fixture scratch data, state
+  and cache homes (review TST-11), but `ono()` itself is unchanged.
 - ADR-0162 says adding a field "is a schema version bump, which spec-check enforces"; spec-check
   only requires that refs and outputs resolve (ADR-0996 recorded the bump mechanics by hand).
   Severity low (a false claim in an ADR). Exit: spec-check enforces it, or an ADR corrects the
@@ -402,7 +664,7 @@ issues, so not fixed in them; each re-checked against the tracker (no existing i
 - A sealed opaque plan records no working directory: `plan --opaque rm a.o` in A, `cd B`, `apply` runs the program in B (foreground; a job runs it in the job's directory since ADR-0957).
 - In the foreground, `remove file link/ --recursive` on a symlink to a directory empties the link's target and then reports "failed"; without `--recursive` on a symlink to a file it is refused (ENOTDIR).
 - In the foreground, `install plugin ./pkg` records its source as the relative `path:./pkg` (a job records it absolute since ADR-0957), so a later reinstall from elsewhere resolves differently.
-- `crates/ono-cli/tests/identity.rs::should_trace_a_user_to_its_processes_and_groups` needs fewer than ~255 root processes: `trace user root` fills its 256-node limit with processes before any group node. Reproduced 2026-10-08 while another project's 17-container stack ran (263 root processes). Same family as the `trace interface` entry below.
+- `crates/ono-cli/tests/identity.rs::should_trace_a_user_to_its_processes_and_groups` needs fewer than ~255 root processes: `trace user root` fills its 256-node limit with processes before any group node. Reproduced 2026-10-08 while another project's 17-container stack ran (263 root processes), and again on 2026-11-24 on the v0.6.6 run's host (287 root processes); since `2f1c4380` the test announces a declared skip when the graph met its node limit, so on such a host it proves nothing. Same family as the `trace interface` entry below.
 - `crates/ono-cli/tests/spatial_interactive.rs::should_repaint_a_focus_move_far_inside_the_frame_budget_when_the_map_is_open` failed once at load ~9 (other project's containers running); a wall-clock budget test, passed on a quiet host.
 - A signal exit (SIGHUP, SIGTERM, non-interactive SIGINT) now ends the shell's jobs and recorded children (ADR-0959) but still skips the history flush, the audit write and the link hang-up, and a link's transport process (`--transport local` agent, `ssh`) is not ended by it. Before ADR-0959 the signal killed the shell outright, so nothing regressed; the cleanup is what is missing.
 
@@ -477,7 +739,7 @@ on this board any more; the record of where each went:
 **Found during the documentation audit (2026-10-05).** Product behaviour the README, `docs/` and
 the Wiki were checked against with the release binary of `57de4ff6`:
 
-- `changes --since 3d` with the recorder off (store `none — session only`) prints nothing and exits 0, so an interval nobody recorded reads as "nothing changed". `docs/guides/temporal.md` ("The answer is bounded by retention") promises `temporal.not_recorded` there, and `at -3d` in the same session does refuse with E1302; with the recorder started, `changes --since 3d` refuses too. Case 244 covers only `at`. Found 2026-10-05.
+- `changes --since 3d` with the recorder off (store `none — session only`) prints nothing and exits 0, so an interval nobody recorded reads as "nothing changed" (unchanged at v0.6.6: ADR-1065 reports refusals, and `changes` has no coverage-based `not_recorded` refusal). `docs/guides/temporal.md` ("The answer is bounded by retention") promises `temporal.not_recorded` there, and `at -3d` in the same session does refuse with E1302; with the recorder started, `changes --since 3d` refuses too. Case 244 covers only `at`. Found 2026-10-05.
 - `sort < file` and `exec:sort < file` both fail `E0001 a stage whose arguments are expressions cannot be redirected (line 1, column 11)`, while `cat < file`, `exec:cat < file`, `exec:sort file` and `cat file | sort` work: a redirect after `sort` is parsed in expression mode, with or without the `exec:` prefix. The Wiki's Running-Unix-Programs page showed the form as working. Found 2026-10-05.
 - `link host loop --transport local; get link | to json` lists `job`, `link`, `host`, `host-key`, `client-key`, `package` and `package-source` twice in `targets`. Found 2026-10-05.
 - `explain leave` resolves `leave` as "not a native command" with `input bytes` and the note "`leave` has no target ``", although `leave` runs as the native `ono.context.leave`. Found 2026-10-05.
@@ -528,11 +790,12 @@ accident:
   filename. Proposed as an extension of T1.
 - **F15** — an empty `PATH` element resolves to the working directory. Deliberate, matches every
   other shell, and `explain` prints the absolute path it reached.
-- **F16** — the trust-store temporary (`<store>.tmp`, `crates/ono-protocol/src/trust.rs`) and the
-  history rewrite (`history.jsonl.new`, `crates/ono-history/src/store.rs`) are predictable and
-  opened without `O_EXCL`. F7 is fixed and the history directory is created `0700`, so what stays
-  exposed is a trust store in a directory another user can write. The trust store's writer is
-  #195.
+- **F16** — the history rewrite (`history.jsonl.new`, `crates/ono-history/src/store.rs`) is
+  predictable and opened without `O_EXCL`. F7 is fixed and the history directory is created
+  `0700`. **Closed for the trust store** by ADR-1041 (#195, v0.6.6): its temporary is created
+  `O_EXCL` with mode `0600` under the store directory's lock, and a link planted at its name is
+  unlinked rather than followed. What no writer can close stays accepted: an account that can
+  write the configuration directory can replace a store itself.
 - **F17** — a residual TOCTOU window remains between confirming a process's identity and
   signalling it. `pidfd_open`/`pidfd_send_signal` would close it; T13 claims only "re-read before
   signalling", which the code does.

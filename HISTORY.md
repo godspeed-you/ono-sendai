@@ -118,11 +118,14 @@ or a namespace boundary says so, the map searches beyond what it drew, and a sel
 background job runs a package in the session's own instance, a destructive plugin command meets
 the confirmation a core one meets, a package's declared risk is held to its capabilities, and
 contributed places and relations reach as far as core ones — pins that outlive the session, scopes,
-named relations with a cost, and edges into another package's kind of place.
+named relations with a cost, and edges into another package's kind of place. v0.6.6 stabilized
+remote links and change: a listening agent enforces the ceilings its configuration names, a
+refused peer is told why within a bound, a link is probed when a view shows its latency and the
+map draws a second hop as a report, the ledger says what happened and bounds its work, and a plan
+observes the machine once and holds a package name to one package.
 
-One stabilization release comes next, a milestone cut by subsystem: v0.6.6 for remote links and
-change. After it, four further enhancements — v0.7 to v0.10, from rich terminal presentation to
-native AI assistance — are specified and not yet built.
+The three stabilization releases are done. Four further enhancements come next — v0.7 to v0.10,
+from rich terminal presentation to native AI assistance — specified and not yet built.
 
 ## How it was built
 
