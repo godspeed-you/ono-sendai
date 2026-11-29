@@ -76,3 +76,36 @@ revocation.
   link's enforced bounds already have one; the message names the bound.
 - **A configurable allowance.** No operator has a reason to tune it; an honest peer uses a
   handful. A figure in the code, named here, is the smaller surface.
+
+## Amendment (v0.6.6 remediation, review R2R-2)
+
+The decision claimed credit bounds every credited frame, and it did not, in two ways the review
+found or that follow from it:
+
+- **A finished stream's frames outlived its slot.** Each new stream gets a fresh window; one that
+  fails at once spends it on its `failure`, sends its `end` without credit, and gave its
+  `max_streams` slot back when its task returned — while both frames still waited. A peer that
+  opens short streams and reads a few KiB now and then grew the agent without bound (reproduced:
+  100,000 streams, RSS 33 → 85 MB, nothing ended the connection). A cancelled stream did the same:
+  `cancel` freed the slot at once.
+- **Credit is the peer's word.** A peer that grants credit and reads nothing made the agent
+  produce and queue everything it granted.
+
+Now the bound is structural. A stream keeps its slot until the writer has taken its last frame
+off the queue — its `end` holds the slot, a `cancel` cancels without freeing it — and every frame
+a stream queues holds one unit of that stream's window until the writer takes it, so a producer
+never has more than its window waiting whatever credit arrives. Queued frames per connection are
+therefore at most `max_streams × (window + 1)` plus `MAX_UNCREDITED_FRAMES`. A peer that opens
+streams beyond its slots meets the stream refusal, which counts against the allowance, and past it
+the connection ends as a probe flood does: E0602, `connection.limit_denied`. An honest client
+reads what it asks for, so its slots come back as its answers leave.
+
+Tests: `crates/ono-protocol/tests/outbound.rs` —
+`should_end_the_connection_of_a_peer_that_opens_many_short_streams_and_reads_nothing` (3,328
+failing streams behind a 1 KiB socket: E0602 and the audit record; red before, the serving task
+never ended), `should_serve_a_client_that_opens_and_finishes_many_streams_and_reads_them` (4,000
+streams, 200 at a time, all answered, the link alive), and
+`should_not_queue_more_than_a_window_for_a_peer_that_grants_credit_without_reading` (100 grants of
+1,000 to an endless stream nobody reads: at most a window and a socket's worth produced; red
+before, 100,024). Against the stdio agent, the reviewer's `slowread.py` (100,000 unknown-target
+streams, 4 KiB read every 5 s) now ends at E0602 within five seconds after 1,611 streams.

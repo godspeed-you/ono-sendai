@@ -2,9 +2,11 @@
 //!
 //! # Why the outbound queue is not itself bounded
 //!
-//! What bounds a link's memory is **credit**, not the queue: a producer may not put a data
-//! message on the wire until its consumer has granted room for it (see [`crate::link`]), so at
-//! most `max_streams × credit_window` data frames can be waiting to be written at any moment,
+//! What bounds a link's memory is **credit and the slots**, not the queue: a producer may not put
+//! a data message on the wire until its consumer has granted room for it (see [`crate::link`]),
+//! and never has more than its window of frames waiting to be written whatever credit is granted;
+//! a stream keeps its place among `max_streams` until the writer has taken its last frame (ADR-1115).
+//! So at most `max_streams × (credit_window + 1)` stream frames can be waiting at any moment,
 //! whatever the queue's capacity.
 //!
 //! Bounding the queue on top of that would buy nothing and cost something important: a full
@@ -39,7 +41,6 @@
 //! it or the link fails.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytes::BytesMut;
 use ono_value::ErrorValue;
@@ -68,11 +69,15 @@ pub(crate) enum Refused {
     Overrun,
 }
 
+/// Something a queued frame holds until the writer has taken it off the queue: a unit of the
+/// allowance of unread answers, a unit of its stream's window, the stream's slot (ADR-1115).
+/// Dropping it gives back what it holds.
+pub(crate) type Held = Box<dyn std::any::Any + Send>;
+
 /// What the writer task is asked to do next.
-#[derive(Debug)]
 enum Outbound {
-    /// Put this frame on the wire; `true` when no credit governs it.
-    Frame(Frame, bool),
+    /// Put this frame on the wire, then let go of what it holds.
+    Frame(Frame, Option<Held>),
     /// Flush what is queued ahead of this and shut the wire down.
     ///
     /// Hanging up is a queue entry rather than dropping the sink because the sink is shared:
@@ -82,32 +87,48 @@ enum Outbound {
 }
 
 /// Where every frame this end sends is queued for the writer task.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct FrameSink {
     sender: mpsc::UnboundedSender<Outbound>,
-    /// Frames no credit governs that are queued and not yet written.
-    uncredited: Arc<AtomicUsize>,
+    /// The allowance of frames no credit governs that may be queued and not yet taken.
+    uncredited: Arc<tokio::sync::Semaphore>,
     /// Set once the session has ended: the writer's last deadline starts.
     closing: Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+impl std::fmt::Debug for FrameSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FrameSink")
+            .field("uncredited_room", &self.uncredited.available_permits())
+            .finish_non_exhaustive()
+    }
 }
 
 impl FrameSink {
     /// Queues a frame. Never waits: see the module documentation.
     pub(crate) fn send(&self, frame: Frame) -> Result<(), Gone> {
         self.sender
-            .send(Outbound::Frame(frame, false))
+            .send(Outbound::Frame(frame, None))
+            .map_err(|_| Gone)
+    }
+
+    /// Queues a frame that holds `held` until the writer has taken it: a frame of a stream
+    /// holds a unit of that stream's window, its last frame the stream's slot. Where the writer
+    /// is gone, `held` is let go at once.
+    pub(crate) fn send_holding(&self, frame: Frame, held: Held) -> Result<(), Gone> {
+        self.sender
+            .send(Outbound::Frame(frame, Some(held)))
             .map_err(|_| Gone)
     }
 
     /// Queues a frame no credit governs — a probe's answer, a refusal of a stream — within the
     /// allowance of [`MAX_UNCREDITED_FRAMES`].
     pub(crate) fn send_uncredited(&self, frame: Frame) -> Result<(), Refused> {
-        if self.uncredited.fetch_add(1, Ordering::SeqCst) >= MAX_UNCREDITED_FRAMES {
-            self.uncredited.fetch_sub(1, Ordering::SeqCst);
+        let Ok(permit) = Arc::clone(&self.uncredited).try_acquire_owned() else {
             return Err(Refused::Overrun);
-        }
+        };
         self.sender
-            .send(Outbound::Frame(frame, true))
+            .send(Outbound::Frame(frame, Some(Box::new(permit))))
             .map_err(|_| Refused::Gone)
     }
 
@@ -126,9 +147,8 @@ where
     W: AsyncWrite + Send + Unpin + 'static,
 {
     let (sender, mut receiver) = mpsc::unbounded_channel::<Outbound>();
-    let uncredited = Arc::new(AtomicUsize::new(0));
+    let uncredited = Arc::new(tokio::sync::Semaphore::new(MAX_UNCREDITED_FRAMES));
     let (closing, mut closed) = tokio::sync::watch::channel(false);
-    let counted = Arc::clone(&uncredited);
     tokio::spawn(async move {
         let mut writer = writer;
         let mut buffer = BytesMut::new();
@@ -148,13 +168,11 @@ where
                 }
             };
             let Some(outbound) = outbound else { break };
-            let (frame, free) = match outbound {
-                Outbound::Frame(frame, free) => (frame, free),
+            let frame = match outbound {
+                // What the frame held is given back as it leaves the queue.
+                Outbound::Frame(frame, _held) => frame,
                 Outbound::Hangup => break,
             };
-            if free {
-                counted.fetch_sub(1, Ordering::SeqCst);
-            }
             buffer.clear();
             if encode(&frame, &limits, &mut buffer).is_err() {
                 // A frame this end built that this end would refuse to read is a bug here, not a

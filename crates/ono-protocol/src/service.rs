@@ -425,6 +425,9 @@ pub struct StreamResponder {
     id: u32,
     frames: FrameSink,
     credit: Arc<Semaphore>,
+    /// Room for frames this stream has queued and the writer has not yet taken: its window,
+    /// whatever credit the peer grants without reading (ADR-1115, review R2R-2).
+    unwritten: Arc<Semaphore>,
     cancel: CancelToken,
     limits: Limits,
 }
@@ -506,6 +509,11 @@ impl StreamResponder {
     }
 
     async fn emit(&self, message: Message) -> Result<(), SinkClosed> {
+        let room = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Err(SinkClosed),
+            room = Arc::clone(&self.unwritten).acquire_owned() => room.map_err(|_| SinkClosed)?,
+        };
         self.spend().await?;
         let (kind, payload) = match encode_message(&message, &self.limits) {
             Ok(payload) => (message.kind(), payload),
@@ -518,16 +526,18 @@ impl StreamResponder {
             }
         };
         self.frames
-            .send(Frame::new(kind, self.id, payload))
+            .send_holding(Frame::new(kind, self.id, payload), Box::new(room))
             .map_err(|_| SinkClosed)
     }
 
     /// Ends the stream. Costs no credit: a caller must always be able to learn that it is over.
-    fn finish(&self) {
+    /// The `end` holds the stream's slot until the writer has taken it, so a finished stream
+    /// whose frames still wait counts against `max_streams` (ADR-1115, review R2R-2).
+    fn finish(&self, slot: Slot) {
         if let Ok(payload) = encode_message(&Message::End, &self.limits) {
             let _ = self
                 .frames
-                .send(Frame::new(FrameKind::End, self.id, payload));
+                .send_holding(Frame::new(FrameKind::End, self.id, payload), Box::new(slot));
         }
     }
 }
@@ -536,6 +546,28 @@ impl StreamResponder {
 struct ServerStream {
     cancel: CancelToken,
     credit: Arc<Semaphore>,
+    /// Which opening of this id the entry is, so a slot let go late frees only its own.
+    opening: u64,
+}
+
+/// A stream's place among the `max_streams` of its connection, given back when dropped.
+struct Slot {
+    streams: Streams,
+    id: u32,
+    opening: u64,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        with_streams(&self.streams, |open| {
+            if open
+                .get(&self.id)
+                .is_some_and(|stream| stream.opening == self.opening)
+            {
+                open.remove(&self.id);
+            }
+        });
+    }
 }
 
 type Streams = Arc<Mutex<HashMap<u32, ServerStream>>>;
@@ -1020,11 +1052,17 @@ where
                 .map_err(|refusal| overrun(refusal, &record, &event))?;
             }
             Message::Cancel => {
-                if let Some(stream) = with_streams(&streams, |open| open.remove(&id)) {
-                    stream.cancel.cancel();
+                // The stream keeps its slot until its last frame has left the queue: a peer that
+                // cancels what it opened and reads nothing still has `max_streams` at most
+                // (ADR-1115, review R2R-2).
+                if let Some((cancel, credit)) = with_streams(&streams, |open| {
+                    open.get(&id)
+                        .map(|stream| (stream.cancel.clone(), Arc::clone(&stream.credit)))
+                }) {
+                    cancel.cancel();
                     // Closing the window wakes a producer that is waiting for credit it will
                     // never be granted; without it, cancelling a stalled stream would do nothing.
-                    stream.credit.close();
+                    credit.close();
                 }
             }
             Message::Credit(granted) => {
@@ -1085,10 +1123,13 @@ where
     F: FnOnce(StreamResponder) -> Fut,
     Fut: std::future::Future<Output = Option<ErrorValue>> + Send + 'static,
 {
+    static OPENINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let opening = OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let responder = StreamResponder {
         id,
         frames: frames.clone(),
         credit: Arc::new(Semaphore::new(window as usize)),
+        unwritten: Arc::new(Semaphore::new(window.max(1) as usize)),
         cancel: CancelToken::new(),
         limits: limits.clone(),
     };
@@ -1101,6 +1142,7 @@ where
             ServerStream {
                 cancel: responder.cancel.clone(),
                 credit: Arc::clone(&responder.credit),
+                opening,
             },
         );
         true
@@ -1125,8 +1167,11 @@ where
         if let Some(error) = future.await {
             let _ = responder.fail(error).await;
         }
-        responder.finish();
-        with_streams(&streams, |open| open.remove(&responder.id));
+        responder.finish(Slot {
+            streams,
+            id: responder.id,
+            opening,
+        });
     });
     Ok(())
 }
