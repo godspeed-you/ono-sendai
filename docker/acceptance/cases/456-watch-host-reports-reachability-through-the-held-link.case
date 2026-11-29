@@ -53,8 +53,12 @@ run: |
     "grep '^{' /tmp/watch.jsonl | head -1 | grep -qE '\"kind\":\"snapshot\".*\"reachability\":\"reachable\"'"
   prove d2 "its death is one changed event to unreachable" \
     "grep -E '\"reachability\":\"unreachable\"' /tmp/watch.jsonl | head -1 | grep -q '\"kind\":\"changed\"'"
-  prove d3 "and nothing was emitted while it stayed reachable" \
-    "[ \"\$(grep -c '\"reachability\":\"reachable\"' /tmp/watch.jsonl)\" = 1 ]"
+  # The contract is that no event repeats the reachability before it and that the watch ends on
+  # the death it saw; a probe that timed out under load while the agent lived is a true
+  # `unreachable` followed by a true `reachable`, not a repeat (review R2R-11).
+  prove d3 "no event repeats the reachability before it, and the last one is the death" \
+    "grep -F \"\$address\" /tmp/watch.jsonl | grep -oE '\"reachability\":\"[a-z]+\"' > /tmp/states.txt &&
+     [ -z \"\$(uniq -d /tmp/states.txt)\" ] && tail -1 /tmp/states.txt | grep -q unreachable"
   echo done=ok
 exit: 0
 stdout-contains: PROVED r1

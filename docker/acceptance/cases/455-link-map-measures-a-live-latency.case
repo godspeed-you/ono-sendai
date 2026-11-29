@@ -29,8 +29,14 @@ run: |
     "head -1 /tmp/views.json | grep -qE '\"latency\":\"[0-9]+ns\",\"latency_measured_at\":\"[^\"]+\",\"latency_status\":\"measured\"'"
   prove p2 "the handshake's round trip is still there, as a separate field" \
     "head -1 /tmp/views.json | grep -qE '\"round_trip\":\"[0-9]+ns\"'"
-  prove p3 "two views drawn back to back share one probe (no probe storm)" \
-    "[ \"\$(grep -oE '\"latency_measured_at\":\"[^\"]+\"' /tmp/views.json | sort -u | wc -l)\" = 1 ]"
+  # Back to back on an idle machine the two share one measurement; on a loaded one the second
+  # view may come after the five-second reuse window and measure again — never sooner (ADR-1095,
+  # review TST-10, R2R-11).
+  prove p3 "two views drawn back to back share one probe, or are the reuse window apart (no probe storm)" \
+    "grep -oE '\"latency_measured_at\":\"[^\"]+\"' /tmp/views.json | cut -d'\"' -f4 | head -2 > /tmp/taken.txt &&
+     [ \"\$(wc -l < /tmp/taken.txt)\" = 2 ] &&
+     { [ \"\$(sort -u /tmp/taken.txt | wc -l)\" = 1 ] ||
+       awk -v a=\"\$(date -d \"\$(head -1 /tmp/taken.txt)\" +%s.%N)\" -v b=\"\$(date -d \"\$(tail -1 /tmp/taken.txt)\" +%s.%N)\" 'BEGIN { exit !((b - a) >= 5 || (a - b) >= 5) }'; }"
   prove p4 "look prints the measured figure, not the handshake's" \
     "grep -qE '^ +one +connected +[0-9]+(ns|us|ms|s) *$' /tmp/look.txt"
 
