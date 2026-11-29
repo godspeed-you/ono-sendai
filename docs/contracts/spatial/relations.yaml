@@ -353,8 +353,8 @@ relations:
       connection (between loopback addresses only where the far side runs this machine's boot),
       `inferred` where only the remote address is one of the far side's, and no edge where the
       evidence points at more than one link or another link's table is partial. Read across the
-      links on request — `map links --connections` — because it costs the far sides'
-      connection and address tables.
+      links on request — `follow host --resolve` for one connection, `map links --connections`
+      for all of them — because it costs the far sides' connection and address tables.
 
 # §36.1, §31.7, §31.26, ADR-0585. What a relation a KUANG/11 package contributed is, and what the
 # host keeps for itself. Nothing here is a relation of this build, so `relations:` above stays the

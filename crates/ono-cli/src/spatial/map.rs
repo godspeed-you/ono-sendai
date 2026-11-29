@@ -1041,13 +1041,7 @@ impl CommandImpl for MapLinks {
             let mut horizon = MapHorizon::new();
             horizon.place(HorizonPlace::new(center.clone(), 0, None));
             let mut hop1 = Vec::new();
-            for link in crate::spatial::links::all() {
-                let scope = ono_spatial_core::SpatialScope::remote_host(
-                    &link.name,
-                    ono_spatial_core::BootIdentity::unknown_boot(&link.name),
-                );
-                ono_spatial_core::space::learn(&scope);
-                let root = space::root().spatial_id_in(Some(&scope));
+            for (link, root) in crate::spatial::correlate::linked_roots() {
                 horizon.place(
                     HorizonPlace::new(root.clone(), 1, None)
                         .in_state(Some(link.state().to_owned())),

@@ -6309,9 +6309,9 @@ Traverse a relationship edge of the current place — never a hierarchy edge.
 
 | name | type | meaning |
 |---|---|---|
-| `--resolve` | `bool` | Pay for the relation even when it is classified `expensive` or `external`. v0.4.1 §34.3: a relation described as "available on request" must have a request path, and this is it (§34.2). |
+| `--resolve` | `bool` | Pay for the relation even when it is classified `expensive` or `external`. v0.4.1 §34.3: a relation described as "available on request" must have a request path, and this is it (§34.2). From a connection, `follow host --resolve` reads the linked hosts' connection and address tables — the reads and grading of `map links --connections`, for this one connection — and follows the edge their evidence supports, or says it is ambiguous, not permitted, partial or absent (ADR-1098). |
 
-**Note.** §6.4: "`follow` MUST traverse a relationship edge, not a canonical hierarchy edge." A word that names a canonical space is refused with `spatial.no_relation` and reached with `enter` instead; a relation this place has but no edge along is the same refusal; a relation the registry declares for another kind of place is `spatial.not_found`, because the name was understood (v0.4 §11.1, §40).
+**Note.** §6.4: "`follow` MUST traverse a relationship edge, not a canonical hierarchy edge." A word that names a canonical space is refused with `spatial.no_relation` and reached with `enter` instead; a relation this place has but no edge along is the same refusal; a relation the registry declares for another kind of place is `spatial.not_found`, because the name was understood (v0.4 §11.1, §40). Following an edge whose far end is a linked host's place crosses the link visibly (§14.5): the step records the crossing and a line on the diagnostic stream names it; where commands execute does not change.
 
 **Examples**
 

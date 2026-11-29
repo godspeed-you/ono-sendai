@@ -395,48 +395,189 @@ fn should_draw_no_strong_edge_while_another_links_table_is_partial() {
     assert_eq!(cut_read["status"], "partial", "got {cut_read}");
 }
 
-#[test]
-fn should_name_the_request_path_that_answers_whether_a_connection_reaches_a_linked_host() {
-    // v0.4.1 §34.3: "If a relationship is described as 'available on request', there MUST
-    // actually be a request path" (review COR-1). With a link held, a connection's `hosts` exit
-    // is read across the links, which `map links --connections` does; `follow` does not cross a
-    // link (§35.4). So the exit, and `follow` by its label, its group or the relation's id —
-    // with `--resolve` or without — name that request, never a `--resolve` that pays nothing.
-    let far = Peer::start("127.0.0.63", &[]);
-    let home = client_of(&[&far]);
-    let ours = owned_connection("127.0.0.64");
-    let pid = std::process::id();
-    let port = ours.here.port();
-    let prefix = format!(
-        "link host {} --transport tcp; enter process {pid}; follow socket :{port}",
-        far.address
+// --- `follow host --resolve`: the request path of the exit (review R2R-1) ------------------
+//
+// v0.4.1 §34.3: "v0.4.1 MUST resolve any state where `follow <relation>` refuses because the
+// relation is expensive while another unrelated command can acquire it but the user has no way
+// to request it through `follow`." From a connection place, `follow host --resolve` correlates
+// that one connection with the same reads and the same grading `map links --connections` uses.
+
+/// What `follow <word>` said from the place of the test's connection `ours`, through `links`:
+/// the error it raised as JSON (`code`, `message`, `help`, `details`), or `null` and the trail.
+fn follow_from(home: &Scratch, links: &[&str], ours: &Owned, follow: &str) -> ono_testkit::Run {
+    let links: Vec<String> = links
+        .iter()
+        .map(|address| format!("link host {address} --transport tcp"))
+        .collect();
+    let run = support::ono_at_home(
+        home,
+        &format!(
+            "{}; enter process {}; follow socket :{}; {follow}",
+            links.join("; "),
+            std::process::id(),
+            ours.here.port()
+        ),
     );
+    run.assert_success();
+    run
+}
+
+fn refusal_of(home: &Scratch, links: &[&str], ours: &Owned, word: &str) -> Value {
+    let run = follow_from(
+        home,
+        links,
+        ours,
+        &format!(
+            "try {{ follow {word} }} catch e {{ $e | select code name message help metadata | to json }}"
+        ),
+    );
+    let said: Value = serde_json::from_str(&support::last_line(&run))
+        .unwrap_or_else(|_| panic!("`follow {word}` is refused, got {:?}", run.stdout()));
+    match said {
+        Value::Array(mut rows) if rows.len() == 1 => rows.remove(0),
+        other => other,
+    }
+}
+
+#[test]
+fn should_follow_a_connection_to_the_linked_host_whose_far_side_mirrors_it() {
+    let ours = owned_connection("127.0.0.66");
+    let client = scratch();
+    let far = FarAgent::start(
+        "127.0.0.65",
+        &client,
+        tables(vec![(ours.there, ours.here)], Boot::ThisMachine),
+    );
+    support::far_side::pin(&client, &far);
+
+    // The reviewer's reproduction: `look` at the connection first, then the request.
     for word in ["host", "hosts", "connection.reaches_host"] {
-        for resolve in ["", " --resolve"] {
-            let run = support::ono_at_home(
-                &home,
-                &format!(
-                    "{prefix}; try {{ follow {word}{resolve} }} catch e {{ $e | select code \
-                     message help | to json }}"
-                ),
-            );
-            run.assert_success();
-            assert!(
-                run.stderr().is_empty(),
-                "the connection place is reached, got {}",
-                run.stderr()
-            );
-            let said = support::last_line(&run);
-            assert!(
-                said.contains("map links --connections"),
-                "`follow {word}{resolve}` names the request that reads it, got {said}; stderr {}",
-                run.stderr()
-            );
-            assert!(
-                !said.contains("--resolve` pays"),
-                "no `--resolve` that pays for nothing, got {said}"
-            );
-        }
+        let run = follow_from(
+            &client,
+            &[&far.address],
+            &ours,
+            &format!("look; follow {word} --resolve; trail --json"),
+        );
+        let trail: Value = serde_json::from_str(&support::last_line(&run))
+            .unwrap_or_else(|_| panic!("the trail is written, got {:?}", run.stdout()));
+        let step = trail
+            .as_array()
+            .and_then(|steps| steps.last())
+            .cloned()
+            .unwrap_or_else(|| panic!("a step was taken, got {trail}"));
+        assert_eq!(step["movement"], "follow", "got {step}");
+        assert_eq!(step["relation_id"], "connection.reaches_host", "got {step}");
+        assert_eq!(
+            step["host"], far.address,
+            "`follow {word} --resolve` stands on the linked host's root, got {step}"
+        );
+        assert!(
+            !step["scope_crossing"].is_null(),
+            "the crossing is visible on the step (§14.5), got {step}"
+        );
+        let said = run.stderr();
+        assert!(
+            said.contains("strong") && said.contains("two_sided") && said.contains(&far.address),
+            "the edge's confidence and evidence are said, got {said}"
+        );
+    }
+}
+
+#[test]
+fn should_refuse_to_follow_a_connection_two_linked_hosts_both_mirror_and_name_them() {
+    let ours = owned_connection("127.0.0.69");
+    let client = scratch();
+    let one = FarAgent::start(
+        "127.0.0.67",
+        &client,
+        tables(vec![(ours.there, ours.here)], Boot::ThisMachine),
+    );
+    let two = FarAgent::start(
+        "127.0.0.68",
+        &client,
+        tables(vec![(ours.there, ours.here)], Boot::ThisMachine),
+    );
+    support::far_side::pin(&client, &one);
+    support::far_side::pin(&client, &two);
+
+    let said = refusal_of(
+        &client,
+        &[&one.address, &two.address],
+        &ours,
+        "host --resolve",
+    );
+    assert_eq!(said["name"], "spatial.ambiguous_selector", "got {said}");
+    let text = said.to_string();
+    assert!(
+        text.contains(&one.address) && text.contains(&two.address),
+        "both candidate links are named, got {said}"
+    );
+}
+
+#[test]
+fn should_say_no_linked_host_is_known_to_be_reached_when_no_far_side_holds_the_mirror() {
+    let ours = owned_connection("127.0.0.71");
+    let client = scratch();
+    let far = FarAgent::start(
+        "127.0.0.70",
+        &client,
+        tables(
+            vec![(
+                "127.0.0.72:7000".parse().expect("an end"),
+                "127.0.0.1:7001".parse().expect("an end"),
+            )],
+            Boot::ThisMachine,
+        ),
+    );
+    support::far_side::pin(&client, &far);
+
+    let said = refusal_of(&client, &[&far.address], &ours, "host --resolve");
+    assert_eq!(said["name"], "spatial.no_relation", "got {said}");
+    assert!(
+        said["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("no linked host is known to be reached")),
+        "got {said}"
+    );
+}
+
+#[test]
+fn should_say_not_permitted_when_the_far_side_refuses_its_tables_to_follow() {
+    let far = Peer::start("127.0.0.73", &[]);
+    let home = scratch();
+    pin(&home, &far);
+    far.authorize_without_observe(&home);
+    let ours = owned_connection("127.0.0.74");
+
+    let said = refusal_of(&home, &[&far.address], &ours, "host --resolve");
+    assert_eq!(said["name"], "spatial.permission_denied", "got {said}");
+    assert!(
+        said.to_string().contains("not_permitted") && said.to_string().contains(&far.address),
+        "the refusing link is named as not permitted, got {said}"
+    );
+}
+
+#[test]
+fn should_name_resolve_as_the_request_path_of_a_connections_hosts_exit() {
+    // Without `--resolve` the exit stays unread and the refusal names the request that reads it
+    // — which now works (v0.4.1 §34.3).
+    let ours = owned_connection("127.0.0.76");
+    let client = scratch();
+    let far = FarAgent::start(
+        "127.0.0.75",
+        &client,
+        tables(vec![(ours.there, ours.here)], Boot::ThisMachine),
+    );
+    support::far_side::pin(&client, &far);
+    for word in ["host", "hosts", "connection.reaches_host"] {
+        let said = refusal_of(&client, &[&far.address], &ours, word);
+        assert_eq!(said["name"], "spatial.unsupported", "got {said}");
+        assert!(
+            said["help"]
+                .as_str()
+                .is_some_and(|help| help.contains(&format!("follow {word} --resolve"))),
+            "the refusal names `--resolve`, got {said}"
+        );
     }
 }
 
