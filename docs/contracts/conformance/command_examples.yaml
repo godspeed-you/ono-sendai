@@ -19,6 +19,19 @@
 #   command   the command id whose `examples:` documents the example.
 #   example   the example, character for character.
 #   reason    why it cannot run here, in terms a reader can check.
+#
+# An example that runs can also be given a fixture (section `fixtures`, #291, ADR-1126): a world
+# the harness fakes in the example's scratch directory, so the example reads the fixture instead
+# of the host that runs the suite. Its entry adds one field:
+#
+#   fixture   the name of a fixture the harness provides (`conformance_harness/fixtures.rs`):
+#             `package-database` — fake dpkg and apt as the whole `PATH` (ADR-0115's pattern),
+#             `curl`, `nginx` and `openssl` installed, `postgresql` and `postgresql-16` known to
+#             the repositories, one apt source; every form that would change a package or an
+#             index refuses and is written to a log the harness requires to stay empty.
+#
+# Generation refuses a fixture the harness does not provide, an entry without a reason, and one
+# that names no example that runs.
 
 version: 1
 
@@ -78,15 +91,6 @@ exemptions:
   - command: ono.change.plan
     example: plan restart service nginx
     reason: plans against the unit `nginx`, which a test host need not have.
-  - command: ono.change.plan
-    example: plan set package openssl --latest
-    reason: >-
-      plans against the host's own package database — the scratch shell inherits only `PATH`, and
-      the harness has no fake-manager seam — so it needs dpkg, rpm or zypper with `openssl`
-      installed, which a test host need not have (review findings COR-C3, TST-9, ARC-14). The
-      proof is `crates/ono-cli/tests/containers_packages.rs`
-      (`should_plan_an_update_of_an_installed_package_with_its_protection_evaluated`, over fake
-      managers on a PATH of its own) and acceptance case 441, in the container.
   - command: ono.change.plan
     example: plan copy file ./nginx.conf /etc/nginx/nginx.conf
     reason: >-
@@ -257,9 +261,6 @@ may_be_empty:
   - command: ono.permission.get
     example: "get permission"
     reason: "lists what installed packages may do, and a fresh environment has none installed."
-  - command: ono.package.get
-    example: "get package nginx"
-    reason: "names the package `nginx`, which a test host need not have installed."
   - command: ono.place.trail
     example: "trail"
     reason: "a fresh session has navigated nowhere, so its trail is empty."
@@ -347,9 +348,34 @@ may_be_empty:
   - command: ono.route.trace
     example: "trace route 0.0.0.0/0"
     reason: "a host without networking has no default route to trace."
-  - command: ono.package.find
-    example: "find package postgres"
-    reason: "names `postgres`, which the test host's package database need not know."
   - command: ono.mount.get
     example: "get mount | where read_only"
     reason: "a test host need not have a read-only mount."
+
+
+# --- runs against a fixture instead of the host -----------------------------------------------
+#
+# A package command reads the host's package database through the managers on `PATH`; without a
+# fixture the answer is the host's — E0401 on a host with no dpkg or rpm, other packages on one
+# with rpm — so these examples meet the fake database instead (#291, ADR-1126).
+fixtures:
+  - command: ono.change.plan
+    example: plan set package openssl --latest
+    fixture: package-database
+    reason: "plans an update of `openssl`, which must be installed for its version to be frozen; planning runs no manager that changes anything (ADR-1084)."
+  - command: ono.package.get
+    example: "get package"
+    fixture: package-database
+    reason: "lists the installed packages of the package database."
+  - command: ono.package.get
+    example: "get package nginx"
+    fixture: package-database
+    reason: "names the package `nginx`, which the fixture has installed."
+  - command: ono.package.find
+    example: "find package postgres"
+    fixture: package-database
+    reason: "searches the repositories for `postgres`, which the fixture's index knows."
+  - command: ono.package-source.get
+    example: "get package-source"
+    fixture: package-database
+    reason: "lists the sources apt reads, through `apt-get update --print-uris`."

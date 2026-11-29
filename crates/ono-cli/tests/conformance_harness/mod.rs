@@ -19,10 +19,13 @@
 )]
 
 mod examples;
+mod fixtures;
 
 // The provider suite includes this harness too and asks nothing of examples.
 #[allow(unused_imports)]
 pub use examples::{ExampleCase, assert_example_conforms};
+#[allow(unused_imports)]
+pub use fixtures::Fixture;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

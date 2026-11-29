@@ -17,7 +17,9 @@
 //! reason. What the contracts cannot see — an example that names an object a fresh environment does
 //! not have, or a command that runs only as a statement of its own — is listed in
 //! `docs/contracts/conformance/command_examples.yaml` with a reason, and an entry that names no
-//! documented example, or one the contracts already skip, is refused as stale.
+//! documented example, or one the contracts already skip, is refused as stale. An example that
+//! runs and would read the host's own system — its package database — is given a fixture in the
+//! same register (`fixtures`), and its case runs against that instead (#291, ADR-1126).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -93,6 +95,7 @@ pub fn generate(root: &Path) -> Result<Page, GenerateError> {
     let contracts = read_contracts(&spec)?;
     let exemptions = read_exemptions(root)?;
     let may_be_empty = read_register(root, "may_be_empty")?;
+    let fixtures = read_fixtures(root)?;
     let mut ran: BTreeSet<(String, String)> = BTreeSet::new();
 
     let mut used: BTreeSet<(String, String)> = BTreeSet::new();
@@ -132,8 +135,9 @@ pub fn generate(root: &Path) -> Result<Page, GenerateError> {
                     ran_one = true;
                     executed += 1;
                     let empty = may_be_empty.get(&key).map(String::as_str);
+                    let fixture = fixtures.get(&key).map(|(fixture, _)| *fixture);
                     ran.insert(key);
-                    write_case(&mut tests, command, index + 1, example, empty);
+                    write_case(&mut tests, command, index + 1, example, empty, fixture);
                 }
                 Verdict::Skipped(reason) => {
                     last_reason.clone_from(&reason);
@@ -181,6 +185,21 @@ pub fn generate(root: &Path) -> Result<Page, GenerateError> {
         }
     }
 
+    // A fixture replaces the host for one example that runs; one for an example that does not
+    // run would be a seam nobody exercises (#291, ADR-1126).
+    for key in fixtures.keys() {
+        if !ran.contains(key) {
+            return Err(GenerateError {
+                detail: format!(
+                    "{EXEMPTIONS} gives `{}` of `{}` a fixture under `fixtures`, and no runnable \
+                     example of that command reads so. A stale entry is a reason nobody can \
+                     check; remove it",
+                    key.1, key.0
+                ),
+            });
+        }
+    }
+
     let mut contents = String::new();
     contents.push_str(HEADER);
     let _ = writeln!(
@@ -194,6 +213,12 @@ pub fn generate(root: &Path) -> Result<Page, GenerateError> {
         "//! {} of the examples that run may produce no value in a fresh environment, each with \
          the reason it carries; every other one must produce at least one.",
         may_be_empty.len()
+    );
+    let _ = writeln!(
+        contents,
+        "//! {} of the examples that run meet a fixture the harness provides instead of the host's \
+         own system, each with the reason it carries.",
+        fixtures.len()
     );
     let _ = writeln!(contents, "//!");
     let _ = writeln!(
@@ -263,6 +288,7 @@ fn write_case(
     index: usize,
     example: &str,
     may_be_empty: Option<&str>,
+    fixture: Option<Fixture>,
 ) {
     let _ = writeln!(body, "/// `{}`", one_line(example));
     let _ = writeln!(body, "#[rustfmt::skip]");
@@ -280,6 +306,18 @@ fn write_case(
     let _ = writeln!(body, "        example: {example:?},");
     let _ = writeln!(body, "        output: {:?},", command.output);
     let _ = writeln!(body, "        may_be_empty: {may_be_empty:?},");
+    match fixture {
+        Some(fixture) => {
+            let _ = writeln!(
+                body,
+                "        fixture: Some(harness::Fixture::{}),",
+                fixture.variant()
+            );
+        }
+        None => {
+            let _ = writeln!(body, "        fixture: None,");
+        }
+    }
     let _ = writeln!(body, "    }});");
     let _ = writeln!(body, "}}\n");
 }
@@ -596,6 +634,77 @@ fn read_contracts(spec: &Path) -> Result<Contracts, GenerateError> {
         capabilities,
         deferred,
     })
+}
+
+/// A world the harness fakes for an example that would otherwise read the host's own
+/// (`fixtures` in the register, #291, ADR-1126). Each is one variant of the harness's `Fixture`.
+#[derive(Clone, Copy)]
+enum Fixture {
+    /// Fake dpkg and apt on a scratch `PATH`, holding a few installed packages and refusing
+    /// every change.
+    PackageDatabase,
+}
+
+impl Fixture {
+    /// Every fixture the harness provides, by the name the register writes.
+    const ALL: [(&'static str, Self); 1] = [("package-database", Self::PackageDatabase)];
+
+    /// The harness's variant name.
+    fn variant(self) -> &'static str {
+        match self {
+            Self::PackageDatabase => "PackageDatabase",
+        }
+    }
+}
+
+/// The `fixtures` section of the register, by `(command, example)`, with the fixture and reason.
+fn read_fixtures(
+    root: &Path,
+) -> Result<BTreeMap<(String, String), (Fixture, String)>, GenerateError> {
+    let mut entries = BTreeMap::new();
+    let Some(document) = load_optional(&root.join(EXEMPTIONS))? else {
+        return Ok(entries);
+    };
+    for entry in sequence(&document, "fixtures") {
+        let command = string_at(entry, "command").unwrap_or_default();
+        let example = string_at(entry, "example").unwrap_or_default();
+        let name = string_at(entry, "fixture").unwrap_or_default();
+        let reason = string_at(entry, "reason").unwrap_or_default();
+        if command.is_empty() || example.is_empty() || name.is_empty() || reason.is_empty() {
+            return Err(GenerateError {
+                detail: format!(
+                    "{EXEMPTIONS} has a `fixtures` entry without a `command`, an `example`, a \
+                     `fixture` or a `reason` (`{command}` `{example}`); an entry nobody can check \
+                     is not one"
+                ),
+            });
+        }
+        let Some(fixture) = Fixture::ALL
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|(_, fixture)| *fixture)
+        else {
+            let known: Vec<&str> = Fixture::ALL.iter().map(|(known, _)| *known).collect();
+            return Err(GenerateError {
+                detail: format!(
+                    "{EXEMPTIONS} gives `{example}` of `{command}` the fixture `{name}`, which the \
+                     harness does not provide (it provides: {})",
+                    known.join(", ")
+                ),
+            });
+        };
+        if entries
+            .insert((command.clone(), example.clone()), (fixture, reason))
+            .is_some()
+        {
+            return Err(GenerateError {
+                detail: format!(
+                    "{EXEMPTIONS} lists `{example}` of `{command}` twice under `fixtures`"
+                ),
+            });
+        }
+    }
+    Ok(entries)
 }
 
 /// The exemption register, by `(command, example)`.

@@ -10,6 +10,8 @@
 use std::path::{Path, PathBuf};
 
 use ono_testkit::{Scratch, Shell};
+
+use super::fixtures::Fixture;
 use serde_json::Value as Json;
 use serde_yaml_ng::Value as Yaml;
 
@@ -24,6 +26,9 @@ pub struct ExampleCase {
     /// Why the example may produce no value in a fresh environment, when the register
     /// `docs/contracts/conformance/command_examples.yaml` says it may (ADR-0941).
     pub may_be_empty: Option<&'static str>,
+    /// The world the example runs against instead of the host's own, when the register gives it
+    /// one (`fixtures`, #291, ADR-1126).
+    pub fixture: Option<Fixture>,
 }
 
 /// Runs the example and holds every value it produces to the declared output.
@@ -32,7 +37,8 @@ pub struct ExampleCase {
 ///
 /// When the example fails, prints something that is not an inspection, produces a number of
 /// values its declaration does not admit, produces a value its declaration does not describe, or
-/// produces no value at all where the register does not say it may (ADR-0941).
+/// produces no value at all where the register does not say it may (ADR-0941) — or when it asked
+/// its fixture to change anything.
 pub fn assert_example_conforms(case: &ExampleCase) {
     let dir = ono_testkit::scratch();
     let declared = Declared::parse(case.output);
@@ -43,7 +49,26 @@ pub fn assert_example_conforms(case: &ExampleCase) {
     } else {
         format!("{} | inspect | to json", case.example)
     };
-    let run = hermetic(&dir).args(["-c", &script]).run();
+    let installed = case.fixture.map(|fixture| fixture.install(dir.path()));
+    let mut shell = hermetic(&dir);
+    if let Some(installed) = &installed {
+        // The fixture's directory is the whole `PATH`: a manager the host has must not answer
+        // in its place.
+        shell = shell.env("PATH", installed.path.display().to_string());
+    }
+    let run = shell.args(["-c", &script]).run();
+    if let Some(installed) = &installed {
+        // A documented example the contracts let run reads; one that asked the package manager
+        // to change something is a defect whatever it printed.
+        let asked = std::fs::read_to_string(&installed.mutation_log).unwrap_or_default();
+        assert!(
+            asked.is_empty(),
+            "`{}` ({}) asked its fixture's package manager to change something, which an example \
+             that runs in the suite never may. The fixture's mutation log:\n{asked}",
+            case.example,
+            case.command
+        );
+    }
     assert!(
         run.status().is_success(),
         "`{}` ({}) is a documented example its contracts let run hermetically, and it failed with \
