@@ -387,7 +387,7 @@ fn remote_handshake(data: &[u8]) {
                     );
                     // Review TST-19: only the census row's own keys, never another row's.
                     assert!(
-                        allowed.iter().any(|allowed| *allowed == key),
+                        allowed.contains(&key),
                         "`{key}` is not in `over_the_wire` of `{}`, got {refused:?}",
                         refused.code().name()
                     );
