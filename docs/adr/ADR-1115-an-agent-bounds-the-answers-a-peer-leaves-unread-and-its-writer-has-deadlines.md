@@ -145,3 +145,16 @@ the peer reads. Test: `crates/ono-remote/tests/limits.rs::should_close_the_socke
 (real TLS; a client with the widest window that reads nothing after the handshake, 64 endless
 streams; after the store drops it, the agent's end of the connection leaves `ESTABLISHED` in the
 kernel's TCP table within 5 s — red before, still established after 5 s).
+
+## Amendment (v0.6.6 remediation, review R2R-6)
+
+The decision said a write that "makes no progress" for `WRITE_DEADLINE` ends the connection; the
+code set one deadline around a whole frame's write and flush, so a legitimate 1 MiB frame over a
+link slower than about 35 KB/s was cut while its bytes still moved. Now the frame is written in
+the pieces the transport accepts, and the deadline runs from the last moment it accepted any: a
+frame is cut only when nothing has been accepted for the deadline. The flush that follows is
+bounded the same way from the last accepted bytes; for TLS that is at most the record buffer the
+TLS layer holds. Test: `crates/ono-protocol/tests/outbound.rs::should_not_cut_a_frame_that_keeps_moving_however_long_it_takes_in_total`
+(paused time; a transport that accepts one byte every 3 s carries a ~45 s frame whole — red
+before, the frame was cut at 30 s); the stall tests of R2R-3 prove a transport that accepts
+nothing is still cut.

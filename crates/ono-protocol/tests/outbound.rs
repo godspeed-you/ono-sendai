@@ -285,3 +285,100 @@ async fn should_fail_the_link_when_its_transport_stops_accepting_what_it_writes(
         .expect("whoever waits on the link is told it closed");
     server.abort();
 }
+
+// --- The write deadline is on progress (review R2R-6) ---------------------------------------
+
+/// A transport that, once `slow` is set, accepts one byte every three seconds: a link far slower
+/// than any frame's whole time, that never stops moving.
+struct Trickle<S> {
+    inner: S,
+    slow: Arc<std::sync::atomic::AtomicBool>,
+    wait: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Trickle<S> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Trickle<S> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        if !self.slow.load(std::sync::atomic::Ordering::SeqCst) {
+            return std::pin::Pin::new(&mut self.inner).poll_write(cx, buf);
+        }
+        let wait = self.wait.get_or_insert_with(|| {
+            Box::pin(tokio::time::sleep(std::time::Duration::from_secs(3)))
+        });
+        if wait.as_mut().poll(cx).is_pending() {
+            return std::task::Poll::Pending;
+        }
+        self.wait = None;
+        let one = &buf[..buf.len().min(1)];
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, one)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_not_cut_a_frame_that_keeps_moving_however_long_it_takes_in_total() {
+    // One frame takes about 45 s at a byte every 3 s — longer than the write deadline in total,
+    // never that long without progress.
+    let (near, far) = tokio::io::duplex(16 * 1024);
+    let slow = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server = tokio::spawn(ono_protocol::serve(
+        ono_protocol::UnauthenticatedTransport::new(Trickle {
+            inner: far,
+            slow: Arc::clone(&slow),
+            wait: None,
+        }),
+        server_config(),
+        DemoService::new(Arc::new(Observed::default())),
+    ));
+    let link = ono_protocol::Link::connect(
+        ono_protocol::UnauthenticatedTransport::new(near),
+        client_config("testhost"),
+    )
+    .await
+    .expect("the handshake succeeds");
+    slow.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut stream = link
+        .query(&RemoteQuery::target("demo").limit(1))
+        .expect("the link is up");
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(600), async {
+        let mut messages = Vec::new();
+        while let Some(message) = stream.recv().await {
+            messages.push(message);
+        }
+        messages
+    })
+    .await
+    .expect("the answer arrives, slowly");
+    assert!(
+        matches!(answer.as_slice(), [RemoteMessage::Value(_)]),
+        "a slow link that keeps moving delivers the whole answer, got {answer:?}"
+    );
+    assert!(link.is_alive(), "and is not cut");
+    server.abort();
+}

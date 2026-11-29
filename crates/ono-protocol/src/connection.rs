@@ -272,12 +272,27 @@ where
                 failing.send_replace(Some(WriteFailure::Failed));
                 break;
             }
+            // The deadline is on *progress* (review R2R-6): it runs from the last moment the
+            // transport accepted bytes, so a large frame over a slow link that keeps moving is
+            // never cut, and one that accepts nothing for the deadline is.
+            let progressed = std::sync::Mutex::new(tokio::time::Instant::now());
             let write = async {
-                writer.write_all(&buffer).await?;
+                let mut at = 0;
+                while at < buffer.len() {
+                    let accepted = writer.write(&buffer[at..]).await?;
+                    if accepted == 0 {
+                        return Err(std::io::Error::from(std::io::ErrorKind::WriteZero));
+                    }
+                    at += accepted;
+                    *progressed
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        tokio::time::Instant::now();
+                }
                 writer.flush().await
             };
             tokio::pin!(write);
-            let deadline = tokio::time::Instant::now() + WRITE_DEADLINE;
+            let mut deadline = tokio::time::Instant::now() + WRITE_DEADLINE;
             let written = loop {
                 let by = close_by.map_or(deadline, |at| at.min(deadline));
                 tokio::select! {
@@ -288,6 +303,14 @@ where
                         break written.is_ok();
                     }
                     () = tokio::time::sleep_until(by) => {
+                        let moved = *progressed
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            + WRITE_DEADLINE;
+                        if by == deadline && moved > deadline {
+                            deadline = moved;
+                            continue;
+                        }
                         if close_by.is_none() {
                             failing.send_replace(Some(WriteFailure::Stalled));
                         }
