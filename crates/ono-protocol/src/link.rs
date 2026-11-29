@@ -381,7 +381,14 @@ impl LinkInner {
             );
             Ok(id)
         })?;
-        let payload = encode_message(message, &self.limits).map_err(ErrorValue::from)?;
+        let payload = match encode_message(message, &self.limits) {
+            Ok(payload) => payload,
+            Err(error) => {
+                // Never sent, so nothing will ever answer it: the slot goes back (R2R-12).
+                self.release(id);
+                return Err(ErrorValue::from(error));
+            }
+        };
         if self.frames.send(Frame::new(kind, id, payload)).is_err() {
             self.release(id);
             return Err(self
