@@ -19,7 +19,7 @@
 //! An agent also writes frames that no credit governs, because its peer asked for them and they
 //! cost the peer nothing to ask: the answer to a probe (ADR-1095) and the refusal of a stream
 //! beyond `max_streams`. A peer that asks for them and never reads would grow the queue without
-//! limit. So they are counted: at most [`MAX_UNCREDITED_FRAMES`] may wait to be written at once,
+//! limit. So they are counted: at most [`MAX_UNCREDITED_FRAMES`](crate::MAX_UNCREDITED_FRAMES) may wait to be written at once,
 //! and a sink asked for one more refuses it with [`Overrun`] — the session then ends with
 //! a structured refusal (ADR-1115). An honest peer, which reads what it asked for, never comes near
 //! the allowance.
@@ -27,7 +27,7 @@
 //! # Why the writer has deadlines
 //!
 //! A peer that stops reading leaves the writer blocked in `write_all`. While the session lives, a
-//! write that makes no progress for [`WRITE_DEADLINE`] ends the connection: a link that cannot
+//! write that makes no progress for [`WRITE_DEADLINE`](crate::WRITE_DEADLINE) ends the connection: a link that cannot
 //! deliver a frame in that long is not one anybody is reading. Once the session has ended — the
 //! caller hung up, the agent revoked it, the serving loop returned — what is still queued gets
 //! at most the handshake timeout to leave, and then the socket is dropped, so a peer that stops
@@ -50,12 +50,6 @@ use tokio::sync::mpsc;
 use crate::error::unreachable;
 use crate::{FRAME_HEADER_LEN, Frame, Limits, decode, encode};
 
-/// How many frames no credit governs may wait to be written at once (ADR-1115).
-pub const MAX_UNCREDITED_FRAMES: usize = 1024;
-
-/// How long one write may make no progress while a session lives (ADR-1115).
-pub const WRITE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
-
 /// The far end is gone: the link failed, or the writer stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Gone;
@@ -65,15 +59,15 @@ pub(crate) struct Gone;
 pub(crate) enum Refused {
     /// The far end is gone.
     Gone,
-    /// [`MAX_UNCREDITED_FRAMES`] are already waiting: the peer is not reading what it asked for.
+    /// [`MAX_UNCREDITED_FRAMES`](crate::MAX_UNCREDITED_FRAMES) are already waiting: the peer is not reading what it asked for.
     Overrun,
 }
 
 /// Why the writer gave up while the session still lived (review R2R-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WriteFailure {
-    /// Nothing was accepted for [`WRITE_DEADLINE`]: the peer is not reading.
-    Stalled,
+    /// Nothing was accepted for the write deadline: the peer is not reading.
+    Stalled(std::time::Duration),
     /// The transport failed while a frame was written.
     Failed,
 }
@@ -82,13 +76,13 @@ impl WriteFailure {
     /// The error the session — the serving loop, every open stream of a link — ends with.
     pub(crate) fn error(self) -> ErrorValue {
         match self {
-            Self::Stalled => unreachable(format!(
-                "the peer accepted nothing written to it for {} s: it is not reading",
-                WRITE_DEADLINE.as_secs()
+            Self::Stalled(deadline) => unreachable(format!(
+                "the peer accepted nothing written to it for {} ms: it is not reading",
+                deadline.as_millis()
             ))
             .with_metadata(
                 "timeout_ms",
-                ono_value::Value::Int(WRITE_DEADLINE.as_millis() as i128),
+                ono_value::Value::Int(deadline.as_millis() as i128),
             ),
             Self::Failed => unreachable("the link failed while a frame was written"),
         }
@@ -150,7 +144,7 @@ impl FrameSink {
     }
 
     /// Queues a frame no credit governs — a probe's answer, a refusal of a stream — within the
-    /// allowance of [`MAX_UNCREDITED_FRAMES`].
+    /// allowance of [`MAX_UNCREDITED_FRAMES`](crate::MAX_UNCREDITED_FRAMES).
     pub(crate) fn send_uncredited(&self, frame: Frame) -> Result<(), Refused> {
         let Ok(permit) = Arc::clone(&self.uncredited).try_acquire_owned() else {
             return Err(Refused::Overrun);
@@ -215,7 +209,8 @@ where
     W: AsyncWrite + Send + Unpin + 'static,
 {
     let (sender, mut receiver) = mpsc::unbounded_channel::<Outbound>();
-    let uncredited = Arc::new(tokio::sync::Semaphore::new(MAX_UNCREDITED_FRAMES));
+    let uncredited = Arc::new(tokio::sync::Semaphore::new(limits.max_uncredited_frames()));
+    let write_deadline = limits.write_deadline();
     let (closing, mut closed) = tokio::sync::watch::channel(Closing::Live);
     let (failing, failed) = tokio::sync::watch::channel(None);
     tokio::spawn(async move {
@@ -292,7 +287,7 @@ where
                 writer.flush().await
             };
             tokio::pin!(write);
-            let mut deadline = tokio::time::Instant::now() + WRITE_DEADLINE;
+            let mut deadline = tokio::time::Instant::now() + write_deadline;
             let written = loop {
                 let by = close_by.map_or(deadline, |at| at.min(deadline));
                 tokio::select! {
@@ -306,13 +301,13 @@ where
                         let moved = *progressed
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            + WRITE_DEADLINE;
+                            + write_deadline;
                         if by == deadline && moved > deadline {
                             deadline = moved;
                             continue;
                         }
                         if close_by.is_none() {
-                            failing.send_replace(Some(WriteFailure::Stalled));
+                            failing.send_replace(Some(WriteFailure::Stalled(write_deadline)));
                         }
                         break false;
                     }

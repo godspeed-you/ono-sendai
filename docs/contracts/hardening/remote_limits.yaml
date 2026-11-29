@@ -99,6 +99,34 @@ ceilings:
       of that ceiling for as long as it likes. Either without the other leaves the accept path
       reachable.
 
+# The bounds a connection is held to once it is a session (v0.4.1 §12.4, §12.6; ADR-1115). Like the
+# ceilings they hold no numbers: `bound_key` points at the row of `limits.yaml`'s `fixed_bounds`
+# that does. `refusal` is null for both: nothing is written to the peer — the agent ends the
+# session with its own error (`error`) and records it.
+stream_bounds:
+  - id: remote.unread_answers
+    bound_key: protocol.max_uncredited_frames
+    field: max_uncredited_frames
+    enforced_by: ono-protocol
+    refusal: null
+    error: remote.protocol_mismatch
+    audit: connection.limit_denied
+    spec: "v0.4.1 §12.4, §12.6"
+    doc: >-
+      Frames no credit governs that a peer leaves unread. A stream beyond `max_streams` is refused
+      with frames of this kind, so a peer that opens streams it does not read meets this bound.
+  - id: remote.write_deadline
+    bound_key: protocol.write_deadline_ms
+    field: write_deadline
+    enforced_by: ono-protocol
+    refusal: null
+    error: remote.unreachable
+    audit: connection.limit_denied
+    spec: "v0.4.1 §12.6"
+    doc: >-
+      How long the agent's writer waits for a peer that accepts nothing. The session ends with the
+      writer, releasing its slot; a client link fails every open stream the same way.
+
 # What the agent does when an operator withdraws a grant (§12.5).
 revocation:
   new_connections: refused immediately

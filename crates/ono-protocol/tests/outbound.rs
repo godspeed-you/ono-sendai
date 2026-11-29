@@ -315,9 +315,9 @@ impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Trickle<S> {
         if !self.slow.load(std::sync::atomic::Ordering::SeqCst) {
             return std::pin::Pin::new(&mut self.inner).poll_write(cx, buf);
         }
-        let wait = self.wait.get_or_insert_with(|| {
-            Box::pin(tokio::time::sleep(std::time::Duration::from_secs(3)))
-        });
+        let wait = self
+            .wait
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(std::time::Duration::from_secs(3))));
         if wait.as_mut().poll(cx).is_pending() {
             return std::task::Poll::Pending;
         }

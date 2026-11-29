@@ -78,7 +78,6 @@ pub use authorization::{
     ActionGrant, AuthorizationContext, AuthorizedClient, AuthorizedClients, PeerAuthorization,
     refusal_guidance, unauthenticated_refusal, update_store,
 };
-pub use connection::{MAX_UNCREDITED_FRAMES, WRITE_DEADLINE};
 pub use error::ProtocolError;
 pub use features::{FEATURES, LINKS_CAPABILITY, PROBE_CAPABILITY, is_feature};
 pub use frame::{FRAME_HEADER_LEN, FRAME_VERSION, Frame, FrameKind, decode, encode};
@@ -88,7 +87,8 @@ pub use handshake::{
 };
 pub use limits::{
     DEFAULT_CREDIT, HANDSHAKE_TIMEOUT, Limits, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_CLIENT,
-    MAX_CREDIT, MAX_FRAME_PAYLOAD, MAX_PENDING_HANDSHAKES, MAX_STREAMS, MAX_VALUE_DEPTH,
+    MAX_CREDIT, MAX_FRAME_PAYLOAD, MAX_PENDING_HANDSHAKES, MAX_STREAMS, MAX_UNCREDITED_FRAMES,
+    MAX_VALUE_DEPTH, WRITE_DEADLINE,
 };
 pub use link::{ClientConfig, Link, OpenStream, Prober, RemoteMessage, RemoteStream};
 pub use links::{

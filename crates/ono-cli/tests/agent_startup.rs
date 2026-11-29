@@ -178,6 +178,21 @@ fn should_print_the_bind_address_the_limits_and_the_authorized_client_count_when
          and `docs/contracts/hardening/limits.yaml` declares, got {:?}",
         agent.summary
     );
+    // v0.4.1 §12.4: the stream and credit bounds are printed with the other ceilings
+    // (review R2R-7).
+    let defaults = ono_protocol::Limits::default();
+    assert_eq!(
+        agent.field("maximum unread answers per connection"),
+        Some(&*defaults.max_uncredited_frames().to_string()),
+        "the allowance of answers a peer may leave unread is printed, got {:?}",
+        agent.summary
+    );
+    assert_eq!(
+        agent.field("write deadline"),
+        Some(&*format!("{:?}", defaults.write_deadline())),
+        "how long a write may make no progress is printed, got {:?}",
+        agent.summary
+    );
     assert!(
         !agent.summary.join("\n").contains("BEGIN"),
         "a summary an operator reads on a console carries public identity material and no key \

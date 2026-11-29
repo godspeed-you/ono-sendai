@@ -158,3 +158,21 @@ TLS layer holds. Test: `crates/ono-protocol/tests/outbound.rs::should_not_cut_a_
 (paused time; a transport that accepts one byte every 3 s carries a ~45 s frame whole — red
 before, the frame was cut at 30 s); the stall tests of R2R-3 prove a transport that accepts
 nothing is still cut.
+
+## Amendment (v0.6.6 remediation, review R2R-7)
+
+v0.4.1 §12.4 centralizes stream and credit limits in one `Limits` contract and has them printed.
+The allowance and the write deadline were constants beside the writer. They are now fields of
+`ono_protocol::Limits` (`max_uncredited_frames`, `write_deadline`), whose setters clamp like every
+other (1 … 1024 frames; 100 ms … 30 s), and the listening agent's start-up summary prints both
+("maximum unread answers per connection 1024", "write deadline 30s") before the handshake
+timeout. They are not operator settings: none of `Limits`' stream and credit bounds is a
+`limits.*` key (frame payload, value depth, streams and credit are fixed the same way), so making
+these two settable would be a pattern of their own. Instead `limits.yaml` gains a `fixed_bounds`
+list — every bound the code enforces and no operator sets, with its figure — and
+`remote_limits.yaml` a `stream_bounds` list that points at those rows as the ceilings point at
+theirs. `STORE_LOCK_WAIT`, `MAX_REFUSAL_MESSAGE`, `MAX_REPORTED_HOSTS` and the new
+`MAX_LINGERING_REFUSALS` are rows of `fixed_bounds` too. Test:
+`crates/ono-remote/tests/limits.rs::should_register_every_fixed_protocol_bound_with_the_figure_the_code_enforces`;
+`crates/ono-cli/tests/agent_startup.rs` asserts the two printed lines. The alternative recorded
+above ("a configurable allowance") stays rejected; "a figure in the code" now has its registry row.

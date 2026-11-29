@@ -46,6 +46,17 @@ pub const MAX_CREDIT: u32 = 1024;
 /// dozen values — the same trade-off, and the same size, as a local pipeline channel.
 pub const DEFAULT_CREDIT: u32 = 32;
 
+/// How many frames no credit governs may wait to be written at once on one connection — a probe's
+/// answer, the refusal of a stream (ADR-1115). Past it the connection is ended with E0602.
+pub const MAX_UNCREDITED_FRAMES: usize = 1024;
+
+/// How long one write may make no progress while a session lives (ADR-1115).
+pub const WRITE_DEADLINE: Duration = Duration::from_secs(30);
+
+/// The shortest write deadline a link will honour: shorter than one scheduling hiccup of a
+/// loaded host would cut honest links.
+const WRITE_DEADLINE_FLOOR: Duration = Duration::from_millis(100);
+
 /// Concurrent connections one listening agent holds (v0.4.1 §12.1, Appendix A).
 ///
 /// `limits.remote_connections` in `docs/contracts/hardening/limits.yaml`, which is where the number
@@ -96,6 +107,8 @@ pub struct Limits {
     max_value_depth: usize,
     max_streams: usize,
     max_credit: u32,
+    max_uncredited_frames: usize,
+    write_deadline: Duration,
     max_connections: u32,
     max_pending_handshakes: u32,
     max_connections_per_client: u32,
@@ -109,6 +122,8 @@ impl Default for Limits {
             max_value_depth: MAX_VALUE_DEPTH,
             max_streams: MAX_STREAMS,
             max_credit: MAX_CREDIT,
+            max_uncredited_frames: MAX_UNCREDITED_FRAMES,
+            write_deadline: WRITE_DEADLINE,
             max_connections: MAX_CONNECTIONS,
             max_pending_handshakes: MAX_PENDING_HANDSHAKES,
             max_connections_per_client: MAX_CONNECTIONS_PER_CLIENT,
@@ -152,6 +167,22 @@ impl Limits {
     #[must_use]
     pub fn with_max_credit(mut self, credit: u32) -> Self {
         self.max_credit = credit.clamp(1, MAX_CREDIT);
+        self
+    }
+
+    /// Sets how many frames no credit governs may wait at once, clamped to
+    /// [`MAX_UNCREDITED_FRAMES`].
+    #[must_use]
+    pub fn with_max_uncredited_frames(mut self, frames: usize) -> Self {
+        self.max_uncredited_frames = frames.clamp(1, MAX_UNCREDITED_FRAMES);
+        self
+    }
+
+    /// Sets how long a write may make no progress, clamped between 100 ms and
+    /// [`WRITE_DEADLINE`].
+    #[must_use]
+    pub fn with_write_deadline(mut self, deadline: Duration) -> Self {
+        self.write_deadline = deadline.clamp(WRITE_DEADLINE_FLOOR, WRITE_DEADLINE);
         self
     }
 
@@ -205,6 +236,18 @@ impl Limits {
     #[must_use]
     pub const fn max_credit(&self) -> u32 {
         self.max_credit
+    }
+
+    /// How many frames no credit governs may wait to be written at once on one connection.
+    #[must_use]
+    pub const fn max_uncredited_frames(&self) -> usize {
+        self.max_uncredited_frames
+    }
+
+    /// How long one write may make no progress while a session lives.
+    #[must_use]
+    pub const fn write_deadline(&self) -> Duration {
+        self.write_deadline
     }
 
     /// How many connections one listening agent holds at once (§12.1).

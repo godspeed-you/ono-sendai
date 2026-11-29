@@ -130,6 +130,85 @@ fn should_read_every_connection_ceiling_from_the_one_limits_contract() {
     }
 }
 
+/// The figure a fixed bound's row in `limits.yaml` states.
+fn fixed_bound(registry: &serde_yaml_ng::Value, key: &str) -> u64 {
+    registry["fixed_bounds"]
+        .as_sequence()
+        .expect("limits.yaml declares its fixed bounds")
+        .iter()
+        .find(|row| row["key"].as_str() == Some(key))
+        .unwrap_or_else(|| panic!("`{key}` is declared as a fixed bound in limits.yaml"))["value"]
+        .as_u64()
+        .expect("a fixed bound states its figure in base units")
+}
+
+#[test]
+fn should_register_every_fixed_protocol_bound_with_the_figure_the_code_enforces() {
+    // v0.4.1 §12.4: stream and credit limits are centralized in one `Limits` contract, and §52.2
+    // gives every number one written-down home (review R2R-7). The bounds no operator sets are
+    // rows of their own, and each is the figure the code holds.
+    let registry = limits_registry();
+    let limits = Limits::default();
+    let millis = |duration: Duration| u64::try_from(duration.as_millis()).expect("fits");
+    let expected: [(&str, u64); 11] = [
+        (
+            "protocol.max_frame_payload",
+            limits.max_frame_payload() as u64,
+        ),
+        ("protocol.max_value_depth", limits.max_value_depth() as u64),
+        ("protocol.max_streams", limits.max_streams() as u64),
+        ("protocol.max_credit", u64::from(limits.max_credit())),
+        (
+            "protocol.default_credit",
+            u64::from(ono_protocol::DEFAULT_CREDIT),
+        ),
+        (
+            "protocol.max_uncredited_frames",
+            limits.max_uncredited_frames() as u64,
+        ),
+        (
+            "protocol.write_deadline_ms",
+            millis(limits.write_deadline()),
+        ),
+        (
+            "remote.max_lingering_refusals",
+            ono_remote::MAX_LINGERING_REFUSALS as u64,
+        ),
+        (
+            "remote.store_lock_wait_ms",
+            millis(ono_protocol::STORE_LOCK_WAIT),
+        ),
+        (
+            "remote.max_refusal_message_bytes",
+            ono_protocol::MAX_REFUSAL_MESSAGE as u64,
+        ),
+        (
+            "spatial.max_reported_hosts",
+            ono_spatial_core::space::MAX_REPORTED_HOSTS as u64,
+        ),
+    ];
+    for (key, figure) in expected {
+        assert_eq!(
+            fixed_bound(&registry, key),
+            figure,
+            "`{key}`: the registry states the figure the code enforces (§52.2)"
+        );
+    }
+    // The stream bounds an agent enforces on a connection point at those rows, as the ceilings
+    // point at theirs.
+    let remote = remote_registry();
+    for bound in remote["stream_bounds"]
+        .as_sequence()
+        .expect("remote_limits.yaml declares the stream bounds")
+    {
+        let key = bound["bound_key"]
+            .as_str()
+            .expect("a stream bound names its row");
+        let _ = fixed_bound(&registry, key);
+        assert!(bound.get("value").is_none(), "`{key}` holds no number here");
+    }
+}
+
 #[test]
 fn should_offer_no_production_constructor_that_leaves_a_limit_unbounded() {
     // §12.4: "No code path may construct an effectively unlimited `Limits` instance for a network

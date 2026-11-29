@@ -22,8 +22,7 @@ use tokio::sync::Semaphore;
 use crate::audit::{Audit, AuditEvent, AuditKind, NoAudit};
 use crate::authorization::{AuthorizationContext, AuthorizedClients, PeerAuthorization};
 use crate::connection::{
-    FrameReader, FrameSink, MAX_UNCREDITED_FRAMES, Refused, WriteFailure, refuse_within,
-    spawn_writer,
+    FrameReader, FrameSink, Refused, WriteFailure, refuse_within, spawn_writer,
 };
 use crate::error::unreachable;
 use crate::handshake::{
@@ -948,7 +947,7 @@ where
                 failure = frames.failed() => {
                     let error = failure.error();
                     let (kind, result) = match failure {
-                        WriteFailure::Stalled => (AuditKind::ConnectionLimitDenied, "denied"),
+                        WriteFailure::Stalled(_) => (AuditKind::ConnectionLimitDenied, "denied"),
                         WriteFailure::Failed => (AuditKind::ClientDisconnected, "ended"),
                     };
                     record(event(kind, result).with_error_code(error.code()));
@@ -988,7 +987,7 @@ where
                             service.query(&authorization, query, &responder).await.err()
                         }
                     })
-                    .map_err(|refusal| overrun(refusal, &record, &event))?;
+                    .map_err(|refusal| overrun(refusal, &limits, &record, &event))?;
                 }
                 Message::StartSubscribe(query) => {
                     let refusal = authorization
@@ -1014,7 +1013,7 @@ where
                                 .err()
                         }
                     })
-                    .map_err(|refusal| overrun(refusal, &record, &event))?;
+                    .map_err(|refusal| overrun(refusal, &limits, &record, &event))?;
                 }
                 Message::StartAdapt(request) => {
                     // Adapting runs a program of the caller's choosing on this host. No entry in
@@ -1047,7 +1046,7 @@ where
                                 .err()
                         }
                     })
-                    .map_err(|refusal| overrun(refusal, &record, &event))?;
+                    .map_err(|refusal| overrun(refusal, &limits, &record, &event))?;
                 }
                 Message::Act(request) => {
                     // The capability is resolved from this agent's own contracts, never from the
@@ -1093,7 +1092,7 @@ where
                             }
                         }
                     })
-                    .map_err(|refusal| overrun(refusal, &record, &event))?;
+                    .map_err(|refusal| overrun(refusal, &limits, &record, &event))?;
                 }
                 Message::Probe if negotiated(crate::PROBE_CAPABILITY) => {
                     // Answered here, in the loop, at once: no task, no provider, no credit — the
@@ -1102,7 +1101,7 @@ where
                     // connection's allowance (ADR-1115).
                     if let Ok(payload) = encode_message(&Message::End, &limits) {
                         uncredited(&frames, Frame::new(FrameKind::End, id, payload))
-                            .map_err(|refusal| overrun(refusal, &record, &event))?;
+                            .map_err(|refusal| overrun(refusal, &limits, &record, &event))?;
                     }
                 }
                 Message::ListLinks if negotiated(crate::LINKS_CAPABILITY) => {
@@ -1133,7 +1132,7 @@ where
                             }
                         }
                     })
-                    .map_err(|refusal| overrun(refusal, &record, &event))?;
+                    .map_err(|refusal| overrun(refusal, &limits, &record, &event))?;
                 }
                 Message::Cancel => {
                     // The stream keeps its slot until its last frame has left the queue: a peer that
@@ -1282,15 +1281,17 @@ fn uncredited(frames: &FrameSink, frame: Frame) -> Result<(), Refused> {
     }
 }
 
-/// Ends a connection whose peer left [`MAX_UNCREDITED_FRAMES`] answers unread: recorded as a
+/// Ends a connection whose peer left [`Limits::max_uncredited_frames`] answers unread: recorded
+/// as a
 /// connection ended for a limit, and failed with the bound it exceeded (ADR-1115).
 fn overrun(
     _refused: Refused,
+    limits: &Limits,
     record: &impl Fn(AuditEvent),
     event: &impl Fn(AuditKind, &'static str) -> AuditEvent,
 ) -> ErrorValue {
     let error = ErrorValue::from(ProtocolError::UnreadAnswers {
-        limit: MAX_UNCREDITED_FRAMES,
+        limit: limits.max_uncredited_frames(),
     });
     record(event(AuditKind::ConnectionLimitDenied, "denied").with_error_code(error.code()));
     error
