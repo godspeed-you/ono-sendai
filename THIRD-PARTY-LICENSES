@@ -78,7 +78,7 @@ crypto-common 0.1.7  —  MIT OR Apache-2.0
 crypto-common 0.2.2  —  MIT OR Apache-2.0
 csv 1.4.0  —  Unlicense/MIT
 csv-core 0.1.13  —  Unlicense/MIT
-curve25519-dalek 5.0.0  —  BSD-3-Clause
+curve25519-dalek 5.1.0  —  BSD-3-Clause
 curve25519-dalek-derive 0.1.1  —  MIT/Apache-2.0
 data-encoding 2.11.1  —  MIT
 der-parser 10.0.0  —  MIT OR Apache-2.0
@@ -3179,11 +3179,12 @@ DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 LICENSE
-carried by: curve25519-dalek 5.0.0
+carried by: curve25519-dalek 5.1.0
 ------------------------------------------------------------------------------
 
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
 Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
