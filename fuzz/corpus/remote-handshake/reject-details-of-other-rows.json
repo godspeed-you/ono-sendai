@@ -1,0 +1,1 @@
+{"code":"remote.unauthorized","message":"refused","details":{"peer_fingerprint":"sha256:0000000000000000000000000000000000000000000000000000000000000000","store_present":true,"limit":3,"ceiling":"agent","timeout_ms":5,"denied_because":"no"}}
