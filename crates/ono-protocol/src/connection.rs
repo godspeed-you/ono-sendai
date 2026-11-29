@@ -69,6 +69,32 @@ pub(crate) enum Refused {
     Overrun,
 }
 
+/// Why the writer gave up while the session still lived (review R2R-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteFailure {
+    /// Nothing was accepted for [`WRITE_DEADLINE`]: the peer is not reading.
+    Stalled,
+    /// The transport failed while a frame was written.
+    Failed,
+}
+
+impl WriteFailure {
+    /// The error the session — the serving loop, every open stream of a link — ends with.
+    pub(crate) fn error(self) -> ErrorValue {
+        match self {
+            Self::Stalled => unreachable(format!(
+                "the peer accepted nothing written to it for {} s: it is not reading",
+                WRITE_DEADLINE.as_secs()
+            ))
+            .with_metadata(
+                "timeout_ms",
+                ono_value::Value::Int(WRITE_DEADLINE.as_millis() as i128),
+            ),
+            Self::Failed => unreachable("the link failed while a frame was written"),
+        }
+    }
+}
+
 /// Something a queued frame holds until the writer has taken it off the queue: a unit of the
 /// allowance of unread answers, a unit of its stream's window, the stream's slot (ADR-1115).
 /// Dropping it gives back what it holds.
@@ -94,6 +120,8 @@ pub(crate) struct FrameSink {
     uncredited: Arc<tokio::sync::Semaphore>,
     /// Set once the session has ended: the writer's last deadline starts.
     closing: Arc<tokio::sync::watch::Sender<bool>>,
+    /// Set when the writer gave up while the session lived.
+    failed: tokio::sync::watch::Receiver<Option<WriteFailure>>,
 }
 
 impl std::fmt::Debug for FrameSink {
@@ -132,6 +160,21 @@ impl FrameSink {
             .map_err(|_| Refused::Gone)
     }
 
+    /// Resolves when the writer has given up while the session lived — its peer stopped reading,
+    /// or the transport failed — and never otherwise: the session cannot go on without it.
+    pub(crate) async fn failed(&self) -> WriteFailure {
+        let mut failed = self.failed.clone();
+        loop {
+            if let Some(failure) = *failed.borrow_and_update() {
+                return failure;
+            }
+            if failed.changed().await.is_err() {
+                // The writer ended without failing: a hang-up, which its owner asked for.
+                return std::future::pending().await;
+            }
+        }
+    }
+
     /// Flushes everything queued so far, then shuts the transport down — within the handshake
     /// timeout: a peer that does not read is not waited for longer.
     pub(crate) fn hangup(&self) {
@@ -149,6 +192,7 @@ where
     let (sender, mut receiver) = mpsc::unbounded_channel::<Outbound>();
     let uncredited = Arc::new(tokio::sync::Semaphore::new(MAX_UNCREDITED_FRAMES));
     let (closing, mut closed) = tokio::sync::watch::channel(false);
+    let (failing, failed) = tokio::sync::watch::channel(None);
     tokio::spawn(async move {
         let mut writer = writer;
         let mut buffer = BytesMut::new();
@@ -177,6 +221,7 @@ where
             if encode(&frame, &limits, &mut buffer).is_err() {
                 // A frame this end built that this end would refuse to read is a bug here, not a
                 // fault of the peer; stopping is better than putting it on the wire.
+                failing.send_replace(Some(WriteFailure::Failed));
                 break;
             }
             let write = async {
@@ -188,8 +233,18 @@ where
             let written = loop {
                 let by = close_by.map_or(deadline, |at| at.min(deadline));
                 tokio::select! {
-                    written = &mut write => break written.is_ok(),
-                    () = tokio::time::sleep_until(by) => break false,
+                    written = &mut write => {
+                        if written.is_err() && close_by.is_none() {
+                            failing.send_replace(Some(WriteFailure::Failed));
+                        }
+                        break written.is_ok();
+                    }
+                    () = tokio::time::sleep_until(by) => {
+                        if close_by.is_none() {
+                            failing.send_replace(Some(WriteFailure::Stalled));
+                        }
+                        break false;
+                    }
                     changed = closed.changed(), if close_by.is_none() => {
                         if changed.is_err() || *closed.borrow() {
                             close_by = Some(tokio::time::Instant::now() + linger);
@@ -209,6 +264,7 @@ where
         sender,
         uncredited,
         closing: Arc::new(closing),
+        failed,
     }
 }
 

@@ -22,7 +22,8 @@ use tokio::sync::Semaphore;
 use crate::audit::{Audit, AuditEvent, AuditKind, NoAudit};
 use crate::authorization::{AuthorizationContext, AuthorizedClients, PeerAuthorization};
 use crate::connection::{
-    FrameReader, FrameSink, MAX_UNCREDITED_FRAMES, Refused, refuse_within, spawn_writer,
+    FrameReader, FrameSink, MAX_UNCREDITED_FRAMES, Refused, WriteFailure, refuse_within,
+    spawn_writer,
 };
 use crate::error::unreachable;
 use crate::handshake::{
@@ -872,7 +873,22 @@ where
     };
 
     loop {
-        let Some(frame) = reader.next().await? else {
+        // The writer is half the session: when it gives up — the peer read nothing for the
+        // write deadline, or the transport failed — the session ends with it, rather than going
+        // on reading and running requests whose answers go nowhere (review R2R-3).
+        let next = tokio::select! {
+            next = reader.next() => next,
+            failure = frames.failed() => {
+                let error = failure.error();
+                let (kind, result) = match failure {
+                    WriteFailure::Stalled => (AuditKind::ConnectionLimitDenied, "denied"),
+                    WriteFailure::Failed => (AuditKind::ClientDisconnected, "ended"),
+                };
+                record(event(kind, result).with_error_code(error.code()));
+                return Err(error);
+            }
+        };
+        let Some(frame) = next? else {
             record(event(AuditKind::ClientDisconnected, "ended"));
             return Ok(());
         };

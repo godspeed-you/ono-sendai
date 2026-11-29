@@ -147,3 +147,141 @@ async fn should_not_queue_more_than_a_window_for_a_peer_that_grants_credit_witho
         observed.sent()
     );
 }
+
+// --- When the writer ends, the session ends (review R2R-3) ----------------------------------
+
+#[tokio::test(start_paused = true)]
+async fn should_end_the_session_when_its_peer_reads_nothing_for_the_write_deadline() {
+    // A peer that stops reading stalls the agent's writer; past the deadline the writer gives
+    // up, and the session must end with it rather than go on reading and running requests whose
+    // answers go nowhere while it holds its slot.
+    let audit = Arc::new(common::Recording::default());
+    let tapped = tap::connect_through(
+        client_config("testhost"),
+        server_config().with_audit(audit.clone()),
+        DemoService::new(Arc::new(Observed::default())),
+        None,
+        1024,
+    )
+    .await
+    .expect("the handshake succeeds");
+    tapped.tap.hold_answers();
+    tapped.tap.inject(start_query(1_000_001, "endless"));
+    // Credit for more than the socket holds: the writer has something it cannot write.
+    let credit = encode_message(&Message::Credit(1_000), &Limits::default()).expect("credit");
+    tapped
+        .tap
+        .inject(Frame::new(FrameKind::Credit, 1_000_001, credit));
+    let ended = tokio::time::timeout(ono_protocol::WRITE_DEADLINE * 4, tapped.server)
+        .await
+        .expect("the serving loop ends once its writer has given up")
+        .expect("the serving task does not panic");
+    let failure = ended.expect_err("a peer that reads nothing is not a session that ended well");
+    assert_eq!(
+        failure.code(),
+        ErrorCode::RemoteUnreachable,
+        "got {failure:?}"
+    );
+    assert!(
+        audit
+            .lines()
+            .iter()
+            .any(|line| line.contains("connection.limit_denied")),
+        "the agent records why it ended the connection, got {:?}",
+        audit.lines()
+    );
+}
+
+/// A transport whose writing half stops accepting bytes — and flushes and shutdowns — once
+/// `choked` is set: a peer whose receive window never opens again.
+struct Choking<S> {
+    inner: S,
+    choked: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Choking<S> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Choking<S> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        if self.choked.load(std::sync::atomic::Ordering::SeqCst) {
+            return std::task::Poll::Pending;
+        }
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        if self.choked.load(std::sync::atomic::Ordering::SeqCst) {
+            return std::task::Poll::Pending;
+        }
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        if self.choked.load(std::sync::atomic::Ordering::SeqCst) {
+            return std::task::Poll::Pending;
+        }
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_fail_the_link_when_its_transport_stops_accepting_what_it_writes() {
+    let (near, far) = tokio::io::duplex(16 * 1024);
+    let server = tokio::spawn(ono_protocol::serve(
+        ono_protocol::UnauthenticatedTransport::new(far),
+        server_config(),
+        DemoService::new(Arc::new(Observed::default())),
+    ));
+    let choked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let link = ono_protocol::Link::connect(
+        ono_protocol::UnauthenticatedTransport::new(Choking {
+            inner: near,
+            choked: Arc::clone(&choked),
+        }),
+        client_config("testhost"),
+    )
+    .await
+    .expect("the handshake succeeds");
+    choked.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut stream = link
+        .query(&RemoteQuery::target("demo"))
+        .expect("the link is up when the stream is opened");
+    let answer = tokio::time::timeout(ono_protocol::WRITE_DEADLINE * 4, async {
+        let mut last = None;
+        while let Some(message) = stream.recv().await {
+            last = Some(message);
+        }
+        last
+    })
+    .await
+    .expect("the open stream ends once the writer has given up");
+    match answer {
+        Some(RemoteMessage::Failure(error)) => {
+            assert_eq!(error.code(), ErrorCode::RemoteUnreachable, "got {error:?}");
+        }
+        other => panic!("the stream ends with the link's failure, got {other:?}"),
+    }
+    assert!(!link.is_alive(), "a link that cannot write is not alive");
+    tokio::time::timeout(std::time::Duration::from_secs(1), link.closed())
+        .await
+        .expect("whoever waits on the link is told it closed");
+    server.abort();
+}

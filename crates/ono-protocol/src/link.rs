@@ -1153,7 +1153,16 @@ fn spawn_reader<R>(
 {
     tokio::spawn(async move {
         loop {
-            let frame = match reader.next().await {
+            // A link whose writer gave up cannot ask, cancel or grant credit any more: it fails
+            // as a link whose reader failed does (review R2R-3).
+            let next = tokio::select! {
+                next = reader.next() => next,
+                failure = inner.frames.failed() => {
+                    inner.fail(&failure.error());
+                    return;
+                }
+            };
+            let frame = match next {
                 Ok(Some(frame)) => frame,
                 Ok(None) => {
                     inner.fail(&unreachable("the remote closed the link"));

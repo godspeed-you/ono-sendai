@@ -109,3 +109,20 @@ streams, 200 at a time, all answered, the link alive), and
 1,000 to an endless stream nobody reads: at most a window and a socket's worth produced; red
 before, 100,024). Against the stdio agent, the reviewer's `slowread.py` (100,000 unknown-target
 streams, 4 KiB read every 5 s) now ends at E0602 within five seconds after 1,611 streams.
+
+## Amendment (v0.6.6 remediation, review R2R-3)
+
+The write deadline ended only the writer task. The serving loop went on reading and running
+requests whose answers went nowhere while its registry slot stayed held, and on the client the
+`Link` stayed alive with its streams waiting for ever, so an agent-held link never re-dialled.
+Now the writer says why it gave up while the session lived — nothing accepted for the deadline
+(`Stalled`), or a write that failed (`Failed`) — and the session ends with it: the serving loop
+returns `remote.unreachable` (with `timeout_ms` for a stall), recorded as
+`connection.limit_denied` for a stall and `client.disconnected` for a failure, which releases its
+slot; a link fails as a link whose reader failed does — every open stream gets the failure,
+`closed()` fires, `is_alive()` is false. A writer that ends because its owner hung up is not a
+failure and ends nothing further.
+
+Tests (paused time): `crates/ono-protocol/tests/outbound.rs::should_end_the_session_when_its_peer_reads_nothing_for_the_write_deadline`
+and `…::should_fail_the_link_when_its_transport_stops_accepting_what_it_writes` (a transport
+whose writes, flushes and shutdowns stay pending), both red before.
