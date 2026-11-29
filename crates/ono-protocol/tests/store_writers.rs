@@ -353,6 +353,13 @@ fn should_refuse_an_update_within_a_bound_while_another_account_holds_the_lock()
             refused.message()
         );
         assert!(
+            refused
+                .message()
+                .contains(&format!("the directory {}", home.path().display())),
+            "and names it as the directory it is, not as the store's file (review R2R-12), got {}",
+            refused.message()
+        );
+        assert!(
             waited < ono_protocol::STORE_LOCK_WAIT * 3,
             "refused within the bound, waited {waited:?}"
         );

@@ -1100,7 +1100,8 @@ pub async fn resolve_replacement(
     session.fill_replacement(id, candidate.clone(), *via)
 }
 
-/// Where a connection's `hosts` exit is answered (ADR-1098, review COR-1): v0.4.1 §34.3 — "If a
-/// relationship is described as 'available on request', there MUST actually be a request path".
+/// Where a connection's `hosts` exit is answered (ADR-1098, reviews COR-1, R2R-1): v0.4.1 §34.3
+/// — "If a relationship is described as 'available on request', there MUST actually be a request
+/// path", and the path is `follow`'s own.
 pub(crate) const CORRELATION_REQUEST: &str =
-    "available on request: `map links --connections` reads it across the links";
+    "available on request: `follow hosts --resolve` reads it across the links";

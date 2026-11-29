@@ -533,6 +533,13 @@ fn print_startup_summary(
         "{name}: maximum pending handshakes {}",
         limits.max_pending_handshakes()
     );
+    // v0.4.1 §12.4: the stream and credit bounds a connection is held to, beside the ceilings
+    // (review R2R-7). The handshake timeout stays the last line of the summary.
+    ono_core::diagnostic!(
+        "{name}: maximum unread answers per connection {}",
+        limits.max_uncredited_frames()
+    );
+    ono_core::diagnostic!("{name}: write deadline {:?}", limits.write_deadline());
     ono_core::diagnostic!("{name}: handshake timeout {:?}", limits.handshake_timeout());
 }
 

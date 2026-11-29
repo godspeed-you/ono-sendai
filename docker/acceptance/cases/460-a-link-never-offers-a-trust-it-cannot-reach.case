@@ -1,0 +1,24 @@
+# Issue #200, ADR-1044 (review TST-21): there is no trust on first use, so a link's
+# `transport_trust` is `pinned` or `unauthenticated`, and the inspectable schema says so — it
+# offers no `newly_pinned` a `tcp` link could never reach.
+case: the link schema offers only the trust a link can reach
+timeout: 60
+env: NO_COLOR=1
+run: |
+  ono -c 'type get link | to json' > /tmp/link-type.json 2>/dev/null
+  if grep -qF '"name":"transport_trust","type":"enum<pinned|unauthenticated>"' /tmp/link-type.json; then
+    echo 'PROVED t1: transport_trust is pinned or unauthenticated'
+  else
+    echo 'FAILED t1: transport_trust is pinned or unauthenticated'
+  fi
+  if grep -q 'newly_pinned' /tmp/link-type.json; then
+    echo 'FAILED t2: no newly_pinned is offered'
+  else
+    echo 'PROVED t2: no newly_pinned is offered'
+  fi
+  echo done=ok
+exit: 0
+stdout-contains: PROVED t1
+stdout-contains: PROVED t2
+stdout-contains: done=ok
+stdout-not-contains: FAILED

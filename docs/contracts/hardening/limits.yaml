@@ -233,6 +233,121 @@ limits:
       is 100 ms rather than 1: a timeout too short to complete a handshake is a listener that
       accepts nobody, which is a denial of service spelled as a configuration value.
 
+# --- fixed bounds, v0.4.1 §12.4 and §52.2 (review R2R-7) ----------------------------------------
+#
+# The bounds the code enforces and no operator sets: not `limits.*` configuration keys, so the
+# shell's catalogue does not declare them and `crates/ono-cli/tests/resource_limits.rs` does not
+# compare them. They are written down here because §52.2 gives every hardening number one home,
+# and §12.4 wants the stream and credit limits centralized in `ono_protocol::Limits` and printed:
+# the listening agent's start-up summary prints the two a connection is ended at.
+# `crates/ono-remote/tests/limits.rs` holds each row to the figure the code enforces.
+#
+#   key          the bound's name.
+#   value        its figure, in base units (`unit`).
+#   field        where the code answers it: a `Limits` accessor, or the constant.
+#   enforced_by  the component that applies it.
+#   doc          what it bounds and why it is fixed.
+fixed_bounds:
+  - key: protocol.max_frame_payload
+    value: 1048576
+    unit: bytes
+    field: Limits::max_frame_payload
+    enforced_by: ono-protocol
+    spec: "spec §21.3, v0.4.1 §12.4; ADR-0015 T7"
+    doc: >-
+      The largest payload one frame may carry. A header claiming more is refused before the
+      payload is waited for.
+  - key: protocol.max_value_depth
+    value: 64
+    unit: levels
+    field: Limits::max_value_depth
+    enforced_by: ono-protocol
+    spec: "v0.4.1 §12.4; ADR-0015 T7"
+    doc: >-
+      How deeply a decoded value may nest, so the recursive decoder cannot exhaust the stack.
+  - key: protocol.max_streams
+    value: 256
+    unit: streams
+    field: Limits::max_streams
+    enforced_by: ono-protocol
+    spec: "v0.4.1 §12.4; ADR-0015 T7, ADR-1115"
+    doc: >-
+      Streams one link may have open at once. A stream holds its place until the writer has
+      taken its last frame, so finished streams whose answers still wait count.
+  - key: protocol.max_credit
+    value: 1024
+    unit: messages
+    field: Limits::max_credit
+    enforced_by: ono-protocol
+    spec: "v0.4.1 §12.4; ADR-0015 T7"
+    doc: >-
+      The widest credit window a peer may be granted per stream.
+  - key: protocol.default_credit
+    value: 32
+    unit: messages
+    field: DEFAULT_CREDIT
+    enforced_by: ono-protocol
+    spec: "v0.4.1 §12.4"
+    doc: >-
+      The credit window a link uses when nothing else is asked for. A producer never has more
+      than its window waiting to be written, whatever credit its peer grants.
+  - key: protocol.max_uncredited_frames
+    value: 1024
+    unit: frames
+    field: Limits::max_uncredited_frames
+    enforced_by: ono-protocol
+    spec: "v0.4.1 §12.4, §12.6; ADR-1115"
+    doc: >-
+      Frames no credit governs — a probe's answer, a stream refusal — that may wait unread on one
+      connection. Past it the agent ends the connection (E0602, `connection.limit_denied`).
+  - key: protocol.write_deadline_ms
+    value: 30000
+    unit: milliseconds
+    field: Limits::write_deadline
+    enforced_by: ono-protocol
+    spec: "v0.4.1 §12.4, §12.6; ADR-1115"
+    doc: >-
+      How long a write may make no progress while a session lives; past it the session ends
+      (`remote.unreachable`).
+  - key: remote.max_lingering_refusals
+    value: 64
+    unit: connections
+    field: MAX_LINGERING_REFUSALS
+    enforced_by: ono-remote
+    spec: "v0.4.1 §12.2; ADR-1057"
+    doc: >-
+      Refused strangers' sockets read out at once after their refusal was written, each for at
+      most the handshake timeout, outside the pending-handshake ceiling. Past it a refused socket
+      is closed as soon as its refusal is written.
+  - key: remote.store_lock_wait_ms
+    value: 3000
+    unit: milliseconds
+    field: STORE_LOCK_WAIT
+    enforced_by: ono-protocol
+    spec: "v0.4.1 §9.2"
+    doc: >-
+      How long a writer of the authorization store waits for another writer's lock before it
+      reports `io.busy` rather than waiting for ever.
+  - key: remote.max_refusal_message_bytes
+    value: 1024
+    unit: bytes
+    field: MAX_REFUSAL_MESSAGE
+    enforced_by: ono-protocol
+    spec: "v0.4.1 §54.1; ADR-1056"
+    doc: >-
+      The longest refusal sentence a client keeps from a far side's `Reject`; a longer one is cut,
+      so a far side cannot make the client render or store an arbitrary amount of text.
+  - key: spatial.max_reported_hosts
+    value: 2048
+    unit: hosts
+    field: MAX_REPORTED_HOSTS
+    enforced_by: ono-spatial-core
+    spec: "v0.4 §19.3; ADR-1097"
+    doc: >-
+      Hosts a process keeps learned only because a far agent reported them — at least what one
+      `map links --depth 2` can report (32 peers × 64 links). The oldest is forgotten first; a
+      host this session links to, stands on or holds a pin under is never forgotten.
+
 # --- build budgets, issue #125 ------------------------------------------------------------------
 #
 # Not runtime limits: nothing here is a `limits.*` configuration key, the shell reads none of them,

@@ -381,7 +381,14 @@ impl LinkInner {
             );
             Ok(id)
         })?;
-        let payload = encode_message(message, &self.limits).map_err(ErrorValue::from)?;
+        let payload = match encode_message(message, &self.limits) {
+            Ok(payload) => payload,
+            Err(error) => {
+                // Never sent, so nothing will ever answer it: the slot goes back (R2R-12).
+                self.release(id);
+                return Err(ErrorValue::from(error));
+            }
+        };
         if self.frames.send(Frame::new(kind, id, payload)).is_err() {
             self.release(id);
             return Err(self
@@ -1153,7 +1160,16 @@ fn spawn_reader<R>(
 {
     tokio::spawn(async move {
         loop {
-            let frame = match reader.next().await {
+            // A link whose writer gave up cannot ask, cancel or grant credit any more: it fails
+            // as a link whose reader failed does (review R2R-3).
+            let next = tokio::select! {
+                next = reader.next() => next,
+                failure = inner.frames.failed() => {
+                    inner.fail(&failure.error());
+                    return;
+                }
+            };
+            let frame = match next {
                 Ok(Some(frame)) => frame,
                 Ok(None) => {
                     inner.fail(&unreachable("the remote closed the link"));

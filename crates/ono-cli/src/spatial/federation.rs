@@ -30,6 +30,13 @@ pub const LINKS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5)
 /// The most hop-1 peers one map asks. Past it a link is `not_asked`, and the map says so.
 pub const MAX_PEERS_ASKED: usize = 32;
 
+// The geography forgets reported hosts past a bound, and one map's own hosts must never be among
+// them (review R2R-8): the bound holds at least what the largest second hop reports.
+const _: () = assert!(
+    ono_spatial_core::space::MAX_REPORTED_HOSTS
+        >= MAX_PEERS_ASKED * ono_protocol::MAX_LINK_TABLE_ENTRIES
+);
+
 /// The deepest `map links` draws: this host, its links, and theirs (ADR-1097).
 pub const MAX_DEPTH: usize = 2;
 

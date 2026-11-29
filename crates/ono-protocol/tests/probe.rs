@@ -284,7 +284,8 @@ async fn should_end_the_connection_of_a_peer_that_asks_for_probes_and_never_read
     // A probe costs the peer nothing to ask and is answered without credit. A peer that asks and
     // never reads would grow the agent's outbound queue without limit (review PRF-2, SEC-1): the
     // answers it leaves unread count against an allowance, and past it the agent ends the
-    // connection with a structured refusal and an audit record (ADR-1115).
+    // connection with its own error and an audit record; nothing is written to the peer
+    // (ADR-1115).
     let audit = Arc::new(common::Recording::default());
     let tapped = tap::connect_through(
         client_config("testhost"),

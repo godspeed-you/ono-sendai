@@ -379,10 +379,17 @@ fn remote_handshake(data: &[u8]) {
                     refused.metadata().len() <= 2,
                     "a handshake refusal carries at most two details, got {refused:?}"
                 );
+                let allowed = wire_keys(refused.code().name());
                 for (key, value) in refused.metadata().iter() {
                     assert!(
                         key != "store_path",
                         "ADR-1056: a place on the agent's filesystem never reaches a client"
+                    );
+                    // Review TST-19: only the census row's own keys, never another row's.
+                    assert!(
+                        allowed.contains(&key),
+                        "`{key}` is not in `over_the_wire` of `{}`, got {refused:?}",
+                        refused.code().name()
                     );
                     if let ono_value::Value::String(text) = value {
                         assert!(text.len() <= 256, "a text detail is bounded");
@@ -391,6 +398,35 @@ fn remote_handshake(data: &[u8]) {
             }
         }
     }
+}
+
+/// The `over_the_wire` keys `docs/contracts/hardening/refusals.yaml` gives the refusal named
+/// `error` — read from the census itself, so the target holds the client to the contract rather
+/// than to a second copy of it.
+fn wire_keys(error: &str) -> Vec<&'static str> {
+    const CENSUS: &str = include_str!("../../docs/contracts/hardening/refusals.yaml");
+    let mut row = false;
+    for line in CENSUS.lines() {
+        let line = line.trim();
+        if let Some(name) = line.strip_prefix("- error:") {
+            row = name.trim() == error;
+            continue;
+        }
+        if !row {
+            continue;
+        }
+        if let Some(keys) = line.strip_prefix("over_the_wire:") {
+            return keys
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .split(',')
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .collect();
+        }
+    }
+    Vec::new()
 }
 
 /// The adapter decoders, fed bytes an external program could have written (v0.4.1 §41.2, §5.2's

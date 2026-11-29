@@ -130,6 +130,85 @@ fn should_read_every_connection_ceiling_from_the_one_limits_contract() {
     }
 }
 
+/// The figure a fixed bound's row in `limits.yaml` states.
+fn fixed_bound(registry: &serde_yaml_ng::Value, key: &str) -> u64 {
+    registry["fixed_bounds"]
+        .as_sequence()
+        .expect("limits.yaml declares its fixed bounds")
+        .iter()
+        .find(|row| row["key"].as_str() == Some(key))
+        .unwrap_or_else(|| panic!("`{key}` is declared as a fixed bound in limits.yaml"))["value"]
+        .as_u64()
+        .expect("a fixed bound states its figure in base units")
+}
+
+#[test]
+fn should_register_every_fixed_protocol_bound_with_the_figure_the_code_enforces() {
+    // v0.4.1 §12.4: stream and credit limits are centralized in one `Limits` contract, and §52.2
+    // gives every number one written-down home (review R2R-7). The bounds no operator sets are
+    // rows of their own, and each is the figure the code holds.
+    let registry = limits_registry();
+    let limits = Limits::default();
+    let millis = |duration: Duration| u64::try_from(duration.as_millis()).expect("fits");
+    let expected: [(&str, u64); 11] = [
+        (
+            "protocol.max_frame_payload",
+            limits.max_frame_payload() as u64,
+        ),
+        ("protocol.max_value_depth", limits.max_value_depth() as u64),
+        ("protocol.max_streams", limits.max_streams() as u64),
+        ("protocol.max_credit", u64::from(limits.max_credit())),
+        (
+            "protocol.default_credit",
+            u64::from(ono_protocol::DEFAULT_CREDIT),
+        ),
+        (
+            "protocol.max_uncredited_frames",
+            limits.max_uncredited_frames() as u64,
+        ),
+        (
+            "protocol.write_deadline_ms",
+            millis(limits.write_deadline()),
+        ),
+        (
+            "remote.max_lingering_refusals",
+            ono_remote::MAX_LINGERING_REFUSALS as u64,
+        ),
+        (
+            "remote.store_lock_wait_ms",
+            millis(ono_protocol::STORE_LOCK_WAIT),
+        ),
+        (
+            "remote.max_refusal_message_bytes",
+            ono_protocol::MAX_REFUSAL_MESSAGE as u64,
+        ),
+        (
+            "spatial.max_reported_hosts",
+            ono_spatial_core::space::MAX_REPORTED_HOSTS as u64,
+        ),
+    ];
+    for (key, figure) in expected {
+        assert_eq!(
+            fixed_bound(&registry, key),
+            figure,
+            "`{key}`: the registry states the figure the code enforces (§52.2)"
+        );
+    }
+    // The stream bounds an agent enforces on a connection point at those rows, as the ceilings
+    // point at theirs.
+    let remote = remote_registry();
+    for bound in remote["stream_bounds"]
+        .as_sequence()
+        .expect("remote_limits.yaml declares the stream bounds")
+    {
+        let key = bound["bound_key"]
+            .as_str()
+            .expect("a stream bound names its row");
+        let _ = fixed_bound(&registry, key);
+        assert!(bound.get("value").is_none(), "`{key}` holds no number here");
+    }
+}
+
 #[test]
 fn should_offer_no_production_constructor_that_leaves_a_limit_unbounded() {
     // §12.4: "No code path may construct an effectively unlimited `Limits` instance for a network
@@ -755,8 +834,9 @@ async fn should_refuse_a_never_authorized_client_with_a_refusal_even_when_a_revo
     // §54.1 and §59.9 want that refusal to arrive. The interleaving that lost it on a loaded
     // machine — the sweep running between the peer's TLS handshake and its `Hello` — is forced
     // here rather than waited for: the stranger holds its connection until a sweep has provably
-    // run. Since review SEC-3 a stranger is refused before it is admitted, so it waits holding
-    // the pending-handshake slot, never a live one the sweep could close.
+    // run. Since review SEC-3 a stranger is refused before it is admitted, and since R2R-5 at
+    // once, from the key TLS proved: its refusal is written and its pending slot given back
+    // before any sweep, and the refusal waits in its socket for its late `Hello`.
     let doomed = PeerIdentity::generate().expect("a client identity is generated");
     let kept = PeerIdentity::generate().expect("a client identity is generated");
     let stranger = PeerIdentity::generate().expect("an identity nobody authorized");
@@ -765,10 +845,15 @@ async fn should_refuse_a_never_authorized_client_with_a_refusal_even_when_a_revo
     let pending = within(tls_connect(&agent.address, &stranger))
         .await
         .expect("mutual TLS completes: the stranger's key is real, only nobody authorized it");
-    until(
-        "the stranger is waiting to say hello, and is not admitted",
-        || agent.connections.pending() == 1 && agent.connections.live() == 0,
-    )
+    let stranger_fingerprint = stranger.fingerprint().to_string();
+    until("the stranger is refused, and was never admitted", || {
+        agent.connections.pending() == 0
+            && agent.connections.live() == 0
+            && agent.audit.lines().iter().any(|line| {
+                line.contains("connection.unknown_client_refused")
+                    && line.contains(&stranger_fingerprint)
+            })
+    })
     .await;
 
     // A grant that really is withdrawn, so the sweep has something to do and says that it did.
@@ -803,7 +888,6 @@ async fn should_refuse_a_never_authorized_client_with_a_refusal_even_when_a_revo
         "§54.1, §59.9: the stranger is told it is not authorized; a sweep that ran first must \
          not turn the refusal into a dropped socket (`remote.unreachable`), got {refused:?}"
     );
-    let stranger_fingerprint = stranger.fingerprint().to_string();
     assert!(
         !agent.audit.lines().iter().any(|line| {
             line.contains("connection_id=revoked") && line.contains(&stranger_fingerprint)
@@ -912,36 +996,44 @@ async fn should_tell_a_client_whose_handshake_timed_out_that_it_did() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn should_not_let_unknown_keys_that_never_say_hello_lock_an_authorized_client_out() {
-    // Review SEC-3. Any TLS peer with a fresh self-signed key completes mutual TLS; if it is
-    // admitted to the live ceiling before the store is asked, enough of them that never say
-    // hello hold every live slot and an authorized client is refused. Authorization is decided
-    // from the store right after TLS, before admission, so an unknown key only ever holds a
-    // pending-handshake slot, which it held for TLS anyway.
+    // Reviews SEC-3, R2R-5. Any TLS peer with a fresh self-signed key completes mutual TLS. An
+    // unknown key is refused as soon as TLS has told the agent who it is — the refusal does not
+    // depend on a `Hello` that cannot change it — and its pending-handshake slot is released
+    // once the refusal is written, whether or not the stranger reads it or ever hangs up. At the
+    // default limits (16 pending): many more strangers than that, one after another, and sixteen
+    // at once, all holding their sockets open and saying nothing, do not stop an authorized
+    // client.
     let authorized = PeerIdentity::generate().expect("a client identity is generated");
-    let agent = listening(
-        ono_protocol::Limits::default()
-            .with_max_connections(2)
-            .with_max_pending_handshakes(64)
-            .with_handshake_timeout(std::time::Duration::from_secs(20)),
-        &[&authorized],
-    )
-    .await;
+    let agent = listening(ono_protocol::Limits::default(), &[&authorized]).await;
+    let pending = usize::try_from(ono_protocol::MAX_PENDING_HANDSHAKES).expect("fits");
 
     let mut silent = Vec::new();
-    for _ in 0..32 {
+    for _ in 0..pending * 3 {
         let stranger = PeerIdentity::generate().expect("an unknown identity is generated");
         silent.push(
             within(tls_connect(&agent.address, &stranger))
                 .await
-                .expect("mutual TLS completes for any key"),
+                .expect("mutual TLS completes for any key, however many strangers came before"),
+        );
+    }
+    let at_once: Vec<_> = (0..pending)
+        .map(|_| {
+            let address = agent.address.clone();
+            let stranger = PeerIdentity::generate().expect("an unknown identity is generated");
+            tokio::spawn(async move { within(tls_connect(&address, &stranger)).await })
+        })
+        .collect();
+    for stranger in at_once {
+        silent.push(
+            stranger
+                .await
+                .expect("the stranger's task does not panic")
+                .expect("mutual TLS completes for sixteen strangers at once"),
         );
     }
     until(
-        "the agent has taken all 32 strangers' TLS handshakes",
-        || {
-            agent.connections.pending() + agent.connections.live() >= 32
-                || agent.connections.live() >= 2
-        },
+        "the strangers' refusals were written and their slots let go",
+        || agent.connections.pending() == 0,
     )
     .await;
 
@@ -1038,4 +1130,139 @@ async fn should_refuse_promptly_a_stranger_that_says_hello_after_its_deadline() 
             started.elapsed()
         );
     }
+}
+
+/// A transport whose reading half stops passing anything on once `deaf` is set: a client that
+/// stopped reading, whose socket fills.
+struct Deaf<S> {
+    inner: S,
+    deaf: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Deaf<S> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        if self.deaf.load(std::sync::atomic::Ordering::SeqCst) {
+            return std::task::Poll::Pending;
+        }
+        std::pin::Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Deaf<S> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// Whether the agent listening on `port` still holds an established connection: its own end in
+/// the kernel's TCP table, as `ss` reads it. An end the agent has closed is in `FIN_WAIT` or
+/// gone, whatever the peer has read.
+fn agent_holds_a_connection(port: u16) -> bool {
+    let table = std::fs::read_to_string("/proc/net/tcp").expect("the kernel's TCP table");
+    let local = format!("0100007F:{port:04X}");
+    table.lines().skip(1).any(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        fields.get(1) == Some(&local.as_str()) && fields.get(3) == Some(&"01")
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn should_close_the_socket_of_a_revoked_client_that_stopped_reading_within_five_seconds() {
+    // §12.5: existing connections of a revoked fingerprint SHOULD be closed within 5 seconds
+    // (review R2R-4). A revoked peer is owed nothing further: what is still queued for it is
+    // dropped with the session, not given the handshake timeout to leave.
+    let client = PeerIdentity::generate().expect("a client identity is generated");
+    let agent = listening(ono_protocol::Limits::default(), &[&client]).await;
+    let port: u16 = agent
+        .address
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse().ok())
+        .expect("the agent's port");
+    let tls = within(tls_connect(&agent.address, &client))
+        .await
+        .expect("mutual TLS completes");
+    let key = ono_protocol::Transport::peer_key(&tls)
+        .cloned()
+        .expect("the agent's key");
+    let deaf = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let store = TrustStore::in_memory();
+    store
+        .pin("testbox", &agent.host)
+        .expect("the key is pinned");
+    // The widest window, so what the agent may queue is far more than the sockets between the
+    // two ends hold.
+    let link = within(RemoteLink::connect(
+        ono_protocol::UnauthenticatedTransport::new(Deaf {
+            inner: tls,
+            deaf: Arc::clone(&deaf),
+        })
+        .with_peer_key(key),
+        ClientConfig::new("testbox")
+            .with_schemas(fixture_schemas())
+            .with_trust_store(store)
+            .with_trust_policy(TrustPolicy::Pinned)
+            .with_identity(Identity::new("tester"))
+            .with_credit_window(ono_protocol::MAX_CREDIT),
+    ))
+    .await
+    .expect("the client links");
+    deaf.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Far more than the sockets between the two ends hold (a window of ticks per stream): the
+    // agent's writer is left with frames it cannot write.
+    let mut registry = ono_provider_api::ProviderRegistry::new();
+    link.register_into(&mut registry);
+    let streams: Vec<_> = (0..64)
+        .map(|_| {
+            registry
+                .snapshot(&ono_provider_api::Query::target("tick"))
+                .expect("a stream opens")
+        })
+        .collect();
+    until("the agent holds the client's connection", || {
+        agent.connections.live() == 1 && agent_holds_a_connection(port)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    *agent
+        .store
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = store_of(&[]);
+    let revoked = std::time::Instant::now();
+    until("the revoked session is ended", || {
+        agent.connections.live() == 0
+    })
+    .await;
+    while agent_holds_a_connection(port) {
+        assert!(
+            revoked.elapsed() < Duration::from_secs(5),
+            "§12.5: the revoked client's socket is closed within 5 s, still open after {:?}",
+            revoked.elapsed()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    drop(streams);
+    drop(link);
 }

@@ -2,7 +2,8 @@
 # recognised as reaching that host, on graded evidence (ADR-1098): `strong` where the far side's
 # own socket table holds the mirror of the connection, `inferred` on an address alone, and
 # `ambiguous` — no edge, nothing picked — where the evidence points at several links. The far
-# tables are read like any read, on request: `map links --connections`.
+# tables are read like any read, on request: `map links --connections` for every connection, and
+# `follow host --resolve` for the one the session stands on (v0.4.1 §34.3, review R2R-1).
 #
 # Two agents on 127.0.0.2 and 127.0.0.3, each with its own home and key. In one container every
 # agent shares the kernel's socket table and its boot, so each is proven to be this machine and a
@@ -44,6 +45,10 @@ run: |
   at "$a" "link host $B --transport tcp; map links --connections --json" 2>/dev/null | grep '^{' > /tmp/one.json
   at "$a" "link host $B --transport tcp; link host $C --transport tcp; map links --connections" > /tmp/two.txt 2>/dev/null
   at "$a" "link host $B --transport tcp; map links --json" 2>/dev/null | grep '^{' > /tmp/plain.json
+  # The request path from the place of one connection: B's own end of the shell's link to it,
+  # reached through B's process (its listener is the other socket it owns, named by its port).
+  at "$a" "link host $B --transport tcp; enter process $(cat "$b/pid"); follow socket 127.0.0.1; look; follow host --resolve; trail --json" > /tmp/follow.txt 2> /tmp/follow.err
+  at "$a" "link host $B --transport tcp; enter process $(cat "$b/pid"); follow socket 127.0.0.1; try { follow host } catch e { \$e | select help | to json }" > /tmp/unresolved.txt 2>&1
   kill "$(cat "$b/pid")" "$(cat "$c/pid")" 2>/dev/null
 
   echo "== the shell's own link connection reaches B, on both sides' evidence =="
@@ -58,6 +63,14 @@ run: |
   prove a1 "the text map lists the connection as ambiguous between B and C" \
     "grep -E 'ambiguous' /tmp/two.txt | grep -q \"$B\" && grep -E 'ambiguous' /tmp/two.txt | grep -q \"$C\""
 
+  echo "== follow host --resolve: the exit's request path (v0.4.1 §34.3) =="
+  prove f1 "follow reaches B's root along connection.reaches_host, crossing the link" \
+    "tail -1 /tmp/follow.txt | grep -qE '\"relation_id\":\"connection.reaches_host\",\"scope_crossing\":\{[^}]*\},\"host\":\"$B\"\}\]$'"
+  prove f2 "the crossing says the edge's confidence and evidence" \
+    "grep -qE 'reaches the linked host .$B. on strong evidence \(two_sided\)' /tmp/follow.err"
+  prove f3 "without --resolve the refusal names it" \
+    "grep -q 'follow host --resolve' /tmp/unresolved.txt"
+
   echo "== asked for, never by default =="
   prove p1 "a plain map links reads no far table" \
     "grep -q '\"correlations\":null' /tmp/plain.json && ! grep -q 'connection.reaches_host' /tmp/plain.json"
@@ -67,6 +80,9 @@ stdout-contains: PROVED c1
 stdout-contains: PROVED c2
 stdout-contains: PROVED c3
 stdout-contains: PROVED a1
+stdout-contains: PROVED f1
+stdout-contains: PROVED f2
+stdout-contains: PROVED f3
 stdout-contains: PROVED p1
 stdout-contains: done=ok
 stdout-not-contains: FAILED

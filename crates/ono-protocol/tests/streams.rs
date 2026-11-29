@@ -439,3 +439,27 @@ async fn should_end_every_stream_opened_while_the_link_is_failing() {
         }
     }
 }
+
+#[tokio::test]
+async fn should_not_keep_a_stream_open_for_a_request_that_could_not_be_framed() {
+    // Review R2R-12: a request too large for a frame is refused before it is sent, and the stream
+    // it was given is released rather than left holding one of `max_streams` for ever.
+    let fixture = common::try_connect(
+        common::client_config("testhost"),
+        common::server_config(),
+        None,
+    )
+    .await
+    .expect("the handshake succeeds");
+    let oversized = "x".repeat(ono_protocol::MAX_FRAME_PAYLOAD + 1);
+    let refused = fixture.link.query(
+        &ono_protocol::RemoteQuery::target("demo")
+            .option("padding", ono_value::Value::string(&oversized)),
+    );
+    assert!(refused.is_err(), "a request larger than a frame is refused");
+    assert!(
+        fixture.link.open_streams().is_empty(),
+        "and leaves no stream behind, got {:?}",
+        fixture.link.open_streams()
+    );
+}

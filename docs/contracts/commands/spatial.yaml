@@ -135,7 +135,7 @@ commands:
       - {name: relation, type: string, doc: "The relation to traverse: the word `look` prints for the exit, or the relation label the registry declares — `parent`, `socket`, `children` (v0.4 §6.4, §24.2)."}
       - {name: selector, type: string, doc: "Which neighbour, where the relation reaches more than one: `follow socket :443`, `follow file /etc/nginx/nginx.conf` (v0.4 §6.4)."}
     options:
-      - {name: resolve, type: bool, doc: "Pay for the relation even when it is classified `expensive` or `external`. v0.4.1 §34.3: a relation described as \"available on request\" must have a request path, and this is it (§34.2)."}
+      - {name: resolve, type: bool, doc: "Pay for the relation even when it is classified `expensive` or `external`. v0.4.1 §34.3: a relation described as \"available on request\" must have a request path, and this is it (§34.2). From a connection, `follow host --resolve` reads the linked hosts' connection and address tables — the reads and grading of `map links --connections`, for this one connection — and follows the edge their evidence supports, or says it is ambiguous, not permitted, partial or absent (ADR-1098)."}
     privilege: conditional
     streaming: false
     phase: S
@@ -144,7 +144,9 @@ commands:
       that names a canonical space is refused with `spatial.no_relation` and reached with `enter`
       instead; a relation this place has but no edge along is the same refusal; a relation the
       registry declares for another kind of place is `spatial.not_found`, because the name was
-      understood (v0.4 §11.1, §40).
+      understood (v0.4 §11.1, §40). Following an edge whose far end is a linked host's place
+      crosses the link visibly (§14.5): the step records the crossing and a line on the
+      diagnostic stream names it; where commands execute does not change.
     examples:
       - follow parent
       - follow socket :443

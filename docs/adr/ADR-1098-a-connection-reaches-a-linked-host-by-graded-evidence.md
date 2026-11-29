@@ -139,17 +139,53 @@ boot: it proves what that honestly can — the shell's own link connection is co
 agent proven to be this machine, ambiguity between two such agents is said, and nothing is read
 unasked.
 
-**The exit's request path (review COR-1).** The decision left a connection's `hosts` exit
-"available on request" with links held, and `follow host` (or `hosts`, or the relation's id),
-with `--resolve` or without, answered `spatial.unsupported` with the generic help "`follow
-<relation> --resolve` pays for it" — which paid for nothing, since no path in `follow` reads the
-far tables. v0.4.1 §34.3: "If a relationship is described as 'available on request', there MUST
-actually be a request path." The request path is `map links --connections`, and `follow` does not
-cross a link (§35.4: the map names the far root, `jump` stands on it). So the exit's detail now
-says "available on request: `map links --connections` reads it across the links", and `follow`
-along `connection.reaches_host` from a connection, by any of its words and with or without
-`--resolve`, refuses with that sentence and help naming `map links --connections` and `jump`,
-never `--resolve`. Encoded by
-`crates/ono-cli/tests/cross_host_correlation.rs::should_name_the_request_path_that_answers_whether_a_connection_reaches_a_linked_host`.
-Traversing the edge from `follow` — correlating the one connection on demand — is not built: it
-would cross a link from a command §35.4 keeps local.
+**The exit's request path (reviews COR-1, R2R-1).** The decision left a connection's `hosts`
+exit "available on request" with links held, and `follow host --resolve` refused, pointing at
+`map links --connections`. v0.4.1 §34.3: "v0.4.1 MUST resolve any state where `follow
+<relation>` refuses because the relation is expensive while another unrelated command can
+acquire it but the user has no way to request it through `follow`." So `--resolve` is the
+request path, and it is built:
+
+- `follow host --resolve` (or `hosts`, or `connection.reaches_host`) from a connection place on
+  this host correlates **that one connection** on demand: `correlate::follow` reads the far sides'
+  tables with the same `read_links` `map links --connections` gathers with (the same bounds:
+  at most `MAX_PEERS_ASKED` links, `MAX_SOCKETS`/`MAX_ADDRESSES` rows, `FAR_TIMEOUT` each, side by
+  side) and grades with the same `classify`. The spatial session is released while the far sides
+  answer and taken again to place the answer.
+- A unique verdict is the map's own edge: it is recorded on the connection with its confidence
+  and evidence (`look`, `near hosts` show it as any edge), the movement reaches the linked host's
+  root, and a line on the diagnostic stream says the confidence and basis — "this connection
+  reaches the linked host `B` on strong evidence (two_sided); crossed the link `B`".
+- `ambiguous` (the evidence names several links, or another link's table is partial) is
+  `spatial.ambiguous_selector` naming every candidate, partial ones marked — and nothing is
+  picked, with or without a selector (§14.5). No evidence: `spatial.no_relation`, "no linked
+  host is known to be reached by this connection". Nothing found while a far side refused its
+  tables: `spatial.permission_denied`, naming it `not_permitted`; while a table was partial or
+  unavailable: `spatial.remote_unavailable`, saying so. Each refusal's `details` are the
+  per-link entries `map links --connections` reports.
+- Without `--resolve` the exit stays "available on request: `follow hosts --resolve` reads it
+  across the links", and the refusal's help names `follow <word> --resolve`.
+
+**Why this is not the jump §35.4 forbids.** v0.4 §35.4 forbids `jump` to "silently establish
+arbitrary new network connections merely because a hostname resembles a known place"; it does
+not forbid reading through a link this session already holds, and §14.5 says what following
+such an edge must do: "Following this edge MUST visibly cross a remote boundary and MUST obey
+remote-link permissions." `follow` already reaches the far end of any edge whose end is on
+another host the same way (`session.arrive_at`, the boundary on the step): `back` across a
+link, a pinned remote place. Reaching the far root from a connection that reaches it is the
+map's own edge, traversed: no connection is opened (the reads use the held link, authorized by
+the far agent as `get socket` is), the step carries the `remote_host` crossing, and the crossing
+is said on the diagnostic stream as `jump` says it. What changes is the spatial session's place
+— where `look` and `near` observe — exactly as after `jump <link>`; where commands execute does
+not (`get`, `run` use this host's providers wherever the session stands).
+
+Tests: `crates/ono-cli/tests/cross_host_correlation.rs` against the far-side fixture —
+`should_follow_a_connection_to_the_linked_host_whose_far_side_mirrors_it` (the reviewer's
+reproduction, `look` then `follow host --resolve`, by all three words: the trail's last step is
+`connection.reaches_host` to the far root with a `remote_host` crossing, the diagnostic says
+`strong`, `two_sided` and the link; red before: E1009 pointing at `map links`),
+`…refuse_to_follow_a_connection_two_linked_hosts_both_mirror_and_name_them`,
+`…say_no_linked_host_is_known_to_be_reached_when_no_far_side_holds_the_mirror`,
+`…say_not_permitted_when_the_far_side_refuses_its_tables_to_follow`,
+`…name_resolve_as_the_request_path_of_a_connections_hosts_exit`. Acceptance case 458 follows
+the shell's own link connection from the far agent's process to the far root.

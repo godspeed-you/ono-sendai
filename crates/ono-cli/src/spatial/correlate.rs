@@ -257,6 +257,24 @@ struct Table {
     partial: bool,
 }
 
+/// Every link this session holds, with the root place of the host it reaches — the geography
+/// learned, so the root is a place this process can name (§19.1, §19.3).
+#[must_use]
+pub fn linked_roots() -> Vec<(LinkFacts, SpatialId)> {
+    crate::spatial::links::all()
+        .into_iter()
+        .map(|link| {
+            let scope = ono_spatial_core::SpatialScope::remote_host(
+                &link.name,
+                ono_spatial_core::BootIdentity::unknown_boot(&link.name),
+            );
+            ono_spatial_core::space::learn(&scope);
+            let root = ono_spatial_core::space::root().spatial_id_in(Some(&scope));
+            (link, root)
+        })
+        .collect()
+}
+
 /// Reads each linked host's connections and addresses, side by side, and this host's own
 /// established TCP connections (ADR-1098).
 ///
@@ -264,6 +282,20 @@ struct Table {
 /// the second hop asks no more; each far side answers within [`FAR_TIMEOUT`], so a gather costs
 /// at most that however many links there are.
 pub async fn gather(providers: &ProviderRegistry, hop1: &[(LinkFacts, SpatialId)]) -> Evidence {
+    let far = read_links(providers, hop1).await;
+    let local = if far.iter().any(Result::is_ok) {
+        read_local(providers).await
+    } else {
+        Ok(Table::default())
+    };
+    Evidence { far, local }
+}
+
+/// The far sides' tables, one read per link within the bounds [`gather`] states.
+async fn read_links(
+    providers: &ProviderRegistry,
+    hop1: &[(LinkFacts, SpatialId)],
+) -> Vec<Result<FarSide, Option<ErrorValue>>> {
     let mut asked = 0usize;
     let local_boot = local_boot(providers).await;
     let reads = hop1.iter().map(|(link, _)| {
@@ -288,13 +320,153 @@ pub async fn gather(providers: &ProviderRegistry, hop1: &[(LinkFacts, SpatialId)
             }
         }
     });
-    let far: Vec<Result<FarSide, Option<ErrorValue>>> = futures::future::join_all(reads).await;
-    let local = if far.iter().any(Result::is_ok) {
-        read_local(providers).await
-    } else {
-        Ok(Table::default())
+    futures::future::join_all(reads).await
+}
+
+/// The linked host one connection reaches, as `follow host --resolve` asks it (review R2R-1).
+#[derive(Debug)]
+pub struct Reached {
+    /// The link the evidence came from.
+    pub link: LinkFacts,
+    /// That host's root place.
+    pub root: SpatialId,
+    /// The edge, with its confidence and evidence, as `map links --connections` draws it.
+    pub edge: RelationshipEdge,
+    /// What the evidence was.
+    pub basis: Basis,
+}
+
+/// Correlates the one connection `record` describes with the hosts this session links to — the
+/// far reads and the grading of [`gather`] and [`classify`], for this connection alone, so
+/// `follow <relation> --resolve` is the request path of a connection's `hosts` exit (v0.4.1
+/// §34.3, ADR-1098). No session is held: the caller locks it to place what this returns.
+///
+/// # Errors
+///
+/// - `spatial.ambiguous_selector`, naming every candidate link, where the evidence cannot tell
+///   them apart or another link's table is partial (§14.5: nothing is picked);
+/// - `spatial.permission_denied` where nothing reaches a host and a far side refused its tables
+///   (`not_permitted`), so that host cannot be excluded;
+/// - `spatial.remote_unavailable` where nothing reaches a host and a far table was partial or
+///   unavailable, or no link was asked;
+/// - `spatial.no_relation` where every far table was read whole and none holds evidence;
+/// - `spatial.unsupported` where `record` is not an established TCP connection.
+pub async fn follow(
+    providers: &ProviderRegistry,
+    record: &RecordValue,
+    word: &str,
+    place: &SpatialId,
+    now: Timestamp,
+) -> Result<Reached, ErrorValue> {
+    let Some((here, there)) = established(record) else {
+        return Err(ErrorValue::new(
+            ono_core::ErrorCode::SpatialUnsupported,
+            format!(
+                "the `{word}` of this place is not read: it is not an established TCP connection"
+            ),
+        )
+        .with_help("only an established TCP connection can reach a linked host (ADR-1098)"));
     };
-    Evidence { far, local }
+    let hop1 = linked_roots();
+    let far = read_links(providers, &hop1).await;
+    let sides: Vec<Option<&FarSide>> = far.iter().map(|read| read.as_ref().ok()).collect();
+    let read: Vec<Value> = hop1
+        .iter()
+        .zip(&far)
+        .map(|((link, _), read)| link_entry(link, read))
+        .collect();
+    let connection = format!("tcp {here} → {there}");
+    match classify(here, there, &sides) {
+        Verdict::Reaches(index, basis) => {
+            let (link, root) = hop1[index].clone();
+            let edge = edge(place, &root, &link, here, there, basis, now);
+            Ok(Reached {
+                link,
+                root,
+                edge,
+                basis,
+            })
+        }
+        Verdict::Ambiguous(candidates, basis) => {
+            let names: Vec<String> = candidates
+                .iter()
+                .map(|index| {
+                    let name = &hop1[*index].0.name;
+                    if sides[*index].is_some_and(|side| side.partial) {
+                        format!("{name} (partial)")
+                    } else {
+                        name.clone()
+                    }
+                })
+                .collect();
+            Err(ErrorValue::new(
+                ono_core::ErrorCode::SpatialAmbiguousSelector,
+                format!(
+                    "the {connection} could reach {} linked hosts on `{}` evidence: {}",
+                    names.len(),
+                    basis.as_str(),
+                    names.join(", ")
+                ),
+            )
+            .with_metadata(
+                "details",
+                Value::list(names.iter().map(|name| Value::string(name))),
+            )
+            .with_help(
+                "the evidence cannot tell these links apart, or a partial table cannot exclude                  one, so nothing is picked (spec v0.4 §14.5); `map links --connections` shows                  what each link let this session read, and `jump <link>` stands on the one you                  mean (ADR-1098)",
+            ))
+        }
+        Verdict::Nowhere => {
+            let with = |wanted: &[&str]| -> Vec<String> {
+                hop1.iter()
+                    .zip(&far)
+                    .filter(|((link, _), read)| wanted.contains(&status_of(link, read).0))
+                    .map(|((link, _), _)| link.name.clone())
+                    .collect()
+            };
+            let (refused, incomplete, whole) = (
+                with(&["not_permitted"]),
+                with(&["partial", "unavailable"]),
+                with(&["read"]),
+            );
+            let (code, message) = if !refused.is_empty() {
+                (
+                    ono_core::ErrorCode::SpatialPermissionDenied,
+                    format!(
+                        "no linked host is known to be reached by this connection, and {} did not                          permit its tables to be read (not_permitted), so it cannot be excluded",
+                        refused.join(", ")
+                    ),
+                )
+            } else if !incomplete.is_empty() {
+                (
+                    ono_core::ErrorCode::SpatialRemoteUnavailable,
+                    format!(
+                        "no linked host is known to be reached by this connection, and the                          tables of {} were partial or unavailable, so it cannot be excluded",
+                        incomplete.join(", ")
+                    ),
+                )
+            } else if whole.is_empty() {
+                (
+                    ono_core::ErrorCode::SpatialRemoteUnavailable,
+                    "no linked host is known to be reached by this connection: no link this                      session holds is connected and answered by an agent"
+                        .to_owned(),
+                )
+            } else {
+                (
+                    ono_core::ErrorCode::SpatialNoRelation,
+                    format!(
+                        "no linked host is known to be reached by this connection: the tables of                          {} hold no evidence of it",
+                        whole.join(", ")
+                    ),
+                )
+            };
+            Err(ErrorValue::new(code, message)
+                .with_metadata("details", Value::list(read))
+                .with_help(
+                    "`details` says what each link let this session read; `map links                      --connections` reads the same for every connection (ADR-1098)",
+                ))
+        }
+    }
 }
 
 /// Places the connections `evidence` maps to a linked host (ADR-1098).
@@ -579,7 +751,21 @@ async fn read(
 
 /// What one link let this session read.
 fn link_entry(link: &LinkFacts, read: &Result<FarSide, Option<ErrorValue>>) -> Value {
-    let (status, reason) = match read {
+    let (status, reason) = status_of(link, read);
+    entry([
+        ("subject", Value::string("link")),
+        ("link", Value::string(&link.name)),
+        ("status", Value::string(status)),
+        ("reason", reason),
+    ])
+}
+
+/// What one link let this session read, as a status word and its reason.
+fn status_of(
+    link: &LinkFacts,
+    read: &Result<FarSide, Option<ErrorValue>>,
+) -> (&'static str, Value) {
+    match read {
         Ok(side) if side.partial => (
             "partial",
             Value::string(&format!(
@@ -606,13 +792,7 @@ fn link_entry(link: &LinkFacts, read: &Result<FarSide, Option<ErrorValue>>) -> V
             },
             Value::string(error.message()),
         ),
-    };
-    entry([
-        ("subject", Value::string("link")),
-        ("link", Value::string(&link.name)),
-        ("status", Value::string(status)),
-        ("reason", reason),
-    ])
+    }
 }
 
 fn entry<const N: usize>(fields: [(&str, Value); N]) -> Value {

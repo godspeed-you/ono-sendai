@@ -798,14 +798,19 @@ fn store_io_error(path: &Path, error: &std::io::Error) -> ErrorValue {
         std::io::ErrorKind::NotFound => ErrorCode::IoNotFound,
         _ => ErrorCode::IoPermissionDenied,
     };
-    ErrorValue::new(
-        code,
+    // A held lock is the directory's, and is reported as the directory it is (review R2R-12).
+    let message = if code == ErrorCode::IoBusy {
+        format!(
+            "the authorization store in the directory {} could not be written: {error}",
+            path.display()
+        )
+    } else {
         format!(
             "the authorization store at {} could not be written: {error}",
             path.display()
-        ),
-    )
-    .with_help(
+        )
+    };
+    ErrorValue::new(code, message).with_help(
         "the previous store is untouched: an update writes a temporary beside it and renames it \
          into place, so a failure never leaves half a policy (v0.4.1 section 9.8)",
     )

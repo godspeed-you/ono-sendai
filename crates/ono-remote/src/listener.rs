@@ -459,6 +459,7 @@ impl ListeningAgent {
             authorization: Arc::clone(&self.authorization),
             config: self.config.clone(),
             limits: self.limits.clone(),
+            lingering: Arc::new(tokio::sync::Semaphore::new(MAX_LINGERING_REFUSALS)),
         });
         loop {
             let (stream, from) = match self.listener.accept_tcp().await {
@@ -526,6 +527,33 @@ struct Serving {
     authorization: AuthorizationSource,
     config: AgentConfig,
     limits: Limits,
+    /// Room for refused strangers' sockets that are read out after their refusal was written,
+    /// outside the pending-handshake ceiling (review R2R-5).
+    lingering: Arc<tokio::sync::Semaphore>,
+}
+
+/// How many refused strangers' sockets may be read out at once, each for at most the handshake
+/// timeout after its refusal was written, so the refusal is not reset away before the peer reads
+/// it; past it a refused socket is closed as soon as its refusal is written. Their
+/// pending-handshake slots are already given back (review R2R-5, ADR-1057).
+pub const MAX_LINGERING_REFUSALS: usize = 64;
+
+/// Refuses a peer the store's answer has already decided, without waiting for its `Hello`, and
+/// gives its pending-handshake slot back once the refusal is written (review R2R-5).
+async fn refuse_stranger<T: ono_protocol::Transport>(
+    transport: T,
+    refusal: &ErrorValue,
+    limits: &Limits,
+    handshake_slot: HandshakeSlot,
+    lingering: &Arc<tokio::sync::Semaphore>,
+) {
+    let Ok(left) = ono_protocol::refuse_at_once(transport, refusal, limits).await else {
+        return;
+    };
+    drop(handshake_slot);
+    if let Ok(_room) = Arc::clone(lingering).try_acquire_owned() {
+        left.drain(limits.handshake_timeout()).await;
+    }
 }
 
 /// Answers one accepted socket, from the TLS handshake to the end of the session.
@@ -542,6 +570,7 @@ async fn serve_one(
         authorization,
         config,
         limits,
+        lingering,
     } = serving;
     let record = |event: AuditEvent| audit.record(&event.with_source_address(Some(&source)));
 
@@ -605,9 +634,14 @@ async fn serve_one(
                     .with_error_code(error.code()),
             );
             ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
-            let _ =
-                ono_protocol::refuse_by(transport, &as_told_to_the_peer(&error), limits, deadline)
-                    .await;
+            refuse_stranger(
+                transport,
+                &as_told_to_the_peer(&error),
+                limits,
+                handshake_slot,
+                lingering,
+            )
+            .await;
             return;
         }
     };
@@ -620,7 +654,8 @@ async fn serve_one(
                 .with_peer(fingerprint)
                 .with_error_code(refusal.code()),
         );
-        let _ = ono_protocol::refuse_by(transport, &refusal, limits, deadline).await;
+        // Decided now, from the key TLS proved: no `Hello` can change it, so none is waited for.
+        refuse_stranger(transport, &refusal, limits, handshake_slot, lingering).await;
         return;
     }
 

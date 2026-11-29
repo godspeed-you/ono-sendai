@@ -37,6 +37,8 @@ pub(crate) async fn with_pins(
     for (name, id) in crate::spatial::pins::resolved_pins(&pins, session.index(), now) {
         pins.rebind(&name, id);
     }
+    // A host only a far agent reported keeps its geography while a pin lies in it (R2R-8).
+    ono_spatial_core::space::hold(pins.pins().map(|pin| pin.spatial_id().clone()));
     session.set_pins(pins);
     Ok(())
 }
@@ -1732,26 +1734,24 @@ impl CommandImpl for Follow {
             // orientation query merely declined to spend the budget on; `--resolve` is the
             // request for the rest — a relation whose class is `expensive` or `external`, which a
             // named `follow` still will not pay for by itself (§34.2, ADR-0495).
-            // ADR-1098: whether a connection reaches a linked host is read across the links —
-            // the far sides' connection tables — and `follow` crosses no link (§35.4), so no
-            // `--resolve` pays for it here. The request that does is named (v0.4.1 §34.3).
+            // ADR-1098, review R2R-1: whether a connection reaches a linked host is read across
+            // the links — the far sides' connection tables — so it is an exit no view spends
+            // unasked, and `--resolve` is its request path: the one connection is correlated now,
+            // by the reads and the grading `map links --connections` uses, outside the session.
             if specs[0].id == "connection.reaches_host"
                 && object_type.is_a(ono_spatial_core::SpatialType::Connection)
                 && !crate::spatial::links::all().is_empty()
             {
-                return Err(ErrorValue::new(
-                    ErrorCode::SpatialUnsupported,
-                    format!(
-                        "the `{relation}` of this connection is not read by `follow`: \
-                         {}",
-                        crate::spatial::relations::CORRELATION_REQUEST
-                    ),
+                return follow_to_linked_host(
+                    ctx.providers(),
+                    session,
+                    here,
+                    &relation,
+                    wanted.as_deref(),
+                    arguments.flag("resolve"),
+                    now,
                 )
-                .with_help(
-                    "`map links --connections` correlates this host's connections with the \
-                     hosts this session links to and draws the edge on its evidence; `jump \
-                     <link>` stands on a linked host (spec v0.4 §14.5, §35.4; ADR-1098)",
-                ));
+                .await;
             }
             let interest = crate::spatial::relations::Interest::here()
                 .along(Some(relation.clone()))
@@ -1882,6 +1882,100 @@ impl CommandImpl for Follow {
             Ok(Outcome::Values(ValueStream::from_values(Vec::new())))
         })
     }
+}
+
+/// `follow host --resolve` from a connection place: the linked host it reaches, correlated on
+/// demand (v0.4.1 §34.3, v0.4 §14.5, ADR-1098).
+///
+/// The session is let go while the far sides are read — a `look` is not held behind a peer that
+/// answers nothing (review ARC-2) — and taken again to place the answer. A unique verdict is the
+/// map's own edge: it is recorded on the connection with its confidence and evidence, the
+/// movement reaches the far root exactly as `follow` reaches the far end of any edge on another
+/// host, and the crossing is said (§14.5: "Following this edge MUST visibly cross a remote
+/// boundary"). Nothing about where commands execute changes: `get`, `run` and the rest use this
+/// host's providers wherever the session stands; only the spatial session's place moves, as a
+/// `jump` across the link moves it.
+async fn follow_to_linked_host(
+    providers: &ono_provider_api::ProviderRegistry,
+    session: crate::spatial::session::SpatialSession,
+    here: ono_spatial_core::SpatialId,
+    relation: &str,
+    wanted: Option<&str>,
+    resolve: bool,
+    now: Timestamp,
+) -> Result<Outcome, ErrorValue> {
+    if !resolve {
+        return Err(ErrorValue::new(
+            ErrorCode::SpatialUnsupported,
+            format!(
+                "the `{relation}` of this connection has not been read: {}",
+                crate::spatial::relations::CORRELATION_REQUEST
+            ),
+        )
+        .with_help(format!(
+            "`follow {relation} --resolve` reads the far sides' connection and address tables              and follows the edge their evidence supports; `map links --connections` does the              same for every connection (v0.4.1 §34.3; ADR-1098)"
+        )));
+    }
+    let local = session
+        .index()
+        .get(&here)
+        .is_some_and(|entry| !entry.object().scope().is_remote());
+    if !local || session.current_scope().is_remote() {
+        return Err(ErrorValue::new(
+            ErrorCode::SpatialUnsupported,
+            "a linked host is correlated with this host's own connections; this connection is              on a linked host",
+        )
+        .with_help("`home` returns to the local host (spec v0.4 §19.2, ADR-1098)"));
+    }
+    let record = session.record_of(&here).cloned().ok_or_else(|| {
+        ErrorValue::new(
+            ErrorCode::SpatialUnsupported,
+            format!("the `{relation}` of this connection is not read: its record is not known"),
+        )
+        .with_help("`look` observes the connection again (spec v0.4 §33.2)")
+    })?;
+    drop(session);
+
+    let reached =
+        crate::spatial::correlate::follow(providers, &record, relation, &here, now).await?;
+    if let Some(text) = wanted.filter(|text| *text != reached.link.name) {
+        return Err(ErrorValue::new(
+            ErrorCode::SpatialNotFound,
+            format!(
+                "no `{relation}` of this connection answers to `{text}`: it reaches `{}`",
+                reached.link.name
+            ),
+        ));
+    }
+
+    let mut session = spatial_session().await;
+    let relation_type = *reached.edge.relation();
+    let confidence = reached.edge.confidence();
+    {
+        let (index, _) = session.absorb_with();
+        index.clear_withheld(&here, "hosts");
+        index.record_edge(reached.edge);
+    }
+    let link = reached.link.name.clone();
+    ono_core::diagnostic!(
+        "{}: this connection reaches the linked host `{link}` on {} evidence ({}); crossed the          link `{link}`; this place is remote, on host {link}",
+        ono_core::SHORT_NAME,
+        confidence.as_str(),
+        reached.basis.as_str()
+    );
+    crate::spatial::links::attach(&link);
+    let step = crate::spatial::movement::step_across(
+        &session,
+        now,
+        here,
+        reached.root.clone(),
+        Movement::Follow,
+    )
+    .along(relation_type)
+    .spelled(relation);
+    session.trail_mut().record(step);
+    session.arrive_at(&reached.root, now);
+    Ok(Outcome::Values(ValueStream::from_values(Vec::new())))
 }
 
 /// `follow <relation>` at the session's historical coordinate (v0.5 §14.1, §14.3).

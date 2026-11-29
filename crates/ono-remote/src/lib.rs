@@ -49,7 +49,7 @@ pub use agentless::{
 pub use audit::StderrAudit;
 pub use client::{RemoteLink, RemoteProvider};
 pub use identity::PeerIdentity;
-pub use listener::{ConnectionRegistry, ListeningAgent};
+pub use listener::{ConnectionRegistry, ListeningAgent, MAX_LINGERING_REFUSALS};
 pub use retag::retag_value;
 pub use temporal::{RemoteIngest, clock_identity};
 pub use tls::{

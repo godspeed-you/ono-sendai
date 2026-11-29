@@ -2,9 +2,11 @@
 //!
 //! # Why the outbound queue is not itself bounded
 //!
-//! What bounds a link's memory is **credit**, not the queue: a producer may not put a data
-//! message on the wire until its consumer has granted room for it (see [`crate::link`]), so at
-//! most `max_streams × credit_window` data frames can be waiting to be written at any moment,
+//! What bounds a link's memory is **credit and the slots**, not the queue: a producer may not put
+//! a data message on the wire until its consumer has granted room for it (see [`crate::link`]),
+//! and never has more than its window of frames waiting to be written whatever credit is granted;
+//! a stream keeps its place among `max_streams` until the writer has taken its last frame (ADR-1115).
+//! So at most `max_streams × (credit_window + 1)` stream frames can be waiting at any moment,
 //! whatever the queue's capacity.
 //!
 //! Bounding the queue on top of that would buy nothing and cost something important: a full
@@ -17,15 +19,17 @@
 //! An agent also writes frames that no credit governs, because its peer asked for them and they
 //! cost the peer nothing to ask: the answer to a probe (ADR-1095) and the refusal of a stream
 //! beyond `max_streams`. A peer that asks for them and never reads would grow the queue without
-//! limit. So they are counted: at most [`MAX_UNCREDITED_FRAMES`] may wait to be written at once,
-//! and a sink asked for one more refuses it with [`Overrun`] — the session then ends with
-//! a structured refusal (ADR-1115). An honest peer, which reads what it asked for, never comes near
-//! the allowance.
+//! limit. So they are counted: at most
+//! [`Limits::max_uncredited_frames`](crate::Limits::max_uncredited_frames) may wait to be written
+//! at once, and a sink asked for one more refuses it with [`Overrun`] — the agent then ends the
+//! session with its own error (E0602) and an audit record; nothing more is written to a peer that
+//! is not reading (ADR-1115). An honest peer, which reads what it asked for, never comes near the
+//! allowance.
 //!
 //! # Why the writer has deadlines
 //!
 //! A peer that stops reading leaves the writer blocked in `write_all`. While the session lives, a
-//! write that makes no progress for [`WRITE_DEADLINE`] ends the connection: a link that cannot
+//! write that makes no progress for [`WRITE_DEADLINE`](crate::WRITE_DEADLINE) ends the connection: a link that cannot
 //! deliver a frame in that long is not one anybody is reading. Once the session has ended — the
 //! caller hung up, the agent revoked it, the serving loop returned — what is still queued gets
 //! at most the handshake timeout to leave, and then the socket is dropped, so a peer that stops
@@ -39,7 +43,6 @@
 //! it or the link fails.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytes::BytesMut;
 use ono_value::ErrorValue;
@@ -48,12 +51,6 @@ use tokio::sync::mpsc;
 
 use crate::error::unreachable;
 use crate::{FRAME_HEADER_LEN, Frame, Limits, decode, encode};
-
-/// How many frames no credit governs may wait to be written at once (ADR-1115).
-pub const MAX_UNCREDITED_FRAMES: usize = 1024;
-
-/// How long one write may make no progress while a session lives (ADR-1115).
-pub const WRITE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The far end is gone: the link failed, or the writer stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,15 +61,45 @@ pub(crate) struct Gone;
 pub(crate) enum Refused {
     /// The far end is gone.
     Gone,
-    /// [`MAX_UNCREDITED_FRAMES`] are already waiting: the peer is not reading what it asked for.
+    /// [`MAX_UNCREDITED_FRAMES`](crate::MAX_UNCREDITED_FRAMES) are already waiting: the peer is not reading what it asked for.
     Overrun,
 }
 
+/// Why the writer gave up while the session still lived (review R2R-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteFailure {
+    /// Nothing was accepted for the write deadline: the peer is not reading.
+    Stalled(std::time::Duration),
+    /// The transport failed while a frame was written.
+    Failed,
+}
+
+impl WriteFailure {
+    /// The error the session — the serving loop, every open stream of a link — ends with.
+    pub(crate) fn error(self) -> ErrorValue {
+        match self {
+            Self::Stalled(deadline) => unreachable(format!(
+                "the peer accepted nothing written to it for {} ms: it is not reading",
+                deadline.as_millis()
+            ))
+            .with_metadata(
+                "timeout_ms",
+                ono_value::Value::Int(deadline.as_millis() as i128),
+            ),
+            Self::Failed => unreachable("the link failed while a frame was written"),
+        }
+    }
+}
+
+/// Something a queued frame holds until the writer has taken it off the queue: a unit of the
+/// allowance of unread answers, a unit of its stream's window, the stream's slot (ADR-1115).
+/// Dropping it gives back what it holds.
+pub(crate) type Held = Box<dyn std::any::Any + Send>;
+
 /// What the writer task is asked to do next.
-#[derive(Debug)]
 enum Outbound {
-    /// Put this frame on the wire; `true` when no credit governs it.
-    Frame(Frame, bool),
+    /// Put this frame on the wire, then let go of what it holds.
+    Frame(Frame, Option<Held>),
     /// Flush what is queued ahead of this and shut the wire down.
     ///
     /// Hanging up is a queue entry rather than dropping the sink because the sink is shared:
@@ -82,41 +109,99 @@ enum Outbound {
 }
 
 /// Where every frame this end sends is queued for the writer task.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct FrameSink {
     sender: mpsc::UnboundedSender<Outbound>,
-    /// Frames no credit governs that are queued and not yet written.
-    uncredited: Arc<AtomicUsize>,
-    /// Set once the session has ended: the writer's last deadline starts.
-    closing: Arc<tokio::sync::watch::Sender<bool>>,
+    /// The allowance of frames no credit governs that may be queued and not yet taken.
+    uncredited: Arc<tokio::sync::Semaphore>,
+    /// How the session ended, once it has: the writer's last deadline starts.
+    closing: Arc<tokio::sync::watch::Sender<Closing>>,
+    /// Set when the writer gave up while the session lived.
+    failed: tokio::sync::watch::Receiver<Option<WriteFailure>>,
+}
+
+impl std::fmt::Debug for FrameSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FrameSink")
+            .field("uncredited_room", &self.uncredited.available_permits())
+            .finish_non_exhaustive()
+    }
 }
 
 impl FrameSink {
     /// Queues a frame. Never waits: see the module documentation.
     pub(crate) fn send(&self, frame: Frame) -> Result<(), Gone> {
         self.sender
-            .send(Outbound::Frame(frame, false))
+            .send(Outbound::Frame(frame, None))
+            .map_err(|_| Gone)
+    }
+
+    /// Queues a frame that holds `held` until the writer has taken it: a frame of a stream
+    /// holds a unit of that stream's window, its last frame the stream's slot. Where the writer
+    /// is gone, `held` is let go at once.
+    pub(crate) fn send_holding(&self, frame: Frame, held: Held) -> Result<(), Gone> {
+        self.sender
+            .send(Outbound::Frame(frame, Some(held)))
             .map_err(|_| Gone)
     }
 
     /// Queues a frame no credit governs — a probe's answer, a refusal of a stream — within the
-    /// allowance of [`MAX_UNCREDITED_FRAMES`].
+    /// allowance of [`MAX_UNCREDITED_FRAMES`](crate::MAX_UNCREDITED_FRAMES).
     pub(crate) fn send_uncredited(&self, frame: Frame) -> Result<(), Refused> {
-        if self.uncredited.fetch_add(1, Ordering::SeqCst) >= MAX_UNCREDITED_FRAMES {
-            self.uncredited.fetch_sub(1, Ordering::SeqCst);
+        let Ok(permit) = Arc::clone(&self.uncredited).try_acquire_owned() else {
             return Err(Refused::Overrun);
-        }
+        };
         self.sender
-            .send(Outbound::Frame(frame, true))
+            .send(Outbound::Frame(frame, Some(Box::new(permit))))
             .map_err(|_| Refused::Gone)
+    }
+
+    /// Resolves when the writer has given up while the session lived — its peer stopped reading,
+    /// or the transport failed — and never otherwise: the session cannot go on without it.
+    pub(crate) async fn failed(&self) -> WriteFailure {
+        let mut failed = self.failed.clone();
+        loop {
+            if let Some(failure) = *failed.borrow_and_update() {
+                return failure;
+            }
+            if failed.changed().await.is_err() {
+                // The writer ended without failing: a hang-up, which its owner asked for.
+                return std::future::pending().await;
+            }
+        }
     }
 
     /// Flushes everything queued so far, then shuts the transport down — within the handshake
     /// timeout: a peer that does not read is not waited for longer.
     pub(crate) fn hangup(&self) {
         let _ = self.sender.send(Outbound::Hangup);
-        self.closing.send_replace(true);
+        self.closing.send_if_modified(|closing| {
+            let modified = *closing == Closing::Live;
+            if modified {
+                *closing = Closing::HungUp;
+            }
+            modified
+        });
     }
+
+    /// Lets the socket go at once: nothing still queued is written. For a session ended from
+    /// outside — a revocation, a shutdown — whose peer is owed nothing further (v0.4.1 §12.5,
+    /// review R2R-4).
+    pub(crate) fn abandon(&self) {
+        let _ = self.sender.send(Outbound::Hangup);
+        self.closing.send_replace(Closing::Abandoned);
+    }
+}
+
+/// How far the session behind a writer has ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Closing {
+    /// It has not.
+    Live,
+    /// Its owner hung up: what is queued gets the handshake timeout to leave.
+    HungUp,
+    /// It was ended from outside: nothing more is written.
+    Abandoned,
 }
 
 /// Runs the writing half of a connection until the sink is dropped, the transport fails, or a
@@ -126,56 +211,110 @@ where
     W: AsyncWrite + Send + Unpin + 'static,
 {
     let (sender, mut receiver) = mpsc::unbounded_channel::<Outbound>();
-    let uncredited = Arc::new(AtomicUsize::new(0));
-    let (closing, mut closed) = tokio::sync::watch::channel(false);
-    let counted = Arc::clone(&uncredited);
+    let uncredited = Arc::new(tokio::sync::Semaphore::new(limits.max_uncredited_frames()));
+    let write_deadline = limits.write_deadline();
+    let (closing, mut closed) = tokio::sync::watch::channel(Closing::Live);
+    let (failing, failed) = tokio::sync::watch::channel(None);
     tokio::spawn(async move {
         let mut writer = writer;
         let mut buffer = BytesMut::new();
         // Once the session has ended, everything left must be written by this moment.
         let mut close_by: Option<tokio::time::Instant> = None;
         let linger = limits.handshake_timeout();
+        // Whether the session's end can still change: once abandoned, or once every sink is
+        // gone, nothing more will be said.
+        let mut listening = true;
+        let ended = |changed: Result<(), tokio::sync::watch::error::RecvError>,
+                     closed: &tokio::sync::watch::Receiver<Closing>,
+                     close_by: &mut Option<tokio::time::Instant>,
+                     listening: &mut bool| {
+            let now = tokio::time::Instant::now();
+            let state = if changed.is_err() {
+                *listening = false;
+                Closing::HungUp
+            } else {
+                *closed.borrow()
+            };
+            match state {
+                Closing::Live => {}
+                Closing::HungUp => {
+                    *close_by = Some(close_by.map_or(now + linger, |at| at.min(now + linger)));
+                }
+                Closing::Abandoned => {
+                    *listening = false;
+                    *close_by = Some(now);
+                }
+            }
+        };
         loop {
             let outbound = tokio::select! {
                 biased;
-                outbound = receiver.recv() => outbound,
                 () = until(close_by) => break,
-                changed = closed.changed(), if close_by.is_none() => {
-                    if changed.is_err() || *closed.borrow() {
-                        close_by = Some(tokio::time::Instant::now() + linger);
-                    }
+                changed = closed.changed(), if listening => {
+                    ended(changed, &closed, &mut close_by, &mut listening);
                     continue;
                 }
+                outbound = receiver.recv() => outbound,
             };
             let Some(outbound) = outbound else { break };
-            let (frame, free) = match outbound {
-                Outbound::Frame(frame, free) => (frame, free),
+            let frame = match outbound {
+                // What the frame held is given back as it leaves the queue.
+                Outbound::Frame(frame, _held) => frame,
                 Outbound::Hangup => break,
             };
-            if free {
-                counted.fetch_sub(1, Ordering::SeqCst);
-            }
             buffer.clear();
             if encode(&frame, &limits, &mut buffer).is_err() {
                 // A frame this end built that this end would refuse to read is a bug here, not a
                 // fault of the peer; stopping is better than putting it on the wire.
+                failing.send_replace(Some(WriteFailure::Failed));
                 break;
             }
+            // The deadline is on *progress* (review R2R-6): it runs from the last moment the
+            // transport accepted bytes, so a large frame over a slow link that keeps moving is
+            // never cut, and one that accepts nothing for the deadline is.
+            let progressed = std::sync::Mutex::new(tokio::time::Instant::now());
             let write = async {
-                writer.write_all(&buffer).await?;
+                let mut at = 0;
+                while at < buffer.len() {
+                    let accepted = writer.write(&buffer[at..]).await?;
+                    if accepted == 0 {
+                        return Err(std::io::Error::from(std::io::ErrorKind::WriteZero));
+                    }
+                    at += accepted;
+                    *progressed
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        tokio::time::Instant::now();
+                }
                 writer.flush().await
             };
             tokio::pin!(write);
-            let deadline = tokio::time::Instant::now() + WRITE_DEADLINE;
+            let mut deadline = tokio::time::Instant::now() + write_deadline;
             let written = loop {
                 let by = close_by.map_or(deadline, |at| at.min(deadline));
                 tokio::select! {
-                    written = &mut write => break written.is_ok(),
-                    () = tokio::time::sleep_until(by) => break false,
-                    changed = closed.changed(), if close_by.is_none() => {
-                        if changed.is_err() || *closed.borrow() {
-                            close_by = Some(tokio::time::Instant::now() + linger);
+                    written = &mut write => {
+                        if written.is_err() && close_by.is_none() {
+                            failing.send_replace(Some(WriteFailure::Failed));
                         }
+                        break written.is_ok();
+                    }
+                    () = tokio::time::sleep_until(by) => {
+                        let moved = *progressed
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            + write_deadline;
+                        if by == deadline && moved > deadline {
+                            deadline = moved;
+                            continue;
+                        }
+                        if close_by.is_none() {
+                            failing.send_replace(Some(WriteFailure::Stalled(write_deadline)));
+                        }
+                        break false;
+                    }
+                    changed = closed.changed(), if listening => {
+                        ended(changed, &closed, &mut close_by, &mut listening);
                     }
                 }
             };
@@ -191,6 +330,7 @@ where
         sender,
         uncredited,
         closing: Arc::new(closing),
+        failed,
     }
 }
 
