@@ -162,3 +162,18 @@ should_send_a_table_whose_next_hop_reported_an_over_long_field_without_it`,
 `::should_refuse_an_oversized_table_as_a_mismatch_and_keep_the_link`,
 `::should_refuse_a_field_longer_than_the_bound_as_a_mismatch_and_keep_the_link`,
 `::should_refuse_a_link_state_or_transport_this_build_does_not_define`.
+
+## Amendment (v0.6.6 remediation, reviews SEC-7, R2R-8)
+
+A host learned only because a far agent reported it is kept within `MAX_REPORTED_HOSTS`, oldest
+forgotten first, so a peer that answers every map with fresh names cannot grow a long-lived
+shell's geography for ever (SEC-7). The bound was 256, smaller than what one `map links --depth 2`
+can report (`MAX_PEERS_ASKED` 32 × `MAX_LINK_TABLE_ENTRIES` 64 = 2,048): the map's own earlier
+hop-2 hosts lost their geography while it was drawn. It is now 2,048, and a compile-time
+assertion in `federation.rs` keeps it at least that product. Never forgotten, beside a host this
+session links to: the host the session stands on, and a reported host a pin or bookmark lies in —
+`with_pins` tells the geography which places are pinned every time the pins are read. Where every
+reported host is kept that way, the bound waits rather than forgetting one the user chose.
+Tests: `crates/ono-spatial-core/src/space.rs::reported_hosts::should_keep_every_host_of_the_largest_second_hop_one_map_can_draw`
+(red at 256) and `…::should_never_forget_a_reported_host_a_pin_is_held_under`. The figure is a row
+of `docs/contracts/hardening/limits.yaml`'s `fixed_bounds`.

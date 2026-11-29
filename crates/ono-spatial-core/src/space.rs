@@ -179,6 +179,9 @@ struct Geographies {
     /// The hosts learned only because a far agent reported them, oldest first — bounded by
     /// [`MAX_REPORTED_HOSTS`], unlike the hosts this session links to.
     reported: std::collections::VecDeque<SpatialScope>,
+    /// The places the user holds a pin or bookmark on: a reported host one of them is in is never
+    /// forgotten (review R2R-8).
+    held: std::collections::BTreeSet<crate::SpatialId>,
 }
 
 impl Geographies {
@@ -192,6 +195,7 @@ impl Geographies {
             known,
             hosts: Vec::new(),
             reported: std::collections::VecDeque::new(),
+            held: std::collections::BTreeSet::new(),
         }
     }
 
@@ -215,26 +219,47 @@ impl Geographies {
         self.learn(scope);
         self.reported.push_back(scope.clone());
         while self.reported.len() > MAX_REPORTED_HOSTS {
-            let Some(oldest) = self.reported.pop_front() else {
+            // The oldest the session neither stands on nor holds a pin under; where every one of
+            // them is kept, the bound waits for the user to let one go.
+            let Some(position) = self
+                .reported
+                .iter()
+                .position(|host| self.standing.as_ref() != Some(host) && !self.is_held(host))
+            else {
                 break;
             };
-            if self.standing.as_ref() == Some(&oldest) {
-                self.reported.push_back(oldest);
+            let Some(oldest) = self.reported.remove(position) else {
                 break;
-            }
+            };
             for space in SPACES {
                 self.known.remove(&space.spatial_id_in(Some(&oldest)));
             }
             self.hosts.retain(|host| host != &oldest);
         }
     }
+
+    /// Whether a pinned place lies in `host`'s geography.
+    fn is_held(&self, host: &SpatialScope) -> bool {
+        self.held.iter().any(|id| {
+            self.known
+                .get(id)
+                .is_some_and(|(_, scope)| scope.as_ref() == Some(host))
+        })
+    }
+
+    fn hold(&mut self, places: impl IntoIterator<Item = crate::SpatialId>) {
+        self.held = places.into_iter().collect();
+    }
 }
 
 /// The most hosts a process keeps learned only because a far agent reported them (review SEC-7):
 /// a hostile peer that answers every `map links --depth 2` with fresh names must not grow a
 /// long-lived shell's geography for ever. The oldest is forgotten first; a host this session links
-/// to is never forgotten.
-pub const MAX_REPORTED_HOSTS: usize = 256;
+/// to, stands on or holds a pin under is never forgotten (review R2R-8).
+///
+/// At least what one map can report — 32 peers asked, 64 links each — so the hosts of the map
+/// being drawn stay known for that map and the movements that follow it.
+pub const MAX_REPORTED_HOSTS: usize = 2048;
 
 fn geographies() -> &'static RwLock<Geographies> {
     static GEOGRAPHIES: OnceLock<RwLock<Geographies>> = OnceLock::new();
@@ -284,6 +309,14 @@ pub fn learn_reported(scope: &SpatialScope) {
     }
     if let Ok(mut geographies) = geographies().write() {
         geographies.learn_reported(scope);
+    }
+}
+
+/// Tells the geography which places the user holds a pin or bookmark on: a reported host one of
+/// them lies in is kept however many hosts are reported after it (review R2R-8).
+pub fn hold(places: impl IntoIterator<Item = crate::SpatialId>) {
+    if let Ok(mut geographies) = geographies().write() {
+        geographies.hold(places);
     }
 }
 
@@ -732,6 +765,46 @@ mod reported_hosts {
             geographies
                 .known
                 .contains_key(&id(&format!("reported-{}", MAX_REPORTED_HOSTS + 9)))
+        );
+    }
+
+    #[test]
+    fn should_keep_every_host_of_the_largest_second_hop_one_map_can_draw() {
+        // Review R2R-8: one `map links --depth 2` asks 32 peers for up to 64 links each. The map
+        // being drawn, and the movements that follow it, need every one of those hosts known.
+        let mut geographies = Geographies::local();
+        let one_map = 32 * 64;
+        for index in 0..one_map {
+            geographies.learn_reported(&host(&format!("reported-{index}")));
+        }
+        let id = |name: &str| root().spatial_id_in(Some(&host(name)));
+        for index in 0..one_map {
+            assert!(
+                geographies
+                    .known
+                    .contains_key(&id(&format!("reported-{index}"))),
+                "host {index} of one map is still known"
+            );
+        }
+    }
+
+    #[test]
+    fn should_never_forget_a_reported_host_a_pin_is_held_under() {
+        let mut geographies = Geographies::local();
+        let pinned = host("pinned");
+        geographies.learn_reported(&pinned);
+        let place = root().spatial_id_in(Some(&pinned));
+        geographies.hold([place.clone()]);
+        for index in 0..MAX_REPORTED_HOSTS + 10 {
+            geographies.learn_reported(&host(&format!("reported-{index}")));
+        }
+        assert!(
+            geographies.known.contains_key(&place),
+            "a host the user holds a pin under keeps its geography"
+        );
+        assert!(
+            geographies.reported.len() <= MAX_REPORTED_HOSTS + 1,
+            "and the bound still holds for the rest"
         );
     }
 }

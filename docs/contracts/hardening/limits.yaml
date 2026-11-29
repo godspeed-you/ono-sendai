@@ -338,14 +338,15 @@ fixed_bounds:
       The longest refusal sentence a client keeps from a far side's `Reject`; a longer one is cut,
       so a far side cannot make the client render or store an arbitrary amount of text.
   - key: spatial.max_reported_hosts
-    value: 256
+    value: 2048
     unit: hosts
     field: MAX_REPORTED_HOSTS
     enforced_by: ono-spatial-core
     spec: "v0.4 §19.3; ADR-1097"
     doc: >-
-      Hosts a process keeps learned only because a far agent reported them. The oldest is
-      forgotten first; a host this session links to, or stands on, is never forgotten.
+      Hosts a process keeps learned only because a far agent reported them — at least what one
+      `map links --depth 2` can report (32 peers × 64 links). The oldest is forgotten first; a
+      host this session links to, stands on or holds a pin under is never forgotten.
 
 # --- build budgets, issue #125 ------------------------------------------------------------------
 #
