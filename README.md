@@ -97,9 +97,9 @@ Each [GitHub release](https://github.com/godspeed-you/ono-sendai/releases) carri
 
 ```bash
 # Debian, Ubuntu and relatives
-sudo apt install ./ono_0.6.5_amd64.deb          # or ono_0.6.5_arm64.deb
+sudo apt install ./ono_0.6.6_amd64.deb          # or ono_0.6.6_arm64.deb
 # Fedora, RHEL and relatives
-sudo dnf install ./ono-0.6.5-1.x86_64.rpm       # or ono-0.6.5-1.aarch64.rpm
+sudo dnf install ./ono-0.6.6-1.x86_64.rpm       # or ono-0.6.6-1.aarch64.rpm
 
 chsh -s /usr/bin/ono                             # make it your login shell
 ```
@@ -137,7 +137,7 @@ before you install anything. `cosign` is the one tool you add
 ([sigstore/cosign](https://github.com/sigstore/cosign)); everything else is coreutils.
 
 ```bash
-VERSION=0.6.5; ARCH=amd64
+VERSION=0.6.6; ARCH=amd64
 BASE=https://github.com/godspeed-you/ono-sendai/releases/download/v$VERSION
 curl -fLO $BASE/ono_${VERSION}_${ARCH}.deb
 curl -fLO $BASE/SHA256SUMS
@@ -509,20 +509,20 @@ in this shell is a side effect of telling the truth about the system.
 
 ## Project status
 
-**Current release: v0.6.5.** All ten phases of the specification are implemented, with the External
+**Current release: v0.6.6.** All ten phases of the specification are implemented, with the External
 Command Adaptation Layer (v0.3), the Spatial Systems Interface (v0.4), the hardening layer (v0.4.1),
 the Temporal & Causal Systems Interface (v0.5) and Prospective Change, Protection & Recovery (v0.6)
 on top of them. v0.6.1 polished v0.6.0; v0.6.2 is the verification foundation under both; v0.6.3
-stabilized the language and the contracts; v0.6.4 the system and spatial model; v0.6.5 stabilizes
-the KUANG/11 ecosystem: a background job shares the session's plugin instances, a destructive
-plugin command is confirmed as a core one is, a package's declared risk never sits below its
-capabilities, contributed places keep their pins and their scopes, contributed relations carry a
-name and a cost and reach into another package's kind of place, and the host services a package
-calls either serve or say why they do not (`docs/releases/v0.6.5.md`). Every ticked box of
-`docs/ACCEPTANCE.md` names an automated proof, and no box is open. Primary platform is Linux (x86_64
-and aarch64). One stabilization release comes next, a milestone in the tracker: v0.6.6 (remote
-links and change). Four
-further enhancement specifications follow it — Presentation Consolidation & Rich TTY (v0.7), Deck
+stabilized the language and the contracts; v0.6.4 the system and spatial model; v0.6.5 the
+KUANG/11 ecosystem; v0.6.6 stabilizes remote links and change: a listening agent reads its
+configuration and refuses what it cannot read, a refused peer is told why within a bound, a link is
+probed when a view shows its latency, `watch host` reports whether the held link answers, `map
+links` draws a second hop and correlates a connection with the host it reaches, the ledger says
+what happened and bounds its work, and a plan observes the machine once and holds a package name to
+one package (`docs/releases/v0.6.6.md`). Every ticked box of `docs/ACCEPTANCE.md` names an
+automated proof, and no box is open. Primary platform is Linux (x86_64 and aarch64). The three
+stabilization milestones are done. Four
+further enhancement specifications follow them — Presentation Consolidation & Rich TTY (v0.7), Deck
 Workspace Composition (v0.8), Live View Integration (v0.9) and Native AI Assistance (v0.10) — and
 are specified but not yet implemented. v0.10 builds on [Security Specification
 01](docs/architecture/security-spec-01-governed-execution.md), Governed Execution: a Core sandbox,
