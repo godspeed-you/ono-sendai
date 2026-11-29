@@ -126,3 +126,22 @@ failure and ends nothing further.
 Tests (paused time): `crates/ono-protocol/tests/outbound.rs::should_end_the_session_when_its_peer_reads_nothing_for_the_write_deadline`
 and `…::should_fail_the_link_when_its_transport_stops_accepting_what_it_writes` (a transport
 whose writes, flushes and shutdowns stay pending), both red before.
+
+## Amendment (v0.6.6 remediation, review R2R-4)
+
+The decision gave whatever was still queued "at most the handshake timeout to leave" once the
+session ended, revocation included; so a revoked client that stopped reading kept its socket for
+the handshake timeout past its revocation decision (reproduced: ~10.6 s), not §12.5's 5 s, and
+queued values could still reach a peer whose grant had been withdrawn. Now the two ends differ:
+
+- A session whose serving loop **returned** — the caller hung up, the transport failed, a bound
+  ended it — hangs up as before: what it queued gets the handshake timeout to leave.
+- A session **ended from outside** — its future dropped by the listener on revocation, or by a
+  shutdown — abandons the queue: the writer stops at once, writes nothing more and drops the
+  socket. A revoked peer is owed nothing after the revocation is decided.
+
+So a revoked client's socket is closed when the sweep decides (within its 1 s interval), whatever
+the peer reads. Test: `crates/ono-remote/tests/limits.rs::should_close_the_socket_of_a_revoked_client_that_stopped_reading_within_five_seconds`
+(real TLS; a client with the widest window that reads nothing after the handshake, 64 endless
+streams; after the store drops it, the agent's end of the connection leaves `ESTABLISHED` in the
+kernel's TCP table within 5 s — red before, still established after 5 s).

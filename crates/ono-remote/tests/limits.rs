@@ -1039,3 +1039,138 @@ async fn should_refuse_promptly_a_stranger_that_says_hello_after_its_deadline() 
         );
     }
 }
+
+/// A transport whose reading half stops passing anything on once `deaf` is set: a client that
+/// stopped reading, whose socket fills.
+struct Deaf<S> {
+    inner: S,
+    deaf: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Deaf<S> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        if self.deaf.load(std::sync::atomic::Ordering::SeqCst) {
+            return std::task::Poll::Pending;
+        }
+        std::pin::Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Deaf<S> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// Whether the agent listening on `port` still holds an established connection: its own end in
+/// the kernel's TCP table, as `ss` reads it. An end the agent has closed is in `FIN_WAIT` or
+/// gone, whatever the peer has read.
+fn agent_holds_a_connection(port: u16) -> bool {
+    let table = std::fs::read_to_string("/proc/net/tcp").expect("the kernel's TCP table");
+    let local = format!("0100007F:{port:04X}");
+    table.lines().skip(1).any(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        fields.get(1) == Some(&local.as_str()) && fields.get(3) == Some(&"01")
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn should_close_the_socket_of_a_revoked_client_that_stopped_reading_within_five_seconds() {
+    // §12.5: existing connections of a revoked fingerprint SHOULD be closed within 5 seconds
+    // (review R2R-4). A revoked peer is owed nothing further: what is still queued for it is
+    // dropped with the session, not given the handshake timeout to leave.
+    let client = PeerIdentity::generate().expect("a client identity is generated");
+    let agent = listening(ono_protocol::Limits::default(), &[&client]).await;
+    let port: u16 = agent
+        .address
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse().ok())
+        .expect("the agent's port");
+    let tls = within(tls_connect(&agent.address, &client))
+        .await
+        .expect("mutual TLS completes");
+    let key = ono_protocol::Transport::peer_key(&tls)
+        .cloned()
+        .expect("the agent's key");
+    let deaf = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let store = TrustStore::in_memory();
+    store
+        .pin("testbox", &agent.host)
+        .expect("the key is pinned");
+    // The widest window, so what the agent may queue is far more than the sockets between the
+    // two ends hold.
+    let link = within(RemoteLink::connect(
+        ono_protocol::UnauthenticatedTransport::new(Deaf {
+            inner: tls,
+            deaf: Arc::clone(&deaf),
+        })
+        .with_peer_key(key),
+        ClientConfig::new("testbox")
+            .with_schemas(fixture_schemas())
+            .with_trust_store(store)
+            .with_trust_policy(TrustPolicy::Pinned)
+            .with_identity(Identity::new("tester"))
+            .with_credit_window(ono_protocol::MAX_CREDIT),
+    ))
+    .await
+    .expect("the client links");
+    deaf.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Far more than the sockets between the two ends hold (a window of ticks per stream): the
+    // agent's writer is left with frames it cannot write.
+    let mut registry = ono_provider_api::ProviderRegistry::new();
+    link.register_into(&mut registry);
+    let streams: Vec<_> = (0..64)
+        .map(|_| {
+            registry
+                .snapshot(&ono_provider_api::Query::target("tick"))
+                .expect("a stream opens")
+        })
+        .collect();
+    until("the agent holds the client's connection", || {
+        agent.connections.live() == 1 && agent_holds_a_connection(port)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    *agent
+        .store
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = store_of(&[]);
+    let revoked = std::time::Instant::now();
+    until("the revoked session is ended", || {
+        agent.connections.live() == 0
+    })
+    .await;
+    while agent_holds_a_connection(port) {
+        assert!(
+            revoked.elapsed() < Duration::from_secs(5),
+            "§12.5: the revoked client's socket is closed within 5 s, still open after {:?}",
+            revoked.elapsed()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    drop(streams);
+    drop(link);
+}

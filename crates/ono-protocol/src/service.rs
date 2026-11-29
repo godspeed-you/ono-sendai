@@ -867,248 +867,265 @@ where
     // dropped from outside (a revocation, a shutdown) — its streams end with it: every producer is
     // cancelled, and the wire is hung up before any of them can write a closing `end` that the
     // caller would read as a complete answer (#219 (b), ADR-1099).
-    let _ended = Ended {
+    let mut ended = Ended {
         streams: Arc::clone(&streams),
         frames: frames.clone(),
+        returned: false,
     };
 
-    loop {
-        // The writer is half the session: when it gives up — the peer read nothing for the
-        // write deadline, or the transport failed — the session ends with it, rather than going
-        // on reading and running requests whose answers go nowhere (review R2R-3).
-        let next = tokio::select! {
-            next = reader.next() => next,
-            failure = frames.failed() => {
-                let error = failure.error();
-                let (kind, result) = match failure {
-                    WriteFailure::Stalled => (AuditKind::ConnectionLimitDenied, "denied"),
-                    WriteFailure::Failed => (AuditKind::ClientDisconnected, "ended"),
-                };
-                record(event(kind, result).with_error_code(error.code()));
-                return Err(error);
-            }
-        };
-        let Some(frame) = next? else {
-            record(event(AuditKind::ClientDisconnected, "ended"));
-            return Ok(());
-        };
-        let id = frame.stream();
-        let message = decode_message(frame.kind(), frame.payload(), &schemas, &limits)
-            .map_err(ErrorValue::from)?;
-        match message {
-            Message::StartQuery(query) => {
-                // §10.2: the offer was already filtered, and that is not the enforcement. This
-                // check runs on the dispatch path, from the connection's own context, whatever
-                // the negotiation happened to contain — §65.3 names hiding a capability in
-                // `Accept` and executing a forged request for it as a failure mode.
-                let refusal = authorization
-                    .require_observe(&format!("get {}", query.target_name()))
-                    .err();
-                if let Some(refusal) = &refusal {
-                    record(
-                        event(AuditKind::AuthorizationDenied, "denied")
-                            .with_requested_capability(format!("get {}", query.target_name()))
-                            .with_error_code(refusal.code()),
-                    );
+    let session = async {
+        loop {
+            // The writer is half the session: when it gives up — the peer read nothing for the
+            // write deadline, or the transport failed — the session ends with it, rather than going
+            // on reading and running requests whose answers go nowhere (review R2R-3).
+            let next = tokio::select! {
+                next = reader.next() => next,
+                failure = frames.failed() => {
+                    let error = failure.error();
+                    let (kind, result) = match failure {
+                        WriteFailure::Stalled => (AuditKind::ConnectionLimitDenied, "denied"),
+                        WriteFailure::Failed => (AuditKind::ClientDisconnected, "ended"),
+                    };
+                    record(event(kind, result).with_error_code(error.code()));
+                    return Err(error);
                 }
-                let authorization = authorization.clone();
-                start(&streams, &frames, &limits, id, window, |responder| {
-                    let service = Arc::clone(&service);
-                    async move {
-                        if let Some(refusal) = refusal {
-                            return Some(refusal);
-                        }
-                        service.query(&authorization, query, &responder).await.err()
+            };
+            let Some(frame) = next? else {
+                record(event(AuditKind::ClientDisconnected, "ended"));
+                return Ok(());
+            };
+            let id = frame.stream();
+            let message = decode_message(frame.kind(), frame.payload(), &schemas, &limits)
+                .map_err(ErrorValue::from)?;
+            match message {
+                Message::StartQuery(query) => {
+                    // §10.2: the offer was already filtered, and that is not the enforcement. This
+                    // check runs on the dispatch path, from the connection's own context, whatever
+                    // the negotiation happened to contain — §65.3 names hiding a capability in
+                    // `Accept` and executing a forged request for it as a failure mode.
+                    let refusal = authorization
+                        .require_observe(&format!("get {}", query.target_name()))
+                        .err();
+                    if let Some(refusal) = &refusal {
+                        record(
+                            event(AuditKind::AuthorizationDenied, "denied")
+                                .with_requested_capability(format!("get {}", query.target_name()))
+                                .with_error_code(refusal.code()),
+                        );
                     }
-                })
-                .map_err(|refusal| overrun(refusal, &record, &event))?;
-            }
-            Message::StartSubscribe(query) => {
-                let refusal = authorization
-                    .require_observe(&format!("watch {}", query.target_name()))
-                    .err();
-                if let Some(refusal) = &refusal {
-                    record(
-                        event(AuditKind::AuthorizationDenied, "denied")
-                            .with_requested_capability(format!("watch {}", query.target_name()))
-                            .with_error_code(refusal.code()),
-                    );
-                }
-                let authorization = authorization.clone();
-                start(&streams, &frames, &limits, id, window, |responder| {
-                    let service = Arc::clone(&service);
-                    async move {
-                        if let Some(refusal) = refusal {
-                            return Some(refusal);
-                        }
-                        service
-                            .subscribe(&authorization, query, &responder)
-                            .await
-                            .err()
-                    }
-                })
-                .map_err(|refusal| overrun(refusal, &record, &event))?;
-            }
-            Message::StartAdapt(request) => {
-                // Adapting runs a program of the caller's choosing on this host. No entry in
-                // `docs/contracts/capabilities.yaml` names it, so no grant can name it either, and a
-                // policy-governed connection is refused: §9.4's observe-only default does not
-                // include running things, and Appendix C denies what it cannot name.
-                let refusal = match &authorization {
-                    PeerAuthorization::CarriedByTransport => None,
-                    PeerAuthorization::Policy(_) => authorization
-                        .require_action(None, &format!("adapt {}", request.argv().join(" ")))
-                        .err(),
-                };
-                if let Some(refusal) = &refusal {
-                    record(
-                        event(AuditKind::AuthorizationDenied, "denied")
-                            .with_requested_capability("adapt")
-                            .with_error_code(refusal.code()),
-                    );
-                }
-                let authorization = authorization.clone();
-                start(&streams, &frames, &limits, id, window, |responder| {
-                    let service = Arc::clone(&service);
-                    async move {
-                        if let Some(refusal) = refusal {
-                            return Some(refusal);
-                        }
-                        service
-                            .adapt(&authorization, request, &responder)
-                            .await
-                            .err()
-                    }
-                })
-                .map_err(|refusal| overrun(refusal, &record, &event))?;
-            }
-            Message::Act(request) => {
-                // The capability is resolved from this agent's own contracts, never from the
-                // request: a peer that could name the capability it needs would be authorizing
-                // itself (§65.2). An action this agent cannot name is denied (Appendix C).
-                let refusal = match &authorization {
-                    PeerAuthorization::CarriedByTransport => None,
-                    PeerAuthorization::Policy(_) => authorization
-                        .require_action(
-                            config.action_capability(request.target_name(), request.operation()),
-                            &format!("{} {}", request.operation(), request.target_name()),
-                        )
-                        .err(),
-                };
-                // §14.1's last bullet: the request and its result, for every authorized action.
-                let needed = config
-                    .action_capability(request.target_name(), request.operation())
-                    .map_or_else(
-                        || format!("{} {}", request.operation(), request.target_name()),
-                        ToOwned::to_owned,
-                    );
-                record(match &refusal {
-                    Some(refusal) => event(AuditKind::AuthorizationDenied, "denied")
-                        .with_requested_capability(needed.clone())
-                        .with_error_code(refusal.code()),
-                    None => event(AuditKind::ActionRequested, "allowed")
-                        .with_requested_capability(needed.clone()),
-                });
-                let authorization = authorization.clone();
-                start(&streams, &frames, &limits, id, window, |responder| {
-                    let service = Arc::clone(&service);
-                    async move {
-                        if let Some(refusal) = refusal {
-                            return Some(refusal);
-                        }
-                        match service.act(&authorization, request).await {
-                            Ok(outcome) => {
-                                let _ = responder.send_outcome(outcome).await;
-                                None
+                    let authorization = authorization.clone();
+                    start(&streams, &frames, &limits, id, window, |responder| {
+                        let service = Arc::clone(&service);
+                        async move {
+                            if let Some(refusal) = refusal {
+                                return Some(refusal);
                             }
-                            Err(error) => Some(error),
+                            service.query(&authorization, query, &responder).await.err()
                         }
+                    })
+                    .map_err(|refusal| overrun(refusal, &record, &event))?;
+                }
+                Message::StartSubscribe(query) => {
+                    let refusal = authorization
+                        .require_observe(&format!("watch {}", query.target_name()))
+                        .err();
+                    if let Some(refusal) = &refusal {
+                        record(
+                            event(AuditKind::AuthorizationDenied, "denied")
+                                .with_requested_capability(format!("watch {}", query.target_name()))
+                                .with_error_code(refusal.code()),
+                        );
                     }
-                })
-                .map_err(|refusal| overrun(refusal, &record, &event))?;
-            }
-            Message::Probe if negotiated(crate::PROBE_CAPABILITY) => {
-                // Answered here, in the loop, at once: no task, no provider, no credit — the
-                // round trip it measures is the link and this loop, nothing else (ADR-1095).
-                // Not unbounded, though: an answer the peer leaves unread counts against the
-                // connection's allowance (ADR-1115).
-                if let Ok(payload) = encode_message(&Message::End, &limits) {
-                    uncredited(&frames, Frame::new(FrameKind::End, id, payload))
-                        .map_err(|refusal| overrun(refusal, &record, &event))?;
-                }
-            }
-            Message::ListLinks if negotiated(crate::LINKS_CAPABILITY) => {
-                // The far side's link table is its information: served under exactly the check
-                // `get link` is served under (§10.2), refused and recorded where it is not
-                // (§14.1). `link.list` is the capability `get link` declares.
-                let refusal = authorization.require_observe("get link").err();
-                if let Some(refusal) = &refusal {
-                    record(
-                        event(AuditKind::AuthorizationDenied, "denied")
-                            .with_requested_capability("link.list")
-                            .with_error_code(refusal.code()),
-                    );
-                }
-                let authorization = authorization.clone();
-                start(&streams, &frames, &limits, id, window, |responder| {
-                    let service = Arc::clone(&service);
-                    async move {
-                        if let Some(refusal) = refusal {
-                            return Some(refusal);
-                        }
-                        match service.links(&authorization).await {
-                            Ok(table) => {
-                                let _ = responder.send_link_table(table).await;
-                                None
+                    let authorization = authorization.clone();
+                    start(&streams, &frames, &limits, id, window, |responder| {
+                        let service = Arc::clone(&service);
+                        async move {
+                            if let Some(refusal) = refusal {
+                                return Some(refusal);
                             }
-                            Err(error) => Some(error),
+                            service
+                                .subscribe(&authorization, query, &responder)
+                                .await
+                                .err()
                         }
-                    }
-                })
-                .map_err(|refusal| overrun(refusal, &record, &event))?;
-            }
-            Message::Cancel => {
-                // The stream keeps its slot until its last frame has left the queue: a peer that
-                // cancels what it opened and reads nothing still has `max_streams` at most
-                // (ADR-1115, review R2R-2).
-                if let Some((cancel, credit)) = with_streams(&streams, |open| {
-                    open.get(&id)
-                        .map(|stream| (stream.cancel.clone(), Arc::clone(&stream.credit)))
-                }) {
-                    cancel.cancel();
-                    // Closing the window wakes a producer that is waiting for credit it will
-                    // never be granted; without it, cancelling a stalled stream would do nothing.
-                    credit.close();
+                    })
+                    .map_err(|refusal| overrun(refusal, &record, &event))?;
                 }
-            }
-            Message::Credit(granted) => {
-                with_streams(&streams, |open| {
-                    if let Some(stream) = open.get(&id) {
-                        grant(&stream.credit, granted, &limits);
+                Message::StartAdapt(request) => {
+                    // Adapting runs a program of the caller's choosing on this host. No entry in
+                    // `docs/contracts/capabilities.yaml` names it, so no grant can name it either, and a
+                    // policy-governed connection is refused: §9.4's observe-only default does not
+                    // include running things, and Appendix C denies what it cannot name.
+                    let refusal = match &authorization {
+                        PeerAuthorization::CarriedByTransport => None,
+                        PeerAuthorization::Policy(_) => authorization
+                            .require_action(None, &format!("adapt {}", request.argv().join(" ")))
+                            .err(),
+                    };
+                    if let Some(refusal) = &refusal {
+                        record(
+                            event(AuditKind::AuthorizationDenied, "denied")
+                                .with_requested_capability("adapt")
+                                .with_error_code(refusal.code()),
+                        );
                     }
-                });
-            }
-            other => {
-                return Err(ErrorValue::from(ProtocolError::MalformedPayload {
-                    kind: other.kind(),
-                    detail: "an agent is asked, it is not told".to_owned(),
-                }));
+                    let authorization = authorization.clone();
+                    start(&streams, &frames, &limits, id, window, |responder| {
+                        let service = Arc::clone(&service);
+                        async move {
+                            if let Some(refusal) = refusal {
+                                return Some(refusal);
+                            }
+                            service
+                                .adapt(&authorization, request, &responder)
+                                .await
+                                .err()
+                        }
+                    })
+                    .map_err(|refusal| overrun(refusal, &record, &event))?;
+                }
+                Message::Act(request) => {
+                    // The capability is resolved from this agent's own contracts, never from the
+                    // request: a peer that could name the capability it needs would be authorizing
+                    // itself (§65.2). An action this agent cannot name is denied (Appendix C).
+                    let refusal = match &authorization {
+                        PeerAuthorization::CarriedByTransport => None,
+                        PeerAuthorization::Policy(_) => authorization
+                            .require_action(
+                                config
+                                    .action_capability(request.target_name(), request.operation()),
+                                &format!("{} {}", request.operation(), request.target_name()),
+                            )
+                            .err(),
+                    };
+                    // §14.1's last bullet: the request and its result, for every authorized action.
+                    let needed = config
+                        .action_capability(request.target_name(), request.operation())
+                        .map_or_else(
+                            || format!("{} {}", request.operation(), request.target_name()),
+                            ToOwned::to_owned,
+                        );
+                    record(match &refusal {
+                        Some(refusal) => event(AuditKind::AuthorizationDenied, "denied")
+                            .with_requested_capability(needed.clone())
+                            .with_error_code(refusal.code()),
+                        None => event(AuditKind::ActionRequested, "allowed")
+                            .with_requested_capability(needed.clone()),
+                    });
+                    let authorization = authorization.clone();
+                    start(&streams, &frames, &limits, id, window, |responder| {
+                        let service = Arc::clone(&service);
+                        async move {
+                            if let Some(refusal) = refusal {
+                                return Some(refusal);
+                            }
+                            match service.act(&authorization, request).await {
+                                Ok(outcome) => {
+                                    let _ = responder.send_outcome(outcome).await;
+                                    None
+                                }
+                                Err(error) => Some(error),
+                            }
+                        }
+                    })
+                    .map_err(|refusal| overrun(refusal, &record, &event))?;
+                }
+                Message::Probe if negotiated(crate::PROBE_CAPABILITY) => {
+                    // Answered here, in the loop, at once: no task, no provider, no credit — the
+                    // round trip it measures is the link and this loop, nothing else (ADR-1095).
+                    // Not unbounded, though: an answer the peer leaves unread counts against the
+                    // connection's allowance (ADR-1115).
+                    if let Ok(payload) = encode_message(&Message::End, &limits) {
+                        uncredited(&frames, Frame::new(FrameKind::End, id, payload))
+                            .map_err(|refusal| overrun(refusal, &record, &event))?;
+                    }
+                }
+                Message::ListLinks if negotiated(crate::LINKS_CAPABILITY) => {
+                    // The far side's link table is its information: served under exactly the check
+                    // `get link` is served under (§10.2), refused and recorded where it is not
+                    // (§14.1). `link.list` is the capability `get link` declares.
+                    let refusal = authorization.require_observe("get link").err();
+                    if let Some(refusal) = &refusal {
+                        record(
+                            event(AuditKind::AuthorizationDenied, "denied")
+                                .with_requested_capability("link.list")
+                                .with_error_code(refusal.code()),
+                        );
+                    }
+                    let authorization = authorization.clone();
+                    start(&streams, &frames, &limits, id, window, |responder| {
+                        let service = Arc::clone(&service);
+                        async move {
+                            if let Some(refusal) = refusal {
+                                return Some(refusal);
+                            }
+                            match service.links(&authorization).await {
+                                Ok(table) => {
+                                    let _ = responder.send_link_table(table).await;
+                                    None
+                                }
+                                Err(error) => Some(error),
+                            }
+                        }
+                    })
+                    .map_err(|refusal| overrun(refusal, &record, &event))?;
+                }
+                Message::Cancel => {
+                    // The stream keeps its slot until its last frame has left the queue: a peer that
+                    // cancels what it opened and reads nothing still has `max_streams` at most
+                    // (ADR-1115, review R2R-2).
+                    if let Some((cancel, credit)) = with_streams(&streams, |open| {
+                        open.get(&id)
+                            .map(|stream| (stream.cancel.clone(), Arc::clone(&stream.credit)))
+                    }) {
+                        cancel.cancel();
+                        // Closing the window wakes a producer that is waiting for credit it will
+                        // never be granted; without it, cancelling a stalled stream would do nothing.
+                        credit.close();
+                    }
+                }
+                Message::Credit(granted) => {
+                    with_streams(&streams, |open| {
+                        if let Some(stream) = open.get(&id) {
+                            grant(&stream.credit, granted, &limits);
+                        }
+                    });
+                }
+                other => {
+                    return Err(ErrorValue::from(ProtocolError::MalformedPayload {
+                        kind: other.kind(),
+                        detail: "an agent is asked, it is not told".to_owned(),
+                    }));
+                }
             }
         }
-    }
+    };
+    // The loop returned: the session ended on its own terms, so what it queued may still leave
+    // within the linger. A future dropped from outside (a revocation) never gets here.
+    let result = session.await;
+    ended.returned = true;
+    result
 }
 
 /// Ends a session's streams when its serving loop ends, however it ends.
 struct Ended {
     streams: Streams,
     frames: FrameSink,
+    /// Whether the serving loop returned. A session whose future was dropped from outside — a
+    /// revocation, a shutdown — did not, and its peer is owed nothing further: the socket is let
+    /// go at once, with nothing still queued written to it (v0.4.1 §12.5, review R2R-4).
+    returned: bool,
 }
 
 impl Drop for Ended {
     fn drop(&mut self) {
         // The hang-up is queued first, so whatever a cancelled producer queues after it — the
         // `end` its stream would close with — is never written.
-        self.frames.hangup();
+        if self.returned {
+            self.frames.hangup();
+        } else {
+            self.frames.abandon();
+        }
         let open: Vec<ServerStream> = with_streams(&self.streams, |open| {
             open.drain().map(|(_, stream)| stream).collect()
         });

@@ -118,8 +118,8 @@ pub(crate) struct FrameSink {
     sender: mpsc::UnboundedSender<Outbound>,
     /// The allowance of frames no credit governs that may be queued and not yet taken.
     uncredited: Arc<tokio::sync::Semaphore>,
-    /// Set once the session has ended: the writer's last deadline starts.
-    closing: Arc<tokio::sync::watch::Sender<bool>>,
+    /// How the session ended, once it has: the writer's last deadline starts.
+    closing: Arc<tokio::sync::watch::Sender<Closing>>,
     /// Set when the writer gave up while the session lived.
     failed: tokio::sync::watch::Receiver<Option<WriteFailure>>,
 }
@@ -179,8 +179,33 @@ impl FrameSink {
     /// timeout: a peer that does not read is not waited for longer.
     pub(crate) fn hangup(&self) {
         let _ = self.sender.send(Outbound::Hangup);
-        self.closing.send_replace(true);
+        self.closing.send_if_modified(|closing| {
+            let modified = *closing == Closing::Live;
+            if modified {
+                *closing = Closing::HungUp;
+            }
+            modified
+        });
     }
+
+    /// Lets the socket go at once: nothing still queued is written. For a session ended from
+    /// outside — a revocation, a shutdown — whose peer is owed nothing further (v0.4.1 §12.5,
+    /// review R2R-4).
+    pub(crate) fn abandon(&self) {
+        let _ = self.sender.send(Outbound::Hangup);
+        self.closing.send_replace(Closing::Abandoned);
+    }
+}
+
+/// How far the session behind a writer has ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Closing {
+    /// It has not.
+    Live,
+    /// Its owner hung up: what is queued gets the handshake timeout to leave.
+    HungUp,
+    /// It was ended from outside: nothing more is written.
+    Abandoned,
 }
 
 /// Runs the writing half of a connection until the sink is dropped, the transport fails, or a
@@ -191,7 +216,7 @@ where
 {
     let (sender, mut receiver) = mpsc::unbounded_channel::<Outbound>();
     let uncredited = Arc::new(tokio::sync::Semaphore::new(MAX_UNCREDITED_FRAMES));
-    let (closing, mut closed) = tokio::sync::watch::channel(false);
+    let (closing, mut closed) = tokio::sync::watch::channel(Closing::Live);
     let (failing, failed) = tokio::sync::watch::channel(None);
     tokio::spawn(async move {
         let mut writer = writer;
@@ -199,17 +224,40 @@ where
         // Once the session has ended, everything left must be written by this moment.
         let mut close_by: Option<tokio::time::Instant> = None;
         let linger = limits.handshake_timeout();
+        // Whether the session's end can still change: once abandoned, or once every sink is
+        // gone, nothing more will be said.
+        let mut listening = true;
+        let ended = |changed: Result<(), tokio::sync::watch::error::RecvError>,
+                     closed: &tokio::sync::watch::Receiver<Closing>,
+                     close_by: &mut Option<tokio::time::Instant>,
+                     listening: &mut bool| {
+            let now = tokio::time::Instant::now();
+            let state = if changed.is_err() {
+                *listening = false;
+                Closing::HungUp
+            } else {
+                *closed.borrow()
+            };
+            match state {
+                Closing::Live => {}
+                Closing::HungUp => {
+                    *close_by = Some(close_by.map_or(now + linger, |at| at.min(now + linger)));
+                }
+                Closing::Abandoned => {
+                    *listening = false;
+                    *close_by = Some(now);
+                }
+            }
+        };
         loop {
             let outbound = tokio::select! {
                 biased;
-                outbound = receiver.recv() => outbound,
                 () = until(close_by) => break,
-                changed = closed.changed(), if close_by.is_none() => {
-                    if changed.is_err() || *closed.borrow() {
-                        close_by = Some(tokio::time::Instant::now() + linger);
-                    }
+                changed = closed.changed(), if listening => {
+                    ended(changed, &closed, &mut close_by, &mut listening);
                     continue;
                 }
+                outbound = receiver.recv() => outbound,
             };
             let Some(outbound) = outbound else { break };
             let frame = match outbound {
@@ -245,10 +293,8 @@ where
                         }
                         break false;
                     }
-                    changed = closed.changed(), if close_by.is_none() => {
-                        if changed.is_err() || *closed.borrow() {
-                            close_by = Some(tokio::time::Instant::now() + linger);
-                        }
+                    changed = closed.changed(), if listening => {
+                        ended(changed, &closed, &mut close_by, &mut listening);
                     }
                 }
             };
