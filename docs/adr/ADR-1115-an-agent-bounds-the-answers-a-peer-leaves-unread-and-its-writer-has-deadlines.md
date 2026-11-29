@@ -118,7 +118,7 @@ requests whose answers went nowhere while its registry slot stayed held, and on 
 Now the writer says why it gave up while the session lived — nothing accepted for the deadline
 (`Stalled`), or a write that failed (`Failed`) — and the session ends with it: the serving loop
 returns `remote.unreachable` (with `timeout_ms` for a stall), recorded as
-`connection.limit_denied` for a stall and `client.disconnected` for a failure, which releases its
+`connection.limit_denied` for a stall and `connection.disconnected` for a failure, which releases its
 slot; a link fails as a link whose reader failed does — every open stream gets the failure,
 `closed()` fires, `is_alive()` is false. A writer that ends because its owner hung up is not a
 failure and ends nothing further.
