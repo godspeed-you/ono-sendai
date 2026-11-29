@@ -499,13 +499,19 @@ fn io_error(path: &Path, error: &std::io::Error) -> ErrorValue {
         std::io::ErrorKind::PermissionDenied => ErrorCode::IoPermissionDenied,
         _ => ErrorCode::IoNotFound,
     };
-    ErrorValue::new(
-        code,
+    // A held lock is the directory's, and is reported as the directory it is (review R2R-12).
+    let message = if code == ErrorCode::IoBusy {
+        format!(
+            "the trust store in the directory {} cannot be updated: {error}",
+            path.display()
+        )
+    } else {
         format!(
             "the trust store at {} is not usable: {error}",
             path.display()
-        ),
-    )
+        )
+    };
+    ErrorValue::new(code, message)
 }
 
 fn host_key_changed(host: &str, recorded: Fingerprint, presented: Fingerprint) -> ErrorValue {
