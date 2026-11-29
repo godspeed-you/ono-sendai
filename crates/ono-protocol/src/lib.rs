@@ -96,8 +96,8 @@ pub use links::{
 };
 pub use message::{ActRequest, AdaptRequest, Message, RemoteQuery, decode_message, encode_message};
 pub use service::{
-    RemoteService, ServerAuthorization, ServerConfig, StreamResponder, handshake_timeout_refusal,
-    refuse, refuse_by, serve,
+    Lingering, RemoteService, ServerAuthorization, ServerConfig, StreamResponder,
+    handshake_timeout_refusal, refuse, refuse_at_once, refuse_by, serve,
 };
 pub use store_file::STORE_LOCK_WAIT;
 pub use transport::{Transport, UnauthenticatedTransport};

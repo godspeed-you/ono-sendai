@@ -166,3 +166,44 @@ test's intermittent hang was not this path but a stream opened as the revoked li
 (ADR-1099, amended). And because the deadline now covers TLS and the hello together,
 `limits.rs::should_drop_a_handshake_that_has_not_completed_within_the_timeout` gives its
 legitimate client 2 s instead of 200 ms, which a loaded two-core host could not fit both into.
+
+## Amendment (v0.6.6 remediation, review R2R-5)
+
+The SEC-3 amendment moved strangers off the live ceiling and onto the pending one, where each
+still held its slot for up to 2T: up to the deadline waiting for a `Hello`, then up to one more
+draining. Sixteen fresh keys that completed TLS and said nothing therefore filled the default
+pending ceiling for 20 s, and the next connection — an authorized client's — was closed before
+TLS (reproduced at the defaults). The test that claimed otherwise ran with 64 pending slots.
+
+**A stranger is refused at once.** An unknown key's refusal is decided right after TLS from the
+store snapshot (above), and nothing in it depends on the `Hello`: E1202 and its census details
+(ADR-1056) are a function of the key. So the listener no longer waits for a `Hello` that cannot
+change the answer: `ono_protocol::refuse_at_once` writes and flushes the `Reject` and shuts the
+sending direction down, bounded by the handshake timeout (a refusal is a few hundred bytes, so a
+peer that never reads costs one bounded write). An unreadable store is refused the same way.
+
+**The pending slot is given back once the refusal is written.** What follows — reading and
+discarding what the peer still sends, so the socket is not reset under the refusal before the
+peer reads it — no longer holds the §12.2 ceiling. It has a bound of its own: at most
+`MAX_LINGERING_REFUSALS` (64) refused sockets are read out at once, each for at most the
+handshake timeout; past that count a refused socket is closed as soon as its refusal is written.
+A real `ono` client sends its `Hello` immediately after TLS, so it reads its refusal well inside
+that window.
+
+**What remains inherent.** A peer that never completes TLS holds a pending slot for the deadline
+T, as in v0.6.5: until TLS completes the agent does not know who it is, §12.2 gives every peer T,
+and §12.1 wants the pending ceiling to exist precisely so such peers cannot exhaust the live one.
+Sixteen peers that open TCP and stall TLS still fill the default pending ceiling for T each; the
+operator's levers are `limits.remote_pending_handshakes` and `limits.remote_handshake_timeout`.
+v0.6.6 is not worse than v0.6.5 there, and peers that do complete TLS — the cheap half to fix —
+no longer count.
+
+Tests: `crates/ono-remote/tests/limits.rs::should_not_let_unknown_keys_that_never_say_hello_lock_an_authorized_client_out`,
+now at the **default** limits: 48 strangers one after another and 16 at once complete TLS and
+hold their sockets open saying nothing, the pending count returns to 0, and an authorized client
+links (red before: the 17th stranger's TLS handshake met EOF). The barrier of
+`…::should_refuse_a_never_authorized_client_with_a_refusal_even_when_a_revocation_sweep_runs_first`
+now waits for the stranger's refusal to be recorded and its pending slot released — the changed
+behaviour; its assertions are unchanged (the late `Hello` still reads E1202). Against the
+listening binary, the reviewer's `strangers.py` with 17 fresh keys: all 17 and an 18th complete
+TLS, and each stranger already holds its 351-byte refusal followed by end of stream.

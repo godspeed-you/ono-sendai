@@ -755,8 +755,9 @@ async fn should_refuse_a_never_authorized_client_with_a_refusal_even_when_a_revo
     // §54.1 and §59.9 want that refusal to arrive. The interleaving that lost it on a loaded
     // machine — the sweep running between the peer's TLS handshake and its `Hello` — is forced
     // here rather than waited for: the stranger holds its connection until a sweep has provably
-    // run. Since review SEC-3 a stranger is refused before it is admitted, so it waits holding
-    // the pending-handshake slot, never a live one the sweep could close.
+    // run. Since review SEC-3 a stranger is refused before it is admitted, and since R2R-5 at
+    // once, from the key TLS proved: its refusal is written and its pending slot given back
+    // before any sweep, and the refusal waits in its socket for its late `Hello`.
     let doomed = PeerIdentity::generate().expect("a client identity is generated");
     let kept = PeerIdentity::generate().expect("a client identity is generated");
     let stranger = PeerIdentity::generate().expect("an identity nobody authorized");
@@ -765,10 +766,15 @@ async fn should_refuse_a_never_authorized_client_with_a_refusal_even_when_a_revo
     let pending = within(tls_connect(&agent.address, &stranger))
         .await
         .expect("mutual TLS completes: the stranger's key is real, only nobody authorized it");
-    until(
-        "the stranger is waiting to say hello, and is not admitted",
-        || agent.connections.pending() == 1 && agent.connections.live() == 0,
-    )
+    let stranger_fingerprint = stranger.fingerprint().to_string();
+    until("the stranger is refused, and was never admitted", || {
+        agent.connections.pending() == 0
+            && agent.connections.live() == 0
+            && agent.audit.lines().iter().any(|line| {
+                line.contains("connection.unknown_client_refused")
+                    && line.contains(&stranger_fingerprint)
+            })
+    })
     .await;
 
     // A grant that really is withdrawn, so the sweep has something to do and says that it did.
@@ -803,7 +809,6 @@ async fn should_refuse_a_never_authorized_client_with_a_refusal_even_when_a_revo
         "§54.1, §59.9: the stranger is told it is not authorized; a sweep that ran first must \
          not turn the refusal into a dropped socket (`remote.unreachable`), got {refused:?}"
     );
-    let stranger_fingerprint = stranger.fingerprint().to_string();
     assert!(
         !agent.audit.lines().iter().any(|line| {
             line.contains("connection_id=revoked") && line.contains(&stranger_fingerprint)
@@ -912,36 +917,44 @@ async fn should_tell_a_client_whose_handshake_timed_out_that_it_did() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn should_not_let_unknown_keys_that_never_say_hello_lock_an_authorized_client_out() {
-    // Review SEC-3. Any TLS peer with a fresh self-signed key completes mutual TLS; if it is
-    // admitted to the live ceiling before the store is asked, enough of them that never say
-    // hello hold every live slot and an authorized client is refused. Authorization is decided
-    // from the store right after TLS, before admission, so an unknown key only ever holds a
-    // pending-handshake slot, which it held for TLS anyway.
+    // Reviews SEC-3, R2R-5. Any TLS peer with a fresh self-signed key completes mutual TLS. An
+    // unknown key is refused as soon as TLS has told the agent who it is — the refusal does not
+    // depend on a `Hello` that cannot change it — and its pending-handshake slot is released
+    // once the refusal is written, whether or not the stranger reads it or ever hangs up. At the
+    // default limits (16 pending): many more strangers than that, one after another, and sixteen
+    // at once, all holding their sockets open and saying nothing, do not stop an authorized
+    // client.
     let authorized = PeerIdentity::generate().expect("a client identity is generated");
-    let agent = listening(
-        ono_protocol::Limits::default()
-            .with_max_connections(2)
-            .with_max_pending_handshakes(64)
-            .with_handshake_timeout(std::time::Duration::from_secs(20)),
-        &[&authorized],
-    )
-    .await;
+    let agent = listening(ono_protocol::Limits::default(), &[&authorized]).await;
+    let pending = usize::try_from(ono_protocol::MAX_PENDING_HANDSHAKES).expect("fits");
 
     let mut silent = Vec::new();
-    for _ in 0..32 {
+    for _ in 0..pending * 3 {
         let stranger = PeerIdentity::generate().expect("an unknown identity is generated");
         silent.push(
             within(tls_connect(&agent.address, &stranger))
                 .await
-                .expect("mutual TLS completes for any key"),
+                .expect("mutual TLS completes for any key, however many strangers came before"),
+        );
+    }
+    let at_once: Vec<_> = (0..pending)
+        .map(|_| {
+            let address = agent.address.clone();
+            let stranger = PeerIdentity::generate().expect("an unknown identity is generated");
+            tokio::spawn(async move { within(tls_connect(&address, &stranger)).await })
+        })
+        .collect();
+    for stranger in at_once {
+        silent.push(
+            stranger
+                .await
+                .expect("the stranger's task does not panic")
+                .expect("mutual TLS completes for sixteen strangers at once"),
         );
     }
     until(
-        "the agent has taken all 32 strangers' TLS handshakes",
-        || {
-            agent.connections.pending() + agent.connections.live() >= 32
-                || agent.connections.live() >= 2
-        },
+        "the strangers' refusals were written and their slots let go",
+        || agent.connections.pending() == 0,
     )
     .await;
 

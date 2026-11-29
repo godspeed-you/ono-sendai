@@ -642,6 +642,71 @@ pub async fn refuse_by<T: Transport>(
     Ok(())
 }
 
+/// Refuses a connection at once, without waiting for the peer's `Hello`, and hands back what is
+/// left of it for the caller to drain on a budget of its own (review R2R-5).
+///
+/// For a refusal the `Hello` cannot change — a key the store does not list, a store that cannot
+/// be read: decided the moment the transport says who the peer is. The frame is written and
+/// flushed and the sending direction shut down within the handshake timeout (a refusal is a few
+/// hundred bytes, so a peer that never reads costs one bounded write); then the caller holds
+/// [`Lingering`] and decides how long to read and discard what the peer still sends, so the
+/// socket is not reset under the refusal before the peer has read it (ADR-1057).
+///
+/// # Errors
+///
+/// `remote.protocol_mismatch` when the refusal cannot be encoded, a defect on this side.
+pub async fn refuse_at_once<T: Transport>(
+    transport: T,
+    refusal: &ErrorValue,
+    limits: &Limits,
+) -> Result<Lingering<T>, ErrorValue> {
+    let (reader, mut writer) = tokio::io::split(transport);
+    let payload = encode_message(&Message::Reject(Reject::refusing(refusal)), limits)
+        .map_err(ErrorValue::from)?;
+    let mut buffer = bytes::BytesMut::new();
+    crate::encode(
+        &Frame::new(FrameKind::Reject, 0, payload),
+        limits,
+        &mut buffer,
+    )
+    .map_err(ErrorValue::from)?;
+    let _ = tokio::time::timeout(limits.handshake_timeout(), async {
+        use tokio::io::AsyncWriteExt as _;
+        if writer.write_all(&buffer).await.is_ok() && writer.flush().await.is_ok() {
+            let _ = writer.shutdown().await;
+        }
+    })
+    .await;
+    Ok(Lingering {
+        reader: FrameReader::new(reader, limits.clone()),
+        _writer: writer,
+    })
+}
+
+/// A refused connection whose refusal has been written: what the peer still sends is read and
+/// discarded until it hangs up or [`drain`](Self::drain)'s bound runs out. Dropping it closes the
+/// socket at once.
+pub struct Lingering<T> {
+    reader: FrameReader<tokio::io::ReadHalf<T>>,
+    _writer: tokio::io::WriteHalf<T>,
+}
+
+impl<T> std::fmt::Debug for Lingering<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lingering").finish_non_exhaustive()
+    }
+}
+
+impl<T: Transport> Lingering<T> {
+    /// Reads and discards until the peer hangs up, for at most `within`.
+    pub async fn drain(mut self, within: std::time::Duration) {
+        let _ = tokio::time::timeout(within, async {
+            while matches!(self.reader.next().await, Ok(Some(_))) {}
+        })
+        .await;
+    }
+}
+
 /// The refusal a peer receives when it did not complete the handshake within `timeout` (§12.2).
 ///
 /// One constructor for both halves of §12.2's deadline: the listener's TLS half, which can only
