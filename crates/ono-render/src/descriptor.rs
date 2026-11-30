@@ -240,8 +240,8 @@ impl PresentationDescriptor {
             (family, Tier::CommandHint)
         } else if let Some(family) = schema
             .as_ref()
-            .and_then(|schema| schema.preferred_view())
-            .and_then(ViewFamily::from_name)
+            .map(ono_value::presentation_of)
+            .and_then(|contract| contract.preferred_view().and_then(ViewFamily::from_name))
         {
             (family, Tier::Schema)
         } else {
@@ -266,6 +266,9 @@ impl PresentationDescriptor {
     }
 
     fn of_schema(schema: &Arc<Schema>, request: &Request) -> Self {
+        // The presentation keys are the contract's, even for a schema a provider transcribed in
+        // code (ADR-1157).
+        let contract = ono_value::presentation_of(schema);
         let identity: Vec<String> = schema
             .identity()
             .iter()
@@ -280,8 +283,9 @@ impl PresentationDescriptor {
                     presented.align = Align::Right;
                 }
                 presented.unit = field.unit();
-                presented.annotation = field.annotation();
-                presented.roles = field
+                let declared = contract.field(field.name()).unwrap_or(field);
+                presented.annotation = declared.annotation();
+                presented.roles = declared
                     .roles()
                     .iter()
                     .filter_map(|(value, token)| {

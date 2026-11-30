@@ -91,7 +91,7 @@ pub use budget::{
     Budget, COMMAND_CAPTURE_MAX_BYTES, COMMAND_CAPTURE_MAX_ITEMS, Ceiling, Exceeded,
     MATERIALIZE_MAX_BYTES, MATERIALIZE_MAX_ITEMS, MaterializationLimits,
 };
-pub use builtin::{action_result_schema, builtin_schemas};
+pub use builtin::{action_result_schema, builtin_schemas, presentation_of};
 pub use csv::{from_csv, to_csv};
 pub use decimal::Decimal;
 pub use error::{ErrorValue, ValueRef};

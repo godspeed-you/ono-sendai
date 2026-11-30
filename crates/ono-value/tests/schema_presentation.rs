@@ -126,3 +126,43 @@ fn should_name_every_annotation_kind_as_the_contracts_spell_it() {
     }
     assert!("decorative".parse::<Annotation>().is_err());
 }
+
+#[test]
+fn should_read_the_contracts_presentation_for_a_schema_transcribed_in_code() {
+    // A provider may build a canonical schema in Rust, field for field (ono-provider-netlink
+    // does). Its presentation is still the contract's: one source, not a copy (ADR-1157).
+    let transcribed = std::sync::Arc::new(
+        Schema::builder(SchemaId::new("ono.socket", 1), "Socket")
+            .field(FieldDef::new("protocol", FieldType::String))
+            .field(FieldDef::new("local", FieldType::Any))
+            .field(FieldDef::new("inode", FieldType::Int))
+            .identity(["inode"])
+            .build()
+            .expect("a valid schema"),
+    );
+    assert!(
+        transcribed.labels().is_empty(),
+        "the transcription declares none"
+    );
+    let presented = ono_value::presentation_of(&transcribed);
+    assert_eq!(
+        presented
+            .labels()
+            .iter()
+            .map(|label| &**label)
+            .collect::<Vec<_>>(),
+        ["{protocol}/{local}", "socket/{local}"]
+    );
+
+    let own = std::sync::Arc::new(
+        Schema::builder(SchemaId::new("dev.example.thing", 1), "Thing")
+            .field(FieldDef::new("name", FieldType::String))
+            .label(["{name}"])
+            .build()
+            .expect("a valid schema"),
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&ono_value::presentation_of(&own), &own),
+        "a schema that declares its presentation keeps it"
+    );
+}

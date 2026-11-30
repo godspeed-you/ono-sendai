@@ -43,7 +43,8 @@ pub fn label_of(record: &RecordValue) -> String {
 /// identity (ADR-0226).
 #[must_use]
 pub fn declared_label(record: &RecordValue) -> Option<String> {
-    let templates = record.schema().labels();
+    let presented = ono_value::presentation_of(record.schema());
+    let templates = presented.labels();
     if templates.is_empty() {
         return None;
     }
@@ -128,8 +129,7 @@ pub fn endpoint_label(endpoint: &RecordValue) -> String {
 
 /// The first of `record`'s declared forms it can fill, or nothing at all.
 fn short_form(record: &RecordValue) -> String {
-    record
-        .schema()
+    ono_value::presentation_of(record.schema())
         .labels()
         .iter()
         .find_map(|template| interpolate(record, template))

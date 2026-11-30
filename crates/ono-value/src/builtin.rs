@@ -63,6 +63,28 @@ pub fn builtin_schemas() -> &'static SchemaRegistry {
     })
 }
 
+/// The schema whose presentation keys describe `schema`'s objects (ADR-1157).
+///
+/// `schema` itself where it declares any — a view family, a label, a role, an annotation — and
+/// otherwise the built-in contract of the same id, where there is one. A provider that transcribes
+/// a canonical schema in code (`ono-provider-netlink` does, field for field) carries its fields and
+/// identity, and its presentation is still read from the one place it is declared: the contract.
+#[must_use]
+pub fn presentation_of(schema: &Arc<Schema>) -> Arc<Schema> {
+    let declares = schema.preferred_view().is_some()
+        || !schema.labels().is_empty()
+        || schema
+            .fields()
+            .iter()
+            .any(|field| !field.roles().is_empty() || field.annotation().is_some());
+    if declares {
+        return Arc::clone(schema);
+    }
+    builtin_schemas()
+        .get(schema.id())
+        .unwrap_or_else(|| Arc::clone(schema))
+}
+
 /// The `ono.action-result/1` schema, which every mutating command produces (spec §11.5).
 ///
 /// # Panics
