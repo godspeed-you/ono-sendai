@@ -464,6 +464,43 @@ fn should_not_submit_a_pasted_newline() {
 }
 
 #[test]
+fn should_give_the_terminal_back_its_modes_when_a_signal_ends_the_shell() {
+    // F1-ARC S10: bracketed paste was switched off only by a guard's `Drop`, which a shell ended
+    // by SIGTERM or SIGHUP at the prompt never runs, leaving the parent terminal in mode 2004
+    // (ADR-1145 decision 2: released before anything else owns the terminal).
+    for signal in [ono_process::Signal::TERM, ono_process::Signal::HUP] {
+        let dir = scratch();
+        let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "xterm-256color")]);
+        let prompt = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+        // The prompt that follows a command, which is read with paste mode on.
+        shell.write_all(b"echo ready\r").expect("input");
+        let mut seen = format!(
+            "{prompt}{}",
+            support::read_until(&mut shell, "ready\r\n", Duration::from_secs(10))
+        );
+        seen.push_str(&support::read_until(
+            &mut shell,
+            "> ",
+            Duration::from_secs(10),
+        ));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            seen.ends_with("> ") || seen.contains("\u{1b}[?2004h"),
+            "the prompt is waiting with paste mode on: {seen:?}"
+        );
+        shell.signal(signal).expect("the signal is sent");
+        seen.push_str(&everything(&mut shell));
+        let enabled = seen
+            .rfind("\u{1b}[?2004h")
+            .expect("paste mode was switched on");
+        assert!(
+            seen[enabled..].contains("\u{1b}[?2004l"),
+            "{signal:?} left the terminal in bracketed-paste mode: {seen:?}"
+        );
+    }
+}
+
+#[test]
 fn should_pass_the_child_the_terminal_it_really_has() {
     // v0.7 §43.4: Ono MUST NOT claim a terminal capability to children it has not made
     // available — it passes the session's own TERM and adds no colour or size claim.

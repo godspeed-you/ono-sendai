@@ -162,6 +162,14 @@ pub fn on_termination(interactive: bool) -> Result<(), ono_value::ErrorValue> {
         // already running are asked and killed with the jobs (reviews Y3, Z6).
         ono_core::children::close(end_late_child);
         end_shell(ono_process::owned_groups, || true, true);
+        // The modes the editor or a view switched on are switched off by their guards' `Drop`,
+        // which a death by signal never runs: bracketed paste or the alternate screen would
+        // outlive the shell in the terminal it goes back to (ADR-1145 decision 2). Written to
+        // the descriptor directly, as the guards wrote, without the lock a stopped writer holds.
+        let release = ono_editor::modes_to_release();
+        if !release.is_empty() {
+            let _ = nix::unistd::write(std::io::stdout(), release.as_bytes());
+        }
         if let Some(saved) = &saved {
             ono_process::restore_if_foreground(saved);
         }
