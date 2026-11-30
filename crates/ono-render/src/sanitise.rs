@@ -58,6 +58,24 @@ pub fn sanitise(text: &str) -> String {
         return text.to_owned();
     }
     let mut safe = String::with_capacity(text.len() + 8);
+    let escape = |safe: &mut String, character: char| {
+        let _ = write!(safe, "\\u{{{:x}}}", character as u32);
+    };
+    // Grapheme clusters are only needed to tell a joiner inside an emoji sequence, and a flag's
+    // tags, from one that joins nothing; text without either is checked a character at a time.
+    let joins = text.chars().any(|character| {
+        character == '\u{200d}' || ('\u{e0020}'..='\u{e007f}').contains(&character)
+    });
+    if !joins {
+        for character in text.chars() {
+            if unsafe_character(character) {
+                escape(&mut safe, character);
+            } else {
+                safe.push(character);
+            }
+        }
+        return safe;
+    }
     for cluster in text.graphemes(true) {
         let first = cluster.chars().next();
         let last = cluster.char_indices().next_back().map_or(0, |(at, _)| at);
@@ -73,7 +91,7 @@ pub fn sanitise(text: &str) -> String {
             if kept {
                 safe.push(character);
             } else {
-                let _ = write!(safe, "\\u{{{:x}}}", character as u32);
+                escape(&mut safe, character);
             }
         }
     }
