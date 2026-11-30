@@ -3907,10 +3907,12 @@ Conventions this subsection relies on:
 
 #### 4.13.4 Sanitisation and security (§32, §20.4; #229)
 
-- [ ] **One sanitisation boundary on every path to a terminal.** Every render path of ADR-1127
+- [x] **One sanitisation boundary on every path to a terminal.** Every render path of ADR-1127
       appendix part e passes `ono_render::sanitise` or its successor, including errors, notices,
       diagnostics, prompts, overlays and pickers; the duplicate sanitisers are gone or call it
-      (§32.1, #229) — xtask/tests/presentation_evidence.rs::should_find_no_render_path_around_the_sanitiser.
+      (§32.1, ADR-1150, ADR-1155, #229) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_render_path_around_the_sanitiser`,
+      `xtask/tests/presentation_evidence.rs::should_report_a_render_path_around_the_sanitiser_in_a_mutated_copy`.
 - [x] **Hostile values never reach the terminal raw.** Fixtures put CSI, OSC (OSC 52 and OSC 8
       included), C0 and C1 controls and a bare ESC into filenames, process names, container labels
       and adapted fields; neither rich nor plain output ever contains them raw, and the result stays

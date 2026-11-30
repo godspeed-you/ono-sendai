@@ -1989,11 +1989,14 @@ async fn follow_to_linked_host(
     }
     let link = reached.link.name.clone();
     ono_core::diagnostic!(
-        "{}: this connection reaches the linked host `{link}` on {} evidence ({}); crossed the \
-        link `{link}`; this place is remote, on host {link}",
+        "{}: this connection reaches the linked host `{}` on {} evidence ({}); crossed the link \
+        `{}`; this place is remote, on host {}",
         ono_core::SHORT_NAME,
+        ono_render::sanitise(&link),
         confidence.as_str(),
-        reached.basis.as_str()
+        reached.basis.as_str(),
+        ono_render::sanitise(&link),
+        ono_render::sanitise(&link)
     );
     crate::spatial::links::attach(&link);
     let step = crate::spatial::movement::step_across(

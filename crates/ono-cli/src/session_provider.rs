@@ -575,8 +575,8 @@ impl SessionProvider {
         if !remaining.is_empty() {
             ono_core::diagnostic!(
                 "Removed {} from Ono. A system-provided source remains available from {}.",
-                package.manifest.package.name,
-                remaining.join(", ")
+                ono_render::sanitise(&package.manifest.package.name),
+                ono_render::sanitise(&remaining.join(", "))
             );
         }
         Ok(ActionOutcome::succeeded(action, true))

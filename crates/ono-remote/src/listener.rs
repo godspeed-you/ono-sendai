@@ -483,8 +483,9 @@ impl ListeningAgent {
                         .with_error_code(ErrorCode::RemoteUnreachable),
                     );
                     ono_core::diagnostic!(
-                        "{}: a peer could not be accepted: {error}",
-                        ono_core::SHORT_NAME
+                        "{}: a peer could not be accepted: {}",
+                        ono_core::SHORT_NAME,
+                        ono_render::sanitise(&error.to_string())
                     );
                     continue;
                 }

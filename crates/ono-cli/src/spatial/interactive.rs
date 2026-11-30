@@ -1014,8 +1014,9 @@ fn configured_keymap() -> Keymap {
         && let Err(problem) = keymap.apply_overrides(&overrides)
     {
         ono_core::diagnostic!(
-            "{}: spatial.map.keys — {problem}; the default bindings are in force",
-            ono_core::SHORT_NAME
+            "{}: spatial.map.keys — {}; the default bindings are in force",
+            ono_core::SHORT_NAME,
+            ono_render::sanitise(&problem.to_string())
         );
         return Keymap::default_bindings();
     }

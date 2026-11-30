@@ -91,7 +91,11 @@ impl Reporter {
             let _ = writeln!(out, "  {key}: {value}");
         }
         if let Some(help) = error.help() {
-            let hint = self.theme.paint(help, Token::ErrorHint, self.presentation);
+            let hint = self.theme.paint(
+                &ono_render::sanitise(help),
+                Token::ErrorHint,
+                self.presentation,
+            );
             let _ = writeln!(out, "  {hint}");
         }
     }
@@ -140,7 +144,11 @@ impl Reporter {
             );
         }
         if let Some(help) = diagnostic.help() {
-            let hint = self.theme.paint(help, Token::ErrorHint, self.presentation);
+            let hint = self.theme.paint(
+                &ono_render::sanitise(help),
+                Token::ErrorHint,
+                self.presentation,
+            );
             let _ = writeln!(out, "  {hint}");
         }
     }

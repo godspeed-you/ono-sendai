@@ -95,8 +95,9 @@ fn main() -> ExitCode {
                 Ok(runtime) => runtime,
                 Err(error) => {
                     ono_core::diagnostic!(
-                        "{}: cannot start the agent runtime: {error}",
-                        ono_core::SHORT_NAME
+                        "{}: cannot start the agent runtime: {}",
+                        ono_core::SHORT_NAME,
+                        ono_render::sanitise(&error.to_string())
                     );
                     return ExitCode::from(ExitStatus::FAILURE);
                 }
@@ -146,7 +147,7 @@ fn main() -> ExitCode {
                         ono_core::diagnostic!(
                             "{}: --link names `{}` twice; each held link needs a name of its own",
                             ono_core::SHORT_NAME,
-                            link.name
+                            ono_render::sanitise(&link.name)
                         );
                         return ExitCode::from(ExitStatus::USAGE);
                     }
@@ -513,8 +514,11 @@ fn print_startup_summary(
                     "{name}: link identity {} ({}) differs from the host key this agent \
                      presents; a peer that pinned one is refused by the other",
                     link.fingerprint(),
-                    link.path()
-                        .map_or_else(String::new, |path| path.display().to_string())
+                    ono_render::sanitise(
+                        &link
+                            .path()
+                            .map_or_else(String::new, |path| path.display().to_string())
+                    )
                 );
             }
             Ok(_) => {}
@@ -522,17 +526,22 @@ fn print_startup_summary(
             Err(refusal) => ono_core::diagnostic!(
                 "{name}: link identity at {} could not be compared with the host key this agent \
                  presents: {}",
-                directory.join(ono_cli::trust::LINK_IDENTITY_FILE).display(),
-                refusal.message()
+                ono_render::sanitise(
+                    &directory
+                        .join(ono_cli::trust::LINK_IDENTITY_FILE)
+                        .display()
+                        .to_string()
+                ),
+                ono_render::sanitise(refusal.message())
             ),
         }
     }
     ono_core::diagnostic!(
         "{name}: authorization store {}",
-        authorization_store_path().map_or_else(
+        ono_render::sanitise(&authorization_store_path().map_or_else(
             || "none — this shell keeps no configuration directory".to_owned(),
             |path| path.display().to_string()
-        )
+        ))
     );
     ono_core::diagnostic!("{name}: authorized clients {authorized}");
     if authorized == 0 {

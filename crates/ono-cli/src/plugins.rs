@@ -383,20 +383,20 @@ pub fn load_plugin_with(
     if !options.silent {
         // A package's identifiers are validated by its manifest, and pass the one sanitisation
         // boundary on their way to the terminal all the same (v0.7 §32.1, ADR-1150).
+        let contributed = if loaded.commands().is_empty() {
+            "no commands contributed".to_owned()
+        } else {
+            loaded
+                .commands()
+                .iter()
+                .map(|command| ono_render::sanitise(&command.contribution.id))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
         println!(
-            "loaded {} ({}): {}",
+            "loaded {} ({}): {contributed}",
             ono_render::sanitise(id),
             loaded.state().as_str(),
-            if loaded.commands().is_empty() {
-                "no commands contributed".to_owned()
-            } else {
-                loaded
-                    .commands()
-                    .iter()
-                    .map(|command| ono_render::sanitise(&command.contribution.id))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            }
         );
         // A target the handshake contributes and the document does not declare answers through
         // the provider path and is not a word: the registry's words come from disk (spec

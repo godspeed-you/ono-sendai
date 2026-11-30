@@ -105,17 +105,22 @@ pub fn go_back(
             // informing the user". The movement succeeded, so this is a notice on stderr
             // rather than a failure — a script that navigates must not die because a
             // process it visited has since exited.
+            let (places, exist) = if skipped.len() == 1 {
+                ("place", "exists")
+            } else {
+                ("places", "exist")
+            };
             ono_core::diagnostic!(
-                "{}: {} place{} on the trail no longer exist{}; went back past {}",
+                "{}: {} {places} on the trail no longer {exist}; went back past {}",
                 ono_core::SHORT_NAME,
                 skipped.len(),
-                if skipped.len() == 1 { "" } else { "s" },
-                if skipped.len() == 1 { "s" } else { "" },
-                skipped
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                ono_render::sanitise(
+                    &skipped
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
             );
         }
         BackOutcome::AllGone { skipped } => {
@@ -396,8 +401,10 @@ fn crossed_link(selector: &str) -> Result<Option<crate::spatial::RemoteHost>, Er
 /// on (§20.3).
 fn announce(link: &str) {
     ono_core::diagnostic!(
-        "{}: crossed the link `{link}`; this place is remote, on host {link}",
-        ono_core::SHORT_NAME
+        "{}: crossed the link `{}`; this place is remote, on host {}",
+        ono_core::SHORT_NAME,
+        ono_render::sanitise(link),
+        ono_render::sanitise(link)
     );
 }
 
@@ -543,8 +550,8 @@ pub(crate) fn step_across(
             ono_core::diagnostic!(
                 "{}: crossing scope: {} -> {}",
                 ono_core::SHORT_NAME,
-                crossing.from(),
-                crossing.to()
+                ono_render::sanitise(&crossing.from().to_string()),
+                ono_render::sanitise(&crossing.to().to_string())
             );
         }
         step = step.crossing(crossing);
