@@ -124,6 +124,12 @@ impl Screen {
         self.row
     }
 
+    /// The column the cursor stands in, counted in cells from the left edge.
+    #[must_use]
+    pub fn cursor_column(&self) -> usize {
+        self.column
+    }
+
     /// The text of the row the cursor stands on.
     #[must_use]
     pub fn cursor_line(&self) -> String {

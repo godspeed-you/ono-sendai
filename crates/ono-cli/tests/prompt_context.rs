@@ -93,6 +93,65 @@ fn should_tell_a_remote_link_from_local_with_colour() {
     tell_remote_from_local(WITH_COLOUR);
 }
 
+fn past_marker(environment: &[(&str, &str)]) {
+    let home = scratch();
+    // A recording session, so it has a past to stand in (v0.5 §10.7).
+    let mut recording = vec![("ONO_TEMPORAL_RECORDING_ENABLED", "true")];
+    recording.extend_from_slice(environment);
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], &recording);
+    assert!(terminal.wait_text("local://", PATIENCE));
+    terminal.settle(Duration::from_secs(3));
+    // What the recorder saw two seconds ago is not complete coverage of everything a place
+    // summary needs, so v0.5 §8.6 makes the marker `[PAST?]`, never `[PAST]`.
+    run(&mut terminal, "at -2s", "[PAST");
+    let row = prompt_row(&terminal);
+    assert!(
+        row.contains("[PAST?]"),
+        "§11.3: materially partial or uncertain coverage is `[PAST?]` on the prompt; saw {row:?}"
+    );
+
+    // §11.3: "The marker MUST remain visible … for as long as that historical context is
+    // active" — across a command, and with the line being typed beside it, not over it.
+    run(&mut terminal, "echo still-here", "[PAST?]");
+    terminal.send("echo typed");
+    assert!(
+        terminal.wait_for(PATIENCE, |screen| screen
+            .cursor_line()
+            .contains("[PAST?] > echo typed")),
+        "the line being typed stands after the whole prompt, marker and all; saw {:?}",
+        prompt_row(&terminal)
+    );
+    terminal.settle(Duration::from_millis(150));
+    let row = prompt_row(&terminal);
+    assert_eq!(
+        terminal.screen().cursor_column(),
+        row.chars().count(),
+        "the cursor stands at the end of the typed line, not inside the prompt; row {row:?}"
+    );
+    assert!(
+        row.contains(" [PAST?] > echo typed") && !row.contains('!'),
+        "the prompt's words carry the meaning, with no marker beside them; row {row:?}"
+    );
+    terminal.send("\u{15}");
+    run(&mut terminal, "now", "local://");
+    assert!(
+        !prompt_row(&terminal).contains("[PAST"),
+        "back in the present the marker is gone; saw {:?}",
+        prompt_row(&terminal)
+    );
+    terminal.leave();
+}
+
+#[test]
+fn should_keep_past_uncertain_distinct_from_past() {
+    past_marker(WITHOUT_COLOUR);
+}
+
+#[test]
+fn should_keep_past_uncertain_distinct_from_past_with_colour() {
+    past_marker(WITH_COLOUR);
+}
+
 #[test]
 fn should_show_no_plan_marker_v06_does_not_define() {
     // ADR-1136 decision 3: v0.6 defines no session plan context, so planning a change leaves the

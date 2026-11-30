@@ -42,6 +42,7 @@ impl Terminal {
             .env("ONO_CONFIG_DIR", home.join("ono").display().to_string())
             .env("XDG_STATE_HOME", home.join("state").display().to_string())
             .env("XDG_CONFIG_HOME", home.join("xdg").display().to_string())
+            .env("XDG_DATA_HOME", home.join("data").display().to_string())
             .env("LANG", "C.UTF-8")
             .env("TERM", "xterm-256color")
             .env_remove("NO_COLOR")
