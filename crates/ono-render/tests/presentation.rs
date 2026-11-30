@@ -7,51 +7,17 @@
 use ono_render::{Presentation, Style, Theme, Token};
 
 #[test]
-fn should_offer_the_richest_presentation_only_to_a_terminal_when_choosing() {
+fn should_offer_colour_only_to_a_terminal_and_markers_only_to_a_person_without_colour() {
+    // Spec §4.6: a pipe gets structure, never decoration. Choosing which destination a stream is
+    // belongs to the terminal profile (ADR-1141; `tests/terminal_capabilities.rs`).
     assert!(Presentation::Terminal.allows_color());
-    assert!(Presentation::Terminal.allows_interaction());
-
-    // A pipe gets structure, never cursor control (spec §4.6).
-    assert!(!Presentation::Pipe.allows_color());
-    assert!(!Presentation::Pipe.allows_interaction());
-
-    assert!(!Presentation::Redirect.allows_color());
-    assert!(!Presentation::Redirect.allows_interaction());
-
-    // A script never interacts with a terminal it was not given (spec §17.4).
-    assert!(!Presentation::Script.allows_color());
-    assert!(!Presentation::Script.allows_interaction());
-}
-
-#[test]
-fn should_respect_a_users_refusal_of_colour_however_capable_the_terminal_is() {
-    // NO_COLOR is a convention users rely on; ignoring it because the terminal is capable is
-    // exactly the "it knows better than you" behaviour spec §4.3 argues against.
-    let choice = Presentation::choose(true, &[("NO_COLOR", "1")]);
-    assert_eq!(choice, Presentation::Plain);
-    assert!(!choice.allows_color());
-    assert!(!choice.allows_interaction());
-}
-
-#[test]
-fn should_treat_a_dumb_terminal_as_plain_when_choosing() {
-    assert_eq!(
-        Presentation::choose(true, &[("TERM", "dumb")]),
-        Presentation::Plain
-    );
-    assert_eq!(
-        Presentation::choose(true, &[("TERM", "xterm-256color")]),
-        Presentation::Terminal
-    );
-}
-
-#[test]
-fn should_not_offer_a_terminal_presentation_when_output_is_not_a_terminal() {
-    assert_eq!(Presentation::choose(false, &[]), Presentation::Pipe);
-    assert_eq!(
-        Presentation::choose(false, &[("TERM", "xterm")]),
-        Presentation::Pipe
-    );
+    assert!(!Presentation::Terminal.marks());
+    assert!(!Presentation::Plain.allows_color());
+    assert!(Presentation::Plain.marks());
+    for machine in [Presentation::Pipe, Presentation::Redirect] {
+        assert!(!machine.allows_color());
+        assert!(!machine.marks());
+    }
 }
 
 #[test]
@@ -60,7 +26,6 @@ fn should_paint_nothing_at_all_when_the_destination_takes_no_colour() {
     for presentation in [
         Presentation::Pipe,
         Presentation::Redirect,
-        Presentation::Script,
         Presentation::Plain,
     ] {
         let painted = theme.paint("nginx", Token::ValueString, presentation);
