@@ -59,6 +59,8 @@ pub struct History {
     persisted: usize,
     /// Set when trimming dropped an entry the file still holds, forcing a rewrite.
     stale: bool,
+    /// How many lines of the file could not be read when it was opened (v0.7 §42.3).
+    unreadable: usize,
 }
 
 impl History {
@@ -93,14 +95,16 @@ impl History {
         }
 
         let mut entries = Vec::new();
+        let mut unreadable = 0;
         match File::open(path) {
             Ok(file) => {
                 for line in BufReader::new(file).lines().map_while(Result::ok) {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    if let Ok(entry) = serde_json::from_str::<HistoryEntry>(&line) {
-                        entries.push(entry);
+                    match serde_json::from_str::<HistoryEntry>(&line) {
+                        Ok(entry) => entries.push(entry),
+                        Err(_) => unreadable += 1,
                     }
                 }
             }
@@ -121,6 +125,7 @@ impl History {
             entries,
             ids: IdSource::new(),
             stale,
+            unreadable,
         })
     }
 
@@ -205,8 +210,10 @@ impl History {
         if self.stale {
             let temporary = self.path.with_extension("jsonl.new");
             let mut file = private_file(&temporary).map_err(|cause| fail("write", cause))?;
+            // A rewrite is where the file migrates forward (ADR-1194): every line is written in
+            // the current format, or in its own where a later build wrote it.
             for entry in &self.entries {
-                write_entry(&mut file, entry).map_err(|cause| fail("write", cause))?;
+                write_entry(&mut file, &entry.migrated()).map_err(|cause| fail("write", cause))?;
             }
             file.sync_all().map_err(|cause| fail("write", cause))?;
             drop(file);
@@ -252,6 +259,15 @@ impl History {
         self.entries[..upper]
             .iter()
             .rposition(|entry| entry.command_text().contains(needle))
+    }
+
+    /// How many lines of the file could not be read and were skipped when it was opened.
+    ///
+    /// A torn write costs one entry, not the history — and the shell says so rather than losing
+    /// it silently (v0.7 §42.3, §45.6, ADR-1195).
+    #[must_use]
+    pub const fn unreadable(&self) -> usize {
+        self.unreadable
     }
 
     /// The policy in force.
