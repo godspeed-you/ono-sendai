@@ -6,7 +6,7 @@ Every setting the shell declares, in the order `get config` lists them. A settin
 
 ## Command-line flags
 
-These flags are the invocation layer's spelling of a setting, so they outrank a configuration file and the environment (v0.7 §4.6, §28.4). `NO_COLOR`, set to anything, is read as the environment layer's `render.color = never`.
+These flags are the invocation layer's spelling of a setting, so they outrank a configuration file and the environment (v0.7 §4.6, §28.4). `NO_COLOR`, set and not empty, is read as the environment layer's `render.color = never` (ADR-1147).
 
 | Flag | Setting |
 |---|---|
@@ -26,10 +26,10 @@ These flags are the invocation layer's spelling of a setting, so they outrank a 
 | `render.tty` | auto \| rich \| plain | `auto` | `ONO_RENDER_TTY` | How rich terminal output is (v0.7 §4.6, §28.2): `auto` is rich where the terminal can and plain where it cannot, `rich` is rich wherever the terminal can be driven (`--rich`; a dumb terminal still wins), `plain` is conservative formatting with no colour and no output repainted in place, the line editor kept (`--plain`; ADR-1165). |
 | `render.color` | auto \| always \| never | `auto` | `ONO_RENDER_COLOR` | Whether human output is coloured (v0.7 §4.6, §28.2): `auto` where a person reads a capable terminal, `always` even into a pipe but never at a dumb terminal (`--color=always`), `never` (`--no-color`, `--color=never`, or `NO_COLOR` in the environment). |
 | `render.unicode` | auto \| on \| off | `auto` | `ONO_RENDER_UNICODE` | Whether box drawing and symbols are drawn (v0.7 §28.2): `auto` when the locale promises UTF-8 and the terminal is not dumb (ADR-0166), `on`, or `off` for ASCII spellings. |
-| `render.density` | compact \| normal | `normal` | `ONO_RENDER_DENSITY` | How much a rich view puts on one screen (v0.7 §9.4, §28.2): `normal`, or `compact` for fewer fields and tighter guidance at any width. |
-| `render.progress` | auto \| on \| off | `auto` | `ONO_RENDER_PROGRESS` | Whether a running operation's progress is shown (v0.7 §18.3, §28.2): `auto` where the terminal can update it in place, `on` (statically where it cannot), or `off`. |
-| `render.reduced_motion` | bool | `false` | `ONO_RENDER_REDUCED_MOTION` | Whether non-essential motion is avoided everywhere (v0.7 §29.3): progress is static rather than animated. `spatial.reduced_motion` stays the spatial override. |
-| `completion.guidance` | bool | `true` | `ONO_COMPLETION_GUIDANCE` | Whether bounded command guidance may be shown beside the prompt at a capable terminal (v0.7 §13, §28.2). |
+| `render.density` | compact \| normal | `normal` | `ONO_RENDER_DENSITY` | Reserved (v0.7 §9.4, §28.2; ADR-1170): `normal` or `compact`, typed, layered and shown by `get config`; no view reads it yet — the rich renderer and guidance will (#230, #232). |
+| `render.progress` | auto \| on \| off | `auto` | `ONO_RENDER_PROGRESS` | Reserved (v0.7 §18.3, §28.2; ADR-1170): `auto`, `on` or `off`, typed, layered and shown by `get config`; no progress display reads it yet (#236). |
+| `render.reduced_motion` | bool | `false` | `ONO_RENDER_REDUCED_MOTION` | Reserved (v0.7 §29.3; ADR-1170): typed, layered and shown by `get config`; nothing that animates reads it yet (#230, #236). `spatial.reduced_motion` is the setting in effect for the spatial views. |
+| `completion.guidance` | bool | `true` | `ONO_COMPLETION_GUIDANCE` | Reserved (v0.7 §13, §28.2; ADR-1170): typed, layered and shown by `get config`; the prompt-adjacent guidance it will switch arrives with #232. |
 | `safety.confirm.remote_destructive` | bool | `true` | `ONO_SAFETY_CONFIRM_REMOTE_DESTRUCTIVE` | Whether a destructive command inside a link frame asks first (spec §17.4, §30). Recorded; confirmation is not interactive yet. |
 | `safety.confirm.bulk_threshold` | int | `100` | `ONO_SAFETY_CONFIRM_BULK_THRESHOLD` | How many targets a mutation may touch before it asks first (spec §17.4, §30). Recorded; confirmation is not interactive yet. |
 | `spatial.enabled` | bool | `true` | `ONO_SPATIAL_ENABLED` | Whether the spatial interface is active (spec v0.4 §47). Disabling it leaves the typed shell and every ordinary command working. |
