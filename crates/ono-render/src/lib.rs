@@ -33,6 +33,7 @@ mod table;
 mod theme;
 mod tree;
 mod value;
+mod view_tree;
 
 pub use descriptor::{
     Density, FieldPresentation, Importance, PresentationDescriptor, Request, Tier, Truncation,
@@ -44,3 +45,4 @@ pub use table::{Align, Cell, Column, Detail, Layout, Table};
 pub use theme::{Color, Style, Theme, Token, sanitise};
 pub use tree::{Confidence, TreeNode, natural_width};
 pub use value::{Renderer, View};
+pub use view_tree::{CONTRACT_COMPONENTS, HOST_ONLY_FORMS, Node, Severity, TableNode};

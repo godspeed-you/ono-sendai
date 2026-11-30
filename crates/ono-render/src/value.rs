@@ -15,9 +15,11 @@ use jiff::tz::TimeZone;
 use ono_value::{FieldDef, FieldType, RecordValue, Schema, Unit, Value, canonical_text};
 
 use crate::descriptor::{PresentationDescriptor, Request};
+use crate::family::ViewFamily;
 use crate::table::{Cell, Column, Table};
 use crate::theme::{Token, sanitise};
 use crate::tree::TreeNode;
+use crate::view_tree::{Node, TableNode};
 
 /// How many levels of a hierarchy draw their own guide. A row deeper than this is drawn under
 /// the guides of this level with `... ` marking the levels left out (review R13, ADR-0948).
@@ -161,6 +163,89 @@ impl Renderer {
         }
     }
 
+    /// The host view tree `descriptor` draws `values` as (v0.7 §7, ADR-1130, ADR-1158): a table
+    /// whose rows keep the values they were drawn from, a record per value, a tree per value.
+    ///
+    /// A domain family is drawn by the renderer that knows it, outside this crate; asked for one,
+    /// this draws the table every value can be drawn as.
+    #[must_use]
+    pub fn nodes(&self, values: &[Value], descriptor: &PresentationDescriptor) -> Vec<Node> {
+        let view = descriptor.view().builtin().unwrap_or(View::Table);
+        self.view_nodes(values, view, false)
+    }
+
+    /// The nodes of one built-in view; `person` draws a hierarchy as one (ADR-0948).
+    pub(crate) fn view_nodes(&self, values: &[Value], view: View, person: bool) -> Vec<Node> {
+        let descriptor =
+            PresentationDescriptor::compile(values, &Request::new().view(ViewFamily::from(view)));
+        match view {
+            View::Table => {
+                let (table, rows) = person
+                    .then(|| self.hierarchy_rows(values))
+                    .flatten()
+                    .unwrap_or_else(|| (self.table_for(values, &descriptor), values.to_vec()));
+                vec![Node::Table(TableNode::new(table, rows))]
+            }
+            View::List => {
+                let table = self.table_for(values, &descriptor);
+                if table.columns().is_empty() || table.is_empty() {
+                    return vec![Node::status("(no results)", Token::Dim)];
+                }
+                let labels: Vec<String> = table
+                    .columns()
+                    .iter()
+                    .map(|column| column.header().to_lowercase())
+                    .collect();
+                vec![Node::List(
+                    table
+                        .rows()
+                        .iter()
+                        .map(|row| {
+                            Node::KeyValue(
+                                labels.iter().cloned().zip(row.iter().cloned()).collect(),
+                            )
+                        })
+                        .collect(),
+                )]
+            }
+            View::Tree => {
+                let mut nodes = Vec::new();
+                for value in values {
+                    if !nodes.is_empty() {
+                        nodes.push(Node::text([""]));
+                    }
+                    nodes.push(Node::Tree(self.tree(value)));
+                }
+                nodes
+            }
+            // Raw is the escape hatch from a shortened view, so it is text, never shortened.
+            View::Raw => vec![Node::Text(
+                values
+                    .iter()
+                    .map(|value| {
+                        let text = canonical_text(value).unwrap_or_else(|_| value.to_string());
+                        Cell::new(sanitise(&text))
+                    })
+                    .collect(),
+            )],
+            View::Hex => {
+                let mut lines = Vec::new();
+                for value in values {
+                    match ono_value::to_bytes(value) {
+                        Ok(bytes) => {
+                            lines.extend(crate::table::hex_dump(&bytes).into_iter().map(Cell::new));
+                        }
+                        Err(error) => lines.push(
+                            Cell::new(format!("{}: {}", error.code().name(), error.message()))
+                                .with_token(Token::ErrorCode),
+                        ),
+                    }
+                }
+                vec![Node::LogStream(lines)]
+            }
+        }
+    }
+
     /// The tree one value draws (spec §22.4).
     ///
     /// A record becomes its schema id with a child per field, a map becomes `map` with a child
@@ -217,6 +302,11 @@ impl Renderer {
     /// every stream but a hierarchy; the caller then draws the ordinary table (ADR-0948).
     #[must_use]
     pub fn hierarchy(&self, values: &[Value]) -> Option<Table> {
+        self.hierarchy_rows(values).map(|(table, _)| table)
+    }
+
+    /// The hierarchy's table and, for each row, the value it was drawn from.
+    fn hierarchy_rows(&self, values: &[Value]) -> Option<(Table, Vec<Value>)> {
         let Shape::Records(schema) = Shape::of(values) else {
             return None;
         };
@@ -246,6 +336,7 @@ impl Renderer {
         let descriptor = PresentationDescriptor::compile(values, &Request::new());
         let mut table = self.record_table(&descriptor, &[]);
         let columns = descriptor.summary_fields().to_vec();
+        let mut drawn: Vec<Value> = Vec::new();
         let guided = columns
             .iter()
             .position(|name| {
@@ -274,6 +365,7 @@ impl Renderer {
             }
             table.push_row(row);
             let children = children_of(&value);
+            drawn.push(value.clone());
             let last = children.len().saturating_sub(1);
             for (index, child) in children.into_iter().enumerate().rev() {
                 // Past the drawn depth the guides stop growing: a row says levels were elided
@@ -297,7 +389,7 @@ impl Renderer {
                 ));
             }
         }
-        Some(table)
+        Some((table, drawn))
     }
 
     fn record_table(&self, descriptor: &PresentationDescriptor, values: &[Value]) -> Table {
