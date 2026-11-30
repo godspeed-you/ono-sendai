@@ -433,10 +433,21 @@ fn refusal_of(home: &Scratch, links: &[&str], ours: &Owned, word: &str) -> Value
     );
     let said: Value = serde_json::from_str(&support::last_line(&run))
         .unwrap_or_else(|_| panic!("`follow {word}` is refused, got {:?}", run.stdout()));
-    match said {
+    let said = match said {
         Value::Array(mut rows) if rows.len() == 1 => rows.remove(0),
         other => other,
-    }
+    };
+    single_spaced(&said.to_string());
+    said
+}
+
+/// A refusal or a diagnostic of these paths is prose: a run of spaces in it is a line
+/// continuation lost in the source, not something a reader should see (review R3-2).
+fn single_spaced(text: &str) {
+    assert!(
+        !text.contains("  "),
+        "what the user is told has no run of spaces in it, got {text}"
+    );
 }
 
 #[test]
@@ -480,6 +491,12 @@ fn should_follow_a_connection_to_the_linked_host_whose_far_side_mirrors_it() {
             said.contains("strong") && said.contains("two_sided") && said.contains(&far.address),
             "the edge's confidence and evidence are said, got {said}"
         );
+        for line in said
+            .lines()
+            .filter(|line| line.contains("reaches the linked host"))
+        {
+            single_spaced(line);
+        }
     }
 }
 

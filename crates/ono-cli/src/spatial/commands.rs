@@ -1810,7 +1810,9 @@ impl CommandImpl for Follow {
                         ),
                     )
                     .with_help(
-                        "`follow <relation> --resolve` pays for it (v0.4.1 §34.3). It is                          classified expensive or external, so an orientation `look` leaves it                          discoverable and unloaded (§34.2).",
+                        "`follow <relation> --resolve` pays for it (v0.4.1 §34.3). It is \
+                        classified expensive or external, so an orientation `look` leaves it \
+                        discoverable and unloaded (§34.2).",
                     ));
                 }
                 PermissionState::Unsupported => {
@@ -1913,7 +1915,9 @@ async fn follow_to_linked_host(
             ),
         )
         .with_help(format!(
-            "`follow {relation} --resolve` reads the far sides' connection and address tables              and follows the edge their evidence supports; `map links --connections` does the              same for every connection (v0.4.1 §34.3; ADR-1098)"
+            "`follow {relation} --resolve` reads the far sides' connection and address tables \
+            and follows the edge their evidence supports; `map links --connections` does the \
+            same for every connection (v0.4.1 §34.3; ADR-1098)"
         )));
     }
     let local = session
@@ -1923,7 +1927,8 @@ async fn follow_to_linked_host(
     if !local || session.current_scope().is_remote() {
         return Err(ErrorValue::new(
             ErrorCode::SpatialUnsupported,
-            "a linked host is correlated with this host's own connections; this connection is              on a linked host",
+            "a linked host is correlated with this host's own connections; this connection is \
+            on a linked host",
         )
         .with_help("`home` returns to the local host (spec v0.4 §19.2, ADR-1098)"));
     }
@@ -1958,7 +1963,8 @@ async fn follow_to_linked_host(
     }
     let link = reached.link.name.clone();
     ono_core::diagnostic!(
-        "{}: this connection reaches the linked host `{link}` on {} evidence ({}); crossed the          link `{link}`; this place is remote, on host {link}",
+        "{}: this connection reaches the linked host `{link}` on {} evidence ({}); crossed the \
+        link `{link}`; this place is remote, on host {link}",
         ono_core::SHORT_NAME,
         confidence.as_str(),
         reached.basis.as_str()
