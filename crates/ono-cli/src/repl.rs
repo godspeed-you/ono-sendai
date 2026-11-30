@@ -929,7 +929,11 @@ fn print_startup_horizon(session: &mut Session, reporter: &Reporter) {
     // not answered inside §34's startup target is drawn as still being read, and its answer
     // reaches the session when it arrives (ADR-0982).
     crate::spatial::set_horizon_patience(Some(HORIZON_PATIENCE));
+    // The horizon is the shell's own output, not a command anyone typed: it is retained as `look`
+    // always was, and it carries no footer (ADR-1196).
+    session.set_footer_quiet(true);
     let _ = run_source(session, "look", reporter);
+    session.set_footer_quiet(false);
     crate::spatial::set_horizon_patience(None);
     session.set_status(before);
 }

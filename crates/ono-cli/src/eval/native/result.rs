@@ -483,8 +483,9 @@ pub(super) fn write_result(
     // What is about to be shown is what `@-1` and `@N` reuse (spec §20.2). Serialised output is
     // not retained: its values are one rendered document, and reusing the objects it was made
     // from is what the retention of the *previous* result is for.
-    if !serialised {
-        crate::report::retention_notice(session.retain(values));
+    let retained = (!serialised).then(|| session.retain(values));
+    if let Some(retained) = retained {
+        crate::report::retention_notice(retained);
     }
     match destination {
         Some(mut file) => {
@@ -527,9 +528,40 @@ pub(super) fn write_result(
                 sink = sink.with_max_rows(limit);
             }
             sink.write(values);
+            if let Some(footer) = retained.and_then(|retained| result_footer(session, retained)) {
+                sink.write_footer(&footer);
+            }
             Ok(ExitStatus::SUCCESS)
         }
     }
+}
+
+/// The retained-result footer of ADR-1196 — `2 Process values  result 17 (@-1)` — or `None` where
+/// it stays quiet (v0.7 §44.2): outside the interactive prompt loop, for a result that was not
+/// retained or is not reusable, for values that are not records of a schema, for output the shell
+/// draws of its own accord (the startup horizon), and when `render.result_footer` is off. The sink decides the last condition, that it is a terminal.
+fn result_footer(session: &Session, retained: ono_history::Retained) -> Option<String> {
+    if !session.is_interactive()
+        || session.footer_quiet()
+        || session.settings().flag("render.result_footer") == Some(false)
+    {
+        return None;
+    }
+    let reference = retained.reference()?;
+    let results = session.result_history();
+    let state = results.inspect(reference);
+    if !state.is_materialised() {
+        return None;
+    }
+    let summary = state.summary()?;
+    summary.schema()?;
+    let count = summary.count()?;
+    let back = results.newest()?.number() - reference.number() + 1;
+    Some(format!(
+        "{count} {} value{}  {reference} (@-{back})",
+        summary.type_name(),
+        if count == 1 { "" } else { "s" }
+    ))
 }
 
 /// The row limit a rendered table honours: `render.table.max_rows`, where 0 means every row

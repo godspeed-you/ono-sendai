@@ -137,6 +137,7 @@ impl JobSnapshot {
             presentation: PresentationState {
                 settings: self.settings,
                 theme: self.theme,
+                footer_quiet: false,
             },
         }
     }
@@ -359,6 +360,9 @@ struct PresentationState {
     /// The theme every renderer paints with, resolved once configuration has been read
     /// (spec §44, §30; ADR-0332).
     theme: std::sync::Arc<ono_render::Theme>,
+    /// Set while the shell draws output of its own — the startup horizon — that no user typed, so
+    /// the retained-result footer stays off it (v0.7 §44.2, ADR-1196).
+    footer_quiet: bool,
 }
 
 /// One remote link the session knows: a definition, established or not (spec §21.1, ADR-0103).
@@ -969,6 +973,7 @@ impl Session {
             presentation: PresentationState {
                 settings: crate::settings::Settings::new(),
                 theme: std::sync::Arc::new(ono_render::Theme::default()),
+                footer_quiet: false,
             },
         }
     }
@@ -1082,6 +1087,18 @@ impl Session {
     /// The configuration settings, for a layer that sets one.
     pub fn settings_mut(&mut self) -> &mut crate::settings::Settings {
         &mut self.presentation.settings
+    }
+
+    /// Keeps the retained-result footer off output the shell draws of its own accord, such as the
+    /// startup horizon (v0.7 §44.2, ADR-1196).
+    pub fn set_footer_quiet(&mut self, quiet: bool) {
+        self.presentation.footer_quiet = quiet;
+    }
+
+    /// Whether the retained-result footer is held back right now.
+    #[must_use]
+    pub const fn footer_quiet(&self) -> bool {
+        self.presentation.footer_quiet
     }
 
     /// The theme every renderer paints with (spec §44).

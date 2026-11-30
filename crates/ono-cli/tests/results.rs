@@ -273,3 +273,43 @@ fn should_persist_no_result_payload_by_default() {
         "§16.5: no value of the result reached the history file: {file}"
     );
 }
+#[test]
+fn should_show_the_retained_result_footer_only_at_an_interactive_terminal() {
+    // v0.7 §38.1, §6.6, §44.2 (ADR-1196): a retained result of records ends with one line naming
+    // its reference at an interactive terminal, apart from the columns; a list of plain values
+    // stays quiet; a pipe and `-c` never get it.
+    let directory = scratch();
+    let budget = std::time::Duration::from_secs(15);
+    let mut shell = interactive_in(&directory);
+    let _ = support::read_until(&mut shell, PROMPT, budget);
+    shell.write_all(b"get user 0\n").expect("input");
+    let seen = support::read_until(&mut shell, "(@-1)", budget);
+    let footer = seen
+        .lines()
+        .find(|line| line.contains("(@-1)"))
+        .unwrap_or_default();
+    assert!(
+        footer.starts_with("1 User value  result ") && footer.trim_end().ends_with(" (@-1)"),
+        "the footer names the count, the type and the reference: {seen:?}"
+    );
+    assert!(
+        !footer.contains("root"),
+        "§6.6: the footer is its own line, not a column of the rows: {footer:?}"
+    );
+    let _ = support::read_until(&mut shell, PROMPT, budget);
+    shell.write_all(b"let n = [4, 5]; $n\n").expect("input");
+    let quiet = support::read_until(&mut shell, PROMPT, budget);
+    assert!(
+        !quiet.contains("(@-1)"),
+        "§44.2: plain values stay without a footer: {quiet:?}"
+    );
+    shell.write_all(b"exit\n").expect("input");
+    let _ = shell.wait();
+
+    let piped = run_in(&directory, "get user 0");
+    assert!(
+        !piped.stdout().contains("(@-1)"),
+        "a pipe and `-c` never get the footer (ADR-1159): {:?}",
+        piped.stdout()
+    );
+}

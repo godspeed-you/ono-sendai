@@ -222,6 +222,13 @@ pub const CATALOGUE: &[SettingSpec] = &[
         range: None,
     },
     SettingSpec {
+        key: "render.result_footer",
+        ty: SettingType::Bool,
+        description: "Whether the interactive shell ends a retained result of records with one dim line naming it — `2 Process values  result 17 (@-1)` — at a terminal only; a pipe, a file and a script never get it (v0.7 §38.1, ADR-1196).",
+        default: DefaultValue::Bool(true),
+        range: None,
+    },
+    SettingSpec {
         key: "safety.confirm.remote_destructive",
         ty: SettingType::Bool,
         description: "Whether a destructive command inside a link frame asks first (spec §17.4, §30). Recorded; confirmation is not interactive yet.",
