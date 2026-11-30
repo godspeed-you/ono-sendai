@@ -203,3 +203,73 @@ fn should_keep_a_sensitive_value_out_of_retention() {
         "by default the retained copy is redacted: {last:?}"
     );
 }
+
+/// An interactive `ono` on a pseudo-terminal whose state lives in `directory`.
+fn interactive_in(directory: &Scratch) -> ono_testkit::Guarded<ono_process::PtySession> {
+    let mut executor = ono_process::Executor::detached();
+    let home = directory.path().display().to_string();
+    let command = ono_process::Command::new(ono_testkit::ono_binary())
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1")
+        .env("HOME", home.clone())
+        .env("XDG_STATE_HOME", format!("{home}/state"))
+        .env("XDG_CONFIG_HOME", format!("{home}/xdg"))
+        .env("ONO_CONFIG_DIR", format!("{home}/ono"))
+        .current_dir(directory.path());
+    executor
+        .run_pty(&command, ono_process::WindowSize::new(24, 120))
+        .map(|session| ono_testkit::Guarded::new(session, ono_process::PtySession::pid))
+        .expect("a pseudo-terminal must be available")
+}
+
+const PROMPT: &str = "local://";
+
+#[test]
+fn should_persist_no_result_payload_by_default() {
+    // v0.7 §16.5, §42.2, §46.5 (ADR-1194): the history entry records the result's reference and
+    // summary — type and count — and nothing the result held.
+    let directory = scratch();
+    std::fs::write(
+        directory.path().join("data.json"),
+        r#"[{"marker":"PAYLOAD-7f3a"},{"marker":"PAYLOAD-7f3b"}]"#,
+    )
+    .expect("a fixture");
+    let budget = std::time::Duration::from_secs(15);
+    let mut shell = interactive_in(&directory);
+    let _ = support::read_until(&mut shell, PROMPT, budget);
+    shell
+        .write_all(b"exec:cat data.json | from json\n")
+        .expect("input");
+    let shown = support::read_until(&mut shell, "PAYLOAD-7f3b", budget);
+    assert!(
+        shown.contains("PAYLOAD-7f3b"),
+        "the result was shown: {shown:?}"
+    );
+    let _ = support::read_until(&mut shell, PROMPT, budget);
+    shell.write_all(b"exit\n").expect("input");
+    let _ = shell.wait();
+
+    let file = std::fs::read_to_string(directory.path().join("state/ono/history.jsonl"))
+        .expect("the history file was written");
+    let entry: serde_json::Value = serde_json::from_str(
+        file.lines()
+            .find(|line| line.contains("from json"))
+            .expect("the command was recorded"),
+    )
+    .expect("a JSON line");
+    assert_eq!(entry["format"], 2);
+    assert!(
+        entry["result_ref"]
+            .as_u64()
+            .is_some_and(|number| number >= 1),
+        "the entry names the result it left: {entry}"
+    );
+    assert_eq!(
+        entry["result_summary"]["count"], 2,
+        "and summarises it: {entry}"
+    );
+    assert!(
+        !file.contains("PAYLOAD-7f3"),
+        "§16.5: no value of the result reached the history file: {file}"
+    );
+}

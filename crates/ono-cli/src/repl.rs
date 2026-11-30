@@ -556,6 +556,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
 
         let started = std::time::Instant::now();
         let _ = session.take_adaptations();
+        let newest_before = session.result_history().newest();
         let status = run_source(session, &line, reporter);
         // §34.1: "Expensive discovery SHOULD occur asynchronously after prompt availability."
         // The command may have moved the place; what is in the collection it now stands in is
@@ -565,11 +566,11 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
             session.take_adaptations().into_iter().unzip();
 
         if let Some(history) = history.as_mut() {
-            history.record(
-                &line,
-                session.cwd(),
-                HistoryOutcome::new(status, started.elapsed()).adapted_by(adapters, plans),
-            );
+            let outcome = HistoryOutcome::new(status, started.elapsed())
+                .adapted_by(adapters, plans)
+                .with_context(context_snapshot(session));
+            let outcome = with_result(session, newest_before, outcome);
+            history.record(&line, session.cwd(), outcome);
             let _ = history.flush();
             editor.push_history(line.clone());
         }
@@ -933,6 +934,58 @@ fn open_history(session: &Session, options: &Options) -> Option<History> {
     }
     let path = config::history_path(session)?;
     History::open(&path, Policy::default()).ok()
+}
+
+/// The context the command ran in, projected onto the history entry (v0.2 §20.1, ADR-1194): the
+/// link, the spatial place and the historical instant the prompt shows — the same sources, never a
+/// second context record (v0.7 §3.8).
+fn context_snapshot(session: &Session) -> ono_history::ContextSnapshot {
+    let mut context = ono_history::ContextSnapshot::default();
+    let linked = session.frames().iter().rev().find_map(|frame| {
+        matches!(frame.frame.kind(), ono_command::FrameKind::Link)
+            .then(|| frame.frame.identity().to_string())
+    });
+    #[cfg(feature = "spatial")]
+    let linked = linked.or_else(crate::spatial::host_segment);
+    if let Some(link) = linked {
+        context = context.with_link(link);
+    }
+    if session.settings().flag("spatial.enabled") != Some(false)
+        && let Some(place) = crate::spatial::place_segment()
+    {
+        context = context.with_place(place);
+    }
+    if let Some(at) = crate::temporal::historical_instant() {
+        context = context.with_at(at);
+    }
+    context
+}
+
+/// The reference, summary and mutation summary of the last result the command retained, if it
+/// retained one (ADR-1194). A summary and counts — never a value (v0.7 §16.5).
+fn with_result(
+    session: &Session,
+    newest_before: Option<ono_history::ResultRef>,
+    outcome: HistoryOutcome,
+) -> HistoryOutcome {
+    let results = session.result_history();
+    let Some(reference) = results
+        .newest()
+        .filter(|newest| Some(*newest) != newest_before)
+    else {
+        return outcome;
+    };
+    let state = results.inspect(reference);
+    let Some(summary) = state.summary() else {
+        return outcome;
+    };
+    let mutations = results
+        .resolve(reference)
+        .map(|values| ono_history::MutationSummary::of(values))
+        .unwrap_or_default();
+    outcome
+        .with_result(reference, summary.clone())
+        .with_mutations(mutations)
 }
 
 mod config {

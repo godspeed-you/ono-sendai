@@ -92,6 +92,12 @@ pub async fn record_action(
 
 /// The prompt carries no time marker.
 #[must_use]
+pub const fn historical_instant() -> Option<jiff::Timestamp> {
+    None
+}
+
+/// No historical coordinate, so no prompt segment.
+#[must_use]
 pub const fn marker_segments() -> Option<(String, String)> {
     None
 }
