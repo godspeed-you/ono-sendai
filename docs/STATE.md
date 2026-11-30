@@ -185,12 +185,6 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   cases 536–541, ADR-1191 … ADR-1200.
 - [perf-274-v070 | 2026-11-30] v0.7: acceptance case 274 (`timeline small`) over its 100 ms budget
   after #226–#229 — investigation on branch `implementation-v070-render`.
-- [fix1-v070 | 2026-11-30] v0.7: the independent review findings against #226–#229 (F1-ARC,
-  F1-SEC) — branch `implementation-v070-fix1`. Files: `crates/ono-render/`, `crates/ono-cli/src/`
-  (sink, repl, live, report, spatial picker, kuang dialogues, shutdown), `crates/ono-editor/src/terminal.rs`,
-  `crates/ono-value/src/{error,inert}.rs`, `crates/ono-command/src/impls/convert.rs`,
-  `crates/ono-temporal-render/src/timeline.rs`, `fuzz/src/targets.rs`, `xtask/src/reference.rs`,
-  `docs/ACCEPTANCE.md` §4.13, ADR-1163 … ADR-1170.
 
 ## What is left, and why
 
@@ -297,6 +291,33 @@ gh issue list --limit 100        # the backlog
 gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
+
+**Left open by the review remediation of #226–#229 (2026-12-01, `implementation-v070-fix1`).**
+The F1-ARC and F1-SEC findings fixed there are in the commits and ADR-1163 … ADR-1170; what they
+did not close:
+
+- **`spatial.map.mode = fullscreen` still opens the alternate screen at `TERM=dumb`.** ADR-1144
+  decision 4 kept it as an explicit v0.4 request; v0.7 §4.8 is a MUST and ADR-1165 lets a dumb
+  terminal win over every `render.*` override, not this one. Exit: the map's own mode refused or
+  ignored at a dumb terminal, with a PTY test that sees no `ESC[?1049h`.
+- **`fg` of a live job at a terminal whose output may not be repainted shows nothing until the
+  job ends.** ADR-1166 appends a foreground stream's frames; `context_jobs::attach` still only
+  repaints where the cursor may move. Exit: the same appended frames, with a PTY test (#236).
+- **Four settings are reserved, not wired** (ADR-1170): `render.density` (#230/#232),
+  `render.progress` (#236), `render.reduced_motion` (#230/#236), `completion.guidance` (#232).
+- **The sanitiser's shown form is not injective** (F1-SEC N1): a literal `\u{1b}` reads like an
+  escaped ESC. Escaping `\` waits until a cell is sanitised once (F1-ARC N1, three to four passes
+  today, each allocating); ADR-1169 says why. Exit: sanitise once at `Cell`, then escape the
+  backslash before `u{`.
+- **The session theme is cloned on every profile read** (F1-ARC S1/N1 perf; `terminal::current`,
+  per keystroke in `repl.rs`). Exit: an `Arc<Theme>` in the published state, with the
+  `xtask perf` keystroke figures before and after.
+- **`format table` lays out at a fixed 80 columns** (`REDIRECTED_WIDTH`, `ono-command`), not at a
+  stated `COLUMNS` as ADR-0979 says every view does — a width question, not the preview bound
+  ADR-1163 fixed. Exit: an ADR on whether a rendering value may depend on `COLUMNS`.
+- **Size probes outside the capability layer** (F1-ARC N4): `kuang_views.rs`,
+  `spatial/interactive.rs`, `temporal/timeline_view.rs` call `terminal_size()` with a literal
+  `(80, 24)`; ADR-1141 names `ASSUMED_*` as the one home.
 
 **Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
 issue's scope, found by the three Phase A audits of `9e754878` (the value-to-terminal path, the
