@@ -39,6 +39,8 @@ const AREAS: &[&str] = &[
     "snapshot names and paths",
     "impact graph inputs",
     "recovery metadata",
+    // v0.7 §33.6: what a value's text can do to the terminal it is rendered on.
+    "hostile control characters in rendered values",
 ];
 
 /// The entry points v0.4.1 §41.2 requires the coverage-guided tier to cover, in its own words,
@@ -82,6 +84,10 @@ const GUIDED: &[(&str, &str)] = &[
     ("snapshot names and paths", "snapshot-paths"),
     ("impact graph inputs", "impact-graph"),
     ("recovery metadata", "recovery-metadata"),
+    (
+        "hostile control characters in rendered values (v0.7 §33.6)",
+        "rendered-values",
+    ),
 ];
 
 #[test]
@@ -373,4 +379,24 @@ fn should_record_an_input_that_exceeds_its_timeout_as_a_hang() {
         "§41.5: the coverage-guided tier enforces a per-input timeout, and a memory ceiling \
          beside it"
     );
+}
+
+#[test]
+fn should_replay_the_render_sanitise_corpus() {
+    // v0.7 §33.6, ADR-1151: the seeds of hostile control characters in rendered values — CSI,
+    // OSC title, OSC 52, OSC 8, C1, bare ESC, a forged row, bidi, zero-width, emoji and CJK,
+    // invalid UTF-8 — each laid out in every view, painted and not, with nothing raw reaching the
+    // output and no cut wider than its width.
+    let target = ono_fuzz::target("rendered-values").expect("the target is declared");
+    let seeds = ono_fuzz::load_for(target.name);
+    assert!(seeds.len() >= 11, "the persisted corpus is in the tree");
+    let report = ono_fuzz::run(
+        target,
+        &seeds,
+        &Budget {
+            iterations: 0,
+            ..Budget::default()
+        },
+    );
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
 }

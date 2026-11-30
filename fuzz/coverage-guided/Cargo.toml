@@ -163,3 +163,10 @@ path = "fuzz_targets/recovery-metadata.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "rendered-values"
+path = "fuzz_targets/rendered-values.rs"
+test = false
+doc = false
+bench = false

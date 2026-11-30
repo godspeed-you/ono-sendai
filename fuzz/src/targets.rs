@@ -145,6 +145,14 @@ pub const TARGETS: &[Target] = &[
         area: "recovery metadata",
         run: crate::change_surfaces::recovery_metadata,
     },
+    // v0.7 §33.6: "Property/fuzz tests SHOULD cover render width calculations and hostile control
+    // characters in values." Every byte of a value can come from a filename, a process, a plugin
+    // or a peer, and the renderer is the last place a control sequence can be stopped (ADR-1151).
+    Target {
+        name: "rendered-values",
+        area: "hostile control characters in rendered values",
+        run: rendered_values,
+    },
 ];
 
 /// The target of that name.
@@ -847,5 +855,101 @@ fn btrfs_tool_output(selector: u8, text: &str) {
                 "a Btrfs snapshot name derived from `{text}` is empty"
             );
         }
+    }
+}
+
+/// v0.7 §33.6: a value of any text, laid out in every view, painted and not, at the width the
+/// first byte chooses. Nothing a value carries may reach the terminal as a control: the only
+/// escape sequences in the output are the renderer's own colour (SGR) sequences, and the one
+/// truncation helper never draws past the width it was given (ADR-1149, ADR-1151).
+fn rendered_values(data: &[u8]) {
+    use ono_render::{Layout, Presentation, Renderer, Theme, View};
+
+    let Some((width, rest)) = data.split_first() else {
+        return;
+    };
+    let width = usize::from(*width);
+    // A value of a few kilobytes reaches every branch a control character can take; a longer one
+    // only measures the layout's cost on huge cells, which is the limits suite's question.
+    let text = String::from_utf8_lossy(&rest[..rest.len().min(4096)]);
+
+    let safe = ono_render::sanitise(&text);
+    assert_inert(&safe, false);
+    for cut in [width, width / 2, 3, 2, 1, 0] {
+        let shortened = ono_render::truncate(&safe, cut);
+        assert!(
+            ono_render::display_width(&shortened) <= cut,
+            "`truncate` drew {shortened:?} wider than {cut}"
+        );
+    }
+
+    let mut map = ono_value::MapValue::new();
+    map.insert(text.as_ref().into(), ono_value::Value::string(&text));
+    map.insert("name".into(), ono_value::Value::string(&text));
+    let values = vec![
+        ono_value::Value::string(&text),
+        ono_value::Value::Map(std::sync::Arc::new(map)),
+    ];
+    let layout = Layout::new(width.max(1));
+    let theme = Theme::default();
+    let renderer = Renderer::new();
+    for view in [View::Table, View::List, View::Tree, View::Raw] {
+        for presentation in [
+            Presentation::Terminal,
+            Presentation::Plain,
+            Presentation::Pipe,
+        ] {
+            for line in layout.render_view_styled(&renderer, &values, view, &theme, presentation) {
+                assert_inert(&line, presentation == Presentation::Terminal);
+            }
+        }
+        for line in layout.render_view(&renderer, &values, view) {
+            assert_inert(&line, false);
+        }
+    }
+}
+
+/// Panics unless `line` carries no control character, no bidi or invisible format character,
+/// and — where `colour` allows any escape at all — only complete SGR sequences.
+fn assert_inert(line: &str, colour: bool) {
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' {
+            assert!(colour, "an escape reached uncoloured output: {line:?}");
+            assert_eq!(
+                characters.next(),
+                Some('['),
+                "an escape that is not a CSI reached the terminal: {line:?}"
+            );
+            loop {
+                let next = characters.next();
+                assert!(
+                    next.is_some_and(|c| c.is_ascii_digit() || c == ';' || c == 'm'),
+                    "a CSI other than SGR ({next:?}) reached the terminal: {line:?}"
+                );
+                if next == Some('m') {
+                    break;
+                }
+            }
+            continue;
+        }
+        assert!(
+            !character.is_control(),
+            "a control character reached the terminal: {line:?}"
+        );
+        assert!(
+            !matches!(
+                character,
+                // A zero-width joiner is allowed: inside an emoji sequence it is one picture.
+                '\u{061c}'
+                    | '\u{200b}'..='\u{200c}'
+                    | '\u{200e}'..='\u{200f}'
+                    | '\u{2028}'..='\u{202e}'
+                    | '\u{2060}'..='\u{2064}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{feff}'
+            ),
+            "a bidi or invisible format character reached the terminal: {line:?}"
+        );
     }
 }

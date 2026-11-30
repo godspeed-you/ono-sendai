@@ -1844,6 +1844,7 @@ dependencies = [
  "ono-recovery-btrfs",
  "ono-recovery-files",
  "ono-recovery-zfs",
+ "ono-render",
  "ono-spatial-core",
  "ono-spatial-index",
  "ono-temporal-core",
