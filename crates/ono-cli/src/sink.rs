@@ -135,11 +135,44 @@ impl Sink {
     /// user's requested view, then the producing command's hint, then the family the schema
     /// contract names under `default_view.view` (ADR-1157), then a table. No schema id is named
     /// here; a family that cannot draw these particular values leaves them to the table.
+    ///
+    /// A renderer that fails does not take the command with it (v0.7 §5.6, §45.2; ADR-1167): a
+    /// failing rich rendering is drawn again plain, and one that cannot be drawn at all leaves a
+    /// presentation diagnostic on standard error. The command's result and status are untouched.
     #[must_use]
     pub fn render(&self, values: &[Value]) -> Vec<String> {
         if values.is_empty() {
             return Vec::new();
         }
+        if let Some(lines) = isolated(|| self.render_as(values, self.presentation, &self.theme)) {
+            return lines;
+        }
+        let plain = match self.presentation {
+            Presentation::Terminal => Presentation::Plain,
+            other => other,
+        };
+        if plain != self.presentation
+            && let Some(lines) = isolated(|| self.render_as(values, plain, &self.theme))
+        {
+            crate::report::notice(
+                "presentation: the styled rendering failed, so the result is shown plain",
+            );
+            return lines;
+        }
+        crate::report::notice(
+            "presentation: the result could not be rendered; it is unchanged — `to json` writes it",
+        );
+        Vec::new()
+    }
+
+    /// The lines `values` render as in `presentation`.
+    fn render_as(
+        &self,
+        values: &[Value],
+        presentation: Presentation,
+        theme: &Theme,
+    ) -> Vec<String> {
+        injected_failure(presentation);
         let mut request = Request::new();
         if let Some(view) = self.view {
             request = request.view(ViewFamily::from(view));
@@ -172,16 +205,10 @@ impl Sink {
             #[cfg(feature = "change")]
             timeline,
         ) {
-            return layout.render_nodes_styled(&nodes, &self.theme, self.presentation);
+            return layout.render_nodes_styled(&nodes, theme, presentation);
         }
         let view = descriptor.view().builtin().unwrap_or(View::Table);
-        layout.render_view_styled(
-            &Renderer::new(),
-            values,
-            view,
-            &self.theme,
-            self.presentation,
-        )
+        layout.render_view_styled(&Renderer::new(), values, view, theme, presentation)
     }
 
     /// The nodes a domain view family draws `values` as, or `None` where the family is a
@@ -339,6 +366,47 @@ impl Sink {
         }
     }
 }
+
+/// Runs one rendering, answering `None` where it panicked (v0.7 §5.6, ADR-1167).
+///
+/// The panic is the renderer's bug, and its report is the presentation diagnostic the caller
+/// writes: while a rendering runs, the process's panic hook stays silent on this thread, so a
+/// person sees one line about presentation rather than a crash report.
+fn isolated(render: impl FnOnce() -> Vec<String>) -> Option<Vec<String>> {
+    thread_local! {
+        static RENDERING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    static QUIET_WHILE_RENDERING: std::sync::Once = std::sync::Once::new();
+    QUIET_WHILE_RENDERING.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !RENDERING.with(std::cell::Cell::get) {
+                previous(info);
+            }
+        }));
+    });
+    RENDERING.with(|rendering| rendering.set(true));
+    let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(render));
+    RENDERING.with(|rendering| rendering.set(false));
+    rendered.ok()
+}
+
+/// A debug build's stand-in for a renderer bug, so the fallback can be proven from outside:
+/// `ONO_TEST_RENDER_FAILURE=styled` fails a rendering that paints colour, `always` fails every one
+/// (ADR-1167). A release build never reads the variable.
+#[cfg(debug_assertions)]
+fn injected_failure(presentation: Presentation) {
+    let failing = std::env::var("ONO_TEST_RENDER_FAILURE").ok();
+    let fails = match failing.as_deref() {
+        Some("always") => true,
+        Some("styled") => presentation == Presentation::Terminal,
+        _ => false,
+    };
+    assert!(!fails, "a renderer failure injected for a test");
+}
+
+#[cfg(not(debug_assertions))]
+fn injected_failure(_presentation: Presentation) {}
 
 /// Writes text a builtin produced — a help page, a job list, a link report — to standard output, as
 /// a `Text` node of the host view tree (ADR-1158): line by line, every line through the sanitiser,

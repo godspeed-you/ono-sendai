@@ -347,6 +347,69 @@ fn should_keep_the_exit_status_when_rendering_degrades() {
     }
 }
 
+/// `ONO_TEST_RENDER_FAILURE` makes the renderer of a debug build fail on purpose — `styled` only
+/// when it paints colour, `always` in every presentation — so a renderer bug can be stood in for.
+/// Release builds do not read it (ADR-1167).
+const RENDER_FAILURE: &str = "ONO_TEST_RENDER_FAILURE";
+
+#[test]
+fn should_keep_the_exit_status_when_rendering_fails() {
+    // v0.7 §5.6, §45.2: "Attempt plain rendering; emit a presentation diagnostic; preserve
+    // command result/exit semantics." §43.2: presentation never overwrites the exit code. Until
+    // ADR-1167 a renderer panic ended `-c` with 101 and the REPL with it.
+    for (script, expected) in [("get process | take 2", 0), ("get file /no/such/file", 1)] {
+        // The rich renderer fails: the plain one draws the result, and one diagnostic says so.
+        let styled = Shell::new()
+            .env(RENDER_FAILURE, "styled")
+            .env_remove("NO_COLOR")
+            .args(["--color=always", "-c", script])
+            .run();
+        assert_eq!(
+            styled.status().code(),
+            expected,
+            "`{script}` keeps its status when the rich renderer fails: {}",
+            styled.stderr()
+        );
+        assert!(
+            !styled.stderr().contains("panicked"),
+            "a renderer failure is a diagnostic, not a crash report: {}",
+            styled.stderr()
+        );
+        if expected == 0 {
+            assert!(
+                styled.stdout().contains("PID") && !styled.stdout().contains('\u{1b}'),
+                "the plain renderer drew the result: {:?}",
+                styled.stdout()
+            );
+            assert!(
+                styled.stderr().contains("presentation"),
+                "a presentation diagnostic says the rich rendering failed: {}",
+                styled.stderr()
+            );
+        }
+
+        // Every renderer fails: nothing is drawn, the diagnostic says so, the status stands.
+        let failed = Shell::new()
+            .env(RENDER_FAILURE, "always")
+            .args(["-c", script])
+            .run();
+        assert_eq!(
+            failed.status().code(),
+            expected,
+            "`{script}` keeps its status when no renderer can draw it: {}",
+            failed.stderr()
+        );
+        assert!(!failed.stderr().contains("panicked"), "{}", failed.stderr());
+        if expected == 0 {
+            assert!(
+                failed.stderr().contains("presentation"),
+                "a presentation diagnostic says nothing could be drawn: {}",
+                failed.stderr()
+            );
+        }
+    }
+}
+
 #[test]
 fn should_start_no_program_to_measure_a_terminal_when_none_is_attached() {
     // v0.7 §30.5: "Capability detection must be cheap and bounded." Without a controlling

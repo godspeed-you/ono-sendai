@@ -3840,8 +3840,12 @@ Conventions this subsection relies on:
       serializer contract tests pass unchanged (§27.1, §27.2, #227) —
       `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.
 - [x] **Presentation never changes an exit status.** A command whose rendering degrades or fails
-      exits with the status its execution produced (§43.2, #227) —
-      `crates/ono-cli/tests/presentation.rs::should_keep_the_exit_status_when_rendering_degrades`.
+      exits with the status its execution produced: a result the sink cannot render styled is
+      drawn plain, one it cannot render at all leaves a presentation diagnostic, and the status
+      stands; the live views that paint their own frames are #230's (§5.6, §43.2, §45.2,
+      ADR-1167, #227) —
+      `crates/ono-cli/tests/presentation.rs::should_keep_the_exit_status_when_rendering_degrades`,
+      `crates/ono-cli/tests/presentation.rs::should_keep_the_exit_status_when_rendering_fails`.
 
 #### 4.13.3 Terminal capabilities, controls and configuration (§4, §9.4–§9.6, §20, §28, §39.1, §43.4; #228)
 
