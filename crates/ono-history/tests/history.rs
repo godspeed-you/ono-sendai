@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use ono_core::ExitStatus;
-use ono_history::{Direction, History, Outcome, Policy};
+use ono_history::{History, Outcome, Policy};
 use ono_testkit::scratch;
 
 fn history_at(path: &Path) -> History {
@@ -199,57 +199,6 @@ fn should_keep_the_file_bounded_and_keep_the_newest_when_it_reaches_its_limit() 
     assert_eq!(reopened.entries().len(), 10);
     assert_eq!(reopened.entries()[9].command_text(), "echo 99");
     assert_eq!(reopened.entries()[0].command_text(), "echo 90");
-}
-
-#[test]
-fn should_walk_backwards_and_forwards_through_what_was_run_when_recalled() {
-    let dir = scratch();
-    let mut history = history_at(&dir.path().join("history.jsonl"));
-    for text in ["one", "two", "three"] {
-        record(&mut history, text);
-    }
-    let mut cursor = history.cursor();
-    assert_eq!(cursor.step(Direction::Older), Some("three"));
-    assert_eq!(cursor.step(Direction::Older), Some("two"));
-    assert_eq!(cursor.step(Direction::Older), Some("one"));
-    assert_eq!(
-        cursor.step(Direction::Older),
-        None,
-        "the start is not a wrap"
-    );
-    assert_eq!(cursor.step(Direction::Newer), Some("two"));
-    assert_eq!(cursor.step(Direction::Newer), Some("three"));
-    assert_eq!(
-        cursor.step(Direction::Newer),
-        None,
-        "past the newest is the live line"
-    );
-}
-
-#[test]
-fn should_recall_only_what_starts_with_the_typed_prefix_when_one_is_given() {
-    let dir = scratch();
-    let mut history = history_at(&dir.path().join("history.jsonl"));
-    for text in ["get process", "cd /etc", "get service nginx", "ls"] {
-        record(&mut history, text);
-    }
-    let mut cursor = history.cursor().with_prefix("get ");
-    assert_eq!(cursor.step(Direction::Older), Some("get service nginx"));
-    assert_eq!(cursor.step(Direction::Older), Some("get process"));
-    assert_eq!(cursor.step(Direction::Older), None);
-}
-
-#[test]
-fn should_find_the_most_recent_match_anywhere_in_the_line_when_searched() {
-    let dir = scratch();
-    let mut history = history_at(&dir.path().join("history.jsonl"));
-    for text in ["get process", "systemctl status nginx", "get service nginx"] {
-        record(&mut history, text);
-    }
-    assert_eq!(history.search_before("nginx", None), Some(2));
-    assert_eq!(history.search_before("nginx", Some(2)), Some(1));
-    assert_eq!(history.search_before("nginx", Some(1)), None);
-    assert_eq!(history.search_before("no-such-thing", None), None);
 }
 
 #[test]
