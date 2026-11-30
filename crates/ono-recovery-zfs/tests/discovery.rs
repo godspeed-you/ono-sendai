@@ -269,16 +269,18 @@ fn should_refuse_when_the_callers_resolution_and_the_mount_table_disagree() {
 
 #[test]
 fn should_reproduce_the_not_protected_by_block_section_thirteen_four_prints() {
+    // §13.4's facts, as the report states them; the block is drawn by the renderer from the plan's
+    // coverage rows, never by the provider (ADR-1161).
     let tools = Script::survey().runner();
     let report = provider(&tools)
         .boundary_report(ROOT_FILE, "ono-a82f-20260909T194500Z")
         .expect("the recorded pool is readable")
         .expect("the path lies on a ZFS dataset");
-    let rendered = report.render();
-    assert!(rendered.contains("TARGET\n  /altroot/debian/etc/nginx/nginx.conf"));
-    assert!(rendered.contains("PERSISTENCE\n  dataset rpool/ROOT/debian"));
-    assert!(
-        rendered.contains("RECOVERY\n  snapshot rpool/ROOT/debian@ono-a82f-20260909T194500Z"),
+    assert_eq!(report.target(), "/altroot/debian/etc/nginx/nginx.conf");
+    assert_eq!(report.dataset(), "rpool/ROOT/debian");
+    assert_eq!(
+        report.snapshot(),
+        "rpool/ROOT/debian@ono-a82f-20260909T194500Z",
         "§13.4's block names the snapshot that does protect the target"
     );
 }
@@ -301,7 +303,6 @@ fn should_name_a_snapshot_of_another_dataset_under_not_protected_by() {
         "§13.4: the parent's snapshot of the same name does not protect this file, and the block \
          says so"
     );
-    assert!(report.render().contains("NOT PROTECTED BY"));
 }
 
 #[test]

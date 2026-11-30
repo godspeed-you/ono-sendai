@@ -4,7 +4,6 @@
 //! subprocess moves a directory nobody is standing in.
 
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
 use std::path::PathBuf;
 
 use ono_core::{ErrorCode, ExitStatus};
@@ -198,7 +197,9 @@ fn jobs(session: &mut Session) -> Eval<ExitStatus> {
     }
     lines.sort_by_key(|(number, _)| *number);
     for (_, line) in lines {
-        print_safely(&line);
+        // Text that came from the system — a program name, a command line — through the sink's
+        // sanitising text node (ADR-0015 T1, T9; ADR-1158).
+        crate::sink::write_text(&line);
     }
     Ok(ExitStatus::SUCCESS)
 }
@@ -338,8 +339,7 @@ fn help(session: &mut Session, arguments: &[OsString]) -> Eval<ExitStatus> {
     // place." It cannot be a registry topic like the others, because the answer is a fact about
     // the session's current place and the registry knows nothing about where anybody is standing.
     if topic == "here" {
-        // A place's name is data; the page passes the boundary line by line (ADR-1150).
-        print_safely(&crate::spatial::here_help(session)?.render());
+        crate::sink::write_text(&crate::spatial::here_help(session)?.render());
         return Ok(ExitStatus::SUCCESS);
     }
 
@@ -365,27 +365,10 @@ fn help(session: &mut Session, arguments: &[OsString]) -> Eval<ExitStatus> {
 
     match page {
         Ok(page) => {
-            // A plugin contributes help text; it passes the boundary line by line (ADR-1150).
-            print_safely(&page.render());
+            crate::sink::write_text(&page.render());
             Ok(ExitStatus::SUCCESS)
         }
         Err(error) => Err(Flow::Failed(error)),
-    }
-}
-
-/// Writes text that came from the system, with every control character neutralised.
-///
-/// A path, a program name and a command line are all attacker-controlled in the sense that
-/// matters: anyone who can create a file can choose what a shell will later print about it. A
-/// value must never be able to drive the terminal it is displayed on, and the rule holds when the
-/// output is redirected too, because the file is read by something eventually (ADR-0015 T1, T9).
-///
-/// Line structure is preserved by sanitising each line, so a multi-line report stays a report
-/// while a value inside it cannot invent a line of its own.
-fn print_safely(text: &str) {
-    let mut out = std::io::stdout().lock();
-    for line in text.split('\n') {
-        let _ = writeln!(out, "{}", ono_render::sanitise(line));
     }
 }
 

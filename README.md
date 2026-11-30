@@ -464,6 +464,7 @@ Inside the shell itself: `help`, `help <command>`, `type <pipeline>`, `inspect` 
 | | |
 |---|---|
 | [`docs/guides/change.md`](docs/guides/change.md) | prospective change: `plan`, `impact`, `protect`, `apply`, `verify`, `recover`, and what each protection word promises |
+| [`docs/guides/output.md`](docs/guides/output.md) | reading the output: how a view is chosen, the display preview against `take`, `null` against `unknown`, plain text in pipes and files |
 | [`docs/guides/temporal.md`](docs/guides/temporal.md) | time as a coordinate: `at`, `now`, timeline, changes, `why`, the recorder, and what Ono refuses to claim |
 | [`docs/reference/`](docs/reference/README.md) | generated reference: every command, verb, target, schema, error, capability |
 | [`docs/specs/ono_sendai_shell_spec_v0.2.md`](docs/specs/ono_sendai_shell_spec_v0.2.md) | the immutable base specification, plus the `docs/specs/ono_sendai_*spec_v*.md` enhancements layered on it |
@@ -543,11 +544,11 @@ built.
 ```text
 crates=48
 workspace_members=50
-tests=8194
+tests=8241
 tests_that_can_skip=125
 expected_ci_skips=16
-acceptance_cases=349
-adrs=783
+acceptance_cases=355
+adrs=790
 command_contract_files=16
 commands=227
 stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5591976

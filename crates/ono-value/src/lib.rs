@@ -91,7 +91,7 @@ pub use budget::{
     Budget, COMMAND_CAPTURE_MAX_BYTES, COMMAND_CAPTURE_MAX_ITEMS, Ceiling, Exceeded,
     MATERIALIZE_MAX_BYTES, MATERIALIZE_MAX_ITEMS, MaterializationLimits,
 };
-pub use builtin::{action_result_schema, builtin_schemas};
+pub use builtin::{action_result_schema, builtin_schemas, presentation_of};
 pub use csv::{from_csv, to_csv};
 pub use decimal::Decimal;
 pub use error::{ErrorValue, ValueRef};
@@ -103,8 +103,8 @@ pub use raw::{from_bytes, to_bytes, to_bytes_of};
 pub use record::{FieldAccess, FieldStep, RecordBuilder, RecordValue};
 pub use regex_value::RegexValue;
 pub use schema::{
-    Compatibility, FieldDef, FieldType, Schema, SchemaBuilder, SchemaChange, SchemaChangeKind,
-    SchemaDiff, SchemaId, SchemaRegistry, Unit, classify_change,
+    Annotation, Compatibility, FieldDef, FieldType, Schema, SchemaBuilder, SchemaChange,
+    SchemaChangeKind, SchemaDiff, SchemaId, SchemaRegistry, Unit, classify_change, label_fields,
 };
 pub use size::{MAX_ESTIMATE_DEPTH, estimated_size};
 pub use text::{canonical_text, to_text};

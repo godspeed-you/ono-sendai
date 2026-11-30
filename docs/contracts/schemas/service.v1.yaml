@@ -62,3 +62,4 @@ fields:
       has no notion of a dependency at all; an empty list where it has one and there are none.
 default_view:
   columns: [name, state, substate, enabled, description]
+  label: ["{name}"]

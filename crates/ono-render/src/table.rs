@@ -5,6 +5,7 @@ use crate::display_width;
 use crate::theme::{Theme, Token};
 use ono_value::Value;
 
+use crate::view_tree::{self, Node};
 use crate::{Presentation, Renderer, View};
 
 /// Cells between two columns.
@@ -214,7 +215,8 @@ impl Layout {
         }
     }
 
-    /// Shows at most `max_rows` rows, followed by a note saying how many were left out.
+    /// Shows at most `max_rows` rows or records — a display preview — followed by a note saying
+    /// how many values exist and that the rest were left out of the display only (ADR-1159).
     #[must_use]
     pub fn max_rows(mut self, max_rows: usize) -> Self {
         self.max_rows = Some(max_rows);
@@ -347,85 +349,202 @@ impl Layout {
         view: View,
         paint: Option<Paint<'_>>,
     ) -> Vec<String> {
-        match view {
-            View::Table => {
-                // A hierarchy is drawn as one for a person reading it; a pipe, a file and a
-                // script get the table of what the stream holds, which is deterministic and what
-                // every reader of a table expects (spec §4.6, ADR-0948).
-                let person = paint.is_some_and(|paint| {
-                    matches!(
-                        paint.presentation,
-                        Presentation::Terminal | Presentation::Plain
-                    )
-                });
-                let table = person
-                    .then(|| renderer.hierarchy(values))
-                    .flatten()
-                    .unwrap_or_else(|| renderer.table(values));
-                self.render_with(&table, paint)
-            }
-            View::List => {
-                let table = renderer.table(values);
-                if table.columns.is_empty() || table.rows.is_empty() {
-                    return vec![self.paint_line("(no results)", Token::Dim, paint)];
-                }
-                let shown = self
-                    .max_rows
-                    .unwrap_or(table.rows.len())
-                    .min(table.rows.len());
-                let mut lines = self.render_stacked(&table, &table.rows[..shown], paint);
-                let omitted = table.rows.len() - shown;
-                if omitted > 0 {
-                    lines.push(self.paint_line(&format!("... {omitted} more"), Token::Dim, paint));
-                }
+        // A hierarchy is drawn as one for a person reading it; a pipe, a file and a script get
+        // the table of what the stream holds, which is deterministic and what every reader of a
+        // table expects (spec §4.6, ADR-0948).
+        let person = paint.is_some_and(|paint| {
+            matches!(
+                paint.presentation,
+                Presentation::Terminal | Presentation::Plain
+            )
+        });
+        let nodes = renderer.view_nodes(values, view, person);
+        self.nodes_with(&nodes, paint)
+    }
+
+    /// Draws `nodes` of the host view tree as the lines a terminal would show, one after another
+    /// (v0.7 §7, ADR-1130).
+    #[must_use]
+    pub fn render_nodes(&self, nodes: &[Node]) -> Vec<String> {
+        self.nodes_with(nodes, None)
+    }
+
+    /// Draws `nodes` and paints them, as far as `presentation` allows.
+    #[must_use]
+    pub fn render_nodes_styled(
+        &self,
+        nodes: &[Node],
+        theme: &Theme,
+        presentation: Presentation,
+    ) -> Vec<String> {
+        self.nodes_with(
+            nodes,
+            Some(Paint {
+                theme,
+                presentation,
+            }),
+        )
+    }
+
+    fn nodes_with(&self, nodes: &[Node], paint: Option<Paint<'_>>) -> Vec<String> {
+        nodes
+            .iter()
+            .flat_map(|node| self.node_with(node, paint))
+            .collect()
+    }
+
+    fn node_with(&self, node: &Node, paint: Option<Paint<'_>>) -> Vec<String> {
+        match node {
+            // Text is copyable as it stands, so it is never shortened (raw views, domain views
+            // that laid their own lines out); it still passes the sanitiser, because it still
+            // reaches a terminal (spec §49).
+            Node::Text(lines) => lines
+                .iter()
+                .map(|line| self.paint_full(&crate::sanitise(line.text()), line.token(), paint))
+                .collect(),
+            Node::Table(table) => self.render_with(table.table(), paint),
+            Node::Tree(tree) => self.tree_with(tree, paint),
+            Node::Graph(trees) => trees
+                .iter()
+                .flat_map(|tree| self.tree_with(tree, paint))
+                .collect(),
+            Node::KeyValue(pairs) => self.key_values(pairs, paint),
+            Node::LogStream(lines) => lines
+                .iter()
+                .map(|line| self.paint_line(line.text(), line.token(), paint))
+                .collect(),
+            Node::Sparkline { label, points } => vec![self.paint_line(
+                &format!("{label} {}", view_tree::sparkline(points)),
+                Token::Foreground,
+                paint,
+            )],
+            Node::Gauge { label, ratio } => vec![self.paint_line(
+                &format!("{label} {}", view_tree::gauge(*ratio)),
+                Token::Foreground,
+                paint,
+            )],
+            Node::Tabs {
+                titles,
+                active,
+                body,
+            } => {
+                let header = titles
+                    .iter()
+                    .enumerate()
+                    .map(|(index, title)| {
+                        if index == *active {
+                            format!("[{title}]")
+                        } else {
+                            title.clone()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("  ");
+                let mut lines = vec![self.paint_line(&header, Token::TableHeader, paint)];
+                lines.extend(self.node_with(body, paint));
                 lines
             }
-            View::Tree => {
+            Node::Split(panes) => {
                 let mut lines = Vec::new();
-                for value in values {
+                for pane in panes {
                     if !lines.is_empty() {
                         lines.push(String::new());
                     }
-                    let tree = renderer.tree(value);
-                    lines.extend(match paint {
-                        Some(paint) => {
-                            self.render_tree_styled(&tree, paint.theme, paint.presentation)
-                        }
-                        None => self.render_tree(&tree),
-                    });
+                    lines.extend(self.node_with(pane, paint));
                 }
                 lines
             }
-            View::Raw => values
+            Node::CommandPalette(entries) => entries
                 .iter()
-                .map(|value| {
-                    // Raw is the escape hatch from a shortened view, so it is never shortened —
-                    // but it still passes through the sanitiser, because it still reaches a
-                    // terminal (spec §49).
-                    let text =
-                        ono_value::canonical_text(value).unwrap_or_else(|_| value.to_string());
-                    self.paint_full(&crate::sanitise(&text), Token::Foreground, paint)
+                .map(|entry| self.paint_line(entry, Token::Foreground, paint))
+                .collect(),
+            Node::ObjectPicker { rows, selected } => rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| {
+                    if Some(index) == *selected {
+                        self.paint_line(&format!("> {row}"), Token::Selection, paint)
+                    } else {
+                        self.paint_line(&format!("  {row}"), Token::Foreground, paint)
+                    }
                 })
                 .collect(),
-            View::Hex => {
-                let mut lines = Vec::new();
-                for value in values {
-                    match ono_value::to_bytes(value) {
-                        Ok(bytes) => lines.extend(
-                            hex_dump(&bytes)
-                                .into_iter()
-                                .map(|line| self.paint_line(&line, Token::Foreground, paint)),
-                        ),
-                        Err(error) => lines.push(self.paint_line(
-                            &format!("{}: {}", error.code().name(), error.message()),
-                            Token::ErrorCode,
+            Node::StatusLine(cell) => vec![self.paint_line(cell.text(), cell.token(), paint)],
+            Node::Timeline(entries) => {
+                let at = entries
+                    .iter()
+                    .map(|(instant, _)| display_width(instant))
+                    .max()
+                    .unwrap_or(0);
+                entries
+                    .iter()
+                    .map(|(instant, what)| {
+                        let padding = " ".repeat(at.saturating_sub(display_width(instant)));
+                        self.paint_line(
+                            &format!("{instant}{padding}  {what}"),
+                            Token::Foreground,
                             paint,
-                        )),
+                        )
+                    })
+                    .collect()
+            }
+            Node::List(items) => {
+                let shown = self.max_rows.unwrap_or(items.len()).min(items.len());
+                let mut lines = Vec::new();
+                for item in &items[..shown] {
+                    if !lines.is_empty() {
+                        lines.push(String::new());
                     }
+                    lines.extend(self.node_with(item, paint));
+                }
+                if shown < items.len() {
+                    lines.push(self.preview_note(shown, items.len(), paint));
                 }
                 lines
             }
+            Node::Notice { severity, text } => {
+                let token = match severity {
+                    view_tree::Severity::Notice => Token::Dim,
+                    view_tree::Severity::Warning => Token::Warning,
+                };
+                vec![self.paint_line(&format!("{}: {text}", severity.prefix()), token, paint)]
+            }
+            Node::Progress { label, done, total } => vec![self.paint_line(
+                &format!("{label}: {}", view_tree::progress(*done, *total)),
+                Token::Foreground,
+                paint,
+            )],
         }
+    }
+
+    fn tree_with(&self, tree: &crate::TreeNode, paint: Option<Paint<'_>>) -> Vec<String> {
+        match paint {
+            Some(paint) => self.render_tree_styled(tree, paint.theme, paint.presentation),
+            None => self.render_tree(tree),
+        }
+    }
+
+    /// One record as labelled lines, the labels padded to the widest (spec §13.2's stacked
+    /// record, v0.7 §7.6).
+    fn key_values(&self, pairs: &[(String, Cell)], paint: Option<Paint<'_>>) -> Vec<String> {
+        let label_width = pairs
+            .iter()
+            .map(|(label, _)| display_width(label))
+            .max()
+            .unwrap_or(0)
+            .min(self.width.saturating_sub(2));
+        pairs
+            .iter()
+            .map(|(label, cell)| {
+                let label = shorten(label, label_width);
+                let padding = label_width.saturating_sub(display_width(&label));
+                let available = self.width.saturating_sub(label_width + 1);
+                let value = shorten(cell.text(), available);
+                let label = self.colour_full(&label, Token::TableKey, paint);
+                let value = self.colour_full(&value, cell.token(), paint);
+                format!("{label}{} {value}", " ".repeat(padding))
+            })
+            .collect()
     }
 
     fn paint_line(&self, text: &str, token: Token, paint: Option<Paint<'_>>) -> String {
@@ -503,9 +622,25 @@ impl Layout {
         };
 
         if omitted > 0 {
-            lines.push(self.paint_line(&format!("... {omitted} more"), Token::Dim, paint));
+            lines.push(self.preview_note(shown, table.rows.len(), paint));
         }
         lines
+    }
+
+    /// The line that ends a bounded display preview (v0.7 §15.5, §15.6; ADR-1159).
+    ///
+    /// It says how many values were shown, how many exist and that the rest were left out of the
+    /// display only, so it cannot be read as `take`: a `take` changes the result and prints
+    /// nothing at all.
+    fn preview_note(&self, shown: usize, total: usize, paint: Option<Paint<'_>>) -> String {
+        self.paint_line(
+            &format!(
+                "showing {shown} of {total} values ({} more hidden from display only)",
+                total - shown
+            ),
+            Token::Dim,
+            paint,
+        )
     }
 
     /// The width to give each column, or `None` when even the minimum does not fit.
@@ -691,7 +826,7 @@ fn marked_rows(rows: &[Vec<Cell>], paint: Option<Paint<'_>>) -> Option<Vec<Vec<C
 }
 
 /// A `hexdump -C`-shaped view of `bytes`: offset, sixteen bytes, and their printable form.
-fn hex_dump(bytes: &[u8]) -> Vec<String> {
+pub(crate) fn hex_dump(bytes: &[u8]) -> Vec<String> {
     if bytes.is_empty() {
         return vec![format!("{:08x}", 0)];
     }

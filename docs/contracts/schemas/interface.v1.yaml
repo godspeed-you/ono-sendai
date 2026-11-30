@@ -44,3 +44,4 @@ fields:
     doc: Bytes transmitted since the counter was last reset.
 default_view:
   columns: [name, state, addresses, mtu, mac]
+  label: ["{name}"]

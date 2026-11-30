@@ -57,3 +57,4 @@ fields:
     doc: The socket inode; the identity field, null when the provider cannot supply it.
 default_view:
   columns: [protocol, local, remote, state, process]
+  label: ["{protocol}/{local}", "socket/{local}"]

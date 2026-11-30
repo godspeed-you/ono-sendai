@@ -103,3 +103,4 @@ fields:
       whenever the recorder has nothing to explain.
 default_view:
   columns: [running, events, earliest, latest, health]
+  view: recorder-status

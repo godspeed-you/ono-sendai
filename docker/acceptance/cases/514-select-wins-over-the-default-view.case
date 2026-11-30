@@ -1,0 +1,37 @@
+# v0.7 §6.6, §5.5 (ADR-1156): an explicit `select` is the user's projection. The rendered output
+# holds exactly the selected fields, in the table and the record-per-item form alike, and nothing
+# the schema's default view would have shown comes back as a column.
+case: select is the user's projection, and no default column comes back
+timeout: 60
+env: NO_COLOR=1
+run: |
+  echo "== the default view, for contrast =="
+  ono -c 'get process | take 2' | head -1 | tr -s ' ' | sed 's/ $//'
+
+  echo "== the projection =="
+  ono -c 'get process | select pid name | take 3' > /tmp/514-table.txt
+  header=$(head -1 /tmp/514-table.txt | tr -s ' ' | sed 's/ $//')
+  if [ "$header" = "PID NAME" ]; then
+    echo "PROVED table-holds-the-selection: $header"
+  else
+    echo "FAILED table-holds-the-selection"; cat /tmp/514-table.txt
+  fi
+
+  ono -c 'get process | select pid name | take 2 | format list' > /tmp/514-list.txt
+  if grep . /tmp/514-list.txt | grep -qvE '^(pid|name) '; then
+    echo "FAILED list-holds-the-selection"; cat /tmp/514-list.txt
+  else
+    echo "PROVED list-holds-the-selection"
+  fi
+
+  if ono -c 'get process | select pid name | take 1 | to json' | grep -qE '^\[\{"pid":[0-9]+,"name":"[^"]*"\}\]$'; then
+    echo "PROVED the-value-is-the-projection"
+  else
+    echo "FAILED the-value-is-the-projection"
+  fi
+exit: 0
+stdout-contains: PID NAME CPU MEMORY USER
+stdout-contains: PROVED table-holds-the-selection: PID NAME
+stdout-contains: PROVED list-holds-the-selection
+stdout-contains: PROVED the-value-is-the-projection
+stdout-not-contains: FAILED

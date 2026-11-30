@@ -69,7 +69,12 @@ fn should_give_every_semantic_token_a_style_when_a_theme_is_complete() {
     for token in Token::ALL {
         let _: Style = theme.style(*token);
     }
-    assert_eq!(Token::ALL.len(), 24, "spec §44 names 24 tokens");
+    assert_eq!(
+        Token::ALL.len(),
+        27,
+        "spec §44 names 22 tokens; the tree adds `ui.value.path` and `ui.value.timestamp`, and \
+         v0.7 §7.4 the gap tokens `ui.identity`, `ui.risk` and `ui.unknown` (ADR-1133)"
+    );
 }
 
 #[test]

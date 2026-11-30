@@ -117,6 +117,7 @@ fields:
       remaining assets and the exact partial state are preserved (Appendix F).
   risk:
     type: enum
+    annotation: risk
     required: true
     values: [low, moderate, high, critical, unknown]
     doc: The recovery's own risk class (§19.2). Recovering is itself a change (§2.12).
@@ -160,3 +161,4 @@ fields:
       not the same answer as an empty list. Appended and nullable, so the change is additive.
 default_view:
   columns: [id, source_plan, method, requires_acceptance, risk]
+  view: recovery-plan

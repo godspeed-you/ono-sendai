@@ -277,24 +277,10 @@ fn should_render_the_list_view_as_one_labelled_block_per_record() {
 
 /// `ono.action-result/1` as `docs/contracts/schemas/action-result.v1.yaml` declares the part that is
 /// read by eye: what was acted on, what was asked, and how it went.
+/// The contract's own `ono.action-result/1`: which of its values reads as good or bad is the
+/// contract's to say (ADR-1157), so the test reads the schema the shell reads.
 fn action_result_schema() -> Arc<Schema> {
-    Arc::new(
-        Schema::builder(SchemaId::new("ono.action-result", 1), "ActionResult")
-            .field(FieldDef::new("target", FieldType::Any).required())
-            .field(FieldDef::new("operation", FieldType::String).required())
-            .field(
-                FieldDef::new(
-                    "status",
-                    FieldType::enumeration(&["success", "skipped", "failed"]),
-                )
-                .required(),
-            )
-            .field(FieldDef::new("changed", FieldType::Bool).required())
-            .identity(["target", "operation"])
-            .default_view(["target", "operation", "status", "changed"])
-            .build()
-            .unwrap(),
-    )
+    ono_value::action_result_schema()
 }
 
 fn action_result(status: &str, changed: bool) -> Value {

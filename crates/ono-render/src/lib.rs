@@ -26,6 +26,8 @@
 
 #![forbid(unsafe_code)]
 
+mod descriptor;
+mod family;
 mod presentation;
 mod sanitise;
 mod table;
@@ -33,8 +35,22 @@ mod terminal;
 mod theme;
 mod tree;
 mod value;
+mod view_tree;
 mod width;
 
+/// How a null value reads wherever data is drawn: never `0`, `""` or `false` (v0.7 §14.3,
+/// ADR-1160).
+pub const NULL_TEXT: &str = "null";
+
+/// The one documented marker of a semantic unknown — a state a view could not establish — distinct
+/// from a null value (v0.7 §14.3, ADR-1160). v0.6's classes spell the same state the same way.
+pub const UNKNOWN_TEXT: &str = "unknown";
+
+pub use descriptor::{
+    FieldPresentation, Importance, PresentationDescriptor, Request, Tier, Truncation, WidthPolicy,
+    annotation_token,
+};
+pub use family::ViewFamily;
 pub use presentation::Presentation;
 pub use sanitise::sanitise;
 pub use table::{Align, Cell, Column, Detail, Layout, Table};
@@ -46,6 +62,7 @@ pub use terminal::{
 pub use theme::{Color, Style, Theme, Token};
 pub use tree::{Confidence, TreeNode, natural_width};
 pub use value::{Renderer, View};
+pub use view_tree::{CONTRACT_COMPONENTS, HOST_ONLY_FORMS, Node, Severity, TableNode};
 pub use width::{
     TRUNCATION_MARKER, display_width, fit, grapheme_width, graphemes, pad, truncate, truncate_start,
 };

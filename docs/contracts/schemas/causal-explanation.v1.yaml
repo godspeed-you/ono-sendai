@@ -74,3 +74,4 @@ fields:
     doc: Where the answer came from (v0.2 §25.2).
 default_view:
   columns: [state_or_change, cause, coverage]
+  view: causal-explanation

@@ -32,3 +32,4 @@ fields:
     doc: The GECOS field, unparsed.
 default_view:
   columns: [uid, name, home, shell]
+  label: ["{name}"]

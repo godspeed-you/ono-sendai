@@ -19,6 +19,7 @@ fields:
     doc: The command id of the operation, e.g. `ono.service.restart`.
   status:
     type: enum
+    roles: {success: ui.success, skipped: ui.warning, failed: ui.danger}
     required: true
     values: [success, skipped, failed]
     doc: >-

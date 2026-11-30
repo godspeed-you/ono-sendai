@@ -14,10 +14,13 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ono_value::{FieldDef, FieldType, RecordValue, Schema, Unit, Value, canonical_text};
 
+use crate::descriptor::{PresentationDescriptor, Request};
+use crate::family::ViewFamily;
 use crate::sanitise;
-use crate::table::{Align, Cell, Column, Table};
+use crate::table::{Cell, Column, Table};
 use crate::theme::Token;
 use crate::tree::TreeNode;
+use crate::view_tree::{Node, TableNode};
 
 /// How many levels of a hierarchy draw their own guide. A row deeper than this is drawn under
 /// the guides of this level with `... ` marking the levels left out (review R13, ADR-0948).
@@ -127,9 +130,19 @@ impl Renderer {
     /// is unknown — the conflation spec §10.5 exists to prevent.
     #[must_use]
     pub fn table(&self, values: &[Value]) -> Table {
+        self.table_for(
+            values,
+            &PresentationDescriptor::compile(values, &Request::new()),
+        )
+    }
+
+    /// A table over `values`, with the columns, headers, alignment and roles `descriptor`
+    /// compiled for them (v0.7 §6; ADR-1156).
+    #[must_use]
+    pub fn table_for(&self, values: &[Value], descriptor: &PresentationDescriptor) -> Table {
         match Shape::of(values) {
             Shape::Empty => Table::new(Vec::new()),
-            Shape::Records(schema) => self.record_table(&schema, values),
+            Shape::Records(_) => self.record_table(descriptor, values),
             Shape::Maps(keys) => self.map_table(&keys, values),
             Shape::Scalars => {
                 let mut table = Table::new(vec![Column::new("VALUE")]);
@@ -147,6 +160,89 @@ impl Renderer {
                     ]);
                 }
                 table
+            }
+        }
+    }
+
+    /// The host view tree `descriptor` draws `values` as (v0.7 §7, ADR-1130, ADR-1158): a table
+    /// whose rows keep the values they were drawn from, a record per value, a tree per value.
+    ///
+    /// A domain family is drawn by the renderer that knows it, outside this crate; asked for one,
+    /// this draws the table every value can be drawn as.
+    #[must_use]
+    pub fn nodes(&self, values: &[Value], descriptor: &PresentationDescriptor) -> Vec<Node> {
+        let view = descriptor.view().builtin().unwrap_or(View::Table);
+        self.view_nodes(values, view, false)
+    }
+
+    /// The nodes of one built-in view; `person` draws a hierarchy as one (ADR-0948).
+    pub(crate) fn view_nodes(&self, values: &[Value], view: View, person: bool) -> Vec<Node> {
+        let descriptor =
+            PresentationDescriptor::compile(values, &Request::new().view(ViewFamily::from(view)));
+        match view {
+            View::Table => {
+                let (table, rows) = person
+                    .then(|| self.hierarchy_rows(values))
+                    .flatten()
+                    .unwrap_or_else(|| (self.table_for(values, &descriptor), values.to_vec()));
+                vec![Node::Table(TableNode::new(table, rows))]
+            }
+            View::List => {
+                let table = self.table_for(values, &descriptor);
+                if table.columns().is_empty() || table.is_empty() {
+                    return vec![Node::status("(no results)", Token::Dim)];
+                }
+                let labels: Vec<String> = table
+                    .columns()
+                    .iter()
+                    .map(|column| column.header().to_lowercase())
+                    .collect();
+                vec![Node::List(
+                    table
+                        .rows()
+                        .iter()
+                        .map(|row| {
+                            Node::KeyValue(
+                                labels.iter().cloned().zip(row.iter().cloned()).collect(),
+                            )
+                        })
+                        .collect(),
+                )]
+            }
+            View::Tree => {
+                let mut nodes = Vec::new();
+                for value in values {
+                    if !nodes.is_empty() {
+                        nodes.push(Node::text([""]));
+                    }
+                    nodes.push(Node::Tree(self.tree(value)));
+                }
+                nodes
+            }
+            // Raw is the escape hatch from a shortened view, so it is text, never shortened.
+            View::Raw => vec![Node::Text(
+                values
+                    .iter()
+                    .map(|value| {
+                        let text = canonical_text(value).unwrap_or_else(|_| value.to_string());
+                        Cell::new(sanitise(&text))
+                    })
+                    .collect(),
+            )],
+            View::Hex => {
+                let mut lines = Vec::new();
+                for value in values {
+                    match ono_value::to_bytes(value) {
+                        Ok(bytes) => {
+                            lines.extend(crate::table::hex_dump(&bytes).into_iter().map(Cell::new));
+                        }
+                        Err(error) => lines.push(
+                            Cell::new(format!("{}: {}", error.code().name(), error.message()))
+                                .with_token(Token::ErrorCode),
+                        ),
+                    }
+                }
+                vec![Node::LogStream(lines)]
             }
         }
     }
@@ -207,6 +303,11 @@ impl Renderer {
     /// every stream but a hierarchy; the caller then draws the ordinary table (ADR-0948).
     #[must_use]
     pub fn hierarchy(&self, values: &[Value]) -> Option<Table> {
+        self.hierarchy_rows(values).map(|(table, _)| table)
+    }
+
+    /// The hierarchy's table and, for each row, the value it was drawn from.
+    fn hierarchy_rows(&self, values: &[Value]) -> Option<(Table, Vec<Value>)> {
         let Shape::Records(schema) = Shape::of(values) else {
             return None;
         };
@@ -233,11 +334,17 @@ impl Renderer {
             return None;
         }
 
-        let mut table = self.record_table(&schema, &[]);
-        let columns = columns_of(&schema);
+        let descriptor = PresentationDescriptor::compile(values, &Request::new());
+        let mut table = self.record_table(&descriptor, &[]);
+        let columns = descriptor.summary_fields().to_vec();
+        let mut drawn: Vec<Value> = Vec::new();
         let guided = columns
             .iter()
-            .position(|name| schema.field(name).is_none_or(|field| !numeric(field.ty())))
+            .position(|name| {
+                schema
+                    .field(name)
+                    .is_none_or(|field| !crate::descriptor::numeric(field.ty()))
+            })
             .unwrap_or(0);
         // Depth first with a stack rather than recursion, so a parent chain as long as the
         // process table cannot overflow it — the provider builds the nesting the same way.
@@ -252,13 +359,14 @@ impl Renderer {
             };
             let mut row: Vec<Cell> = columns
                 .iter()
-                .map(|name| self.field_cell(record, name))
+                .map(|name| self.field_cell(&descriptor, record, name))
                 .collect();
             if let Some(cell) = row.get_mut(guided) {
                 *cell = Cell::new(format!("{guide}{}", cell.text())).with_token(cell.token());
             }
             table.push_row(row);
             let children = children_of(&value);
+            drawn.push(value.clone());
             let last = children.len().saturating_sub(1);
             for (index, child) in children.into_iter().enumerate().rev() {
                 // Past the drawn depth the guides stop growing: a row says levels were elided
@@ -282,21 +390,18 @@ impl Renderer {
                 ));
             }
         }
-        Some(table)
+        Some((table, drawn))
     }
 
-    fn record_table(&self, schema: &Schema, values: &[Value]) -> Table {
-        let columns = columns_of(schema);
+    fn record_table(&self, descriptor: &PresentationDescriptor, values: &[Value]) -> Table {
+        let columns = descriptor.summary_fields();
 
         let mut table = Table::new(
             columns
                 .iter()
-                .map(|name| {
-                    let align = schema
-                        .field(name)
-                        .filter(|field| numeric(field.ty()))
-                        .map_or(Align::Left, |_| Align::Right);
-                    Column::new(name.to_uppercase()).align(align)
+                .map(|name| match descriptor.field(name) {
+                    Some(field) => Column::new(field.header()).align(field.align()),
+                    None => Column::new(name.to_uppercase()),
                 })
                 .collect(),
         );
@@ -307,18 +412,30 @@ impl Renderer {
             table.push_row(
                 columns
                     .iter()
-                    .map(|name| self.field_cell(record, name))
+                    .map(|name| self.field_cell(descriptor, record, name))
                     .collect(),
             );
         }
         table
     }
 
-    fn field_cell(&self, record: &RecordValue, name: &str) -> Cell {
+    fn field_cell(
+        &self,
+        descriptor: &PresentationDescriptor,
+        record: &RecordValue,
+        name: &str,
+    ) -> Cell {
         // A field the schema does not declare renders as unknown rather than as a blank: the
         // default view is a rendering hint and a stale one must not silently produce empty cells.
         let value = record.get(name).unwrap_or(&Value::Null);
-        if let Some(token) = outcome_token(record, name, value) {
+        // The role a value plays is the contract's (ADR-1133, ADR-1157): `failed` on an
+        // `ono.action-result/1` is `ui.danger` because its schema says so, never because this
+        // renderer knows the schema.
+        if let Some(token) = value
+            .as_str()
+            .ok()
+            .and_then(|text| descriptor.field(name)?.token_of(text))
+        {
             return self.cell(value).with_token(token);
         }
         match record.schema().field(name) {
@@ -404,6 +521,7 @@ impl Renderer {
             Value::Error(error) => format!("{}: {}", error.code().name(), error.message()),
             Value::Path(path) => path.display().to_string(),
             Value::Record(record) => self.record_text(record),
+            Value::Null => crate::NULL_TEXT.to_owned(),
             other => canonical_text(other).unwrap_or_else(|_| other.to_string()),
         }
     }
@@ -556,31 +674,6 @@ fn type_label(value: &Value) -> String {
     }
 }
 
-/// The token that says whether a mutation did what was asked, where a cell is that answer.
-///
-/// Spec §44 names three tokens for exactly these three meanings and requires that no
-/// functionality depend on colour alone, so each of them carries a marker a reader without
-/// colour gets instead (ADR-0332, ADR-0558). `ono.action-result/1`'s `status` is the shell's own
-/// report of what it did to one object, its three values are those three meanings, and it is the
-/// one column in the shell where a reader has to be told good from bad.
-///
-/// It is this field of this schema and nothing else. `state` on a service, `state` on a socket
-/// and `installed` on a package are descriptions of a system, not verdicts on an action, and
-/// painting a stopped unit as danger would be the renderer asserting more than the value says
-/// (spec §10.5).
-#[must_use]
-fn outcome_token(record: &RecordValue, name: &str, value: &Value) -> Option<Token> {
-    if name != "status" || record.schema_id() != &ono_value::SchemaId::new("ono.action-result", 1) {
-        return None;
-    }
-    match value.as_str().ok()? {
-        "success" => Some(Token::Success),
-        "skipped" => Some(Token::Warning),
-        "failed" => Some(Token::Danger),
-        _ => None,
-    }
-}
-
 /// The semantic token a value is painted with (spec §44).
 #[must_use]
 fn token_of(value: &Value) -> Token {
@@ -594,18 +687,4 @@ fn token_of(value: &Value) -> Token {
         Value::Bool(_) | Value::List(_) | Value::Map(_) | Value::Record(_) => Token::Foreground,
         _ => Token::ValueString,
     }
-}
-
-/// Whether a field's values should end at the same column, so magnitudes compare by eye.
-fn numeric(ty: &ono_value::FieldType) -> bool {
-    matches!(
-        ty,
-        ono_value::FieldType::Int
-            | ono_value::FieldType::Float
-            | ono_value::FieldType::Decimal
-            | ono_value::FieldType::ByteSize
-            | ono_value::FieldType::Duration
-            | ono_value::FieldType::Percent
-            | ono_value::FieldType::Port
-    )
 }

@@ -63,6 +63,28 @@ pub fn builtin_schemas() -> &'static SchemaRegistry {
     })
 }
 
+/// The schema whose presentation keys describe `schema`'s objects (ADR-1157).
+///
+/// `schema` itself where it declares any — a view family, a label, a role, an annotation — and
+/// otherwise the built-in contract of the same id, where there is one. A provider that transcribes
+/// a canonical schema in code (`ono-provider-netlink` does, field for field) carries its fields and
+/// identity, and its presentation is still read from the one place it is declared: the contract.
+#[must_use]
+pub fn presentation_of(schema: &Arc<Schema>) -> Arc<Schema> {
+    let declares = schema.preferred_view().is_some()
+        || !schema.labels().is_empty()
+        || schema
+            .fields()
+            .iter()
+            .any(|field| !field.roles().is_empty() || field.annotation().is_some());
+    if declares {
+        return Arc::clone(schema);
+    }
+    builtin_schemas()
+        .get(schema.id())
+        .unwrap_or_else(|| Arc::clone(schema))
+}
+
 /// The `ono.action-result/1` schema, which every mutating command produces (spec §11.5).
 ///
 /// # Panics
@@ -135,6 +157,18 @@ fn parse_schema(contract: &str) -> Result<Schema, ErrorValue> {
         if let Some(doc) = text(definition, "doc") {
             field = field.with_doc(&doc);
         }
+        // The presentation keys of ADR-1157: the `ui.*` token each value plays, and the safety or
+        // uncertainty state the field carries.
+        if let Some(roles) = definition.get("roles").and_then(Yaml::as_mapping) {
+            for (value, token) in roles {
+                if let (Some(value), Some(token)) = (value.as_str(), token.as_str()) {
+                    field = field.with_role(value, token);
+                }
+            }
+        }
+        if let Some(annotation) = text(definition, "annotation") {
+            field = field.with_annotation(annotation.parse()?);
+        }
         builder = builder.field(field);
     }
 
@@ -152,6 +186,15 @@ fn parse_schema(contract: &str) -> Result<Schema, ErrorValue> {
         .unwrap_or_default();
     if !columns.is_empty() {
         builder = builder.default_view(columns.iter().map(String::as_str));
+    }
+    if let Some(view) = document.get("default_view") {
+        if let Some(family) = text(view, "view") {
+            builder = builder.preferred_view(&family);
+        }
+        let labels = list(view, "label");
+        if !labels.is_empty() {
+            builder = builder.label(labels.iter().map(String::as_str));
+        }
     }
 
     builder.build()

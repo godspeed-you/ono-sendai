@@ -138,24 +138,22 @@ impl Candidate {
         self.key.as_deref()
     }
 
-    /// The row §27.2's picker shows: `nginx/1842   process   local/compute/processes`.
+    /// The row §27.2's picker shows: `nginx/1842  process  local/compute/processes`.
     ///
     /// §27.2's own example writes the first column as `<name>/<key>` for exactly the case that
     /// makes a picker necessary — two places a person calls the same thing. A row that repeated
     /// the ambiguous name three times would disambiguate nothing, which is what the section
     /// requires of it: "The picker MUST show disambiguating context."
+    ///
+    /// The three parts are separated, not padded: lining rows up is the business of whatever
+    /// draws them side by side, never of a query crate (v0.7 §48.2, ADR-1161).
     #[must_use]
     pub fn row(&self) -> String {
         let name = match &self.key {
             Some(key) if key != &self.name => format!("{}/{key}", self.name),
             _ => self.name.clone(),
         };
-        format!(
-            "{:<28} {:<12} {}",
-            name,
-            self.object_type.as_str(),
-            self.place_path
-        )
+        format!("{name}  {}  {}", self.object_type.as_str(), self.place_path)
     }
 }
 

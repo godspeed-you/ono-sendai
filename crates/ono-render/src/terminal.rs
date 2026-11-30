@@ -315,8 +315,9 @@ pub enum UnicodePreference {
     Off,
 }
 
-/// `render.density`: how much a view puts on one screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// `render.density`: how much a view puts on one screen — the profile's preference and the
+/// descriptor's hint (v0.7 §6.2 `DensityHint`, ADR-1129).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Density {
     /// Fewer fields and tighter guidance.
     Compact,

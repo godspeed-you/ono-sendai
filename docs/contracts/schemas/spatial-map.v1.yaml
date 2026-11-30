@@ -118,3 +118,4 @@ fields:
       ask.
 default_view:
   columns: [center, zoom_level, completeness, generated_at]
+  view: map

@@ -24,3 +24,4 @@ fields:
       primary group this is are not listed here; null when the provider cannot enumerate them.
 default_view:
   columns: [gid, name, members]
+  label: ["{name}"]

@@ -730,8 +730,13 @@ fn should_store_a_string_setting_as_a_string() {
 }
 
 // --- the settings do something: rendering reads render.table.max_rows (spec §13.3) ----------
+//
+// The row limit bounds a display and only a display (v0.7 §15.5, §15.6, §27.3; ADR-1159): these
+// runs write to a pipe, so `get process` writes every row and `format table` — a rendering the
+// user asked for, whose bound the shell hands in — ends with the preview note. The terminal half
+// is `presentation.rs::should_tell_a_display_preview_from_take` and case 518.
 
-/// The data rows of a rendered table, and the truncation marker if one was printed.
+/// The data rows of a rendered table, and the preview note if one was printed.
 fn table_rows_and_marker(stdout: &str) -> (Vec<&str>, Option<&str>) {
     let mut lines: Vec<&str> = stdout.lines().filter(|line| !line.is_empty()).collect();
     assert!(
@@ -742,7 +747,7 @@ fn table_rows_and_marker(stdout: &str) -> (Vec<&str>, Option<&str>) {
     let marker = lines
         .last()
         .copied()
-        .filter(|line| line.contains("...") && line.contains("more"));
+        .filter(|line| line.starts_with("showing ") && line.contains("hidden from display only"));
     if marker.is_some() {
         lines.pop();
     }
@@ -750,21 +755,17 @@ fn table_rows_and_marker(stdout: &str) -> (Vec<&str>, Option<&str>) {
 }
 
 #[test]
-fn should_truncate_the_rendered_table_at_the_configured_row_count() {
+fn should_write_every_row_to_a_pipe_whatever_the_configured_row_count() {
     // `get process` sees far more than two rows on any machine; the shell itself is one of them.
     let run = ono("set config render.table.max_rows = 2\nget process");
     run.assert_success();
 
     let (rows, marker) = table_rows_and_marker(run.stdout());
     assert!(
-        rows.len() <= 2,
-        "spec §30 / §13.3: `render.table.max_rows = 2` limits the rendered table to two data rows, got {} rows:\n{}",
+        rows.len() > 2 && marker.is_none(),
+        "ADR-1159: `render.table.max_rows` bounds a display; a pipe gets every row and no preview \
+         note, got {} rows:\n{}",
         rows.len(),
-        run.stdout()
-    );
-    assert!(
-        marker.is_some(),
-        "spec §13.3: truncation MUST be visible — a `... N more` line follows the rows:\n{}",
         run.stdout()
     );
 }
@@ -783,10 +784,12 @@ fn should_apply_the_configured_row_count_to_an_explicit_table_too() {
 }
 
 #[test]
-fn should_truncate_the_rendered_table_when_the_user_file_sets_the_row_count() {
+fn should_read_the_row_count_the_user_file_sets() {
     let dir = scratch();
     dir.write("ono/config.ono", "set config render.table.max_rows = 1\n");
-    let run = isolated(&dir).args(["-c", "get process"]).run();
+    let run = isolated(&dir)
+        .args(["-c", "get process | format table"])
+        .run();
     run.assert_success();
 
     let (rows, marker) = table_rows_and_marker(run.stdout());

@@ -1,0 +1,53 @@
+# v0.7 §8.3, §27.3, §33.5 (ADR-1158): output written to a pipe, to a file or by `ono -c` carries no
+# colour, cursor or OSC byte — in every view family, with the preview note, and with an error on
+# stderr — even when the environment looks like a colour terminal.
+case: redirected and ono -c output carries no terminal control in any view family
+timeout: 120
+env: TERM=xterm-256color
+env: COLORTERM=truecolor
+run: |
+  unset NO_COLOR
+  check() {
+    label="$1"; file="$2"
+    if LC_ALL=C grep -qP '[\x07\x1b\x9b\x9d]' "$file"; then
+      echo "FAILED $label"; LC_ALL=C grep -nP '[\x07\x1b\x9b\x9d]' "$file" | head -3 | cat -v
+    else
+      echo "clean $label"
+    fi
+  }
+  n=0
+  for script in \
+    'get process | take 3' \
+    'get process --tree | take 2' \
+    'get process | take 2 | format list' \
+    'get process | take 1 | view tree' \
+    'get process | take 2 | format raw' \
+    'let p = (explain get process); $p' \
+    'get context' \
+    'let x = [{a: 1, b: null}, {a: 2, b: ""}]; $x' \
+    'set config render.table.max_rows = 1; get process | format table' \
+    'get file /no/such/file'
+  do
+    n=$((n + 1))
+    ono -c "$script" > /tmp/517-file-$n.txt 2>/tmp/517-err-$n.txt
+    ono -c "$script" 2>&1 | cat > /tmp/517-pipe-$n.txt
+    check "file-$n" /tmp/517-file-$n.txt
+    check "stderr-$n" /tmp/517-err-$n.txt
+    check "pipe-$n" /tmp/517-pipe-$n.txt
+  done
+  # And Ono's own redirection writes a file the same way.
+  ono -c 'get process --tree > /tmp/517-own.txt'
+  check "own-redirect" /tmp/517-own.txt
+  [ -s /tmp/517-file-1.txt ] && grep -q PID /tmp/517-file-1.txt && grep -q PID /tmp/517-own.txt && echo "PROVED the tables were written"
+  grep -q 'io.not_found' /tmp/517-err-10.txt && echo "PROVED the error was written"
+  grep -q '^showing 1 of ' /tmp/517-file-9.txt && echo "PROVED the preview note was written"
+exit: 0
+stdout-contains: clean pipe-1
+stdout-contains: clean file-1
+stdout-contains: clean stderr-10
+stdout-contains: clean pipe-10
+stdout-contains: clean own-redirect
+stdout-contains: PROVED the tables were written
+stdout-contains: PROVED the error was written
+stdout-contains: PROVED the preview note was written
+stdout-not-contains: FAILED

@@ -1496,6 +1496,212 @@ fn should_count_a_ticked_v07_box_when_the_checklist_ticks_one() {
     );
 }
 
+// --- #226: no second presentation registry, and no provider lays out a column ---------------------
+
+/// Whether `literal` is spelled as a schema id: `ono.process/1`, or the bare `ono.process` a
+/// `SchemaId::new` takes — never an extension key such as `ono.change/plan-overlay`.
+fn is_schema_id(literal: &str) -> bool {
+    let Some(rest) = literal.strip_prefix("ono.") else {
+        return false;
+    };
+    let (name, version) = rest.split_once('/').unwrap_or((rest, "1"));
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|character| character.is_ascii_lowercase() || character == '-' || character == '.')
+        && !version.is_empty()
+        && version.chars().all(|character| character.is_ascii_digit())
+}
+
+/// The `ono.*` schema ids a source file names as string literals, outside comments.
+fn schema_literals(source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in source.lines() {
+        let code = line.trim_start();
+        if code.starts_with("//") {
+            continue;
+        }
+        let mut rest = line;
+        while let Some(start) = rest.find("\"ono.") {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('"') else {
+                break;
+            };
+            let literal = &after[..end];
+            if is_schema_id(literal) {
+                found.push(literal.to_owned());
+            }
+            rest = &after[end + 1..];
+        }
+    }
+    found
+}
+
+/// Where presentation used to be decided by a table of schema ids, and the literals each may still
+/// name, with the reason (ADR-1131, ADR-1156, ADR-1157).
+const PRESENTATION_SITES: [(&str, &[&str]); 3] = [
+    // A domain family checks that the values it was handed are the records it draws.
+    (
+        "crates/ono-cli/src/sink.rs",
+        &[
+            "ono.temporal-event/1",
+            "ono.recovery-asset/1",
+            "ono.temporal-change/1",
+        ],
+    ),
+    ("crates/ono-provider-api/src/label.rs", &[]),
+    // `select`'s projection schema, which is the user's projection (ADR-1156 decision 3).
+    ("crates/ono-render/src", &["ono.selection"]),
+];
+
+/// The schema ids `source` names that `allowed` does not, each a row of a presentation table that
+/// should live in the schema contract.
+fn presentation_tables(source: &str, allowed: &[&str]) -> Vec<String> {
+    schema_literals(source)
+        .into_iter()
+        .filter(|literal| !allowed.contains(&literal.as_str()))
+        .collect()
+}
+
+fn rust_sources(path: &Path) -> Vec<std::path::PathBuf> {
+    if path.is_file() {
+        return vec![path.to_path_buf()];
+    }
+    let mut files = Vec::new();
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+#[test]
+fn should_find_no_presentation_table_outside_the_schema_contract() {
+    let root = repo();
+    let mut found = Vec::new();
+    for (site, allowed) in PRESENTATION_SITES {
+        for file in rust_sources(&root.join(site)) {
+            let source = std::fs::read_to_string(&file).expect("a readable source file");
+            for literal in presentation_tables(&source, allowed) {
+                found.push(format!("{}: {literal}", file.display()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "v0.7 §5.4, ADR-1131: which schema is drawn how, labelled how and painted how is the schema \
+         contract's to say; these name a schema in a presentation site: {found:#?}"
+    );
+
+    // And the rule bites: the old switch, restored, is reported.
+    let switch = "match record.schema_id().to_string().as_str() {\n    \"ono.change-plan/1\" => plan(record),\n}";
+    assert_eq!(
+        presentation_tables(switch, &["ono.temporal-event/1"]),
+        ["ono.change-plan/1"]
+    );
+}
+
+/// The padded format specifications in `source` — `{:<28}`, `{name:>width$}` — that lay text out
+/// in columns.
+fn padded_columns(source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = source;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            break;
+        };
+        let spec = &after[..close];
+        if let Some((name, format)) = spec.split_once(':') {
+            let simple = name
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_');
+            let mut format = format.chars();
+            let aligned = matches!(format.next(), Some('<' | '>' | '^'));
+            let width: String = format.collect();
+            let sized = !width.is_empty()
+                && width
+                    .trim_end_matches('$')
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '_');
+            if simple && aligned && sized {
+                found.push(format!("{{{spec}}}"));
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    found
+}
+
+/// Where a padded column may stay, and why (ADR-1161): the renderer itself, the renderers of the
+/// domain view families, and the surfaces outside ordinary output whose issue owns them.
+const LAYOUT_OWNERS: [&str; 12] = [
+    "crates/ono-render/",
+    "crates/ono-editor/",
+    "crates/ono-change-render/",
+    "crates/ono-spatial-render/",
+    "crates/ono-temporal-render/",
+    "crates/ono-cli/src/spatial/interactive.rs",
+    "crates/ono-cli/src/spatial/complete.rs",
+    "crates/ono-cli/src/temporal/timeline_view.rs",
+    "crates/ono-cli/src/kuang_views.rs",
+    "crates/ono-command/src/help.rs",
+    "crates/ono-command/src/explain.rs",
+    "crates/ono-value/src/provenance.rs",
+];
+
+#[test]
+fn should_find_no_ad_hoc_column_layout_outside_the_renderer() {
+    // v0.7 §48.2's exit criterion: no provider needs a table-layout policy of its own.
+    let root = repo();
+    let mut found = Vec::new();
+    for file in rust_sources(&root.join("crates")) {
+        let relative = file
+            .strip_prefix(&root)
+            .expect("under the repository")
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !relative.contains("/src/")
+            || LAYOUT_OWNERS
+                .iter()
+                .any(|owner| relative.starts_with(owner))
+        {
+            continue;
+        }
+        let source = std::fs::read_to_string(&file).expect("a readable source file");
+        for spec in padded_columns(&source) {
+            found.push(format!("{relative}: {spec}"));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "v0.7 §48.2, ADR-1161: a column is laid out by the renderer, not by a provider or a \
+         command: {found:#?}"
+    );
+
+    // And the rule bites on the forms it is about, and not on an ordinary placeholder.
+    assert_eq!(
+        padded_columns("format!(\"{:<28} {:<12} {}\", a, b, c)"),
+        ["{:<28}", "{:<12}"]
+    );
+    assert_eq!(
+        padded_columns("format!(\"{name:>width$} {x:?}\")"),
+        ["{name:>width$}"]
+    );
+    assert!(padded_columns("format!(\"{a} {b:?} {c:.1}\")").is_empty());
+}
+
 // --- #228: no terminal check outside the capability layer -----------------------------------------
 
 /// The reads that decide presentation, which only the capability layer may make (v0.7 §20.1,

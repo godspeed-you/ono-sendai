@@ -21,8 +21,9 @@ use crate::{byte_size, compact_duration, flag, text, timestamp};
 /// The word §37.5 requires beside a figure filesystem accounting cannot make exact.
 pub const ESTIMATED: &str = "estimated";
 
-/// The word v0.2 §35.3 requires instead of a fabricated zero.
-pub const UNKNOWN: &str = "unknown";
+/// The word v0.2 §35.3 requires instead of a fabricated zero: the one marker of a semantic unknown
+/// (ADR-1160).
+pub const UNKNOWN: &str = ono_render::UNKNOWN_TEXT;
 
 /// §37.5's table of recovery assets, as of `now`.
 ///

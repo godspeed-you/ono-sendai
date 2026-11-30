@@ -31,6 +31,7 @@ ono-parser.workspace = true
 ono-spatial-core.workspace = true
 ono-spatial-query.workspace = true
 ono-recorder.workspace = true
+ono-render.workspace = true
 ono-temporal-core.workspace = true
 ono-temporal-ledger.workspace = true
 ono-temporal-reconstruct.workspace = true
