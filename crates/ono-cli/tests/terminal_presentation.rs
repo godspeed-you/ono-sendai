@@ -229,6 +229,40 @@ fn should_keep_an_interactive_session_line_oriented_when_plain_is_asked_for() {
 }
 
 #[test]
+fn should_hold_a_pasted_newline_until_enter_and_release_paste_mode_before_running() {
+    // v0.7 §20.5: pasted multiline text follows the normal commit rules — a pasted newline must
+    // not execute by itself. §43.4: the program that runs finds the terminal without a mode Ono
+    // switched on for its own editor.
+    let dir = scratch();
+    let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "xterm-256color")]);
+    let prompt = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    assert!(
+        prompt.contains("\u{1b}[?2004h"),
+        "a capable terminal is asked to mark pastes: {prompt:?}"
+    );
+    shell
+        .write_all(b"\x1b[200~echo pasted-one\recho pasted-two\r\x1b[201~")
+        .expect("paste");
+    let held = support::read_until(&mut shell, "never-printed", Duration::from_secs(2));
+    assert!(
+        !held.split(['\r', '\n']).any(|line| line == "pasted-one"),
+        "a pasted newline ran the first line by itself: {held:?}"
+    );
+    shell.write_all(b"\r").expect("enter");
+    let ran = support::read_until(&mut shell, "pasted-two\r\n", Duration::from_secs(10));
+    let released = ran
+        .find("\u{1b}[?2004l")
+        .expect("paste mode is switched off");
+    let output = ran.rfind("pasted-one").expect("the paste ran on Enter");
+    assert!(
+        released < output,
+        "paste mode is off before the command runs: {ran:?}"
+    );
+    shell.write_all(b"exit\r").expect("input");
+    let _ = everything(&mut shell);
+}
+
+#[test]
 fn should_tell_a_child_only_the_terminal_it_really_has() {
     // v0.7 §43.4: Ono MUST NOT claim a terminal capability to children it has not made
     // available — it passes the session's own TERM and adds no colour or size claim.

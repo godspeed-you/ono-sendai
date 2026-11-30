@@ -12,7 +12,6 @@ authors.workspace = true
 ono-core.workspace = true
 ono-render.workspace = true
 crossterm.workspace = true
-unicode-width.workspace = true
 
 [dev-dependencies]
 # `tests/terminal_events.rs` re-runs itself under a pty of its own (the precedent is
@@ -21,6 +20,7 @@ unicode-width.workspace = true
 nix = { workspace = true, features = ["poll", "signal"] }
 ono-process.workspace = true
 ono-testkit.workspace = true
+unicode-width.workspace = true
 
 [lints]
 workspace = true

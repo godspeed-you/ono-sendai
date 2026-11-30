@@ -5,8 +5,8 @@
 //! every non-TTY render. Handing it *segments* lets the theme paint them, and lets the same
 //! prompt render to a pipe with no escapes at all (spec §4.6).
 
+use ono_render::display_width;
 use ono_render::{Presentation, Theme, Token, sanitise};
-use unicode_width::UnicodeWidthStr;
 
 /// A prompt, as text segments each carrying the token it should be painted with.
 ///
@@ -43,7 +43,7 @@ impl Prompt {
     pub fn width(&self) -> usize {
         self.segments
             .iter()
-            .map(|(text, _)| sanitise(text).width())
+            .map(|(text, _)| display_width(&sanitise(text)))
             .sum()
     }
 

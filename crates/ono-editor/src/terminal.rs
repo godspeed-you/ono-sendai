@@ -72,6 +72,67 @@ pub fn read_key() -> io::Result<KeyPress> {
     }
 }
 
+/// What the line editor reads: a key, or a paste the terminal delimited (v0.7 §20.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Input {
+    /// A key the editor can act on.
+    Key(KeyPress),
+    /// Text the terminal says was pasted rather than typed.
+    Paste(String),
+}
+
+/// Blocks until the terminal reports a key the editor can use, or a bracketed paste.
+///
+/// # Errors
+///
+/// Fails when the terminal cannot be read.
+pub fn read_input() -> io::Result<Input> {
+    loop {
+        match read()? {
+            Event::Key(key) => {
+                if let Some(press) = key_press(key) {
+                    return Ok(Input::Key(press));
+                }
+            }
+            Event::Paste(text) => return Ok(Input::Paste(text)),
+            _ => {}
+        }
+    }
+}
+
+/// Bracketed paste, switched off again when this value is dropped (v0.7 §20.5, ADR-1145).
+///
+/// The terminal then marks a paste, and a newline inside it reaches the editor as text rather
+/// than as Enter. It is held only while a line is being read: a program the shell runs finds the
+/// terminal without it, as it would under any other shell, so Ono never leaves a child a mode it
+/// did not ask for (v0.7 §43.4).
+#[derive(Debug)]
+pub struct BracketedPaste {
+    _private: (),
+}
+
+impl BracketedPaste {
+    /// Asks the terminal to mark pastes.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the terminal cannot be written to.
+    pub fn enable() -> io::Result<Self> {
+        let mut out = io::stdout();
+        out.queue(event::EnableBracketedPaste)?;
+        out.flush()?;
+        Ok(Self { _private: () })
+    }
+}
+
+impl Drop for BracketedPaste {
+    fn drop(&mut self) {
+        let mut out = io::stdout();
+        let _ = out.queue(event::DisableBracketedPaste);
+        let _ = out.flush();
+    }
+}
+
 /// The terminal's size in columns and rows.
 ///
 /// # Errors

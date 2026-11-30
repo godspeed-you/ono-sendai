@@ -556,6 +556,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
                 &mut renderer,
                 &theme,
                 presentation,
+                profile.bracketed_paste(),
                 &mut answered,
             );
             if asking && !answered {
@@ -660,9 +661,17 @@ fn read_line(
     renderer: &mut ono_editor::Renderer<std::io::Stdout>,
     theme: &Theme,
     presentation: Presentation,
+    bracketed_paste: bool,
     cursor_reports: &mut bool,
 ) -> Option<String> {
     let raw = ono_editor::RawMode::enter().ok()?;
+    // Held while the line is read and released before anything runs, so a child finds the
+    // terminal as it would under any other shell (v0.7 §20.5, §43.4; ADR-1145).
+    let paste = if bracketed_paste {
+        ono_editor::BracketedPaste::enable().ok()
+    } else {
+        None
+    };
 
     // The first frame of a prompt starts on a line of its own, because a program may have left
     // the cursor after output without a trailing newline (issue #132). Only the first frame
@@ -680,9 +689,15 @@ fn read_line(
         let frame = editor.frame(terminal_width(), presentation, theme);
         let _ = renderer.draw(&frame);
 
-        let key = ono_editor::read_key().ok()?;
-        match editor.feed(key) {
+        let outcome = match ono_editor::read_input().ok()? {
+            ono_editor::Input::Key(key) => editor.feed(key),
+            ono_editor::Input::Paste(text) => editor.paste(&text),
+        };
+        match outcome {
             Outcome::Submit(line) => {
+                // Paste mode is switched off before the line is finished, so the request stays in
+                // the editor's own frame and the command's output starts on a clean line.
+                drop(paste);
                 let frame = editor.frame(terminal_width(), presentation, theme);
                 let _ = renderer.finish(&frame);
                 editor.reset();
@@ -690,6 +705,7 @@ fn read_line(
                 return Some(line);
             }
             Outcome::EndOfInput => {
+                drop(paste);
                 let frame = editor.frame(terminal_width(), presentation, theme);
                 let _ = renderer.finish(&frame);
                 drop(raw);

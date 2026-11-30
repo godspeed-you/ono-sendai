@@ -207,11 +207,13 @@ impl LineBuffer {
         };
     }
 
-    /// Deletes the character before the cursor. Reports whether there was one.
+    /// Deletes the character before the cursor — the whole grapheme cluster a reader sees as one
+    /// character, so a combining accent or an emoji sequence goes with one key (v0.7 §20.3).
+    /// Reports whether there was one.
     pub fn delete_backward_char(&mut self) -> bool {
         self.forget_transient();
-        match previous_char(&self.text, self.cursor) {
-            Some((start, _)) => {
+        match previous_grapheme(&self.text, self.cursor) {
+            Some(start) => {
                 self.text.replace_range(start..self.cursor, "");
                 self.cursor = start;
                 true
@@ -220,11 +222,12 @@ impl LineBuffer {
         }
     }
 
-    /// Deletes the character under the cursor. Reports whether there was one.
+    /// Deletes the character under the cursor — its whole grapheme cluster. Reports whether
+    /// there was one.
     pub fn delete_forward_char(&mut self) -> bool {
         self.forget_transient();
-        match next_char(&self.text, self.cursor) {
-            Some((end, _)) => {
+        match next_grapheme(&self.text, self.cursor) {
+            Some(end) => {
                 self.text.replace_range(self.cursor..end, "");
                 true
             }
@@ -232,11 +235,11 @@ impl LineBuffer {
         }
     }
 
-    /// Moves one character left. Reports whether it could.
+    /// Moves one character — one grapheme cluster — left. Reports whether it could.
     pub fn move_left(&mut self) -> bool {
         self.forget_transient();
-        match previous_char(&self.text, self.cursor) {
-            Some((start, _)) => {
+        match previous_grapheme(&self.text, self.cursor) {
+            Some(start) => {
                 self.cursor = start;
                 true
             }
@@ -244,11 +247,11 @@ impl LineBuffer {
         }
     }
 
-    /// Moves one character right. Reports whether it could.
+    /// Moves one character — one grapheme cluster — right. Reports whether it could.
     pub fn move_right(&mut self) -> bool {
         self.forget_transient();
-        match next_char(&self.text, self.cursor) {
-            Some((end, _)) => {
+        match next_grapheme(&self.text, self.cursor) {
+            Some(end) => {
                 self.cursor = end;
                 true
             }
@@ -450,6 +453,22 @@ fn floor_boundary(text: &str, offset: usize) -> usize {
         offset -= 1;
     }
     offset
+}
+
+/// Where the grapheme cluster before `offset` starts (v0.7 §20.3: the renderers' segmentation).
+fn previous_grapheme(text: &str, offset: usize) -> Option<usize> {
+    let offset = floor_boundary(text, offset);
+    ono_render::graphemes(&text[..offset])
+        .next_back()
+        .map(|cluster| offset - cluster.len())
+}
+
+/// Where the grapheme cluster at `offset` ends.
+fn next_grapheme(text: &str, offset: usize) -> Option<usize> {
+    let offset = floor_boundary(text, offset);
+    ono_render::graphemes(&text[offset..])
+        .next()
+        .map(|cluster| offset + cluster.len())
 }
 
 /// The character before `offset`, with the offset it starts at.
