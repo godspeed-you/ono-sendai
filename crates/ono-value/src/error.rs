@@ -247,22 +247,41 @@ impl ErrorValue {
     /// The terse form of spec §16.2: the message, the target it is about, and the help line.
     #[must_use]
     pub fn render_terse(&self) -> String {
-        let mut out = String::from(&*self.message);
+        self.terse_lines().join("\n")
+    }
+
+    /// The lines of [`render_terse`](Self::render_terse), as the error composes them: the message
+    /// and its target, then the help. A line may hold a newline a value carried; where its lines
+    /// end is the error's to say, so a renderer splits here and never on the joined text.
+    #[must_use]
+    pub fn terse_lines(&self) -> Vec<String> {
+        let mut first = String::from(&*self.message);
         if let Some(target) = &self.target {
-            let _ = write!(out, ": {target}");
+            let _ = write!(first, ": {target}");
         }
+        let mut lines = vec![first];
         if let Some(help) = &self.help {
-            let _ = write!(out, "\n{help}");
+            lines.push(help.to_string());
         }
-        out
+        lines
     }
 
     /// The rich form `inspect @error` shows: code, kind, details and the whole causal chain.
     #[must_use]
     pub fn render_full(&self) -> String {
-        let mut out = String::new();
-        self.write_full(&mut out, 0);
-        out
+        self.full_lines()
+            .into_iter()
+            .map(|line| line + "\n")
+            .collect()
+    }
+
+    /// The lines of [`render_full`](Self::render_full), as the error composes them; like
+    /// [`terse_lines`](Self::terse_lines), a line may hold a newline a value carried.
+    #[must_use]
+    pub fn full_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        self.write_full(&mut lines, 0);
+        lines
     }
 
     /// The error as an ordinary value, so it can travel through a pipeline or sit in a field.
@@ -271,30 +290,29 @@ impl ErrorValue {
         Value::Error(Arc::new(self))
     }
 
-    fn write_full(&self, out: &mut String, indent: usize) {
+    fn write_full(&self, out: &mut Vec<String>, indent: usize) {
         let pad = " ".repeat(indent);
-        let _ = writeln!(
-            out,
+        out.push(format!(
             "{pad}{} {} ({})",
             self.code.code(),
             self.code.name(),
             self.kind()
-        );
-        let _ = writeln!(out, "{pad}{}", self.message);
+        ));
+        out.push(format!("{pad}{}", self.message));
         if let Some(target) = &self.target {
-            let _ = writeln!(out, "{pad}target     {target}");
+            out.push(format!("{pad}target     {target}"));
         }
         if let Some(help) = &self.help {
-            let _ = writeln!(out, "{pad}help       {help}");
+            out.push(format!("{pad}help       {help}"));
         }
         if let Some(retryable) = self.retryable {
-            let _ = writeln!(out, "{pad}retryable  {retryable}");
+            out.push(format!("{pad}retryable  {retryable}"));
         }
         for (key, value) in self.metadata.iter() {
-            let _ = writeln!(out, "{pad}metadata   {key} = {value}");
+            out.push(format!("{pad}metadata   {key} = {value}"));
         }
         if let Some(cause) = self.cause() {
-            let _ = writeln!(out, "{pad}caused by:");
+            out.push(format!("{pad}caused by:"));
             cause.write_full(out, indent + 2);
         }
     }

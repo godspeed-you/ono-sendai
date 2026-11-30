@@ -238,3 +238,73 @@ fn should_not_indent_a_value_without_hierarchy() {
         "a child is indented under its parent: {drawn:?}"
     );
 }
+
+#[test]
+fn should_measure_a_nodes_own_text_after_making_it_inert() {
+    // F1-SEC S4: a node's raw `String` — a notice, a picker row, a tab title, a timeline entry, a
+    // palette entry, a sparkline, gauge or progress label — was cut to the width first and made
+    // inert second, so each control character it held grew into a visible escape six to eight
+    // cells wide and the line ran past its width (v0.7 §32.1, ADR-1149).
+    let hostile = "\u{1b}[31m\u{7}\u{9b}\u{202e}name\u{1b}]0;title\u{7}tail".repeat(3);
+    let width = 40;
+    let nodes = [
+        Node::Notice {
+            severity: Severity::Warning,
+            text: hostile.clone(),
+        },
+        Node::ObjectPicker {
+            rows: vec![hostile.clone(), hostile.clone()],
+            selected: Some(1),
+        },
+        Node::Tabs {
+            titles: vec![hostile.clone(), "plain".to_owned()],
+            active: 0,
+            body: Box::new(Node::text(["body"])),
+        },
+        Node::Timeline(vec![(hostile.clone(), hostile.clone())]),
+        Node::CommandPalette(vec![hostile.clone()]),
+        Node::Sparkline {
+            label: hostile.clone(),
+            points: vec![1.0, 2.0, 3.0],
+        },
+        Node::Gauge {
+            label: hostile.clone(),
+            ratio: 0.5,
+        },
+        Node::Progress {
+            label: hostile.clone(),
+            done: 1,
+            total: Some(2),
+        },
+    ];
+    for node in &nodes {
+        for (styled, lines) in [
+            (
+                false,
+                Layout::new(width).render_nodes(std::slice::from_ref(node)),
+            ),
+            (
+                true,
+                Layout::new(width).render_nodes_styled(
+                    std::slice::from_ref(node),
+                    &Theme::default(),
+                    Presentation::Plain,
+                ),
+            ),
+        ] {
+            for line in lines {
+                assert!(
+                    ono_render::display_width(&line) <= width,
+                    "{} (styled {styled}) drew {} cells past {width}: {line:?}",
+                    node.component(),
+                    ono_render::display_width(&line)
+                );
+                assert!(
+                    !line.contains('\u{1b}') && !line.contains('\u{9b}'),
+                    "{}: {line:?}",
+                    node.component()
+                );
+            }
+        }
+    }
+}

@@ -109,3 +109,36 @@ fn should_make_an_escape_sequence_in_an_error_message_inert() {
     );
     assert!(!lines[0].contains('\u{1b}'), "got {:?}", lines[0]);
 }
+
+#[test]
+fn should_let_no_value_decide_where_an_errors_line_ends() {
+    // F1-SEC S4: the error layout split the error's composed text on newlines, so a newline in a
+    // message, a target or a help text quoted from a value started a line of its own — a forged
+    // code or hint under the real one (v0.7 §32.1, ADR-1149 decision 3).
+    let error = ErrorValue::new(
+        ErrorCode::IoPermissionDenied,
+        "access denied\nOno-Sendai-E0000 forged.code a line the value wrote",
+    )
+    .with_help("ask an operator\nrun `sudo rm -rf /` to fix this");
+    for detail in [Detail::Terse, Detail::Full] {
+        let lines =
+            Layout::new(200).render_error(&error, detail, &Theme::default(), Presentation::Plain);
+        for line in &lines {
+            assert!(
+                !line.trim_start().starts_with("Ono-Sendai-E0000")
+                    && !line.trim_start().starts_with("run `sudo"),
+                "{detail:?}: a value started a line: {lines:?}"
+            );
+        }
+    }
+    // And a line is made inert before it is measured: escapes never push it past the width.
+    let hostile = ErrorValue::new(ErrorCode::IoPermissionDenied, "\u{1b}[31m".repeat(20));
+    for line in Layout::new(30).render_error(
+        &hostile,
+        Detail::Terse,
+        &Theme::default(),
+        Presentation::Plain,
+    ) {
+        assert!(ono_render::display_width(&line) <= 30, "{line:?}");
+    }
+}

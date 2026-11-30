@@ -322,11 +322,15 @@ impl Layout {
         theme: &Theme,
         presentation: Presentation,
     ) -> Vec<String> {
-        let text = match detail {
-            Detail::Terse => error.render_terse(),
-            Detail::Full => error.render_full(),
+        // The error's own lines, never its joined text split again: a newline a message, target
+        // or help quoted from a value stays inside its line, shown as an escape (v0.7 §32.1,
+        // ADR-1149 decision 3).
+        let lines = match detail {
+            Detail::Terse => error.terse_lines(),
+            Detail::Full => error.full_lines(),
         };
-        text.lines()
+        lines
+            .iter()
             .map(|line| {
                 let token = if line.starts_with(' ') || line.contains("caused by") {
                     Token::Dim
@@ -337,7 +341,11 @@ impl Layout {
                 } else {
                     Token::ErrorCode
                 };
-                theme.paint(&shorten(line, self.width), token, presentation)
+                theme.paint(
+                    &shorten(&crate::sanitise(line), self.width),
+                    token,
+                    presentation,
+                )
             })
             .collect()
     }
@@ -547,8 +555,19 @@ impl Layout {
             .collect()
     }
 
+    /// One line of a node's own text: made inert and marked first, measured second and coloured
+    /// last, so neither an escape a control character grows into nor a marker ADR-0558 adds
+    /// pushes the line past the width it is cut to (v0.7 §32.1, ADR-1149).
     fn paint_line(&self, text: &str, token: Token, paint: Option<Paint<'_>>) -> String {
-        self.paint_full(&shorten(text, self.width), token, paint)
+        match paint {
+            Some(paint) => {
+                let marked = paint.theme.mark(text, token, paint.presentation);
+                paint
+                    .theme
+                    .colour(&shorten(&marked, self.width), token, paint.presentation)
+            }
+            None => shorten(&crate::sanitise(text), self.width),
+        }
     }
 
     /// Colours text that has already been marked, or that is part of the frame rather than a
