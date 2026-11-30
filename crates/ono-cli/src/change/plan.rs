@@ -580,10 +580,7 @@ async fn build(
         .flatten()
         .collect();
     if !notes.is_empty() {
-        let reporter = crate::report::Reporter::new(ono_render::Presentation::choose(
-            std::io::IsTerminal::is_terminal(&std::io::stderr()),
-            &[],
-        ));
+        let reporter = crate::terminal::reporter();
         for note in &notes {
             reporter.note(note);
         }

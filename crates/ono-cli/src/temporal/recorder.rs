@@ -338,11 +338,7 @@ impl CommandImpl for StartRecorder {
             // §44.3: persistence that could not be brought up leaves the shell working and says
             // so, on the diagnostic stream, once — the status carries the same words afterwards.
             if let Some(diagnostic) = outcome.diagnostic.as_ref() {
-                crate::report::Reporter::new(ono_render::Presentation::choose(
-                    std::io::IsTerminal::is_terminal(&std::io::stderr()),
-                    &[],
-                ))
-                .note(&diagnostic.render_terse());
+                crate::terminal::reporter().note(&diagnostic.render_terse());
             }
             let record = status_record(&state, now)?;
             Ok(Outcome::Values(ValueStream::from_values([record])))

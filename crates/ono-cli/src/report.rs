@@ -296,10 +296,7 @@ fn marker(shown: &str, column: u32, width: u32) -> String {
 /// Spec §33.2 keeps stdout for the answer, so anything the shell says *about* the answer goes to
 /// stderr, where a redirected run does not see it and a person does.
 pub fn notice(text: &str) {
-    let reporter = Reporter::new(Presentation::choose(
-        std::io::IsTerminal::is_terminal(&std::io::stderr()),
-        &[],
-    ));
+    let reporter = crate::terminal::reporter();
     reporter.notice(text);
 }
 

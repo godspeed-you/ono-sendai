@@ -1,0 +1,27 @@
+# Issue #228, v0.7 §28.2–§28.4: the presentation controls are settings of the existing catalogue,
+# inspectable with `get config` and their provenance — the file, NO_COLOR as the environment
+# layer, the flags as the invocation layer (ADR-1142).
+case: presentation settings show the layer that set them in get config
+timeout: 60
+run: |
+  unset NO_COLOR
+  mkdir -p "$HOME/.config/ono"
+  printf 'set config render.unicode = off\nset config render.color = always\n' > "$HOME/.config/ono/config.ono"
+  layer() { ono "${@:2}" -c "get config $1 | to json" | tr -d ' \n' | grep -o '"layer":"[a-z]*"' | head -1; }
+  [ "$(layer render.unicode)" = '"layer":"user"' ] && echo "PROVED file-layer" || echo "FAILED file-layer $(layer render.unicode)"
+  [ "$(NO_COLOR=1 layer render.color)" = '"layer":"environment"' ] && echo "PROVED no-color-is-the-environment-layer" || echo "FAILED no-color-is-the-environment-layer"
+  [ "$(NO_COLOR=1 layer render.color --color=always)" = '"layer":"invocation"' ] && echo "PROVED flag-is-the-invocation-layer" || echo "FAILED flag-is-the-invocation-layer"
+  [ "$(layer render.tty --plain)" = '"layer":"invocation"' ] && echo "PROVED plain-is-render-tty" || echo "FAILED plain-is-render-tty"
+  for key in render.tty render.color render.unicode render.density render.progress render.reduced_motion completion.guidance; do
+    ono -c "get config $key" > /dev/null 2>&1 && echo "PROVED declared-$key" || echo "FAILED declared-$key"
+  done
+  ono -c 'set config render.color = sometimes' > /dev/null 2> /tmp/refused.err
+  grep -q 'type.mismatch' /tmp/refused.err && echo "PROVED unknown-word-refused" || echo "FAILED unknown-word-refused"
+exit: 0
+stdout-contains: PROVED file-layer
+stdout-contains: PROVED no-color-is-the-environment-layer
+stdout-contains: PROVED flag-is-the-invocation-layer
+stdout-contains: PROVED plain-is-render-tty
+stdout-contains: PROVED declared-completion.guidance
+stdout-contains: PROVED unknown-word-refused
+stdout-not-contains: FAILED

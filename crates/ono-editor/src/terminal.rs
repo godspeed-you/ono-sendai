@@ -86,6 +86,16 @@ pub fn terminal_size() -> io::Result<(usize, usize)> {
     Ok((columns as usize, rows as usize))
 }
 
+/// The terminal's size in columns and rows, without recording it as the size a view was drawn
+/// at — the question the capability layer asks, which must not acknowledge a resize a view has
+/// not acted on yet (issue #6).
+#[must_use]
+pub fn window_size() -> Option<(usize, usize)> {
+    size()
+        .ok()
+        .map(|(columns, rows)| (columns as usize, rows as usize))
+}
+
 /// What the terminal reported: a key, or a new window size.
 ///
 /// A line editor only ever needs the first; a full-screen view needs both, because §43.4 of the

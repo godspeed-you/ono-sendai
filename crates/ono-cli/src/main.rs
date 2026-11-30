@@ -10,7 +10,6 @@ use ono_cli::report::Reporter;
 use ono_cli::session::Session;
 use ono_cli::{config, repl};
 use ono_core::ExitStatus;
-use ono_render::Presentation;
 
 fn main() -> ExitCode {
     let invocation = Invocation::from_args(std::env::args().skip(1));
@@ -263,46 +262,27 @@ fn main() -> ExitCode {
 #[cfg(not(feature = "remote"))]
 fn not_in_build(flag: &str) -> ExitStatus {
     let error = ono_cli::absent::not_in_build(flag, ono_cli::absent::Tier::Remote);
-    Reporter::new(Presentation::choose(std::io::stderr().is_terminal(), &[])).error(&error);
+    ono_cli::terminal::reporter().error(&error);
     ono_cli::eval::status_for(&error)
 }
 
 /// Builds the session and reads configuration (ADR-0010).
 fn start(interactive: bool, options: &Options) -> (Session, Reporter) {
     let mut session = Session::new(interactive);
-    let presentation = Presentation::choose(
-        std::io::stderr().is_terminal(),
-        &[
-            (
-                "NO_COLOR",
-                session
-                    .env_var("NO_COLOR")
-                    .and_then(|v| v.to_str())
-                    .unwrap_or(""),
-            ),
-            (
-                "TERM",
-                session
-                    .env_var("TERM")
-                    .and_then(|v| v.to_str())
-                    .unwrap_or(""),
-            ),
-        ],
-    );
-    let presentation = if session.env_var("NO_COLOR").is_none() {
-        presentation
-    } else {
-        Presentation::Plain
-    };
-    let reporter = Reporter::new(presentation);
+    // The terminal capability record is built once, here, from the streams and the session's
+    // environment; the reporter that reads the configuration already honours it (ADR-1141).
+    ono_cli::terminal::install(&session);
+    let reporter = ono_cli::terminal::reporter();
     // A signal that ends the shell ends what it owns first (issue #303, ADR-0959).
     if let Err(error) = ono_cli::shutdown::on_termination(interactive) {
         reporter.error(&error);
     }
     config::load(&mut session, options, &reporter);
-    // The theme is only known once the configuration has been read, and the reporter that read
-    // it had to exist first — so the one the session keeps is themed afterwards (ADR-0332).
-    let reporter = reporter.with_theme(session.theme());
+    // The theme and the presentation settings are only known once the configuration has been
+    // read, and the reporter that read it had to exist first — so the one the session keeps is
+    // built afterwards (ADR-0332, ADR-1141).
+    ono_cli::terminal::publish(&mut session);
+    let reporter = ono_cli::terminal::reporter();
     (session, reporter)
 }
 
@@ -556,8 +536,9 @@ fn print_startup_summary(
 /// a limit the operator narrowed (§55.2). `None` once the refusal has been said.
 #[cfg(feature = "remote")]
 fn configured_limits(options: &ono_cli::invocation::Options) -> Option<ono_protocol::Limits> {
-    let reporter = Reporter::new(Presentation::choose(std::io::stderr().is_terminal(), &[]));
     let mut session = Session::new(false);
+    ono_cli::terminal::install(&session);
+    let reporter = ono_cli::terminal::reporter();
     let mut problems = config::load_settings(&mut session, options, &reporter);
     // `--no-config` leaves the files out; the environment's ceilings still hold, as they did
     // before the files were read at all (ADR-1042, review COR-R1).

@@ -1,0 +1,20 @@
+# Issue #228, v0.7 §4.6, §28.4: `--color=always` is the one stated way to colour a pipe, and the
+# command line outranks the environment's NO_COLOR; an unknown word is a usage error (ADR-1142).
+case: --color=always colours a pipe and outranks NO_COLOR
+timeout: 60
+run: |
+  export TERM=xterm-256color
+  unset NO_COLOR
+  ono --color=always -c 'get config render.color' | cat > /tmp/forced.out
+  grep -q $'\e\[' /tmp/forced.out && echo "PROVED forced-colour-in-a-pipe" || echo "FAILED forced-colour-in-a-pipe"
+  NO_COLOR=1 ono --color=always -c 'get config render.color' | cat > /tmp/outranked.out
+  grep -q $'\e\[' /tmp/outranked.out && echo "PROVED command-line-outranks-no-color" || echo "FAILED command-line-outranks-no-color"
+  ono --color=sometimes -c true 2> /tmp/usage.err; status=$?
+  [ "$status" = 2 ] && grep -q -- '--color' /tmp/usage.err && echo "PROVED unknown-word-is-a-usage-error" || echo "FAILED unknown-word-is-a-usage-error ($status)"
+  ono --help | grep -q -- '--plain' && ono --help | grep -q -- '--no-color' && echo "PROVED help-lists-the-flags" || echo "FAILED help-lists-the-flags"
+exit: 0
+stdout-contains: PROVED forced-colour-in-a-pipe
+stdout-contains: PROVED command-line-outranks-no-color
+stdout-contains: PROVED unknown-word-is-a-usage-error
+stdout-contains: PROVED help-lists-the-flags
+stdout-not-contains: FAILED

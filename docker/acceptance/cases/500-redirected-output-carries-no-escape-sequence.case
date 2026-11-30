@@ -1,0 +1,24 @@
+# Issue #228, v0.7 §46.3: "redirected `ono -c` output is ANSI-clean by default" — at a capable
+# terminal's TERM, into a pipe and into a file, for tables, a stream and a diagnostic (§2
+# invariant 9, §33.5; ADR-1141).
+case: redirected ono -c output carries no escape sequence
+timeout: 60
+run: |
+  export TERM=xterm-256color
+  unset NO_COLOR
+  check() {
+    if grep -q $'\e' "$2"; then echo "FAILED $1"; cat -v "$2" | head -5; else echo "PROVED $1"; fi
+  }
+  ono -c 'get config render.' > /tmp/table.out 2>&1
+  check table-to-file /tmp/table.out
+  ono -c 'get process | take 3' | cat > /tmp/pipe.out
+  check table-to-pipe /tmp/pipe.out
+  ono -c 'get nothing-is-called-this' > /tmp/error.out 2>&1
+  check diagnostic-to-file /tmp/error.out
+  grep -q 'resolve.target_not_found' /tmp/error.out && echo "PROVED the-diagnostic-was-written" || echo "FAILED the-diagnostic-was-written"
+exit: 0
+stdout-contains: PROVED table-to-file
+stdout-contains: PROVED table-to-pipe
+stdout-contains: PROVED diagnostic-to-file
+stdout-contains: PROVED the-diagnostic-was-written
+stdout-not-contains: FAILED

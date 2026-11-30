@@ -6,7 +6,6 @@
 //! terminal and the two exits — `Esc` and `Ctrl-C` — whatever the package does, and when
 //! standard output is not a terminal it takes nothing, so the package emits its fallback.
 
-use std::io::IsTerminal;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -75,7 +74,9 @@ impl ViewHost for ShellViews {
         _view: &ViewContribution,
         events: mpsc::Sender<ViewEvent>,
     ) -> Result<Option<Box<dyn MountedView>>, String> {
-        if !std::io::stdout().is_terminal() {
+        // A view repaints in place and reads keys: the capability layer says whether this
+        // terminal allows it (v0.7 §4.8, ADR-1141).
+        if !crate::terminal::profile().cursor_movement() {
             return Ok(None);
         }
         // A terminal that reports no size — one behind `script(1)` on a pipe — gets the

@@ -1,0 +1,16 @@
+# Issue #228, audit interaction.md Risk 5, v0.7 §2 invariant 9: with stdin a terminal and stdout a
+# file (`ono > file`), the editor used to write its frames — cursor motion included — into the
+# file. The session is line-oriented there and the file holds only the answers (ADR-1144).
+case: an interactive session redirected from a terminal writes no cursor control into the file
+timeout: 90
+run: |
+  export TERM=xterm-256color
+  unset NO_COLOR
+  ( sleep 4; printf 'echo into-the-file\n'; sleep 1; printf 'exit\n' ) \
+    | script -qfc 'ono > /tmp/redirected.out' /tmp/redirected.typescript > /dev/null 2>&1
+  grep -q 'into-the-file' /tmp/redirected.out && echo "PROVED the-answer-reached-the-file" || echo "FAILED the-answer-reached-the-file"
+  if grep -q $'\e' /tmp/redirected.out; then echo "FAILED no-escape-in-the-file"; cat -v /tmp/redirected.out | head -5; else echo "PROVED no-escape-in-the-file"; fi
+exit: 0
+stdout-contains: PROVED the-answer-reached-the-file
+stdout-contains: PROVED no-escape-in-the-file
+stdout-not-contains: FAILED

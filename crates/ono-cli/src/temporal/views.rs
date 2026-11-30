@@ -275,11 +275,7 @@ impl CommandImpl for Changes {
             // `timeline` says its list was truncated, rather than left to read as all of them.
             if changes.len() > request.limit {
                 changes.truncate(request.limit);
-                crate::report::Reporter::new(ono_render::Presentation::choose(
-                    std::io::IsTerminal::is_terminal(&std::io::stderr()),
-                    &[],
-                ))
-                .note(&format!(
+                crate::terminal::reporter().note(&format!(
                     "`changes` shows the first {} changes of the window, and more changed; narrow \
                      `--since`/`--until` to see the rest",
                     request.limit

@@ -1,0 +1,29 @@
+# Issue #228, v0.7 §4.6, §39.1, §29.1: `--plain`, `--no-color` and NO_COLOR keep a capable terminal
+# uncoloured — the session's own diagnostics and the notes a pipeline reports from inside —
+# while the same terminal is coloured by default (ADR-1141, ADR-1142). Each run is at a real
+# terminal under script(1).
+case: --plain, --no-color and NO_COLOR keep a capable terminal uncoloured
+timeout: 90
+run: |
+  export TERM=xterm-256color
+  unset NO_COLOR
+  printf '%s\n' "echo '[{\"a\":1},{\"a\":null}]' | from json | where a > 0 | count" > /tmp/note.ono
+  at_terminal() { script -qfec "$1" /tmp/t.typescript > /dev/null 2>&1; cat /tmp/t.typescript; }
+  coloured=$(at_terminal "ono -c 'get nothing-is-called-this'")
+  case "$coloured" in *$'\e['*) echo "PROVED coloured-by-default";; *) echo "FAILED coloured-by-default";; esac
+  for how in "ono --plain" "ono --no-color" "ono --color=never" "env NO_COLOR=1 ono"; do
+    seen=$(at_terminal "$how /tmp/note.ono")
+    label=$(echo "$how" | tr ' =' '__')
+    case "$seen" in
+      *$'\e'*) echo "FAILED plain-under-$label"; printf '%s' "$seen" | cat -v | head -3 ;;
+      *"could not be decided"*) echo "PROVED plain-under-$label" ;;
+      *) echo "FAILED note-shown-under-$label"; printf '%s' "$seen" | head -3 ;;
+    esac
+  done
+exit: 0
+stdout-contains: PROVED coloured-by-default
+stdout-contains: PROVED plain-under-ono_--plain
+stdout-contains: PROVED plain-under-ono_--no-color
+stdout-contains: PROVED plain-under-ono_--color_never
+stdout-contains: PROVED plain-under-env_NO_COLOR_1_ono
+stdout-not-contains: FAILED

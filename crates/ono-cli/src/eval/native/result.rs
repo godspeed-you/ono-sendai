@@ -32,10 +32,7 @@ pub(super) fn report_failures(produced: bool, failures: Vec<ErrorValue>) -> Eval
     if failures.is_empty() {
         return Ok(());
     }
-    let reporter = crate::report::Reporter::new(ono_render::Presentation::choose(
-        std::io::IsTerminal::is_terminal(&std::io::stderr()),
-        &[],
-    ));
+    let reporter = crate::terminal::reporter();
     if !produced {
         // Nothing survived, so the failure is the answer rather than a note beside one. It
         // travels as the error the run failed with — reported once, by the caller that
@@ -508,21 +505,7 @@ pub(super) fn write_result(
             Ok(ExitStatus::SUCCESS)
         }
         None => {
-            let environment: Vec<(String, String)> = session
-                .env()
-                .iter()
-                .map(|(name, value)| {
-                    (
-                        name.to_string_lossy().into_owned(),
-                        value.to_string_lossy().into_owned(),
-                    )
-                })
-                .collect();
-            let borrowed: Vec<(&str, &str)> = environment
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str()))
-                .collect();
-            let mut sink = Sink::for_stdout(&borrowed).with_theme(session.theme());
+            let mut sink = Sink::for_stdout().with_theme(session.theme());
             if let Some(limit) = table_row_limit(session) {
                 sink = sink.with_max_rows(limit);
             }
@@ -568,10 +551,7 @@ pub(super) fn report_counts(counted: &ono_pipeline::Diagnostics) {
     if excluded == 0 && skipped == 0 {
         return;
     }
-    let reporter = crate::report::Reporter::new(ono_render::Presentation::choose(
-        std::io::IsTerminal::is_terminal(&std::io::stderr()),
-        &[],
-    ));
+    let reporter = crate::terminal::reporter();
     if excluded > 0 {
         reporter.note(&format!(
             "{excluded} {} excluded because the condition could not be decided on {} \
@@ -618,8 +598,12 @@ pub(super) fn write_failed(error: std::io::Error) -> Flow {
     ))
 }
 
-/// The terminal's size for a live view, with the fallbacks the sink already uses.
+/// The terminal's size for a live view: the profile's width, and its height or the assumed one
+/// (ADR-1141).
 pub(crate) fn live_geometry() -> (usize, usize) {
-    let (width, height) = ono_editor::terminal_size().unwrap_or((0, 0));
-    (width.max(20), if height == 0 { 24 } else { height })
+    let profile = crate::terminal::profile();
+    (
+        profile.width(),
+        profile.height().unwrap_or(ono_render::ASSUMED_HEIGHT),
+    )
 }

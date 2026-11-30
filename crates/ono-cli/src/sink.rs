@@ -5,7 +5,7 @@
 //! a terminal gets a table, a pipe and a file get the same table with no escape sequences, and
 //! nothing about the values themselves changes either way.
 
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 #[cfg(feature = "temporal")]
 use std::sync::Arc;
 
@@ -26,13 +26,14 @@ pub struct Sink {
 }
 
 impl Sink {
-    /// A sink for the shell's standard output, sized and styled for whatever is on the other end.
+    /// A sink for the shell's standard output, sized and styled for whatever is on the other end:
+    /// the session's presentation profile decides both (ADR-1141).
     #[must_use]
-    pub fn for_stdout(environment: &[(&str, &str)]) -> Self {
-        let is_terminal = std::io::stdout().is_terminal();
+    pub fn for_stdout() -> Self {
+        let profile = crate::terminal::profile();
         Self {
-            width: terminal_width(is_terminal),
-            presentation: Presentation::choose(is_terminal, environment),
+            width: profile.width(),
+            presentation: profile.stdout(),
             theme: Theme::default(),
             view: View::Table,
             max_rows: None,
@@ -46,7 +47,7 @@ impl Sink {
     #[must_use]
     pub fn for_file() -> Self {
         Self {
-            width: terminal_width(false),
+            width: crate::terminal::capabilities().redirected_width(),
             presentation: Presentation::Redirect,
             theme: Theme::default(),
             view: View::Table,
@@ -314,34 +315,6 @@ impl Sink {
     }
 }
 
-/// The width a view is laid out for: the one the environment states, the terminal's own, or the
-/// width a redirected stream gets when nobody stated one (ADR-0979).
-///
-/// A stated `COLUMNS` is the width wherever it is stated — on a terminal, where it is how a
-/// caller overrides a size the terminal reports wrongly, and off one, where it is the only way
-/// to say how wide the reader is. Without it a redirected stream is laid out at a fixed eighty
-/// columns, so its bytes do not depend on the terminal that happened to be attached (spec §4.6);
-/// the environment is part of a deterministic run, and a terminal is not.
-fn terminal_width(is_terminal: bool) -> usize {
-    const REDIRECTED: usize = 80;
-    const NARROWEST_USABLE: usize = 20;
-
-    if let Ok(columns) = std::env::var("COLUMNS")
-        && let Ok(columns) = columns.parse::<usize>()
-        && columns >= NARROWEST_USABLE
-    {
-        return columns;
-    }
-    if !is_terminal {
-        return REDIRECTED;
-    }
-    ono_editor::terminal_size()
-        .ok()
-        .map(|(columns, _)| columns)
-        .filter(|columns| *columns >= NARROWEST_USABLE)
-        .unwrap_or(REDIRECTED)
-}
-
 /// Whether the terminal can be promised box-drawing characters (spec v0.4 §39.2).
 ///
 /// §39.2 requires an ASCII fallback to exist; this is when it is taken. A terminal that says it
@@ -350,15 +323,9 @@ fn terminal_width(is_terminal: bool) -> usize {
 #[must_use]
 #[cfg(feature = "spatial")]
 pub fn map_charset() -> ono_spatial_render::Charset {
-    let utf8 = ["LC_ALL", "LC_CTYPE", "LANG"]
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
-        .is_some_and(|locale| {
-            let locale = locale.to_ascii_uppercase();
-            locale.contains("UTF-8") || locale.contains("UTF8")
-        });
-    let dumb = std::env::var("TERM").is_ok_and(|term| term == "dumb");
-    if utf8 && !dumb {
+    // ADR-0166's rule, applied once by the capability layer and overridable by `render.unicode`
+    // (ADR-1141).
+    if crate::terminal::profile().unicode() {
         ono_spatial_render::Charset::Unicode
     } else {
         ono_spatial_render::Charset::Ascii

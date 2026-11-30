@@ -1,0 +1,18 @@
+# Issue #228, v0.7 §4.8: "For TERM=dumb, Ono MUST use a plain, line-oriented presentation and
+# MUST NOT emit color or cursor movement" — the prompt and the editor included (ADR-1144).
+# The interactive shell runs under a nested script(1), so it has a real terminal that says it is
+# dumb.
+case: TERM=dumb gets a plain line-oriented session with no escape sequence
+timeout: 90
+run: |
+  ( sleep 4; printf 'echo dumb-session-works\n'; sleep 1; printf 'get nothing-is-called-this\n'; sleep 1; printf 'exit\n' ) \
+    | TERM=dumb script -qfc ono /tmp/dumb.typescript > /dev/null 2>&1
+  out=/tmp/dumb.typescript
+  if tr -d '\r' < "$out" | grep -qx 'dumb-session-works'; then echo "PROVED the-command-ran"; else echo "FAILED the-command-ran"; cat -v "$out" | tail -5; fi
+  grep -q 'resolve.target_not_found' "$out" && echo "PROVED the-error-was-shown" || echo "FAILED the-error-was-shown"
+  if grep -q $'\e' "$out"; then echo "FAILED no-escape-at-a-dumb-terminal"; grep -o $'\e.\{0,6\}' "$out" | cat -v | sort | uniq -c | head; else echo "PROVED no-escape-at-a-dumb-terminal"; fi
+exit: 0
+stdout-contains: PROVED the-command-ran
+stdout-contains: PROVED the-error-was-shown
+stdout-contains: PROVED no-escape-at-a-dumb-terminal
+stdout-not-contains: FAILED

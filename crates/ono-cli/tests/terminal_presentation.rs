@@ -1,0 +1,286 @@
+//! The session's terminal capability record and presentation profile, seen from a real
+//! pseudo-terminal (v0.7 §4.3, §4.6, §4.8, §20; PHASE-A D1; ADR-1141, ADR-1144).
+//!
+//! Each test runs the real binary at a PTY it controls and asserts on the bytes the terminal
+//! received: escape sequences are the observable outcome here.
+
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test states its preconditions directly (AGENTS.md section 16)"
+)]
+
+mod support;
+
+use std::time::{Duration, Instant};
+
+use ono_process::{Command, Executor, PtySession, WindowSize};
+use ono_testkit::scratch;
+
+/// `ono` at a fresh pseudo-terminal with exactly the presentation environment given.
+fn at_a_terminal(
+    home: &std::path::Path,
+    arguments: &[&str],
+    environment: &[(&str, &str)],
+) -> ono_testkit::Guarded<PtySession> {
+    let mut command = Command::new(ono_testkit::ono_binary())
+        .args(arguments)
+        .env("HOME", home.display().to_string())
+        .env("ONO_CONFIG_DIR", home.join("ono").display().to_string())
+        .env("XDG_STATE_HOME", home.join("state").display().to_string())
+        .env("LANG", "C.UTF-8")
+        .env_remove("NO_COLOR")
+        .env_remove("COLUMNS")
+        .env_remove("LINES")
+        .env_remove("COLORTERM")
+        .env_remove("TERM");
+    for (name, value) in environment {
+        command = command.env(name, value);
+    }
+    Executor::detached()
+        .run_pty(&command, WindowSize::new(30, 100))
+        .map(|session| ono_testkit::Guarded::new(session, PtySession::pid))
+        .expect("a pseudo-terminal")
+}
+
+/// Everything the terminal received until the program left.
+fn everything(session: &mut PtySession) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut seen = String::new();
+    let mut buffer = [0u8; 4096];
+    while Instant::now() < deadline {
+        match session.read_timeout(&mut buffer, Duration::from_millis(200)) {
+            Ok(Some(0)) | Err(_) => break,
+            Ok(Some(count)) => seen.push_str(&String::from_utf8_lossy(&buffer[..count])),
+            Ok(None) => {}
+        }
+    }
+    seen
+}
+
+/// A cursor-movement, region-clearing or mode-setting control sequence — anything but colour.
+fn cursor_control(text: &str) -> Option<String> {
+    let bytes: Vec<char> = text.chars().collect();
+    for (at, character) in bytes.iter().enumerate() {
+        if *character != '\u{1b}' {
+            continue;
+        }
+        let rest: String = bytes[at..bytes.len().min(at + 12)].iter().collect();
+        let csi = rest.strip_prefix("\u{1b}[");
+        let is_colour = csi.is_some_and(|tail| {
+            let end = tail.find(|c: char| !c.is_ascii_digit() && c != ';');
+            end.is_some_and(|end| tail[end..].starts_with('m'))
+        });
+        if !is_colour {
+            return Some(rest);
+        }
+    }
+    None
+}
+
+#[test]
+fn should_emit_neither_colour_nor_cursor_movement_at_a_dumb_terminal() {
+    // v0.7 §4.8: "For TERM=dumb, Ono MUST use a plain, line-oriented presentation and MUST NOT
+    // emit color or cursor movement" — the prompt and the editor included.
+    let dir = scratch();
+    let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "dumb")]);
+    let prompt = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    shell.write_all(b"echo first-line\n").expect("input");
+    let first = support::read_until(&mut shell, "\nfirst-line\r\n", Duration::from_secs(10));
+    shell
+        .write_all(b"get nothing-is-called-this\n")
+        .expect("input");
+    shell.write_all(b"exit\n").expect("input");
+    let seen = format!("{prompt}{first}{}", everything(&mut shell));
+    assert!(
+        seen.split(['\r', '\n']).any(|line| line == "first-line"),
+        "the command ran: {seen:?}"
+    );
+    assert!(
+        !seen.contains('\u{1b}'),
+        "a dumb terminal received an escape sequence: {seen:?}"
+    );
+}
+
+#[test]
+fn should_write_no_cursor_control_into_a_file_when_stdout_is_redirected_from_a_terminal() {
+    // audit interaction.md Risk 5: `ono > file` at a terminal wrote the editor's frames, cursor
+    // motion included, into the file (v0.7 §2 invariant 9).
+    let dir = scratch();
+    let file = dir.path().join("captured");
+    let mut command = Command::new("/bin/sh")
+        .args([
+            "-c",
+            &format!(
+                "exec '{}' > '{}'",
+                ono_testkit::ono_binary().display(),
+                file.display()
+            ),
+        ])
+        .env("HOME", dir.path().display().to_string())
+        .env(
+            "ONO_CONFIG_DIR",
+            dir.path().join("ono").display().to_string(),
+        )
+        .env(
+            "XDG_STATE_HOME",
+            dir.path().join("state").display().to_string(),
+        )
+        .env("TERM", "xterm-256color")
+        .env_remove("NO_COLOR");
+    command = command.env_remove("COLUMNS");
+    let mut shell = Executor::detached()
+        .run_pty(&command, WindowSize::new(30, 100))
+        .map(|session| ono_testkit::Guarded::new(session, PtySession::pid))
+        .expect("a pseudo-terminal");
+    std::thread::sleep(Duration::from_millis(500));
+    shell.write_all(b"echo into-the-file\n").expect("input");
+    std::thread::sleep(Duration::from_millis(500));
+    shell.write_all(b"exit\n").expect("input");
+    let _ = everything(&mut shell);
+    let captured = std::fs::read_to_string(&file).expect("the file was written");
+    assert!(
+        captured.contains("into-the-file"),
+        "the output arrived: {captured:?}"
+    );
+    assert_eq!(
+        cursor_control(&captured),
+        None,
+        "cursor control reached a redirected file: {captured:?}"
+    );
+    assert!(
+        !captured.contains('\u{1b}'),
+        "and no colour either: {captured:?}"
+    );
+}
+
+#[test]
+fn should_colour_the_sessions_own_diagnostics_at_a_capable_terminal() {
+    // main.rs passed NO_COLOR="" when NO_COLOR was absent, which `choose` read as present: the
+    // session's reporter was plain at every terminal (audit interaction.md §7).
+    let dir = scratch();
+    let mut shell = at_a_terminal(
+        dir.path(),
+        &["-c", "get nothing-is-called-this"],
+        &[("TERM", "xterm-256color")],
+    );
+    let seen = everything(&mut shell);
+    assert!(seen.contains("E0"), "an error was reported: {seen:?}");
+    assert!(
+        seen.contains("\u{1b}["),
+        "the error code is painted at a capable terminal: {seen:?}"
+    );
+}
+
+#[test]
+fn should_honour_no_color_in_a_note_reported_from_inside_a_pipeline() {
+    // Sixteen reporters chose a presentation from an empty environment and ignored NO_COLOR
+    // (audit render-path.md §2.3).
+    let dir = scratch();
+    let mut shell = at_a_terminal(
+        dir.path(),
+        &[
+            "-c",
+            "echo '[{\"a\":1},{\"a\":null},{\"a\":3}]' | from json | where a > 1 | count",
+        ],
+        &[("TERM", "xterm-256color"), ("NO_COLOR", "1")],
+    );
+    let seen = everything(&mut shell);
+    assert!(
+        seen.contains("note"),
+        "the pipeline said why a row is missing: {seen:?}"
+    );
+    assert!(!seen.contains('\u{1b}'), "NO_COLOR was ignored: {seen:?}");
+}
+
+#[test]
+fn should_honour_the_plain_flag_in_a_note_reported_from_inside_a_pipeline() {
+    let dir = scratch();
+    let mut shell = at_a_terminal(
+        dir.path(),
+        &[
+            "--plain",
+            "-c",
+            "echo '[{\"a\":1},{\"a\":null},{\"a\":3}]' | from json | where a > 1 | count",
+        ],
+        &[("TERM", "xterm-256color")],
+    );
+    let seen = everything(&mut shell);
+    assert!(seen.contains("note"), "{seen:?}");
+    assert!(!seen.contains('\u{1b}'), "--plain was ignored: {seen:?}");
+}
+
+#[test]
+fn should_keep_an_interactive_session_line_oriented_when_plain_is_asked_for() {
+    let dir = scratch();
+    let mut shell = at_a_terminal(dir.path(), &["--plain"], &[("TERM", "xterm-256color")]);
+    let prompt = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    shell.write_all(b"echo plain-line\nexit\n").expect("input");
+    let seen = format!("{prompt}{}", everything(&mut shell));
+    assert!(
+        seen.split(['\r', '\n']).any(|line| line == "plain-line"),
+        "the command ran, not only its echo: {seen:?}"
+    );
+    assert!(
+        !seen.contains('\u{1b}'),
+        "--plain emitted an escape sequence: {seen:?}"
+    );
+}
+
+#[test]
+fn should_tell_a_child_only_the_terminal_it_really_has() {
+    // v0.7 §43.4: Ono MUST NOT claim a terminal capability to children it has not made
+    // available — it passes the session's own TERM and adds no colour or size claim.
+    let dir = scratch();
+    let mut shell = at_a_terminal(
+        dir.path(),
+        &[
+            "--plain",
+            "-c",
+            "/bin/sh -c 'echo \"TERM=${TERM-unset} COLORTERM=${COLORTERM-unset} COLUMNS=${COLUMNS-unset} LINES=${LINES-unset}\"'",
+        ],
+        &[("TERM", "dumb")],
+    );
+    let seen = everything(&mut shell);
+    assert!(
+        seen.contains("TERM=dumb COLORTERM=unset COLUMNS=unset LINES=unset"),
+        "the child saw a terminal Ono did not have: {seen:?}"
+    );
+}
+
+#[test]
+fn should_write_no_escape_sequence_into_a_pipe_unless_colour_is_forced() {
+    // v0.7 §46.3: redirected `ono -c` output is ANSI-clean by default; --color=always is the
+    // one stated way to have colour in a pipe.
+    let clean = ono_testkit::Shell::new()
+        .env_remove("NO_COLOR")
+        .env("TERM", "xterm-256color")
+        .args(["-c", "get config render.color"])
+        .run();
+    clean.assert_success();
+    assert!(!clean.stdout().contains('\u{1b}'), "{:?}", clean.stdout());
+
+    let forced = ono_testkit::Shell::new()
+        .env_remove("NO_COLOR")
+        .env("TERM", "xterm-256color")
+        .args(["--color=always", "-c", "get config render.color"])
+        .run();
+    forced.assert_success();
+    assert!(
+        forced.stdout().contains("\u{1b}["),
+        "colour was asked for: {:?}",
+        forced.stdout()
+    );
+
+    let refused = ono_testkit::Shell::new()
+        .env_remove("NO_COLOR")
+        .env("TERM", "xterm-256color")
+        .env("NO_COLOR", "1")
+        .args(["--color=always", "-c", "get config render.color"])
+        .run();
+    assert!(
+        refused.stdout().contains("\u{1b}["),
+        "the command line outranks NO_COLOR"
+    );
+}

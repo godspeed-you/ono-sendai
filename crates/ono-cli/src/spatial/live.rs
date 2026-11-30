@@ -312,11 +312,7 @@ const STILL_AFTER: Duration = Duration::from_secs(10);
 /// script reading the values sees exactly the frames it would have seen. It is the same channel
 /// and the same shape every other note in this shell uses (spec §16.2).
 fn report_stillness(sources: usize, waited: Duration) {
-    crate::report::Reporter::new(ono_render::Presentation::choose(
-        std::io::IsTerminal::is_terminal(&std::io::stderr()),
-        &[],
-    ))
-    .note(&format!(
+    crate::terminal::reporter().note(&format!(
         "the live map has watched {sources} source{} for {} seconds and nothing it draws has \
          changed; a value is emitted when the picture moves, not on a timer (spec v0.4 §25.2, \
          v0.4.1 §33.3)",

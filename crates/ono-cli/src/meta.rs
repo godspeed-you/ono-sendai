@@ -323,6 +323,13 @@ fn set_config(session: &mut Session, stage: &Stage, source: &str) -> Eval<Vec<Va
         }
     };
 
+    // A presentation setting changed at the prompt changes what the next line looks like: the
+    // profile is derived again from the settings now in force (ADR-1141). While a file is being
+    // read the loader publishes once, at its end.
+    if !in_file && (key.starts_with("render.") || key.starts_with("completion.")) {
+        crate::terminal::publish(session);
+    }
+
     let mut identity = MapValue::new();
     identity.insert("key".into(), Value::string(&key));
     let target = ValueRef::object(SchemaId::new("ono.config-setting", 1), identity);

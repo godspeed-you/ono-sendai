@@ -116,6 +116,7 @@ pub mod temporal;
 #[cfg(not(feature = "temporal"))]
 #[path = "absent/temporal.rs"]
 pub mod temporal;
+pub mod terminal;
 pub mod theme;
 #[cfg(feature = "remote")]
 pub mod trust;

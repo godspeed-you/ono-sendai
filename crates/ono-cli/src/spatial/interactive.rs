@@ -185,12 +185,13 @@ pub fn live_by_default() -> bool {
 }
 
 /// A terminal that cannot be driven at all. `TERM=dumb` is the honest case: no cursor
-/// addressing, no alternate screen, so §23.2's text map is the whole answer (§39.2).
+/// addressing, no alternate screen, so §23.2's text map is the whole answer (§39.2). `--plain`
+/// asks for the same, and the terminal capability layer answers both (v0.7 §4.8, ADR-1141).
 ///
 /// Shared with the full-screen timeline of v0.5 §19, which asks the same question about the same
 /// terminal and must not answer it a second way.
 pub(crate) fn terminal_is_dumb() -> bool {
-    std::env::var("TERM").is_ok_and(|term| term.is_empty() || term == "dumb")
+    !crate::terminal::profile().cursor_movement()
 }
 
 /// The full-screen map: draw, read a key, act, redraw (spec v0.4 §23.3).

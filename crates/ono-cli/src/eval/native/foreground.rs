@@ -86,7 +86,7 @@ pub(super) fn run_native_segment(
         && let Some((head, _)) = bound.first()
         && !head.input().accepts_null()
         && accepts_bytes(head.input().text())
-        && !std::io::IsTerminal::is_terminal(&std::io::stdin())
+        && !crate::terminal::capabilities().facts().stdin_is_tty
         && !session.is_background_job()
     {
         let mut bytes = Vec::new();
@@ -445,7 +445,7 @@ pub(super) fn run_native_segment(
                     serialised: final_contract.is_some_and(produces_bytes),
                 });
                 draining = Some(stream);
-            } else if capturing || !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+            } else if capturing || !crate::terminal::profile().cursor_movement() {
                 return Err(Flow::Failed(
                     ErrorValue::new(
                         ErrorCode::StreamUnboundedOperation,

@@ -6,11 +6,11 @@
 //! deterministically instead — §31.55's own fallback, and §17.4's law that nothing interactive
 //! hides in a pipeline.
 
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 
 use ono_core::{ErrorCode, ExitStatus};
 use ono_editor::{KeyCode, RawMode, read_key};
-use ono_render::{Layout, Presentation, Renderer, Theme, Token, View};
+use ono_render::{Layout, Presentation, Renderer, Token, View};
 use ono_value::{ErrorValue, Value};
 
 use crate::eval::{Eval, Flow};
@@ -36,23 +36,12 @@ pub fn run(session: &mut Session, name: &str, values: Vec<Value>) -> Eval<ExitSt
         }
     };
 
-    if !std::io::stdout().is_terminal() {
-        // §31.55: on redirection the view falls back to the plain rendering of the same values.
-        let environment: Vec<(String, String)> = session
-            .env()
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.to_string_lossy().into_owned(),
-                    value.to_string_lossy().into_owned(),
-                )
-            })
-            .collect();
-        let borrowed: Vec<(&str, &str)> = environment
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        let sink = crate::sink::Sink::for_stdout(&borrowed).with_theme(session.theme());
+    // The browser repaints in place and reads keys, so it needs a terminal whose cursor may be
+    // moved; anywhere else — redirection, `TERM=dumb`, `--plain` — the view falls back to the
+    // plain rendering of the same values (§31.55, v0.7 §4.8, ADR-1141).
+    let profile = crate::terminal::profile();
+    if !profile.cursor_movement() {
+        let sink = crate::sink::Sink::for_stdout().with_theme(session.theme());
         let sink = if tree {
             sink.with_view(View::Tree)
         } else {
@@ -63,7 +52,7 @@ pub fn run(session: &mut Session, name: &str, values: Vec<Value>) -> Eval<ExitSt
         return Ok(ExitStatus::SUCCESS);
     }
 
-    let selected = browse(&values, tree).map_err(|error| {
+    let selected = browse(&values, tree, profile.stdout()).map_err(|error| {
         Flow::Failed(ErrorValue::new(
             ErrorCode::IoPermissionDenied,
             format!("the terminal refused the view: {error}"),
@@ -80,8 +69,12 @@ pub fn run(session: &mut Session, name: &str, values: Vec<Value>) -> Eval<ExitSt
 }
 
 /// The interactive loop: a cursor, a pane, and three keys' worth of contract.
-fn browse(values: &[Value], tree: bool) -> std::io::Result<Option<Value>> {
-    let theme = Theme::default();
+fn browse(
+    values: &[Value],
+    tree: bool,
+    presentation: Presentation,
+) -> std::io::Result<Option<Value>> {
+    let theme = crate::terminal::theme();
     let renderer = Renderer::new();
     let (width, height) = crate::eval::native::live_geometry();
     let page = height.saturating_sub(6).max(4);
@@ -104,27 +97,19 @@ fn browse(values: &[Value], tree: bool) -> std::io::Result<Option<Value>> {
                     std::slice::from_ref(value),
                     View::Tree,
                     &theme,
-                    Presentation::Terminal,
+                    presentation,
                 ) {
                     lines.push(line);
                 }
             }
         } else {
             let visible = &values[offset..(offset + page).min(values.len())];
-            let table = layout.render_view_styled(
-                &renderer,
-                visible,
-                View::Table,
-                &theme,
-                Presentation::Terminal,
-            );
+            let table =
+                layout.render_view_styled(&renderer, visible, View::Table, &theme, presentation);
             for (index, line) in table.into_iter().enumerate() {
                 // Line 0 is the header; row i sits on line i+1 while the table stays unwrapped.
                 let marked = if index == cursor - offset + 1 {
-                    format!(
-                        "{} {line}",
-                        theme.paint(">", Token::Accent, Presentation::Terminal)
-                    )
+                    format!("{} {line}", theme.paint(">", Token::Accent, presentation))
                 } else {
                     format!("  {line}")
                 };
@@ -132,13 +117,13 @@ fn browse(values: &[Value], tree: bool) -> std::io::Result<Option<Value>> {
             }
         }
         if pane && let Some(value) = values.get(cursor) {
-            lines.push(theme.paint("--- inspect", Token::Dim, Presentation::Terminal));
+            lines.push(theme.paint("--- inspect", Token::Dim, presentation));
             for line in layout.render_view_styled(
                 &renderer,
                 std::slice::from_ref(value),
                 View::List,
                 &theme,
-                Presentation::Terminal,
+                presentation,
             ) {
                 lines.push(line);
             }
@@ -146,7 +131,7 @@ fn browse(values: &[Value], tree: bool) -> std::io::Result<Option<Value>> {
         lines.push(theme.paint(
             "[up/down] move   [enter] inspect   [q] keep selection and leave",
             Token::Dim,
-            Presentation::Terminal,
+            presentation,
         ));
 
         if painted > 0 {

@@ -4,7 +4,7 @@
 //! spec §4.2, the editor, and history. The loop itself is small because every decision it needs
 //! has already been made somewhere that can be tested without a terminal.
 
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::Path;
 
 use ono_core::{ExitStatus, Span};
@@ -467,8 +467,14 @@ fn path_candidates_in(root: &Path, prefix: &str) -> Vec<String> {
 /// Runs the interactive loop until the user leaves.
 pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> ExitStatus {
     let theme = Theme::clone(session.theme());
-    let presentation =
-        Presentation::choose(std::io::stdout().is_terminal(), &environment_pairs(session));
+    // Every presentation decision of the loop comes from the session's profile (ADR-1141): how
+    // the prompt is painted, whether the editor may move the cursor at all, and whether the
+    // terminal may be asked where its cursor stands.
+    let profile = crate::terminal::profile();
+    let presentation = profile.stdout();
+    // Without cursor movement — `TERM=dumb`, `--plain`, standard output redirected — the line is
+    // read the way the terminal's own line discipline reads it, and nothing but the prompt's text
+    // is written (v0.7 §4.8, ADR-1144); the loop below asks at every prompt.
 
     let mut history = open_history(session, options);
     let mut editor = Editor::new()
@@ -487,7 +493,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
             .unwrap_or_default(),
     );
 
-    if presentation.allows_color() || std::io::stdout().is_terminal() {
+    if crate::terminal::capabilities().facts().stdout_is_tty {
         print_identity_line(session, &theme, presentation);
     }
 
@@ -497,7 +503,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     // The horizon is the spatial tier's `look`; a build without that tier starts at the prompt
     // (ADR-0911).
     #[cfg(feature = "spatial")]
-    if std::io::stdin().is_terminal() {
+    if crate::terminal::capabilities().facts().stdin_is_tty {
         print_startup_horizon(session, reporter);
     }
 
@@ -521,10 +527,10 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     // The renderer is stateful: it remembers how tall the last frame was so it can paint over it.
     // A fresh one per keystroke would leave every previous frame on the screen.
     let mut renderer = ono_editor::Renderer::new(std::io::stdout());
-    // Whether the terminal is asked where its cursor is before each prompt (issue #132). Only a
-    // terminal can answer, and a dumb one would print the question instead.
-    let mut cursor_reports = std::io::stdout().is_terminal()
-        && session.env_var("TERM").is_none_or(|term| term != "dumb");
+    // Whether the terminal is asked where its cursor is before each prompt (issue #132): the
+    // capability layer says whether this terminal can answer at all, and is told when it once
+    // did not, so its bounded wait is paid at most once a session (v0.7 §30.5, ADR-1141).
+    let cursor_reports = || crate::terminal::capabilities().cursor_position_report();
     // Until the first command runs, everything on the terminal is the shell's own — the identity
     // line and the startup horizon, written line by line — so the first prompt knows its cursor
     // stands in the first column and asks nothing. The question would cost a round trip inside
@@ -532,19 +538,31 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     let mut first_prompt = true;
 
     loop {
-        editor.set_prompt(prompt_of(session));
-        let asking = cursor_reports && !first_prompt;
-        let mut answered = asking;
-        let read = read_line(
-            &mut editor,
-            &mut renderer,
-            &theme,
-            presentation,
-            &mut answered,
-        );
-        if asking {
-            cursor_reports = answered;
-        }
+        // Read again at every prompt: `set config render.color never` at the prompt holds from
+        // the next line on (ADR-1141).
+        let profile = crate::terminal::profile();
+        let theme = crate::terminal::theme();
+        let presentation = profile.stdout();
+        let line_oriented = !profile.cursor_movement();
+        let prompt = prompt_of(session);
+        let read = if line_oriented {
+            read_plain_line(&prompt, &theme, presentation)
+        } else {
+            editor.set_prompt(prompt);
+            let asking = cursor_reports() && !first_prompt;
+            let mut answered = asking;
+            let read = read_line(
+                &mut editor,
+                &mut renderer,
+                &theme,
+                presentation,
+                &mut answered,
+            );
+            if asking && !answered {
+                crate::terminal::cursor_position_unanswered();
+            }
+            read
+        };
         first_prompt = false;
         let line = match read {
             Some(line) => line,
@@ -582,6 +600,55 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     }
 
     session.status()
+}
+
+/// Reads one statement as the terminal's own line discipline delivers it: the prompt as plain
+/// text, then lines until the statement is complete (ADR-1144).
+///
+/// This is the editor of a terminal that cannot be driven — `TERM=dumb`, `--plain`, a redirected
+/// standard output — so it writes nothing but the prompt's characters: no cursor movement, no
+/// region clear, no query. The prompt goes to standard output where that is the terminal, and to
+/// standard error where standard output is a file, so a redirected session's file holds the
+/// answers and nothing typed at it. `None` at the end of input.
+fn read_plain_line(
+    prompt: &ono_editor::Prompt,
+    theme: &Theme,
+    presentation: Presentation,
+) -> Option<String> {
+    use std::io::BufRead as _;
+
+    let to_stdout = crate::terminal::capabilities().facts().stdout_is_tty;
+    let say = |text: &str| {
+        if to_stdout {
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(text.as_bytes());
+            let _ = out.flush();
+        } else {
+            let mut out = std::io::stderr().lock();
+            let _ = out.write_all(text.as_bytes());
+            let _ = out.flush();
+        }
+    };
+    say(&prompt.render(theme, presentation));
+    let mut statement = String::new();
+    let mut input = std::io::stdin().lock();
+    loop {
+        let mut line = String::new();
+        match input.read_line(&mut line) {
+            Ok(0) | Err(_) => {
+                return (!statement.is_empty()).then_some(statement);
+            }
+            Ok(_) => {}
+        }
+        let line = line.strip_suffix('\n').unwrap_or(&line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        statement.push_str(line);
+        if ono_parser::parse(&statement).is_complete() {
+            return Some(statement);
+        }
+        statement.push('\n');
+        say(".. ");
+    }
 }
 
 /// Reads one line, in raw mode.
@@ -701,23 +768,12 @@ fn short_path(path: &std::path::Path, home: Option<&std::path::Path>) -> String 
 /// unknown, and `COLUMNS` is honoured because that is how a caller says what the size is when the
 /// terminal itself cannot.
 fn terminal_width() -> usize {
-    const NARROWEST_USABLE: usize = 20;
-    const ASSUMED: usize = 80;
-
-    let reported = ono_editor::terminal_size().map_or(0, |(columns, _)| columns);
-    if reported >= NARROWEST_USABLE {
-        return reported;
-    }
-    std::env::var("COLUMNS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|columns| *columns >= NARROWEST_USABLE)
-        .unwrap_or(ASSUMED)
+    crate::terminal::profile().editor_width()
 }
 
 /// The one-line identifier of spec §4.1 — printed only to a terminal, and never before a pipe.
 fn print_identity_line(session: &Session, theme: &Theme, presentation: Presentation) {
-    if !std::io::stdin().is_terminal() {
+    if !crate::terminal::capabilities().facts().stdin_is_tty {
         return;
     }
     let link = theme.paint("local", Token::PromptLink, presentation);
@@ -911,20 +967,6 @@ fn print_startup_horizon(session: &mut Session, reporter: &Reporter) {
     let _ = run_source(session, "look", reporter);
     crate::spatial::set_horizon_patience(None);
     session.set_status(before);
-}
-
-fn environment_pairs(session: &Session) -> Vec<(&str, &str)> {
-    // `Presentation::choose` takes borrowed pairs so it stays testable; only the two names it
-    // consults are worth materialising.
-    let mut pairs = Vec::new();
-    for name in ["NO_COLOR", "TERM"] {
-        if let Some(value) = session.env_var(name)
-            && let Some(value) = value.to_str()
-        {
-            pairs.push((name, value));
-        }
-    }
-    pairs
 }
 
 fn open_history(session: &Session, options: &Options) -> Option<History> {
