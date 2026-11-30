@@ -3824,7 +3824,7 @@ Conventions this subsection relies on:
       a note saying the omission is display-only and how many values exist, on stderr or not at all
       for redirected output; `take 50` produces no such note (§15.5, §15.6, ADR-1129, #227) —
       crates/ono-cli/tests/presentation.rs::should_tell_a_display_preview_from_take,
-      case 518-preview-is-not-take.
+      case `518-preview-is-not-take`.
 - [ ] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
       `false`; a semantic unknown has one documented marker; every renderer and lens uses the two
       (§14.3, #227) — crates/ono-render/tests/plain_golden.rs::should_spell_null_and_unknown_one_way_each,
