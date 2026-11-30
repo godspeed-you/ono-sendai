@@ -102,6 +102,55 @@ fn should_tell_a_display_preview_from_take() {
     assert!(piped.stdout().lines().count() > 3, "{}", piped.stdout());
 }
 
+#[test]
+fn should_keep_every_value_in_a_rendering_the_pipeline_carries() {
+    // F1-ARC B2: `format table` and `format list` produce a value — a string that a variable, a
+    // pipe or a file receives — and a display preview never applies inside a value (v0.7 §15.5,
+    // §15.6; ADR-1159, ADR-1163). Only the user's own `--max-rows` bounds it.
+    let all = run("get process | count | to json");
+    all.assert_success();
+    let total: Vec<usize> = serde_json::from_str(all.stdout().trim()).expect("a count");
+    assert!(
+        total.first().is_some_and(|total| *total > 2),
+        "the machine runs more than two processes"
+    );
+
+    for view in ["table", "list"] {
+        let rendered = run(&format!(
+            "set config render.table.max_rows = 2; get process | format {view}"
+        ));
+        rendered.assert_success();
+        assert!(
+            !rendered.stdout().contains("hidden from display"),
+            "`format {view}` carried a display preview into its value:\n{}",
+            rendered.stdout()
+        );
+    }
+    let table = run("set config render.table.max_rows = 2; get process | format table");
+    let rows = table
+        .stdout()
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    assert!(
+        rows > 3,
+        "`format table` holds every process, not the configured preview of two:\n{}",
+        table.stdout()
+    );
+
+    let bounded =
+        run("set config render.table.max_rows = 2; get process | format table --max-rows 1");
+    bounded.assert_success();
+    assert!(
+        bounded
+            .stdout()
+            .lines()
+            .any(|line| line.starts_with("showing 1 of ")),
+        "the user's own `--max-rows` bounds the rendering and says so:\n{}",
+        bounded.stdout()
+    );
+}
+
 /// Whether `bytes` hold anything a terminal acts on: ESC (and with it every CSI, SGR and OSC), the
 /// C1 controls CSI and OSC, and BEL.
 fn terminal_controls(bytes: &[u8]) -> Vec<String> {

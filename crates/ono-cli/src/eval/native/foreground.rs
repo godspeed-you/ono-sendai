@@ -20,7 +20,7 @@ use super::drive::{
 };
 use super::result::{
     Delivery, StreamedOutput, action_records, deliver_segment, live_geometry, report_counts,
-    report_failures, streams_bytes, table_row_limit, write_failed,
+    report_failures, streams_bytes, write_failed,
 };
 use super::segment::{accepts_bytes, each_needs_a_stream, produces_bytes};
 use super::{Seed, implementations};
@@ -53,20 +53,12 @@ pub(super) fn run_native_segment(
     let mut structured = input.is_none() || seed.is_some();
     for index in indices {
         let stage = &list.stages[*index];
-        let Some((contract, mut arguments)) = bind_stage(session, registry, stage, structured)?
-        else {
+        let Some((contract, arguments)) = bind_stage(session, registry, stage, structured)? else {
             return Err(Flow::Failed(ErrorValue::new(
                 ErrorCode::ResolveCommandNotFound,
                 format!("`{}` is not a native command here", stage.span),
             )));
         };
-        // `format table` without `--max-rows` truncates where the sink would (spec §13.3,
-        // ADR-0094 §6): the setting is the session's, so the shell hands it in here.
-        if contract.id() == "ono.data.format"
-            && let Some(limit) = table_row_limit(session)
-        {
-            arguments = arguments.with_option("max-rows", Value::Int(limit as i128));
-        }
         structured = !produces_bytes(contract);
         bound.push((contract, arguments));
     }

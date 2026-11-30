@@ -3822,8 +3822,11 @@ Conventions this subsection relies on:
       case `517-redirected-output-is-ansi-clean`.
 - [x] **A preview is never mistaken for `take`.** A result cut by `render.table.max_rows` ends with
       a note saying the omission is display-only and how many values exist, on stderr or not at all
-      for redirected output; `take 50` produces no such note (§15.5, §15.6, ADR-1129, #227) —
+      for redirected output; `take 50` produces no such note; and a rendering the pipeline carries
+      as a value (`format table`, `format list`) is never cut by the preview bound, only by its own
+      `--max-rows` (§15.5, §15.6, ADR-1129, ADR-1163, #227) —
       `crates/ono-cli/tests/presentation.rs::should_tell_a_display_preview_from_take`,
+      `crates/ono-cli/tests/presentation.rs::should_keep_every_value_in_a_rendering_the_pipeline_carries`,
       case `518-preview-is-not-take`.
 - [ ] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
       `false`; a semantic unknown has one documented marker; every renderer and lens uses the two
