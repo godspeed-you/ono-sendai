@@ -153,3 +153,53 @@ fn should_expire_a_result_older_than_its_configured_age() {
     );
     assert_eq!(runs(&directory), 1, "§17.3: nothing ran a second time");
 }
+
+#[test]
+fn should_keep_a_sensitive_value_out_of_retention() {
+    // v0.7 §17.4 under the configured policy (ADR-1193): with
+    // `history.exclude_sensitive_results` on, a result holding a secret the history policy names
+    // is not retained, the shell says so, and `@-1` fails with the reason. By default it is kept
+    // redacted (ADR-0262).
+    let directory = scratch();
+    std::fs::write(
+        directory.path().join("secret.json"),
+        r#"[{"cmd":"psql --password=hunter2"}]"#,
+    )
+    .expect("a fixture");
+    let withheld = run_in(
+        &directory,
+        "set config history.exclude_sensitive_results = true; exec:cat secret.json | from json | \
+         select cmd; @-1 | to json",
+    );
+    assert!(
+        withheld.stderr().contains("withheld this result"),
+        "the shell says it withheld the result: {:?}",
+        withheld.stderr()
+    );
+    assert!(
+        withheld.stderr().contains("result.not_retained") && withheld.stderr().contains("withheld"),
+        "`@-1` fails with the reason, not with the secret: {:?}",
+        withheld.stderr()
+    );
+    assert!(
+        !withheld.stdout().lines().any(|line| line.starts_with('[')),
+        "`@-1 | to json` printed nothing, the secret least of all: {:?}",
+        withheld.stdout()
+    );
+
+    let redacted = run_in(
+        &directory,
+        "exec:cat secret.json | from json | select cmd | to json; exec:cat secret.json | from json; \
+         @-1 | to json",
+    );
+    let last = redacted
+        .stdout()
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        last.contains("<redacted>") && !last.contains("hunter2"),
+        "by default the retained copy is redacted: {last:?}"
+    );
+}

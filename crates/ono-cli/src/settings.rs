@@ -383,6 +383,13 @@ pub const CATALOGUE: &[SettingSpec] = &[
     // become unlimited because a value failed to parse. `docs/contracts/hardening/limits.yaml` holds
     // the same thirteen rows, and `resource_limits.rs` compares the two in both directions.
     SettingSpec {
+        key: "history.exclude_sensitive_results",
+        ty: SettingType::Bool,
+        description: "Whether a result holding a secret the history policy names is left out of result retention, so `@-N` answers `result.not_retained` for it, rather than kept with the secret redacted (v0.7 §17.4, ADR-1193).",
+        default: DefaultValue::Bool(false),
+        range: None,
+    },
+    SettingSpec {
         key: "limits.materialize_items",
         ty: SettingType::Int,
         description: "How many values one global operation may hold at once (v0.4.1 §22.2, Appendix A). Zero permits none; it is not unlimited.",

@@ -853,11 +853,15 @@ impl ResultHistoryState {
         // out of history is the one that keeps it out of what `@-1` replays, or the shell would
         // redact the command that read a token and keep the token (spec §17.5, ADR-0262). It runs
         // inside retention, so only what is kept pays for it.
-        self.results.retain_with(
-            values,
-            redaction_policy(),
-            ono_history::SensitiveResults::Redact,
-        )
+        // v0.7 §17.4, ADR-1193: under `history.exclude_sensitive_results` a result holding a
+        // secret the policy names is withheld rather than kept redacted.
+        let sensitive = if settings.flag("history.exclude_sensitive_results") == Some(true) {
+            ono_history::SensitiveResults::Exclude
+        } else {
+            ono_history::SensitiveResults::Redact
+        };
+        self.results
+            .retain_with(values, redaction_policy(), sensitive)
     }
 
     /// Narrows the four retention dimensions to what the settings declare (v0.4.1 §24.1, §55.1).

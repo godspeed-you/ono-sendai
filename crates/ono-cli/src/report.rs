@@ -313,5 +313,10 @@ pub fn retention_notice(retained: ono_history::Retained) {
     let Some(text) = retained.notice() else {
         return;
     };
+    // A withheld result has nothing for `@-1` to see; the notice already says why (ADR-1193).
+    if retained.withheld() {
+        notice(&text);
+        return;
+    }
     notice(&format!("{text}; `@-1` sees {}", retained.kept()));
 }
