@@ -273,11 +273,11 @@ gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
 
-**Found during the v0.6.6 run (2026-11-24 … 2026-11-29).** Outside the milestone's issues, or the
+**Found during the v0.6.6 run (2026-11-24 … 2026-11-30).** Outside the milestone's issues, or the
 part of one that was left; each checked against the tracker (no existing issue) and against the
-tree at `0270a148`. Most come from the five independent reviews of `a96442bf`, the second
-reviews of the temporal and change (R2C) and of the remote (R2R) remediation, and the third
-remote remediation's own report; the findings those reviews raised against the
+tree at `1b590095`. Most come from the five independent reviews of `a96442bf`, the second
+reviews of the temporal and change (R2C) and of the remote (R2R) remediation, the bounded third
+review (R3), and the third and fourth remote remediations' own reports; the findings those reviews raised against the
 milestone's own work are fixed and listed in `docs/releases/v0.6.6.md`. Entries of earlier runs
 that this run added evidence to are extended where they stand.
 
@@ -371,6 +371,21 @@ that this run added evidence to are extended where they stand.
   a flush is bounded from the last bytes TLS took into its record buffer, so the deadline cannot
   see a record the socket has not taken. Severity low. Exit: a deadline on the socket's own
   writes, or an ADR stating the figure.
+- The write deadline has no overall bound, and the queue bound is in frames, not bytes (review
+  R3-4; ADR-1115's R3-1 amendment states both): a peer that accepts one byte every 29 s holds the
+  writer for as long as it keeps doing so, and the 17,920 frames a connection may queue at the
+  default limits are each up to the 1 MiB frame limit. Severity low. Exit: an overall bound on a
+  slow peer, or a byte bound on the queue, or an ADR accepting both.
+- The stdio agent process does not exit after its session ends while its peer neither reads its
+  standard output nor closes it (found in the fourth remediation, the same before and after it):
+  `ono --agent` stays alive. It matters only for `ssh … ono --agent`, where
+  the peer is a process that has stopped reading. Severity low. Exit: the stdio agent exits within
+  the write deadline after its session ends, with a test against a peer that holds stdout open
+  unread.
+- With two links whose far agents both run this machine's boot, a loopback connection fits both,
+  and `follow host --resolve` from it is refused `spatial.ambiguous_selector` (E1002) naming both
+  (review R3-8; by design, nothing tells the two apart). Severity cosmetic. Exit: none needed
+  unless the two agents can be told apart by evidence; then a decision in ADR-1098.
 - A far agent supplies the boot id that makes a loopback mirror count as evidence (review R2R-10):
   one that knows this machine's boot id and connection table can claim loopback mirrors and earn a
   `strong` correlation. It adds loopback to the existing model, in which every far side's evidence
@@ -406,6 +421,12 @@ that this run added evidence to are extended where they stand.
   `address` bases are proven by the grading's unit contract and by far sides the test writes.
   Severity low (proof, not behaviour). Exit: a fixture with a second network namespace, or the
   remote acceptance profile, correlating a real connection between two stacks.
+- The historical `follow` refusal's help carries a run of 14 literal spaces ("corresponds to a
+  relation supported then;              `now` returns to the present"): a string continuation lost
+  in `crates/ono-cli/src/spatial/commands.rs` (around line 2047, the `SpatialNoRelation` arm of the
+  historical follow), since `faa5eb2e` (2026-09-09); found in the fourth remediation, outside its
+  messages. Severity cosmetic. Exit: the continuation restored, and a test that no `follow`
+  refusal's text holds two consecutive spaces.
 
 *Temporal:*
 
@@ -636,9 +657,6 @@ as a number and the priority handover made the answer differ (20444562, ADR-0988
 - The netlink targets (`address`, `route`, `neighbor`, `interface`) state no population, so an
   orientation read bounded below the collection counts what was read: `enter network; look` on a
   host with more routes than the orientation bound.
-- `follow`'s `Ono-Sendai-E1009` help text carries a run of literal spaces ("It is
-  classified …"): a string continuation lost its backslash in
-  `crates/ono-cli/src/spatial/commands.rs` (the `PermissionState::Unknown` arm).
 - A file whose owner uid has no account keeps `owner — available on request` after
   `follow owner --resolve`: nothing records that the account database was asked and named nobody
   (ADR-0973, *Consequences*).
