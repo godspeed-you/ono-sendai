@@ -48,7 +48,8 @@ use crate::suggest::closest;
 pub struct Scope {
     variables: BTreeMap<String, Value>,
     current: Option<Value>,
-    previous: Vec<Value>,
+    /// What each `@-N` the stage names resolved to: the result, or why there is none (ADR-1192).
+    previous: BTreeMap<u32, Result<Value, ErrorValue>>,
     items: Vec<Value>,
     pipelines: BTreeMap<Span, Value>,
     directory: Option<std::sync::Arc<std::path::Path>>,
@@ -81,7 +82,15 @@ impl Scope {
     /// Records the results of earlier pipelines, most recent first, so `@-1` names one.
     #[must_use]
     pub fn with_previous(mut self, results: impl IntoIterator<Item = Value>) -> Self {
-        self.previous = results.into_iter().collect();
+        self.previous = (1..).zip(results.into_iter().map(Ok)).collect();
+        self
+    }
+
+    /// Records what `@-back` resolved to: the result's values, or the error that says why it has
+    /// none — expired, withheld or never produced (v0.7 §17.3, ADR-1192).
+    #[must_use]
+    pub fn with_previous_result(mut self, back: u32, result: Result<Value, ErrorValue>) -> Self {
+        self.previous.insert(back, result);
         self
     }
 
@@ -141,8 +150,7 @@ impl Scope {
     /// The result of the pipeline `back` runs ago; `@-1` asks for `back == 1`.
     #[must_use]
     pub fn previous(&self, back: u32) -> Option<&Value> {
-        let index = usize::try_from(back).ok()?.checked_sub(1)?;
-        self.previous.get(index)
+        self.previous.get(&back)?.as_ref().ok()
     }
 
     /// Item `index` of the current result, numbered from one as `@1` is.
@@ -229,9 +237,21 @@ pub fn evaluate(expression: &Expr, current: &Value, scope: &Scope) -> Result<Val
             .unwrap_or(Value::Null)),
         Expr::CurrentValue(reference) => match reference.selector {
             CurrentSelector::Current => Ok(scope.current().unwrap_or(current).clone()),
-            CurrentSelector::Previous(back) => {
-                Ok(scope.previous(back).cloned().unwrap_or_default())
-            }
+            // A reference that does not answer fails explicitly, never as `null` (v0.7 §17.3,
+            // §45.7, ADR-1192): the evaluator resolved each `@-N` the stage names, and one it did
+            // not resolve is not reachable from here.
+            CurrentSelector::Previous(back) => match scope.previous.get(&back) {
+                Some(Ok(value)) => Ok(value.clone()),
+                Some(Err(error)) => Err(error.clone()),
+                None => Err(ErrorValue::new(
+                    ErrorCode::ResultNotRetained,
+                    format!("`@-{back}` names no result reachable here"),
+                )
+                .with_help(
+                    "`@-N` names the Nth previous retained pipeline result of the session \
+                     (v0.2 §20.2); nothing was retained for this one to reach",
+                )),
+            },
             CurrentSelector::Item(index) => Ok(scope.item(index).cloned().unwrap_or_default()),
         },
         // Spec §10.3: within a pipeline predicate the current record exposes its fields directly.
@@ -470,6 +490,75 @@ fn collect_pipelines<'a>(expression: &'a Expr, found: &mut Vec<&'a ParenValue>) 
         | Expr::Null(_)
         | Expr::Variable(_)
         | Expr::CurrentValue(_)
+        | Expr::Path(_)
+        | Expr::Block(_)
+        | Expr::Error(_) => {}
+    }
+}
+
+/// The `N` of every `@-N` in `expression`, in the order they appear, without repeats.
+///
+/// The evaluator resolves exactly these before the stage runs and hands each in through
+/// [`Scope::with_previous_result`] (ADR-1192). A pipeline nested in parentheses is that pipeline's
+/// to resolve, so the walk stops there, as [`nested_pipelines`] does.
+#[must_use]
+pub fn previous_references(expression: &Expr) -> Vec<u32> {
+    let mut found = Vec::new();
+    collect_previous(expression, &mut found);
+    found
+}
+
+fn collect_previous(expression: &Expr, found: &mut Vec<u32>) {
+    match expression {
+        Expr::CurrentValue(reference) => {
+            if let CurrentSelector::Previous(back) = reference.selector
+                && !found.contains(&back)
+            {
+                found.push(back);
+            }
+        }
+        Expr::Paren(inner) => {
+            if let Some(expression) = inner.expression() {
+                collect_previous(expression, found);
+            }
+        }
+        Expr::Unary(unary) => collect_previous(&unary.operand, found),
+        Expr::Binary(binary) => {
+            collect_previous(&binary.lhs, found);
+            collect_previous(&binary.rhs, found);
+        }
+        Expr::Field(access) => collect_previous(&access.base, found),
+        Expr::Index(index) => {
+            collect_previous(&index.base, found);
+            collect_previous(&index.index, found);
+        }
+        Expr::List(list) => list
+            .items
+            .iter()
+            .for_each(|item| collect_previous(item, found)),
+        Expr::Record(record) => record
+            .fields
+            .iter()
+            .for_each(|field| collect_previous(&field.value, found)),
+        Expr::Call(call) => {
+            collect_previous(&call.callee, found);
+            call.arguments
+                .iter()
+                .for_each(|argument| collect_previous(argument, found));
+        }
+        Expr::Str(literal) => literal.parts.iter().for_each(|part| {
+            if let StrPart::Expr(inner) = part {
+                collect_previous(inner, found);
+            }
+        }),
+        Expr::Number(_)
+        | Expr::Unit(_)
+        | Expr::Regex(_)
+        | Expr::Timestamp(_)
+        | Expr::Ip(_)
+        | Expr::Bool(_, _)
+        | Expr::Null(_)
+        | Expr::Variable(_)
         | Expr::Path(_)
         | Expr::Block(_)
         | Expr::Error(_) => {}

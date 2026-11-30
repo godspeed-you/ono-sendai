@@ -9,7 +9,9 @@
 #
 # §21.3 permits two responses to a budget being reached, and history takes the other one from
 # every other budget in the shell: it evicts, and it never fails the user's command. That is why
-# every `ono` below exits zero even when nothing at all could be retained.
+# every `ono` below exits zero even when nothing at all could be retained. Reaching for an evicted
+# result is the one failure, and since v0.7 §17.3 it is the explicit expiry error,
+# `result.expired` (ADR-1192).
 #
 # Decisions: ADR-0452, ADR-0453, ADR-0456, ADR-0458.
 case: history truncates itself, says so, and leaves the command's own output whole
@@ -67,7 +69,7 @@ stdout-contains: [20]
 stdout-contains: [3]
 stdout-contains: result history kept 3 of 20 values
 stdout-contains: the command's own output was complete
-stdout-contains: [{"name":"resolve.target_not_found"}]
+stdout-contains: [{"name":"result.expired"}]
 stdout-contains: exit-0
 stdout-contains: [5]
 stdout-not-contains: Ono-Sendai-E1101

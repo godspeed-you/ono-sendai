@@ -66,17 +66,27 @@ pub(super) fn stage_scope(
     {
         scope = scope.with_working_directory(directory);
     }
-    // v0.2 §20.2: `@-1` and `@N` name the results this session retained. A command argument that
-    // writes one — v0.4 §28.2's `enter @-1` — reads the same values the pipeline head does, or
-    // the reference would mean two different things in two positions of one language.
-    let mut previous: Vec<Value> = Vec::new();
-    for back in 1..=crate::session::DEEPEST_REFERENCE {
-        match session.previous_result(back) {
-            Some(values) => previous.push(Value::list(values.to_vec())),
-            None => break,
+    // v0.2 §20.2: `@-1` names a result this session retained. A command argument that writes one
+    // — v0.4 §28.2's `enter @-1` — reads the same values the pipeline head does, or the reference
+    // would mean two different things in two positions of one language. Only the references the
+    // stage names are resolved, each to the retained values or to the error that says why there
+    // are none (v0.7 §17.3, ADR-1192): an expired reference fails the stage, never reads `null`.
+    let mut referenced: Vec<u32> = Vec::new();
+    for (_, arguments) in bound {
+        for (_, binding) in arguments.selectors().iter().chain(arguments.options()) {
+            for expression in binding.expressions() {
+                for back in ono_command::previous_references(expression) {
+                    if !referenced.contains(&back) {
+                        referenced.push(back);
+                    }
+                }
+            }
         }
     }
-    scope = scope.with_previous(previous);
+    for back in referenced {
+        let resolved = session.resolve_previous(back).map(Value::List);
+        scope = scope.with_previous_result(back, resolved);
+    }
     for (name, value) in session.bindings() {
         // `each { … }` binds the item it iterates as `@` (spec §19.4, ADR-0071 §1). Inside the
         // block that is the current value, not merely a variable spelled `@`, or the

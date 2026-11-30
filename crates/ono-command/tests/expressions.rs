@@ -129,6 +129,18 @@ fn should_read_an_earlier_result_from_the_scope() {
     );
 }
 
+#[test]
+fn should_fail_an_earlier_result_that_no_longer_answers_instead_of_answering_null() {
+    // v0.7 §17.3, ADR-1192: a reference that does not answer fails explicitly, with the error the
+    // evaluator resolved for it, or `result.not_retained` when it resolved none.
+    let expired = ono_value::ErrorValue::new(ErrorCode::ResultExpired, "result 1 expired");
+    let scope = Scope::new().with_previous_result(2, Err(expired));
+    let error = evaluate(&expression("@-2"), &Value::Null, &scope).expect_err("expired");
+    assert_eq!(error.code(), ErrorCode::ResultExpired);
+    let error = evaluate(&expression("@-3 == null"), &Value::Null, &scope).expect_err("unresolved");
+    assert_eq!(error.code(), ErrorCode::ResultNotRetained);
+}
+
 // --- the three absences stay three things (ADR-0014) ----------------------------------------------
 
 #[test]
