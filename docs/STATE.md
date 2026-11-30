@@ -275,8 +275,9 @@ gh issue list --label class-c    # the large ones, a tranche each
 
 **Found during the v0.6.6 run (2026-11-24 … 2026-11-29).** Outside the milestone's issues, or the
 part of one that was left; each checked against the tracker (no existing issue) and against the
-tree at `f49050e5`. Most come from the five independent reviews of `a96442bf` and the second
-review of the temporal and change remediation; the findings those reviews raised against the
+tree at `0270a148`. Most come from the five independent reviews of `a96442bf`, the second
+reviews of the temporal and change (R2C) and of the remote (R2R) remediation, and the third
+remote remediation's own report; the findings those reviews raised against the
 milestone's own work are fixed and listed in `docs/releases/v0.6.6.md`. Entries of earlier runs
 that this run added evidence to are extended where they stand.
 
@@ -303,7 +304,8 @@ that this run added evidence to are extended where they stand.
   key; `agent_links.rs` and `context.rs` use `Pinned`). Found by the remote-trust workstream and
   SEC-11. Severity low. Exit: the arm refuses.
 - A hostile agent exceeding its credit can make a cut stream read as complete at the client
-  (SEC-12): `LinkInner::fail`'s `try_send` into a full channel (`crates/ono-protocol/src/link.rs`,
+  (SEC-12a; its second half, far-controlled refusal text, is fixed): `LinkInner::fail`'s
+  `try_send` into a full channel (`crates/ono-protocol/src/link.rs`,
   around line 313) drops the failure. Severity low–medium. Exit: the failure is delivered or the
   stream's end is withheld, with a test against an agent that overruns credit.
 - The temporal store accepts planted schema objects (SEC2-1, reproduced): `open_with` sets no
@@ -349,21 +351,38 @@ that this run added evidence to are extended where they stand.
   held link can be `tcp`, so a tcp host record carries a value the schema does not declare (ADR-1096,
   *Consequences*). Severity low. Exit: `tcp` in the enum, with a conformance case over a tcp link.
 - A refusal can still be lost to a reset after an oversized opening (review COR-R7, not
-  reproduced over TCP): `refuse_within` drains frames and stops at the first framing error, so
-  unread bytes behind an oversized length can turn the close into a reset. A real-TCP test written
-  in the remediation did not go red. Severity low. Exit: the drain reads raw bytes, bounded by the
-  same deadline.
-- Remote test gaps the remediation left (TST-19, TST-21, ARC-2, ARC-8): the `remote-handshake` fuzz
-  target asserts at most two details, no `store_path` and short text, not that the keys are a
-  subset of the row's `over_the_wire`, and its three `reject-*.json` seeds are hand-written rather
-  than from `fuzz/corpus/generate.py`; no acceptance case shows `transport_trust` without
-  `newly_pinned` (feasible with `type get link`); no test holds that a `look` completes while
-  `map links` waits on a frozen peer; none that the cycle check of `--depth 2` compares against
-  the session's own link identity. Severity low. Exit: each as a test.
-- Acceptance cases 455 p3 and 456 d3 assume an unloaded container: 455 p3 needs two or three
-  `look --json` inside the 5 s probe-reuse window, 456 d3 that no probe of a live agent takes more
-  than 2 s. Severity low (a false red under load). Exit: a configurable reuse window, or the
-  frozen-peer form the Rust suites use.
+  reproduced): `refuse_within` drains frames and stops at the first framing error, so unread bytes
+  behind an oversized length can turn the close into a reset. A real-TCP test written in the
+  remediation did not go red, and the second review (R2R) could not reproduce it over TLS loopback
+  either — the `Reject` always arrived, with 0 to 32 MiB of trailing bytes. Severity low. Exit:
+  the drain reads raw bytes, bounded by the same deadline.
+- A peer that never completes TLS holds a pending-handshake slot for the whole handshake timeout
+  (ADR-1057's R2R-5 amendment; as in v0.6.5): sixteen TCP connections that stall TLS fill the
+  default pending ceiling (16) for 10 s each, and an authorized client arriving meanwhile is closed
+  before TLS. Inherent to v0.4.1 §12.1/§12.2 as long as the agent cannot know who a peer is before
+  TLS completes; the levers are `limits.remote_pending_handshakes` and
+  `limits.remote_handshake_timeout_ms`. Severity low–medium. Exit: a per-source pending bound, or
+  an ADR that accepts the exhaustion as §12.2's price.
+- Up to `MAX_LINGERING_REFUSALS` (64) refused sockets are read out after their refusal for at most
+  the handshake timeout each, outside every ceiling (`crates/ono-remote/src/listener.rs`,
+  ADR-1057's R2R-5 amendment): past the count a refused socket is closed as soon as its refusal is
+  written. Severity low (64 descriptors). Exit: a decision whether these count against a ceiling.
+- The write deadline bounds only what the transport accepts (ADR-1115's R2R-6 amendment): over TLS
+  a flush is bounded from the last bytes TLS took into its record buffer, so the deadline cannot
+  see a record the socket has not taken. Severity low. Exit: a deadline on the socket's own
+  writes, or an ADR stating the figure.
+- A far agent supplies the boot id that makes a loopback mirror count as evidence (review R2R-10):
+  one that knows this machine's boot id and connection table can claim loopback mirrors and earn a
+  `strong` correlation. It adds loopback to the existing model, in which every far side's evidence
+  is its own claim; the edge keeps its provenance, and `crates/ono-cli/tests/support/far_side.rs`
+  is test-only. Severity low. Exit: a decision recorded in ADR-1098 whether same-machine proof
+  needs evidence the far side cannot copy.
+- Two remote tests the remediation did not write (ARC-2, ARC-8): none holds that a `look`
+  completes while `map links` waits on a frozen peer — the far reads do run outside the spatial
+  session lock (R2R verified it), but no deterministic harness was found within the third
+  iteration's hour for it; none holds that `--depth 2`'s cycle check compares against the
+  session's own link identity, because no embedder API lets the session's identity and the
+  process's differ. Severity low. Exit: each as a test, the second once such an API exists.
 - A federation entry's `reason` can quote a far agent's error message, bounded by the 1 MiB frame
   limit and sanitised only when rendered (`crates/ono-cli/src/spatial/federation.rs`); `0d58f203`
   bounds a `Reject`'s sentence at 1 KiB, not a stream failure's. Severity low. Exit: the reason
