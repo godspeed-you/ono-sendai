@@ -175,6 +175,13 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
+- [phase-a-v070 | 2026-11-30] v0.7 Phase A, issue #225: the canonical-owner crosswalk and its
+  inventory (ADR-1127), the Phase A decisions (ADR-1128 … ADR-1138), `docs/ACCEPTANCE.md` §4.13 and
+  its harvester `xtask/tests/presentation_evidence.rs` — branch `implementation-v070-foundation`.
+  Files: `docs/adr/ADR-1127-*.md` … `docs/adr/ADR-1138-*.md`, `docs/ACCEPTANCE.md`,
+  `docs/releases/v0.7.0.md`, `xtask/src/evidence.rs`, `xtask/tests/presentation_evidence.rs`,
+  `docs/STATE.md`, `Cargo.toml`, `Cargo.lock`, `README.md`.
+
 ## What is left, and why
 
 **v0.7 — Presentation Consolidation & Rich TTY — is the next tranche** (above). It has no
