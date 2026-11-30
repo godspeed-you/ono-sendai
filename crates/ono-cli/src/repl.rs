@@ -19,8 +19,9 @@ use crate::resolve;
 use crate::session::Session;
 
 /// Highlighting driven by the real parser, which is what keeps what the user sees and what the
-/// shell runs the same thing (spec §24.4).
-struct ParserHighlighter;
+/// shell runs the same thing (spec §24.4). Public so the keystroke benchmark drives the editor the
+/// shell installs (v0.7 §30.2).
+pub struct ParserHighlighter;
 
 impl Highlighter for ParserHighlighter {
     fn highlight(&self, line: &str) -> Vec<(Span, Token)> {
