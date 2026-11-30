@@ -759,10 +759,14 @@ arrive differently.
 - **A connection that leaves 1,024 answers unread is ended, and a stalled write ends the
   session** (ADR-1115). Answers no credit governs — a probe's, a stream refusal's two frames —
   may wait at most 1,024 at once; the next ends the connection with E0602 and a
-  `connection.limit_denied` audit line. A stream now keeps its slot until its last frame has left
-  the agent's queue, so a client that opens many short streams — queries for an unknown target,
-  denied requests — and leaves their answers unread meets the same end; a client that reads what
-  it asks for is unaffected. A write that makes no progress for 30 s — the transport accepting
+  `connection.limit_denied` audit line. A finished stream keeps its place among an agent's
+  `max_streams` until its last frame is written, so a client that opens many short streams —
+  queries for an unknown target, denied requests — and leaves their answers unread meets the same
+  end; a client that reads what it asks for is unaffected. A cancelled stream gives its place back
+  at once, as the client's own count does, so a client that cancels many streams is never refused
+  or cut for it. What a cancelled stream still has queued is dropped rather than sent (its `end`
+  is still sent). If more than `max_streams` cancelled streams are still stopping, the agent reads
+  its peer more slowly until they have. A write that makes no progress for 30 s — the transport accepting
   nothing for that long, however long a large frame takes in total — ends the session with
   `remote.unreachable` (audited `connection.limit_denied`, or `connection.disconnected` for a
   failed write) and releases its slot; at the client the link fails and every open stream with it,
@@ -818,9 +822,10 @@ arrive differently.
   `map links --connections` would and moves to the linked host's root, saying the confidence and
   evidence on the diagnostic stream; otherwise it refuses with `spatial.ambiguous_selector`
   (naming the candidate links), `spatial.no_relation`, `spatial.permission_denied` or
-  `spatial.remote_unavailable`. Without `--resolve`, `follow host` refuses and names it. A shell
-  keeps up to 2,048 hosts it knows only from a far agent's report, never forgetting the one it
-  stands on or one a pin lies in. `ono.spatial-map/1` gains `federation` and
+  `spatial.remote_unavailable`; if the session moved while the far sides were read, it refuses
+  with `spatial.stale` (E1010) and moves nothing. Without `--resolve`, `follow host` refuses and
+  names it. A shell keeps up to 2,048 hosts it knows only from a far agent's report, never
+  forgetting the one it stands on or one a pin lies in, on any place under the host. `ono.spatial-map/1` gains `federation` and
   `correlations`. `ono --agent --listen <addr> --link <name>=<host:port>` (repeatable, at most 64,
   TCP only) holds links to next hops this agent's trust store pins and whose agents authorize it;
   `--link` without `--listen`, or one name given twice, is a usage error, and nothing is dialled
