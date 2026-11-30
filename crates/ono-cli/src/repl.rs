@@ -719,7 +719,13 @@ fn read_line(
                 // Paste mode is switched off before the line is finished, so the request stays in
                 // the editor's own frame and the command's output starts on a clean line.
                 drop(paste);
+                // The commit boundary of v0.7 §10.5: the committed line is drawn once more, whole,
+                // with the cursor after its last row and nothing transient below it — so a listing
+                // is cleared rather than left for the output to overwrite, and the rows of a
+                // wrapped or multiline command after the cursor stay in scrollback (§10.4).
+                editor.set_line(line.clone());
                 let frame = editor.frame(terminal_width(), presentation, theme);
+                let _ = renderer.draw(&frame);
                 let _ = renderer.finish(&frame);
                 editor.reset();
                 drop(raw);
@@ -728,6 +734,7 @@ fn read_line(
             Outcome::EndOfInput => {
                 drop(paste);
                 let frame = editor.frame(terminal_width(), presentation, theme);
+                let _ = renderer.draw(&frame);
                 let _ = renderer.finish(&frame);
                 drop(raw);
                 return None;

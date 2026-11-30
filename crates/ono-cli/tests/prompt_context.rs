@@ -348,3 +348,63 @@ fn should_show_the_working_directory_the_way_prompt_path_asks() {
     );
     terminal.leave();
 }
+
+/// The rows from the one that begins with `head` on, through everything a person can scroll to.
+fn rows_from(terminal: &Terminal, head: &str) -> Vec<String> {
+    let history = terminal.screen().history();
+    let start = history
+        .iter()
+        .rposition(|row| row.contains(head))
+        .unwrap_or_else(|| panic!("no row shows {head:?}: {history:#?}"));
+    history[start..].to_vec()
+}
+
+#[test]
+fn should_commit_a_wrapped_multiline_command_intact() {
+    // v0.7 §10.4: "Commands longer than terminal width and multiline commands MUST render without
+    // corrupting prior scrollback", and §10.5: "committed command text becomes stable scrollback".
+    // Committing with the cursor on the first row of a command that spans several must leave
+    // every row of it where it was, and the output must start below the last one.
+    let home = scratch();
+    let mut terminal = Terminal::start(home.path(), 24, 40, &[], WITHOUT_COLOUR);
+    assert!(terminal.wait_for(PATIENCE, |screen| screen.cursor_line().ends_with('>')));
+
+    // Longer than the terminal is wide, committed with the cursor at its start.
+    let mark = terminal.mark();
+    terminal.send("echo aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd");
+    terminal.send("\u{1}\r");
+    assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.ends_with('>')));
+    let rows = rows_from(&terminal, "> echo aaaa");
+    let typed: String = rows[0]
+        .split_once("> ")
+        .map_or("", |(_, rest)| rest)
+        .to_owned()
+        + &rows[1];
+    assert_eq!(
+        typed, "echo aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd",
+        "the wrapped command stays whole in scrollback; rows were {rows:#?}"
+    );
+    assert_eq!(
+        format!("{}{}", rows[2], rows[3]),
+        "aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd",
+        "the output starts below the command's last row (and wraps itself); rows were {rows:#?}"
+    );
+
+    // Two lines, committed from the first.
+    let mark = terminal.mark();
+    terminal.send("echo first-of-two\u{1b}\recho second-of-two");
+    terminal.send(&"\u{2}".repeat("echo second-of-two".len() + 1));
+    terminal.send("\r");
+    assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.ends_with('>')));
+    let rows = rows_from(&terminal, "> echo first-of-two");
+    assert_eq!(
+        rows[1], ".. echo second-of-two",
+        "the second line of the command stays in scrollback; rows were {rows:#?}"
+    );
+    assert!(
+        rows[2..].iter().any(|row| row == "first-of-two")
+            && rows[2..].iter().any(|row| row == "second-of-two"),
+        "both lines ran, below the command; rows were {rows:#?}"
+    );
+    terminal.leave();
+}
