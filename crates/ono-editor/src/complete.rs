@@ -12,6 +12,43 @@ use ono_core::Span;
 
 pub use ono_core::complete::{Candidate, CandidateKind};
 
+/// One fact about the command being written, shown above the candidates in the guidance region:
+/// its synopsis, its input and output types, whether it mutates (v0.7 §13.1, §23.2).
+///
+/// The label is a word, so the fact is read without colour (v0.7 §2 invariant 12); `emphasis`
+/// asks for the theme's warning role, which only a fact a registry or v0.6 establishes — a
+/// mutation, a required confirmation — ever carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fact {
+    /// The word before the fact: `input`, `mutation`, `help`.
+    pub label: String,
+    /// The fact itself.
+    pub text: String,
+    /// Whether it is a safety fact the theme shows with its warning role.
+    pub emphasis: bool,
+}
+
+impl Fact {
+    /// A fact shown plainly.
+    #[must_use]
+    pub fn new(label: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            text: text.into(),
+            emphasis: false,
+        }
+    }
+
+    /// A safety fact: one command metadata or v0.6 establishes, shown with emphasis.
+    #[must_use]
+    pub fn emphasised(label: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            emphasis: true,
+            ..Self::new(label, text)
+        }
+    }
+}
+
 /// What a completer found for the word under the cursor.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Completion {
@@ -32,6 +69,9 @@ pub struct Completion {
     /// every candidate there is (v0.4.1 §36.2, issue #178). A listing of a partial set ends with
     /// a marker line, and a lone candidate of one is listed rather than inserted.
     pub incomplete: bool,
+    /// What the registries say about the command being written, for the guidance region
+    /// (v0.7 §13); empty where they say nothing, as for an opaque program (§13.4).
+    pub facts: Vec<Fact>,
 }
 
 impl Completion {
@@ -49,6 +89,7 @@ impl Completion {
             candidates,
             discovery: false,
             incomplete: false,
+            facts: Vec::new(),
         }
     }
 
@@ -83,6 +124,13 @@ impl Completion {
         for (candidate, doc) in self.candidates.iter_mut().zip(docs) {
             *candidate = candidate.clone().documented(doc.as_deref());
         }
+        self
+    }
+
+    /// The same candidates, with what the registries say about the command being written.
+    #[must_use]
+    pub fn with_facts(mut self, facts: Vec<Fact>) -> Self {
+        self.facts = facts;
         self
     }
 

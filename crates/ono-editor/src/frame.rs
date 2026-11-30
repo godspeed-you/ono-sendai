@@ -151,7 +151,7 @@ pub(crate) fn described_lines(
 }
 
 /// `text` with every character in its display form, control characters as visible escapes.
-fn visible(text: &str) -> String {
+pub(crate) fn visible(text: &str) -> String {
     ono_render::graphemes(text)
         .map(|cluster| display_cluster(cluster).0)
         .collect()
@@ -164,6 +164,6 @@ pub(crate) fn cell_width(text: &str) -> usize {
 
 /// Shortens `text` to at most `width` cells with the renderers' one visible marker, never
 /// splitting a grapheme cluster (v0.7 §15.3).
-fn shorten(text: &str, width: usize) -> String {
+pub(crate) fn shorten(text: &str, width: usize) -> String {
     ono_render::truncate(&visible(text), width)
 }

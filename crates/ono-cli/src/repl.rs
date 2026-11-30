@@ -345,8 +345,21 @@ impl ShellCompleter {
 impl Completer for ShellCompleter {
     fn complete(&self, line: &str, cursor: usize) -> Completion {
         let answer = self.answer(line, cursor);
-        let completion =
-            Completion::of(answer.span, answer.candidates).incomplete(!answer.complete);
+        // What the registries say about the command being written, for the guidance region
+        // (v0.7 §13); the editor shows it only beside a listing, and only with guidance on.
+        let piped = self
+            .upstream_schema(line, cursor)
+            .map(|schema| schema.id().to_string());
+        let facts = crate::guidance::facts(
+            self.adapters.as_deref(),
+            self.resolver.as_ref(),
+            line,
+            cursor,
+            piped.as_deref(),
+        );
+        let completion = Completion::of(answer.span, answer.candidates)
+            .incomplete(!answer.complete)
+            .with_facts(facts);
         if answer.discovery {
             completion.discovered()
         } else {
@@ -517,6 +530,10 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
         let theme = crate::terminal::theme();
         let presentation = profile.stdout();
         let line_oriented = !profile.cursor_movement();
+        // The Guidance Surface where the profile allows it (`completion.guidance`, a terminal that
+        // can be driven), bounded by the terminal's height (v0.7 §12.6, §13; ADR-1202).
+        editor.set_guidance(profile.guidance());
+        editor.set_height(profile.height());
         let prompt = prompt_of(session);
         let read = if line_oriented {
             read_plain_line(&prompt, &theme, presentation)

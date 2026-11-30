@@ -166,10 +166,10 @@ impl Terminal {
         &self.raw[mark.min(self.raw.len())..]
     }
 
-    /// Leaves the shell and waits for it to go.
+    /// Leaves the shell: whatever is on the line is cleared first, so `exit` is what runs. A shell
+    /// that does not go within the settling time is ended when the guard is dropped.
     pub fn leave(mut self) {
-        self.send("exit\r");
-        self.settle(Duration::from_millis(200));
-        let _ = self.session.wait();
+        self.send("\u{15}exit\r");
+        self.settle(Duration::from_millis(300));
     }
 }

@@ -1,0 +1,312 @@
+//! The Guidance Surface, through the editor's own contract: what the region shows, how keys move
+//! through it, and what they never do (v0.7 §3.7, §12.3–§12.6, §13, §21.2, §41.2).
+
+mod support;
+
+use ono_core::Span;
+use ono_editor::{
+    Candidate, CandidateKind, Completer, Completion, Editor, Fact, KeyCode, KeyPress, Modifiers,
+    Outcome,
+};
+use ono_render::{Presentation, Theme};
+use support::type_text;
+
+/// A completer offering typed candidates for the word before the cursor, with facts about the
+/// command being written.
+struct Guided {
+    candidates: Vec<Candidate>,
+    facts: Vec<Fact>,
+}
+
+impl Guided {
+    fn fields() -> Self {
+        Self {
+            candidates: vec![
+                Candidate::field("command")
+                    .with_result_type("string")
+                    .with_doc("The command line"),
+                Candidate::field("cpu").with_result_type("percent"),
+                Candidate::field("cwd").with_result_type("path?"),
+            ],
+            facts: vec![Fact::new("input", "stream<ono.process/1>")],
+        }
+    }
+
+    fn many(count: usize) -> Self {
+        Self {
+            candidates: (0..count)
+                .map(|index| Candidate::value(format!("item{index:03}")))
+                .collect(),
+            facts: Vec::new(),
+        }
+    }
+}
+
+impl Completer for Guided {
+    fn complete(&self, line: &str, cursor: usize) -> Completion {
+        let start = line[..cursor].rfind(' ').map_or(0, |index| index + 1);
+        let prefix = &line[start..cursor];
+        let matching = self
+            .candidates
+            .iter()
+            .filter(|candidate| candidate.text().starts_with(prefix))
+            .cloned()
+            .collect();
+        Completion::of(Span::new(start as u32, cursor as u32), matching)
+            .with_facts(self.facts.clone())
+    }
+}
+
+fn key(code: KeyCode) -> KeyPress {
+    KeyPress::key(code)
+}
+
+fn frame_lines(editor: &Editor) -> Vec<String> {
+    editor
+        .frame(80, Presentation::Pipe, &Theme::default())
+        .lines
+}
+
+fn guided(completer: Guided) -> Editor {
+    let mut editor = Editor::new()
+        .with_prompt("> ")
+        .with_completer(completer)
+        .with_guidance(true);
+    editor.set_height(Some(24));
+    editor
+}
+
+/// Two Tabs: the first extends the word, the second asks for the candidates.
+fn ask(editor: &mut Editor) {
+    editor.feed(key(KeyCode::Tab));
+    editor.feed(key(KeyCode::Tab));
+}
+
+#[test]
+fn should_show_kind_type_and_doc_beside_each_candidate() {
+    // v0.7 §12.3, §38.4: `cpu  Quantity<Percent>` — the candidate with what the registry knows.
+    let mut editor = guided(Guided::fields());
+    type_text(&mut editor, "where c");
+    ask(&mut editor);
+    let lines = frame_lines(&editor);
+    assert!(editor.guidance_visible());
+    let row = |name: &str| {
+        lines
+            .iter()
+            .find(|line| line.trim_start().starts_with(name))
+            .cloned()
+            .unwrap_or_else(|| panic!("no row for {name}: {lines:#?}"))
+    };
+    assert!(row("cpu").contains("field") && row("cpu").contains("percent"));
+    assert!(row("cwd").contains("path?"));
+    assert!(row("command").contains("The command line"));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("input") && line.contains("stream<ono.process/1>")),
+        "the facts about the command stand above the candidates: {lines:#?}"
+    );
+}
+
+#[test]
+fn should_highlight_accept_and_never_run_a_candidate() {
+    // v0.7 §21.2: navigation is explicit, accepting is explicit, and accepting inserts — it does
+    // not run the line.
+    let mut editor = guided(Guided::fields());
+    type_text(&mut editor, "where c");
+    ask(&mut editor);
+    editor.feed(key(KeyCode::Tab));
+    editor.feed(key(KeyCode::Tab));
+    let lines = frame_lines(&editor);
+    assert!(
+        lines.iter().any(|line| line.starts_with("> cpu")),
+        "the second candidate is highlighted, in text: {lines:#?}"
+    );
+    assert_eq!(editor.feed(key(KeyCode::Enter)), Outcome::Continue);
+    assert_eq!(editor.line(), "where cpu");
+    assert!(!editor.guidance_visible(), "accepting hides the guidance");
+    assert_eq!(
+        editor.feed(key(KeyCode::Enter)),
+        Outcome::Submit("where cpu".to_owned()),
+        "the next Enter runs the line the user now has"
+    );
+}
+
+#[test]
+fn should_step_back_with_shift_tab() {
+    let mut editor = guided(Guided::fields());
+    type_text(&mut editor, "where c");
+    ask(&mut editor);
+    editor.feed(KeyPress::new(KeyCode::BackTab, Modifiers::SHIFT));
+    editor.feed(key(KeyCode::Enter));
+    assert_eq!(
+        editor.line(),
+        "where cwd",
+        "Shift-Tab from nothing is the last candidate"
+    );
+}
+
+#[test]
+fn should_leave_the_buffer_unchanged_on_escape() {
+    // v0.7 §21.2: "dismissing guidance MUST leave the buffer unchanged", and a highlighted
+    // candidate is never inserted or run by a dismiss key.
+    let mut editor = guided(Guided::fields());
+    type_text(&mut editor, "where c");
+    ask(&mut editor);
+    editor.feed(key(KeyCode::Tab));
+    assert_eq!(editor.feed(key(KeyCode::Esc)), Outcome::Continue);
+    assert_eq!(editor.line(), "where c");
+    assert_eq!(editor.cursor(), 7);
+    assert!(!editor.guidance_visible());
+    assert_eq!(frame_lines(&editor), vec!["> where c".to_owned()]);
+    assert_eq!(
+        editor.feed(key(KeyCode::Esc)),
+        Outcome::Continue,
+        "Escape with nothing shown changes nothing either"
+    );
+    assert_eq!(editor.line(), "where c");
+}
+
+#[test]
+fn should_keep_ctrl_c_cancelling_the_input() {
+    // v0.7 §21.2: Ctrl-C keeps its cancel-input meaning, guidance or not, and runs nothing.
+    let mut editor = guided(Guided::fields());
+    type_text(&mut editor, "where c");
+    ask(&mut editor);
+    editor.feed(key(KeyCode::Tab));
+    assert_eq!(editor.feed(KeyPress::ctrl('c')), Outcome::Continue);
+    assert_eq!(editor.line(), "");
+    assert!(!editor.guidance_visible());
+}
+
+#[test]
+fn should_narrow_the_candidates_as_the_word_is_typed_and_hide_when_it_ends() {
+    // v0.7 §12.6, §40.5: typing that keeps the word narrows what is shown; typing that leaves it
+    // makes the guidance stale, and stale guidance is not shown.
+    let mut editor = guided(Guided::fields());
+    type_text(&mut editor, "where c");
+    ask(&mut editor);
+    type_text(&mut editor, "p");
+    let lines = frame_lines(&editor);
+    assert!(lines.iter().any(|line| line.contains("cpu")));
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("cwd") || line.contains("command")),
+        "nothing the word can no longer become is shown: {lines:#?}"
+    );
+    type_text(&mut editor, " ");
+    assert!(
+        !editor.guidance_visible(),
+        "a finished word hides the guidance"
+    );
+    assert_eq!(editor.line(), "where cp ");
+}
+
+#[test]
+fn should_page_a_large_candidate_set_inside_a_bounded_region() {
+    // v0.7 §12.6: "Large candidate sets SHOULD be filtered/paged within transient guidance rather
+    // than dumped into terminal scrollback" — and the region never takes the whole screen.
+    for height in [10usize, 24, 50] {
+        let mut editor = guided(Guided::many(200));
+        editor.set_height(Some(height));
+        type_text(&mut editor, "get item");
+        ask(&mut editor);
+        let lines = frame_lines(&editor);
+        assert!(
+            lines.len() <= height / 2,
+            "at {height} rows the frame keeps to a part of the screen: {} lines",
+            lines.len()
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("of 200")),
+            "the region says it is a page of a larger set: {lines:#?}"
+        );
+        editor.feed(key(KeyCode::PageDown));
+        let turned = frame_lines(&editor);
+        assert!(
+            turned.iter().any(|line| line.starts_with("> ")) && turned != lines,
+            "Page Down turns to the next page and highlights its first row: {turned:#?}"
+        );
+        editor.feed(key(KeyCode::Enter));
+        assert!(editor.line().starts_with("get item"));
+        assert_ne!(
+            editor.line(),
+            "get item",
+            "the highlighted row was accepted"
+        );
+    }
+}
+
+#[test]
+fn should_offer_the_same_candidates_whether_guidance_is_on_or_off() {
+    // ADR-1137 decision 4: guidance changes how candidates are shown, never which.
+    let shown = |guidance: bool| {
+        let mut editor = Editor::new()
+            .with_prompt("> ")
+            .with_completer(Guided::fields())
+            .with_guidance(guidance);
+        type_text(&mut editor, "where c");
+        ask(&mut editor);
+        let lines = frame_lines(&editor);
+        let mut names: Vec<String> = ["command", "cpu", "cwd"]
+            .into_iter()
+            .filter(|name| {
+                lines
+                    .iter()
+                    .skip(1)
+                    .any(|line| line.split_whitespace().any(|word| word == *name))
+            })
+            .map(str::to_owned)
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(shown(true), shown(false));
+    assert_eq!(shown(true).len(), 3);
+}
+
+#[test]
+fn should_draw_the_plain_listing_when_guidance_is_off() {
+    // `completion.guidance = off` removes the region: no facts, no kinds, no navigation.
+    let mut editor = Editor::new()
+        .with_prompt("> ")
+        .with_completer(Guided::fields())
+        .with_guidance(false);
+    type_text(&mut editor, "where c");
+    ask(&mut editor);
+    let lines = frame_lines(&editor);
+    assert!(!editor.guidance_visible());
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("field") || line.contains("stream<")),
+        "no guidance facts or kinds without guidance: {lines:#?}"
+    );
+    editor.feed(key(KeyCode::Tab));
+    assert_eq!(editor.line(), "where c", "Tab does not navigate a listing");
+}
+
+#[test]
+fn should_name_a_kind_and_no_type_for_a_program_nothing_describes() {
+    // v0.7 §13.4: an opaque program is offered with its kind and nothing invented beside it.
+    let mut editor = guided(Guided {
+        candidates: vec![
+            Candidate::new("frobnicate", CandidateKind::Program),
+            Candidate::new("frobber", CandidateKind::Program),
+        ],
+        facts: Vec::new(),
+    });
+    type_text(&mut editor, "frob");
+    ask(&mut editor);
+    let lines = frame_lines(&editor);
+    let row = lines
+        .iter()
+        .find(|line| line.contains("frobnicate"))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        row.split_whitespace().collect::<Vec<_>>(),
+        ["frobnicate", "program"]
+    );
+}

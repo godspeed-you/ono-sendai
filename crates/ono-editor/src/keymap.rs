@@ -70,8 +70,17 @@ pub enum EditAction {
     HistoryNextUnanchored,
     /// Start, or continue, an incremental search backwards through the history.
     ReverseSearch,
-    /// Complete the word before the cursor.
+    /// Complete the word before the cursor; while guidance is shown, highlight the next
+    /// candidate (v0.7 §21.2).
     Complete,
+    /// While guidance is shown, highlight the previous candidate.
+    CompletePrevious,
+    /// While guidance is shown, turn to its previous page (v0.7 §12.6).
+    GuidancePageUp,
+    /// While guidance is shown, turn to its next page (v0.7 §12.6).
+    GuidancePageDown,
+    /// Hide the guidance and change nothing else — the line least of all (v0.7 §21.2).
+    Dismiss,
 }
 
 impl EditAction {
@@ -90,6 +99,10 @@ impl EditAction {
                 | EditAction::MoveLineEnd
                 | EditAction::ClearScreen
                 | EditAction::ReverseSearch
+                | EditAction::CompletePrevious
+                | EditAction::GuidancePageUp
+                | EditAction::GuidancePageDown
+                | EditAction::Dismiss
         )
     }
 }
@@ -169,6 +182,22 @@ impl Keymap {
             (KeyPress::ctrl('r'), EditAction::ReverseSearch),
             (KeyPress::key(KeyCode::Tab), EditAction::Complete),
             (KeyPress::ctrl('i'), EditAction::Complete),
+            // The guidance keys of v0.7 §21.2, in this one table (§21.3). A terminal reports
+            // Shift-Tab as BackTab with or without the Shift it took to type it.
+            (
+                KeyPress::key(KeyCode::BackTab),
+                EditAction::CompletePrevious,
+            ),
+            (
+                KeyPress::new(KeyCode::BackTab, Modifiers::SHIFT),
+                EditAction::CompletePrevious,
+            ),
+            (KeyPress::key(KeyCode::PageUp), EditAction::GuidancePageUp),
+            (
+                KeyPress::key(KeyCode::PageDown),
+                EditAction::GuidancePageDown,
+            ),
+            (KeyPress::key(KeyCode::Esc), EditAction::Dismiss),
             (KeyPress::key(KeyCode::Enter), EditAction::Accept),
             (KeyPress::ctrl('m'), EditAction::Accept),
             (KeyPress::ctrl('j'), EditAction::Accept),

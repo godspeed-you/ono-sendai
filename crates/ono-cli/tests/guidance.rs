@@ -11,6 +11,11 @@
 
 mod support;
 
+#[path = "support/terminal.rs"]
+mod terminal;
+
+use std::time::Duration;
+
 use ono_testkit::scratch;
 use serde_yaml_ng::Value;
 
@@ -134,4 +139,107 @@ fn should_fabricate_nothing_for_an_opaque_command() {
             );
         }
     }
+}
+
+#[test]
+fn should_say_an_opaque_command_is_opaque_in_the_guidance_region() {
+    // §13.4 at the terminal: the region names the boundary instead of inventing a synopsis.
+    let home = ono_testkit::scratch_outside_any_checkout();
+    let bin = home.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("a bin directory");
+    support::executable(&bin.join("opaque-frobnicator"), "#!/bin/sh\nexit 0\n");
+    home.write("some-file.txt", "x");
+    home.write("some-other.txt", "x");
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let mut terminal = terminal::Terminal::start(
+        home.path(),
+        30,
+        100,
+        &[],
+        &[("NO_COLOR", "1"), ("PATH", path.as_str())],
+    );
+    assert!(terminal.wait_for(Duration::from_secs(20), |screen| {
+        screen.cursor_line().ends_with('>')
+    }));
+    terminal.send("opaque-frobnicator some\t\t");
+    terminal.settle(Duration::from_millis(400));
+    let screen = terminal.screen().text();
+    assert!(
+        screen.contains("opaque: no contract describes its arguments or its output"),
+        "the region names the opaque boundary: {screen}"
+    );
+    assert!(
+        !screen.contains("usage") && !screen.contains("types") && !screen.contains("stream<"),
+        "and invents no synopsis or type: {screen}"
+    );
+    terminal.leave();
+}
+
+#[test]
+fn should_show_mutation_only_from_command_metadata() {
+    // v0.7 §13.3, §23.2: "stop process … mutation: yes" — from `verbs.yaml`, and `get` is not
+    // mutating, whatever its name suggests or does not.
+    let home = ono_testkit::scratch_outside_any_checkout();
+    let mut terminal = terminal::Terminal::start(home.path(), 30, 120, &[], &[("NO_COLOR", "1")]);
+    assert!(terminal.wait_for(Duration::from_secs(20), |screen| {
+        screen.cursor_line().ends_with('>')
+    }));
+    terminal.send("stop process --\t\t");
+    terminal.settle(Duration::from_millis(400));
+    let stop = terminal.screen().text();
+    assert!(
+        stop.lines()
+            .any(|row| row.starts_with("mutation") && row.contains("yes")),
+        "`stop` is mutating, as its verb is declared: {stop}"
+    );
+    assert!(
+        stop.lines()
+            .any(|row| row.starts_with("more") && row.contains("help stop process")),
+        "and the region routes to help: {stop}"
+    );
+    terminal.send("\u{15}get process --\t\t");
+    terminal.settle(Duration::from_millis(400));
+    let get = terminal.screen().text();
+    assert!(
+        get.lines()
+            .any(|row| row.starts_with("mutation") && row.contains("no")),
+        "`get` is not: {get}"
+    );
+    terminal.leave();
+}
+
+#[test]
+fn should_add_no_confirmation_to_a_mutating_command() {
+    // v0.7 §23.4: "The rich TTY presentation MUST NOT add generic dramatic confirmations to every
+    // mutating command." With guidance on at a capable terminal, `stop process <pid>` is typed
+    // and run with no question in between, exactly as without it.
+    let home = ono_testkit::scratch_outside_any_checkout();
+    let mut child = support::SleepChild::spawn();
+    let mut terminal = terminal::Terminal::start(
+        home.path(),
+        30,
+        100,
+        &[],
+        &[("ONO_COMPLETION_GUIDANCE", "true")],
+    );
+    assert!(terminal.wait_for(Duration::from_secs(20), |screen| {
+        screen.cursor_line().ends_with('>')
+    }));
+    let mark = terminal.mark();
+    terminal.send(&format!("stop process {}\r", child.pid()));
+    assert!(
+        terminal.wait_for_prompt_after(mark, Duration::from_secs(20), |row| row.ends_with('>'))
+    );
+    assert!(
+        child.signal_within(Duration::from_secs(10)).is_some(),
+        "the process was stopped without anything asked"
+    );
+    let answer = terminal.since(mark).to_lowercase();
+    assert!(
+        !answer.contains("[y/n]")
+            && !answer.contains("are you sure")
+            && !answer.contains("confirm?"),
+        "no confirmation was asked: {answer:?}"
+    );
+    terminal.leave();
 }

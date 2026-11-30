@@ -152,6 +152,10 @@ composition_root:
     # link and `PATH` the plan needs, which only the session has. The plan itself is built and
     # rendered by `ono-command`'s `plan_with` and `render_plan`.
     - explain.rs
+    # The session's half of the Guidance Surface (ADR-1202): the facts about the command being
+    # written, read from the command, verb and adapter registries the completer already holds.
+    # Laying them out is `ono-editor`'s; the facts are registry metadata, not domain logic.
+    - guidance.rs
     - hosts.rs
     - invocation.rs
     - kuang_acquire.rs

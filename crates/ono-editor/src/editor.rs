@@ -11,6 +11,7 @@ use ono_render::{Presentation, Theme, Token};
 use crate::buffer::LineBuffer;
 use crate::complete::{Candidate, Completer, Completion, NoCompleter};
 use crate::frame::{Frame, RowDraft, candidate_lines, described_lines, display_cluster};
+use crate::guidance::{Guidance, rows_for};
 use crate::highlight::{Highlighter, PlainHighlighter};
 use crate::key::KeyPress;
 use crate::keymap::{EditAction, Keymap};
@@ -91,6 +92,12 @@ pub struct Editor {
     /// Whether the listed candidates are a partial set (v0.4.1 §36.2).
     listing_incomplete: bool,
     completion_offered: bool,
+    /// Whether a listing is drawn as the Guidance Surface (`completion.guidance`, v0.7 §13).
+    guidance_enabled: bool,
+    /// The visible guidance, while there is some.
+    guidance: Option<Guidance>,
+    /// How many rows the guidance region may take (v0.7 §12.6).
+    guidance_rows: usize,
 }
 
 impl Editor {
@@ -112,6 +119,9 @@ impl Editor {
             listing_discovery: false,
             listing_incomplete: false,
             completion_offered: false,
+            guidance_enabled: false,
+            guidance: None,
+            guidance_rows: rows_for(None),
         }
     }
 
@@ -120,6 +130,36 @@ impl Editor {
         self.listing.clear();
         self.listing_discovery = false;
         self.listing_incomplete = false;
+        self.guidance = None;
+    }
+
+    /// Draws listings as the bounded, navigable Guidance Surface rather than as v0.6's plain
+    /// listing (`completion.guidance`, v0.7 §13). The candidates are the same either way: only
+    /// how they are shown differs (v0.7 §12.1, ADR-1137).
+    #[must_use]
+    pub fn with_guidance(mut self, enabled: bool) -> Self {
+        self.set_guidance(enabled);
+        self
+    }
+
+    /// Turns the Guidance Surface on or off; turning it off hides any guidance shown.
+    pub fn set_guidance(&mut self, enabled: bool) {
+        self.guidance_enabled = enabled;
+        if !enabled {
+            self.guidance = None;
+        }
+    }
+
+    /// Tells the editor how tall the terminal is, which bounds the guidance region to a part of
+    /// it — never the whole screen (v0.7 §12.6, §9.5). `None` when nobody can say.
+    pub fn set_height(&mut self, rows: Option<usize>) {
+        self.guidance_rows = rows_for(rows);
+    }
+
+    /// Whether guidance is on the screen.
+    #[must_use]
+    pub fn guidance_visible(&self) -> bool {
+        self.guidance.is_some()
     }
 
     /// Uses `highlighter` for the colours of the line being typed.
@@ -325,6 +365,9 @@ impl Editor {
             .into_iter()
             .map(|row| row.finish(theme, presentation))
             .collect();
+        if let Some(guidance) = &self.guidance {
+            lines.extend(guidance.lines(self.guidance_rows, width, theme, presentation));
+        }
         let documented = !self.listing_discovery
             && self
                 .listing
@@ -356,6 +399,11 @@ impl Editor {
     }
 
     fn apply(&mut self, action: EditAction) -> Outcome {
+        if self.guidance.is_some()
+            && let Some(outcome) = self.guide(action)
+        {
+            return outcome;
+        }
         if action != EditAction::Complete {
             self.clear_listing();
             self.completion_offered = false;
@@ -500,6 +548,12 @@ impl Editor {
                 Outcome::Continue
             }
             EditAction::Complete => self.complete(),
+            // Nothing is shown to dismiss, page or step back through: the key does nothing, and
+            // above all edits nothing (v0.7 §21.2).
+            EditAction::Dismiss
+            | EditAction::CompletePrevious
+            | EditAction::GuidancePageUp
+            | EditAction::GuidancePageDown => Outcome::Continue,
         };
 
         if action.changes_text() {
@@ -544,19 +598,15 @@ impl Editor {
             if prefix.len() > end - start {
                 self.buffer.replace_range(start..end, &prefix);
             }
-            self.listing = completion.candidates;
-            self.listing_discovery = true;
-            self.listing_incomplete = completion.incomplete;
+            self.show(completion);
             self.completion_offered = true;
             return Outcome::Continue;
         }
 
         if self.completion_offered {
-            self.listing = completion.candidates;
-            self.listing_discovery = false;
             // v0.4.1 §36.2's marker: the set is partial, and the listing says so on a line of
             // its own that is never a candidate (issue #178).
-            self.listing_incomplete = completion.incomplete;
+            self.show(completion);
             return Outcome::Continue;
         }
 
@@ -567,6 +617,85 @@ impl Editor {
         self.clear_listing();
         self.completion_offered = true;
         Outcome::Continue
+    }
+
+    /// Shows `completion`: as the Guidance Surface when guidance is on, as v0.6's listing when it
+    /// is off. The candidates are the same either way (ADR-1137).
+    fn show(&mut self, completion: Completion) {
+        if self.guidance_enabled {
+            self.listing.clear();
+            self.listing_discovery = false;
+            self.listing_incomplete = false;
+            self.guidance = Some(Guidance::new(completion, self.buffer.text()));
+        } else {
+            self.listing_discovery = completion.discovery;
+            self.listing_incomplete = completion.incomplete;
+            self.listing = completion.candidates;
+        }
+    }
+
+    /// What a key does while guidance is shown (v0.7 §21.2), or `None` when it does what it
+    /// always does — after the guidance has been hidden.
+    ///
+    /// Tab and Shift-Tab step through the candidates and Page Down and Page Up turn the page;
+    /// Enter on a highlighted candidate inserts it and nothing else — the line is not run;
+    /// Escape hides the guidance and edits nothing; a character that keeps the word narrows the
+    /// candidates; Ctrl-C keeps its meaning, and any other key hides the guidance first.
+    fn guide(&mut self, action: EditAction) -> Option<Outcome> {
+        let page = self
+            .guidance
+            .as_ref()
+            .map_or(1, |guidance| guidance.page(self.guidance_rows));
+        let guidance = self.guidance.as_mut()?;
+        match action {
+            EditAction::Complete => {
+                guidance.next(page);
+                Some(Outcome::Continue)
+            }
+            EditAction::CompletePrevious => {
+                guidance.previous(page);
+                Some(Outcome::Continue)
+            }
+            EditAction::GuidancePageDown => {
+                guidance.turn(page, true);
+                Some(Outcome::Continue)
+            }
+            EditAction::GuidancePageUp => {
+                guidance.turn(page, false);
+                Some(Outcome::Continue)
+            }
+            EditAction::Dismiss => {
+                self.guidance = None;
+                self.completion_offered = false;
+                Some(Outcome::Continue)
+            }
+            EditAction::Accept => {
+                let chosen = guidance.selected()?.text().to_owned();
+                let start = guidance.start();
+                let end = self.buffer.cursor().max(start);
+                self.buffer.replace_range(start..end, &chosen);
+                self.guidance = None;
+                self.completion_offered = false;
+                self.navigation = None;
+                self.refresh_highlight();
+                Some(Outcome::Continue)
+            }
+            EditAction::Insert(_) | EditAction::DeleteCharBackward => {
+                let kept = self.guidance.take();
+                let outcome = self.apply(action);
+                if let Some(mut guidance) = kept
+                    && guidance.refilter(self.buffer.text(), self.buffer.cursor())
+                {
+                    self.guidance = Some(guidance);
+                    self.completion_offered = true;
+                }
+                Some(outcome)
+            }
+            _ => {
+                self.guidance = None;
+                None
+            }
+        }
     }
 
     /// Steps to the previous entry. An anchored step takes only an entry that starts with what

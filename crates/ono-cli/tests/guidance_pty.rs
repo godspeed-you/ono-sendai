@@ -1,0 +1,309 @@
+//! The Guidance Surface at a real terminal, read off a screen model (v0.7 §3.7, §10.5, §12,
+//! §13, §21.2, §41.2, §45.3; ADR-1202).
+//!
+//! What is asserted is what a person sees: the region below the line, the highlighted row, the
+//! line after a key, and what stays in scrollback once the command is committed.
+
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test states its preconditions directly (AGENTS.md section 16)"
+)]
+
+#[path = "support/terminal.rs"]
+mod terminal;
+
+use std::time::{Duration, Instant};
+
+use ono_testkit::scratch_outside_any_checkout;
+use terminal::Terminal;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+const TAB: &str = "\t";
+const ESCAPE: &str = "\u{1b}";
+const CTRL_C: &str = "\u{3}";
+const PAGE_DOWN: &str = "\u{1b}[6~";
+
+fn shell(rows: u16, environment: &[(&str, &str)]) -> (ono_testkit::Scratch, Terminal) {
+    let home = scratch_outside_any_checkout();
+    let mut environment = environment.to_vec();
+    environment.push(("NO_COLOR", "1"));
+    let mut terminal = Terminal::start(home.path(), rows, 100, &[], &environment);
+    assert!(
+        terminal.wait_for(PATIENCE, |screen| screen.cursor_line().ends_with('>')),
+        "the shell reaches a prompt; saw:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(300));
+    (home, terminal)
+}
+
+/// The rows below the one the cursor is on — where the guidance region is drawn.
+fn below_cursor(terminal: &Terminal) -> Vec<String> {
+    let lines = terminal.screen().lines();
+    lines
+        .get(terminal.screen().cursor_row() + 1..)
+        .unwrap_or_default()
+        .to_vec()
+}
+
+/// Types `text` and waits until the screen has settled.
+fn type_and_settle(terminal: &mut Terminal, text: &str) {
+    terminal.send(text);
+    terminal.settle(Duration::from_millis(250));
+}
+
+#[test]
+fn should_show_navigate_accept_and_clear_guidance() {
+    // §3.7, §41.2: the region appears on request, shows the candidates with their kind and type
+    // and what the command expects, moves its highlight with Tab, inserts on an explicit Enter,
+    // and is gone from the screen — and from scrollback — once the command is committed.
+    let (home, mut terminal) = shell(30, &[]);
+    home.write("alpha-one.txt", "1");
+    home.write("alpha-two.txt", "2");
+    type_and_settle(&mut terminal, "get process | where cp");
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    let region = below_cursor(&terminal);
+    assert!(
+        region
+            .iter()
+            .any(|row| row.contains("cpu") && row.contains("field")),
+        "a candidate row names the field and its kind; region {region:#?}"
+    );
+    assert!(
+        region
+            .iter()
+            .any(|row| row.starts_with("piped") && row.contains("ono.process/1")),
+        "the facts say what the stage reads; region {region:#?}"
+    );
+    type_and_settle(&mut terminal, TAB);
+    let highlighted = below_cursor(&terminal);
+    assert!(
+        highlighted.iter().any(|row| row.starts_with("> cpu")),
+        "Tab highlights a candidate, in text; region {highlighted:#?}"
+    );
+    type_and_settle(&mut terminal, "\r");
+    assert!(
+        terminal.screen().cursor_line().ends_with("where cpu"),
+        "Enter inserted the highlighted candidate and ran nothing; row {:?}",
+        terminal.screen().cursor_line()
+    );
+    assert!(
+        below_cursor(&terminal).is_empty(),
+        "accepting hides the region; below {:#?}",
+        below_cursor(&terminal)
+    );
+
+    // A listing on the screen when Enter commits the line: the region must not survive, in the
+    // screen or in scrollback (§10.5).
+    terminal.send("\u{15}");
+    type_and_settle(&mut terminal, "echo alpha");
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    assert!(
+        below_cursor(&terminal)
+            .iter()
+            .any(|row| row.contains("alpha-one.txt")),
+        "the region is showing; below {:#?}",
+        below_cursor(&terminal)
+    );
+    let mark = terminal.mark();
+    terminal.send("\r");
+    assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.ends_with('>')));
+    let history = terminal.screen().history();
+    let at = history
+        .iter()
+        .rposition(|row| row.ends_with("> echo alpha-"))
+        .expect("the committed line is in scrollback");
+    assert_eq!(
+        history.get(at + 1).map(String::as_str),
+        Some("alpha-"),
+        "§10.5: the output follows the committed line, and no guidance row is left between \
+         them; scrollback {history:#?}"
+    );
+    assert!(
+        !history
+            .iter()
+            .any(|row| row.contains("alpha-one.txt") || row.starts_with("usage")),
+        "no guidance row anywhere in scrollback: {history:#?}"
+    );
+    terminal.leave();
+}
+
+#[test]
+fn should_leave_the_buffer_unchanged_on_escape() {
+    // §21.2: Escape dismisses with the line exactly as it was, highlighted candidate or not;
+    // Ctrl-C keeps its cancel-input meaning; neither runs anything.
+    let (_home, mut terminal) = shell(30, &[]);
+    type_and_settle(&mut terminal, "get process | where c");
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    assert!(
+        below_cursor(&terminal)
+            .iter()
+            .any(|row| row.starts_with("> "))
+    );
+    type_and_settle(&mut terminal, ESCAPE);
+    assert!(
+        terminal
+            .screen()
+            .cursor_line()
+            .ends_with("> get process | where c"),
+        "Escape leaves the line as it was; row {:?}",
+        terminal.screen().cursor_line()
+    );
+    assert!(below_cursor(&terminal).is_empty(), "and the region is gone");
+
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    let before = terminal.mark();
+    type_and_settle(&mut terminal, CTRL_C);
+    assert!(
+        terminal.screen().cursor_line().trim_end().ends_with('>'),
+        "Ctrl-C cancels the input; row {:?}",
+        terminal.screen().cursor_line()
+    );
+    assert!(below_cursor(&terminal).is_empty(), "and the region is gone");
+    assert!(
+        !terminal.since(before).contains("\u{1b}[6n"),
+        "nothing was run: no new prompt was started"
+    );
+    terminal.leave();
+}
+
+#[test]
+fn should_page_a_large_candidate_set() {
+    // §12.6: a set taller than the region is paged inside it, and the region keeps to a part of
+    // the screen at every height (§47 "Height").
+    for rows in [10u16, 24, 50] {
+        let (_home, mut terminal) = shell(rows, &[]);
+        type_and_settle(&mut terminal, "get process | sort ");
+        type_and_settle(&mut terminal, TAB);
+        type_and_settle(&mut terminal, TAB);
+        let region = below_cursor(&terminal);
+        assert!(
+            !region.is_empty() && region.len() <= usize::from(rows) / 3 + 1,
+            "at {rows} rows the region keeps to a third of the screen; region {region:#?}"
+        );
+        let footer = region.last().cloned().unwrap_or_default();
+        assert!(
+            footer.contains(" of "),
+            "the region says it shows a page of a larger set; region {region:#?}"
+        );
+        type_and_settle(&mut terminal, PAGE_DOWN);
+        let turned = below_cursor(&terminal);
+        assert_ne!(turned, region, "Page Down turns the page");
+        assert!(turned.iter().any(|row| row.starts_with("> ")));
+        terminal.leave();
+    }
+}
+
+#[test]
+fn should_draw_no_region_when_guidance_is_off() {
+    // `completion.guidance = off` removes the region: the second Tab draws v0.6's listing, with
+    // no facts, no kinds and no highlight — and Enter still commits it cleanly (§10.5).
+    let (_home, mut terminal) = shell(30, &[("ONO_COMPLETION_GUIDANCE", "false")]);
+    type_and_settle(&mut terminal, "get process | where c");
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    let listing = below_cursor(&terminal);
+    assert!(
+        listing.iter().any(|row| row.contains("cpu")),
+        "the candidates are listed; {listing:#?}"
+    );
+    assert!(
+        !listing
+            .iter()
+            .any(|row| row.starts_with("types") || row.contains(" field ")),
+        "without guidance there are no facts and no kinds; {listing:#?}"
+    );
+    let mark = terminal.mark();
+    terminal.send("\u{15}echo committed\r");
+    assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.ends_with('>')));
+    let history = terminal.screen().history();
+    let at = history
+        .iter()
+        .rposition(|row| row.contains("> echo committed"))
+        .expect("the committed line is in scrollback");
+    assert_eq!(
+        history.get(at + 1).map(String::as_str),
+        Some("committed"),
+        "the listing is cleared on commit, not overwritten by the output: {history:#?}"
+    );
+    terminal.leave();
+}
+
+#[test]
+fn should_keep_typing_responsive_beside_a_slow_provider() {
+    // §12.5, §30.3, §45.3: a provider that does not answer cannot freeze the line. The fixture is
+    // the outside world being slow: `~/.ssh/config` is a pipe nobody writes yet, so the host
+    // provider's read blocks for as long as the test likes.
+    let home = scratch_outside_any_checkout();
+    std::fs::create_dir_all(home.path().join(".ssh")).expect("a .ssh directory");
+    let fifo = home.path().join(".ssh/config");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success(), "a pipe stands in for the slow source");
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], &[("NO_COLOR", "1")]);
+    assert!(terminal.wait_for(PATIENCE, |screen| screen.cursor_line().ends_with('>')));
+    terminal.settle(Duration::from_millis(300));
+
+    type_and_settle(&mut terminal, "get host ");
+    for _ in 0..4 {
+        terminal.send(TAB);
+    }
+    // Every keystroke typed after the slow completions is echoed promptly. (What the Tabs
+    // themselves inserted — a directory of the home, say — is cleared first.)
+    terminal.send("\u{15}");
+    let mut slowest = Duration::ZERO;
+    let mut expected = "> ".to_owned();
+    for character in ["x", "y", "z"] {
+        let sent = Instant::now();
+        terminal.send(character);
+        expected.push_str(character);
+        assert!(
+            terminal.wait_for(PATIENCE, |screen| screen.cursor_line().ends_with(&expected)),
+            "the line shows what was typed; row {:?}",
+            terminal.screen().cursor_line()
+        );
+        slowest = slowest.max(sent.elapsed());
+    }
+    assert!(
+        slowest < ono_testkit::under_load(Duration::from_millis(500)),
+        "a keystroke echoed in {slowest:?} beside a provider that never answered"
+    );
+
+    // The provider answers at last. A completion for newer text offers only what matches it —
+    // nothing the stale read found for the empty word is shown for `b`.
+    let writer = std::thread::spawn(move || {
+        std::fs::write(
+            &fifo,
+            "Host alpha\n    HostName 192.0.2.1\nHost beta\n    HostName 192.0.2.2\n",
+        )
+    });
+    terminal.send("\u{15}");
+    type_and_settle(&mut terminal, "get host b");
+    let deadline = Instant::now() + ono_testkit::under_load(Duration::from_secs(5));
+    while Instant::now() < deadline && !terminal.screen().cursor_line().ends_with("get host beta") {
+        terminal.send(TAB);
+        terminal.settle(Duration::from_millis(300));
+    }
+    let _ = writer.join();
+    assert!(
+        terminal.screen().cursor_line().ends_with("get host beta"),
+        "the answer that arrived completes the newer text; row {:?}",
+        terminal.screen().cursor_line()
+    );
+    assert!(
+        !terminal.screen().text().contains("alpha"),
+        "no candidate for the older text is shown for the newer one: {}",
+        terminal.screen().text()
+    );
+    terminal.leave();
+}
