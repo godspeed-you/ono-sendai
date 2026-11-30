@@ -650,7 +650,7 @@ impl MapView {
     /// shell supplies it because a `SpatialMap` carries no rendered path and §22 keeps it that
     /// way.
     pub fn set_place(&mut self, place: impl Into<String>) {
-        self.place = place.into();
+        self.place = ono_render::sanitise(&place.into());
     }
 
     /// The heading line of the drawn map, which the header row shows.
@@ -671,12 +671,19 @@ impl MapView {
 
     /// Says something in the footer until the next key press.
     pub fn say(&mut self, message: impl Into<String>) {
-        self.status = Some(message.into());
+        // Every line a caller hands the view may carry a name the machine was given, so it
+        // passes the one sanitisation boundary here (v0.7 §32.1, ADR-1149).
+        self.status = Some(ono_render::sanitise(&message.into()));
     }
 
     /// Shows `lines` over the map until the next Esc — the answer to `i` (§6.1).
     pub fn show_detail(&mut self, lines: Vec<String>) {
-        self.overlay = Overlay::Detail(lines);
+        self.overlay = Overlay::Detail(
+            lines
+                .iter()
+                .map(|line| ono_render::sanitise(line))
+                .collect(),
+        );
     }
 
     /// Records the temporal HUD segment the header carries (v0.5 §4.6, §18.2).
@@ -684,7 +691,7 @@ impl MapView {
     /// `None` in the present, where §4.6 wants no marker at all: a marker that always appeared
     /// would mark nothing. The shell composes the words — this crate has no clock.
     pub fn set_temporal(&mut self, marker: Option<String>) {
-        self.temporal = marker;
+        self.temporal = marker.map(|marker| ono_render::sanitise(&marker));
     }
 
     /// The temporal HUD segment in force.
@@ -699,7 +706,12 @@ impl MapView {
     /// timestamp." A gap frame is therefore not an overlay a key dismisses — it stands until the
     /// cursor is moved somewhere evidence supports, and `None` is what says it was.
     pub fn set_gap(&mut self, lines: Option<Vec<String>>) {
-        self.gap = lines;
+        self.gap = lines.map(|lines| {
+            lines
+                .iter()
+                .map(|line| ono_render::sanitise(line))
+                .collect()
+        });
     }
 
     /// Whether the cursor is inside a coverage gap (v0.5 §18.6).
@@ -1034,14 +1046,8 @@ impl MapView {
 /// query crate, which it does not depend on.
 const MAX_ZOOM: u8 = 4;
 
-/// Cuts a line to `width` whole characters, so nothing is drawn past the right edge (§39.3).
+/// Cuts a line to `width` cells, so nothing is drawn past the right edge (§39.3), with the one
+/// visible marker where it was cut (v0.7 §15.3, ADR-1143).
 fn clip(line: &str, width: usize) -> String {
-    if line.chars().count() <= width {
-        return line.trim_end().to_owned();
-    }
-    line.chars()
-        .take(width)
-        .collect::<String>()
-        .trim_end()
-        .to_owned()
+    ono_render::truncate(line.trim_end(), width)
 }
