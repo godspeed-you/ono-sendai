@@ -915,6 +915,9 @@ accident:
 - **F19** — `is_executable_file` tests `mode & 0o111` rather than `access(X_OK)`.
 - **F20** — `FdPlan::normalise` opens `/dev/null` in a loop up to the target descriptor, so
   `9999>file` costs ten thousand opens. Self-inflicted.
+- **YAML bidi** (F1-SEC S2, 2026-11-30) — `to yaml` writes a bidi override or another format
+  character as it is: YAML's escapes exist only in double-quoted scalars and the emitter chooses
+  the style. C1 and DEL are escaped by the emitter; `to json` escapes all of them (ADR-1168).
 
 ### What the security review attacked and could not defeat (as of 2026-08-26)
 

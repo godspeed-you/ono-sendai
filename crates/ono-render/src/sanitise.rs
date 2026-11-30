@@ -103,34 +103,8 @@ fn unsafe_character(character: char) -> bool {
     character.is_control() || format_character(character)
 }
 
-/// The Unicode `Cf` (format) characters, and the line and paragraph separators.
-///
-/// The table is Unicode 16's `Cf` list. A format character draws nothing of its own; each of them
-/// either steers how the text around it is drawn or is invisible, and neither is something a value
-/// should be able to do to the screen unannounced.
+/// The Unicode `Cf` (format) characters, and the line and paragraph separators: the one table,
+/// kept beside the JSON writer that escapes the same characters (ADR-1168).
 fn format_character(character: char) -> bool {
-    matches!(
-        character,
-        '\u{00ad}'
-            | '\u{0600}'..='\u{0605}'
-            | '\u{061c}'
-            | '\u{06dd}'
-            | '\u{070f}'
-            | '\u{0890}'..='\u{0891}'
-            | '\u{08e2}'
-            | '\u{180e}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206f}'
-            | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{110bd}'
-            | '\u{110cd}'
-            | '\u{13430}'..='\u{1343f}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0001}'
-            | '\u{e0020}'..='\u{e007f}'
-    )
+    ono_value::is_format_character(character)
 }

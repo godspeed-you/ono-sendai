@@ -220,11 +220,13 @@ fn serialize(format: &str, values: &[Value], options: &Options) -> Result<Vec<Va
     let text = match format {
         "json" => {
             let json = ono_value::to_json_data(&Value::list(rendered));
-            if options.pretty {
+            // DEL, C1 and the format characters as `\u` escapes: the same JSON value, and bytes
+            // that hold nothing a terminal acts on, whatever the sink (v0.7 §27; ADR-1168).
+            ono_value::escape_invisible_json(if options.pretty {
                 serde_json::to_string_pretty(&json).map_err(json_failed)?
             } else {
                 serde_json::to_string(&json).map_err(json_failed)?
-            }
+            })
         }
         "yaml" => ono_value::to_yaml_data(&Value::list(rendered))?,
         "csv" => ono_value::to_csv(&rendered)?,
@@ -271,7 +273,10 @@ fn json_lines(
                 StreamEvent::Value(value) => {
                     let value = if human { humanise(&value) } else { value };
                     match serde_json::to_string(&ono_value::to_json_data(&value)) {
-                        Ok(line) => sink.send(Value::string(&line)).await.is_ok(),
+                        Ok(line) => sink
+                            .send(Value::string(&ono_value::escape_invisible_json(line)))
+                            .await
+                            .is_ok(),
                         Err(error) => sink.fail(json_failed(error)).await.is_ok(),
                     }
                 }

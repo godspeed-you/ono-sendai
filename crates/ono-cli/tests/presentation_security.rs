@@ -185,3 +185,49 @@ fn should_redact_in_rich_what_plain_redacts() {
         );
     }
 }
+
+#[test]
+fn should_write_json_that_carries_no_raw_c1_del_or_format_character() {
+    // F1-SEC S2: `to json` wrote DEL, the one-byte C1 controls (U+009B is a CSI to a terminal that
+    // honours C1) and bidi overrides raw, wherever its bytes went — a terminal included. Each is
+    // written as a `\u` escape, which is the same JSON value (RFC 8259 §7), so serialisation
+    // stays independent of the sink (v0.7 §27; ADR-1168).
+    let hostile = "a\u{9b}31mb\u{202e}c\u{7f}d\u{200b}e\u{2028}f\u{e0041}g";
+    let document = serde_json::json!([{ "n": hostile, hostile: 1 }]).to_string();
+    for serializer in ["to json", "to json --pretty", "to jsonl"] {
+        let run = Shell::new()
+            .stdin(document.as_bytes())
+            .args(["-c", &format!("from json | {serializer}")])
+            .run();
+        run.assert_success();
+        let written = run.stdout();
+        for raw in [
+            '\u{9b}',
+            '\u{7f}',
+            '\u{202e}',
+            '\u{200b}',
+            '\u{2028}',
+            '\u{e0041}',
+        ] {
+            assert!(
+                !written.contains(raw),
+                "`{serializer}` wrote {raw:?} raw: {written:?}"
+            );
+        }
+        // The same value: read back, it is the document that went in.
+        let first = written
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or_default();
+        let read: serde_json::Value = if serializer == "to jsonl" {
+            serde_json::from_str(first).expect("a JSON line")
+        } else {
+            serde_json::from_str::<serde_json::Value>(written).expect("a JSON document")[0].clone()
+        };
+        assert_eq!(read["n"], hostile, "`{serializer}`: {written:?}");
+        assert_eq!(
+            read[hostile], 1,
+            "a key is escaped the same way: {written:?}"
+        );
+    }
+}
