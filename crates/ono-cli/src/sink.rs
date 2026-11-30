@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use ono_pipeline::{StreamEvent, ValueStream};
 use ono_render::{
-    Layout, Presentation, PresentationDescriptor, Renderer, Request, Theme, View, ViewFamily,
+    Layout, Node, Presentation, PresentationDescriptor, Renderer, Request, Theme, View, ViewFamily,
 };
 #[cfg(feature = "change")]
 use ono_value::RecordValue;
@@ -147,24 +147,31 @@ impl Sink {
         }
         let descriptor = PresentationDescriptor::compile(values, &request);
 
-        if let Some(lines) = self.render_family(
+        let mut layout = Layout::new(self.width);
+        if let Some(max_rows) = self.max_rows {
+            layout = layout.max_rows(max_rows);
+        }
+        // Either way the output is nodes of the one host view tree (ADR-1158): a domain family's
+        // own lines as text, a graph as its trees, everything else as the built-in view's nodes.
+        if let Some(nodes) = self.render_family(
             descriptor.view(),
             values,
             #[cfg(feature = "change")]
             timeline,
         ) {
-            return lines;
-        }
-        let renderer = Renderer::new();
-        let mut layout = Layout::new(self.width);
-        if let Some(max_rows) = self.max_rows {
-            layout = layout.max_rows(max_rows);
+            return layout.render_nodes_styled(&nodes, &self.theme, self.presentation);
         }
         let view = descriptor.view().builtin().unwrap_or(View::Table);
-        layout.render_view_styled(&renderer, values, view, &self.theme, self.presentation)
+        layout.render_view_styled(
+            &Renderer::new(),
+            values,
+            view,
+            &self.theme,
+            self.presentation,
+        )
     }
 
-    /// The lines a domain view family draws for `values`, or `None` where the family is a
+    /// The nodes a domain view family draws `values` as, or `None` where the family is a
     /// built-in one or cannot draw these values.
     ///
     /// Each family is presentation over a structured record its own renderer knows (spec §42.1,
@@ -175,7 +182,7 @@ impl Sink {
         family: ViewFamily,
         values: &[Value],
         #[cfg(feature = "change")] timeline: Option<RecordValue>,
-    ) -> Option<Vec<String>> {
+    ) -> Option<Vec<Node>> {
         let single = match values {
             [value] => value.as_record().ok(),
             _ => None,
@@ -188,30 +195,22 @@ impl Sink {
             ViewFamily::ExecutionPlan => {
                 let [value] = values else { return None };
                 single?;
-                Some(
+                Some(vec![Node::text(
                     ono_command::render_plan(value)
                         .iter()
-                        .map(|line| ono_render::sanitise(line))
-                        .collect(),
-                )
+                        .map(|line| ono_render::sanitise(line)),
+                )])
             }
             // A graph never renders as a table (spec §13.6): its record revives and draws as the
             // trees it holds, wherever it came from — a live trace, a file, a pipe.
             ViewFamily::Graph => {
                 let graph = ono_graph::Graph::from_record(single?).ok()?;
-                let layout = Layout::new(self.width);
-                Some(
-                    graph
-                        .trees()
-                        .iter()
-                        .flat_map(|tree| {
-                            layout.render_tree_styled(tree, &self.theme, self.presentation)
-                        })
-                        .collect(),
-                )
+                Some(vec![Node::Graph(graph.trees().to_vec())])
             }
             #[cfg(feature = "change")]
-            _ => self.render_tier_family(family, values, single, timeline),
+            _ => self
+                .render_tier_family(family, values, single, timeline)
+                .map(|lines| vec![Node::text(lines)]),
             #[cfg(not(feature = "change"))]
             _ => None,
         }
