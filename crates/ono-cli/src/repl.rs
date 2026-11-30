@@ -795,7 +795,8 @@ fn short_path(path: &std::path::Path, home: Option<&std::path::Path>) -> String 
             format!("~/{}", rest.display())
         };
     }
-    if shown.chars().count() <= BUDGET {
+    // Measured in the cells the terminal draws (v0.7 §20.3, ADR-1143).
+    if ono_render::display_width(&shown) <= BUDGET {
         return shown;
     }
 
@@ -820,13 +821,15 @@ fn short_path(path: &std::path::Path, home: Option<&std::path::Path>) -> String 
         }
     };
     for index in 0..parts.len() - 1 {
-        parts[index] = match parts[index].chars().next() {
+        // Whole grapheme clusters, so a shrunk component keeps its first letter's accents.
+        let shrunk = match ono_render::graphemes(&parts[index]).next() {
             // A leading dot is part of the name, not decoration, so `.config` keeps two.
-            Some('.') => parts[index].chars().take(2).collect(),
-            Some(first) => first.to_string(),
+            Some(".") => ono_render::graphemes(&parts[index]).take(2).collect(),
+            Some(first) => first.to_owned(),
             None => String::new(),
         };
-        if render(&parts).chars().count() <= BUDGET {
+        parts[index] = shrunk;
+        if ono_render::display_width(&render(&parts)) <= BUDGET {
             break;
         }
     }
@@ -1381,6 +1384,28 @@ mod tests {
         assert!(
             shown.contains("ono-sendai") || shown.contains("crates"),
             "the components nearest the end must survive, got {shown}"
+        );
+    }
+
+    #[test]
+    fn should_measure_the_prompt_path_in_display_cells() {
+        // v0.7 §20.3 (ADR-1143): the prompt's budget is the cells the terminal draws. A path of
+        // CJK names is twice as wide as it has characters, and one with combining marks is
+        // narrower — each is shrunk exactly as far as its drawn width demands.
+        let wide = short_path(
+            Path::new("/データ/プロジェクト/東京サーバー/設定ファイル"),
+            None,
+        );
+        assert!(
+            ono_render::display_width(&wide) <= 32,
+            "got {wide} ({} cells)",
+            ono_render::display_width(&wide)
+        );
+        let combining = "/e\u{301}\u{302}\u{303}te\u{301}\u{302}\u{303}/a\u{300}\u{301}\u{302}ge\u{301}\u{302}\u{303}/o\u{308}\u{301}\u{302}l/u\u{308}\u{301}\u{302}ber";
+        assert_eq!(
+            short_path(Path::new(combining), None),
+            combining,
+            "20 cells fit whole, however many characters draw them"
         );
     }
 

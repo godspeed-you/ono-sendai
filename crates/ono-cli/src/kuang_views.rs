@@ -318,7 +318,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
             } else {
                 format!("{line} {word}")
             };
-            if next.chars().count() > width && !line.is_empty() {
+            if ono_render::display_width(&next) > width && !line.is_empty() {
                 lines.push(line);
                 line = word.to_owned();
             } else {
@@ -521,7 +521,7 @@ fn key_value(node: &Json, width: usize, theme: &Theme) -> Vec<String> {
     };
     let key_width = pairs
         .iter()
-        .map(|(key, _)| key.chars().count())
+        .map(|(key, _)| ono_render::display_width(key))
         .max()
         .unwrap_or(0);
     for (key, value) in pairs {
@@ -561,7 +561,7 @@ fn sparkline(node: &Json, width: usize) -> Vec<String> {
     let room = width.saturating_sub(if title.is_empty() {
         0
     } else {
-        title.chars().count() + 1
+        ono_render::display_width(&title) + 1
     });
     let skip = values.len().saturating_sub(room);
     let shown = &values[skip..];
@@ -597,7 +597,9 @@ fn gauge(node: &Json, width: usize, theme: &Theme) -> Vec<String> {
         .unwrap_or(100.0);
     let ratio = (value / max).clamp(0.0, 1.0);
     let label = clean(&text(node, "label"));
-    let bar_width = width.saturating_sub(label.chars().count() + 8).max(4);
+    let bar_width = width
+        .saturating_sub(ono_render::display_width(&label) + 8)
+        .max(4);
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -825,6 +827,65 @@ mod tests {
         assert_eq!(lines.len(), 5);
         assert_eq!(lines[0], "body");
         assert!(lines[4].contains("status"));
+    }
+
+    /// `line` without its SGR sequences: what the terminal draws.
+    fn strip_sgr(line: &str) -> String {
+        let mut drawn = String::new();
+        let mut characters = line.chars();
+        while let Some(character) = characters.next() {
+            if character == '\u{1b}' {
+                for next in characters.by_ref() {
+                    if next == 'm' {
+                        break;
+                    }
+                }
+            } else {
+                drawn.push(character);
+            }
+        }
+        drawn
+    }
+
+    #[test]
+    fn should_measure_wide_text_in_display_cells() {
+        // v0.7 §20.3 (ADR-1143): a package's CJK text and combining marks are measured in the
+        // cells the terminal draws, so a wide title or label never pushes a line past the edge,
+        // a paragraph wraps before it, and keys line up by what the eye sees.
+        let width = 30;
+        for tree in [
+            json!({"component": "Text", "text": "東京 大阪 名古屋 札幌 福岡 京都 神戸 横浜 仙台"}),
+            json!({"component": "Sparkline", "title": "東京サーバーの負荷", "values": (0..40).collect::<Vec<_>>()}),
+            json!({"component": "Gauge", "value": 42, "label": "東京の負荷"}),
+        ] {
+            let lines = render(&tree, width, 10, &plain());
+            for line in &lines {
+                let drawn = strip_sgr(line);
+                assert!(
+                    ono_render::display_width(&drawn) <= width,
+                    "{tree}: {line:?} is {} cells, past {width}",
+                    ono_render::display_width(&drawn)
+                );
+                assert!(!line.contains("..."), "{tree}: wrapped, not cut: {line:?}");
+            }
+        }
+        let lines = render(
+            &json!({"component": "KeyValue", "pairs": [["名前", "a"], ["cafe\u{301}", "b"], ["id", "c"]]}),
+            width,
+            10,
+            &plain(),
+        );
+        let columns: Vec<usize> = lines
+            .iter()
+            .map(|line| {
+                let at = line.rfind("  ").expect("a key and its value") + 2;
+                ono_render::display_width(&line[..at])
+            })
+            .collect();
+        assert!(
+            columns.windows(2).all(|pair| pair[0] == pair[1]),
+            "the values start in one column: {lines:?}"
+        );
     }
 
     #[test]

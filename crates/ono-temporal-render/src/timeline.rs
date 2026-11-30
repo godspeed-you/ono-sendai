@@ -9,6 +9,7 @@
 //! events exist on both sides." So gaps are merged into the row sequence by their own start
 //! instant and never filtered by whether the interval looks busy.
 
+use ono_render::display_width;
 use ono_value::{RecordValue, Value};
 
 use crate::{
@@ -91,7 +92,7 @@ fn header(view: &RecordValue, width: usize, options: &RenderOptions) -> String {
     // §19.2 draws the window as a span between its ends. The rule is filler: it carries no
     // meaning colour or a glyph would have to carry instead (§45.2).
     let head = format!(" {place}   {from} ");
-    let taken = head.chars().count() + until.chars().count() + 1;
+    let taken = display_width(&head) + display_width(&until) + 1;
     if width > taken + 3 {
         return format!("{head}{} {until}", "-".repeat(width - taken - 1));
     }
@@ -173,7 +174,7 @@ fn legend(width: usize) -> Vec<String> {
         } else {
             format!("{line}  {key}")
         };
-        if next.chars().count() > width && !line.is_empty() {
+        if display_width(&next) > width && !line.is_empty() {
             lines.push(line);
             line = format!(" {key}");
         } else {
@@ -547,16 +548,16 @@ fn compose(
     } else {
         format!(" {description}")
     };
-    let taken = base.chars().count() + body.chars().count();
+    let taken = display_width(&base) + display_width(&body);
 
     for tail in [&tagged, &bare] {
-        if taken + tail.chars().count() <= width {
+        if taken + display_width(tail) <= width {
             return fit(&format!("{base}{body}{tail}"), width);
         }
     }
     // Neither tail leaves room for the whole description, so the description is what gives way
     // and the reference stays (§11.6).
-    let room = width.saturating_sub(base.chars().count() + bare.chars().count());
+    let room = width.saturating_sub(display_width(&base) + display_width(&bare));
     if !description.is_empty() && room >= 2 {
         return fit(
             &format!("{base} {}{bare}", pad(description, room - 1)),

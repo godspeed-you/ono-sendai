@@ -3892,8 +3892,13 @@ Conventions this subsection relies on:
       #228) — `xtask/tests/presentation_evidence.rs::should_find_no_terminal_check_outside_the_capability_layer`.
 - [x] **One grapheme and display-width implementation.** Every renderer, the editor caret and the
       diagnostic caret measure with one function; tests cover ASCII, accented Latin, CJK wide
-      characters, combining marks, emoji and ambiguous-width text (§10.6, §20.3, §45.5, #228) —
+      characters, combining marks, emoji and ambiguous-width text, and the renderers that lay text
+      out — the timeline, a package's view, the prompt's path — measure with it (§10.6, §20.3,
+      §45.5, #228) —
       `crates/ono-render/tests/width.rs::should_measure_every_script_of_the_matrix_the_same_way_everywhere`,
+      `crates/ono-temporal-render/tests/timeline.rs::should_measure_wide_and_combining_text_in_display_cells_at_every_width`,
+      `crates/ono-cli/src/kuang_views.rs::should_measure_wide_text_in_display_cells`,
+      `crates/ono-cli/src/repl.rs::should_measure_the_prompt_path_in_display_cells`,
       case `505-unicode-width-matrix`.
 - [x] **Bracketed paste where the terminal has it.** A pasted multiline text is not executed line
       by line on its newlines; it is parsed and committed by the normal rules (§20.5, #228) —
