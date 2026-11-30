@@ -112,7 +112,7 @@ fn should_refuse_a_presentation_word_the_setting_does_not_know() {
 #[test]
 fn should_read_no_color_as_the_environment_layers_render_color_never() {
     let dir = scratch();
-    for value in ["1", ""] {
+    for value in ["1", "yes", "0"] {
         let record = setting(isolated(&dir).env("NO_COLOR", value), "render.color");
         assert_eq!(
             effective(&record),
@@ -120,6 +120,18 @@ fn should_read_no_color_as_the_environment_layers_render_color_never() {
             "NO_COLOR={value:?} is render.color=never at the environment layer: {record}"
         );
     }
+}
+
+#[test]
+fn should_leave_colour_alone_when_no_color_is_set_but_empty() {
+    // no-color.org: "when present and not an empty string" (ADR-1129, ADR-1147).
+    let dir = scratch();
+    let record = setting(isolated(&dir).env("NO_COLOR", ""), "render.color");
+    assert_eq!(
+        effective(&record),
+        ("\"auto\"".to_owned(), "default".to_owned()),
+        "an empty NO_COLOR sets nothing: {record}"
+    );
 }
 
 #[test]

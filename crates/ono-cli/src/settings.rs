@@ -1171,14 +1171,17 @@ impl Settings {
         }
     }
 
-    /// Reads `NO_COLOR` as the environment layer's `render.color = never` (PHASE-A D2).
+    /// Reads `NO_COLOR` as the environment layer's `render.color = never` (ADR-1129, ADR-1147).
     ///
-    /// Any value counts, the empty one included, as v0.6 always read it. It is
-    /// applied even where `--no-config` leaves the rest of the environment layer out: it is an
-    /// accessibility convention a person set for every program, not configuration of this one
-    /// (ADR-1142).
+    /// The convention (no-color.org) is that the variable counts when it is present *and not
+    /// empty*; an exported empty `NO_COLOR` leaves colour as it was. It is applied even where
+    /// `--no-config` leaves the rest of the environment layer out: it is an accessibility
+    /// convention a person set for every program, not configuration of this one (ADR-1142).
     pub fn apply_no_color(&mut self, variables: &BTreeMap<OsString, OsString>) {
-        if variables.contains_key(OsStr::new("NO_COLOR")) {
+        if variables
+            .get(OsStr::new("NO_COLOR"))
+            .is_some_and(|value| !value.is_empty())
+        {
             let _ = self.assign(
                 "render.color",
                 Given::Word("never".to_owned()),
