@@ -37,8 +37,15 @@ pub(crate) async fn with_pins(
     for (name, id) in crate::spatial::pins::resolved_pins(&pins, session.index(), now) {
         pins.rebind(&name, id);
     }
-    // A host only a far agent reported keeps its geography while a pin lies in it (R2R-8).
-    ono_spatial_core::space::hold(pins.pins().map(|pin| pin.spatial_id().clone()));
+    // A host only a far agent reported keeps its geography while a pin lies in or under it
+    // (R2R-8, R3-9): the scope a pinned place was observed in names its host.
+    ono_spatial_core::space::hold(pins.pins().map(|pin| {
+        let scope = session
+            .index()
+            .get(pin.spatial_id())
+            .map(|entry| entry.object().scope().clone());
+        (pin.spatial_id().clone(), scope)
+    }));
     session.set_pins(pins);
     Ok(())
 }
@@ -1810,7 +1817,9 @@ impl CommandImpl for Follow {
                         ),
                     )
                     .with_help(
-                        "`follow <relation> --resolve` pays for it (v0.4.1 §34.3). It is                          classified expensive or external, so an orientation `look` leaves it                          discoverable and unloaded (§34.2).",
+                        "`follow <relation> --resolve` pays for it (v0.4.1 §34.3). It is \
+                        classified expensive or external, so an orientation `look` leaves it \
+                        discoverable and unloaded (§34.2).",
                     ));
                 }
                 PermissionState::Unsupported => {
@@ -1913,7 +1922,9 @@ async fn follow_to_linked_host(
             ),
         )
         .with_help(format!(
-            "`follow {relation} --resolve` reads the far sides' connection and address tables              and follows the edge their evidence supports; `map links --connections` does the              same for every connection (v0.4.1 §34.3; ADR-1098)"
+            "`follow {relation} --resolve` reads the far sides' connection and address tables \
+            and follows the edge their evidence supports; `map links --connections` does the \
+            same for every connection (v0.4.1 §34.3; ADR-1098)"
         )));
     }
     let local = session
@@ -1923,7 +1934,8 @@ async fn follow_to_linked_host(
     if !local || session.current_scope().is_remote() {
         return Err(ErrorValue::new(
             ErrorCode::SpatialUnsupported,
-            "a linked host is correlated with this host's own connections; this connection is              on a linked host",
+            "a linked host is correlated with this host's own connections; this connection is \
+            on a linked host",
         )
         .with_help("`home` returns to the local host (spec v0.4 §19.2, ADR-1098)"));
     }
@@ -1956,9 +1968,26 @@ async fn follow_to_linked_host(
         index.clear_withheld(&here, "hosts");
         index.record_edge(reached.edge);
     }
+    // The session was let go while the far sides were read; if it moved meanwhile, a step from
+    // `here` would start where nobody stands (review R3-5). The edge stays recorded — it is a
+    // fact about the connection, wherever the session is — but nothing moves.
+    if session.current_place() != &here {
+        return Err(ErrorValue::new(
+            ErrorCode::SpatialStale,
+            format!(
+                "the session moved while the far sides were read; `follow {relation}` was asked \
+                from {here}, so nothing was followed"
+            ),
+        )
+        .with_help(
+            "the connection's edge to the linked host is recorded; `follow host --resolve` from \
+            the connection place follows it (ADR-1098)",
+        ));
+    }
     let link = reached.link.name.clone();
     ono_core::diagnostic!(
-        "{}: this connection reaches the linked host `{link}` on {} evidence ({}); crossed the          link `{link}`; this place is remote, on host {link}",
+        "{}: this connection reaches the linked host `{link}` on {} evidence ({}); crossed the \
+        link `{link}`; this place is remote, on host {link}",
         ono_core::SHORT_NAME,
         confidence.as_str(),
         reached.basis.as_str()

@@ -178,3 +178,57 @@ theirs. `STORE_LOCK_WAIT`, `MAX_REFUSAL_MESSAGE`, `MAX_REPORTED_HOSTS` and the n
 `crates/ono-remote/tests/limits.rs::should_register_every_fixed_protocol_bound_with_the_figure_the_code_enforces`;
 `crates/ono-cli/tests/agent_startup.rs` asserts the two printed lines. The alternative recorded
 above ("a configurable allowance") stays rejected; "a figure in the code" now has its registry row.
+
+## Amendment (v0.6.6 remediation, review R3-1)
+
+The R2R-2 amendment made a `cancel` cancel without freeing the stream's slot. The client frees its
+own slot the moment it sends the cancel, so the two ends counted differently: a client that
+opened and cancelled streams faster than their producers stopped and their last frames left met
+`remote.protocol_mismatch` "the link already has 256 streams open" for a stream inside its own
+count, each refusal counted against the unread-answer allowance, and past it the connection ended
+with E0602 — where v0.6.5 served every request (reproduced against the stdio agent: 300 cancelled
+`get process` streams then one wanted query → refused; a burst of 1,500 → the agent exited).
+
+Now a stream holds one of two kinds of place:
+
+- **Open.** From its start until it is cancelled or the writer has taken its `end`: at most
+  `max_streams`, and the only count admission looks at. A cancel gives this place back at once,
+  exactly as the client's count does, so a client never meets the refusal for a stream inside its
+  own `max_streams`; only a peer that opens more than that without cancelling does.
+- **Draining.** From the cancel until its producer has stopped and the writer has taken its
+  `end`: at most `max_streams`. When none is free the serving loop waits for one before it reads
+  the next frame — backpressure, not a refusal: the peer is read more slowly, never cut for it.
+  The data frames of a cancelled stream — values, events, failures, outcomes, link tables — are
+  let go unwritten as the writer reaches them (the client drops every frame of a stream it
+  cancelled, `link.rs` `spawn_reader`); its `end` is still written, as in v0.6.5, so every stream
+  is closed on the wire. For a peer that reads, a draining place comes back as soon as the
+  producer has stopped and the writer has got past what was queued before the cancel.
+
+**The invariant.** At most `2 × max_streams × (window + 1)` stream frames are queued, plus
+`max_uncredited_frames` frames no credit governs — 2 × 256 × 33 + 1,024 = **17,920 frames** at the
+default `Limits` — and at most `2 × max_streams` producers run, each started by one request read
+from the peer. A peer that opens and cancels while reading nothing holds every draining place
+behind the frame its writer cannot write, the loop stops reading it, and the write deadline ends
+the connection (`connection.limit_denied`); short failing streams it does not cancel still meet the
+refusal and the allowance (E0602) as before; credit granted without reading still makes a producer
+queue at most its window.
+
+**Numbers in that invariant (review R3-4).** The bound is in frames, each up to
+`max_frame_payload` (1 MiB): it bounds the count of things queued, and so their bytes only as
+frames × the frame limit. The write deadline is on progress (R2R-6) with no overall bound: a peer
+that accepts a byte every 29 s holds the writer for as long as it does — within the bound above —
+and the `flush` after a frame's bytes is bounded only from the last bytes the transport accepted.
+
+Tests: `crates/ono-protocol/tests/outbound.rs` —
+`should_admit_and_answer_a_prompt_reader_that_cancels_streams_in_bulk` and
+`should_admit_and_answer_a_slow_reader_that_cancels_streams_in_bulk` (paused time; 1,024 streams
+opened and cancelled at once, whose producers stop only 100 ms after the cancel, then one wanted
+stream: answered, link alive — red before, refused with "the link already has 256 streams open",
+and for the slow reader the connection was ended), and
+`should_bound_what_a_peer_that_opens_and_cancels_and_reads_nothing_makes_the_agent_hold` (a
+non-reader with one stream it keeps and 20,000 open-and-cancel pairs behind a 1 KiB socket: the
+agent reads at most what its draining places and two buffers hold, then the connection is ended
+and recorded; with the wait for a draining place removed it read all 40,003 frames).
+`should_not_queue_more_than_a_window_for_a_peer_that_grants_credit_without_reading` now also
+asserts the producer filled its window, so it cannot pass with a producer that never ran (R3-7);
+with the per-frame window accounting removed it fails (100,024 values produced).

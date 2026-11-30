@@ -189,3 +189,11 @@ reproduction, `look` then `follow host --resolve`, by all three words: the trail
 `…say_not_permitted_when_the_far_side_refuses_its_tables_to_follow`,
 `…name_resolve_as_the_request_path_of_a_connections_hosts_exit`. Acceptance case 458 follows
 the shell's own link connection from the far agent's process to the far root.
+
+## Amendment (v0.6.6 remediation, review R3-5)
+
+`follow host --resolve` lets the spatial session go while the far sides are read and takes it
+again to place the answer. If the session no longer stands on the connection it was asked from,
+the edge is still recorded on the connection — it is evidence about the connection, wherever the
+session stands — but no step is taken: the command is refused with `spatial.stale` (E1010),
+naming the place it was asked from, rather than recording a step from a place nobody stands on.

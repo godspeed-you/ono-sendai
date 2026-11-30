@@ -179,9 +179,9 @@ struct Geographies {
     /// The hosts learned only because a far agent reported them, oldest first — bounded by
     /// [`MAX_REPORTED_HOSTS`], unlike the hosts this session links to.
     reported: std::collections::VecDeque<SpatialScope>,
-    /// The places the user holds a pin or bookmark on: a reported host one of them is in is never
-    /// forgotten (review R2R-8).
-    held: std::collections::BTreeSet<crate::SpatialId>,
+    /// The places the user holds a pin or bookmark on, with the scope each was observed in where
+    /// it is known: a reported host one of them is in is never forgotten (reviews R2R-8, R3-9).
+    held: Vec<(crate::SpatialId, Option<SpatialScope>)>,
 }
 
 impl Geographies {
@@ -195,7 +195,7 @@ impl Geographies {
             known,
             hosts: Vec::new(),
             reported: std::collections::VecDeque::new(),
-            held: std::collections::BTreeSet::new(),
+            held: Vec::new(),
         }
     }
 
@@ -238,16 +238,21 @@ impl Geographies {
         }
     }
 
-    /// Whether a pinned place lies in `host`'s geography.
+    /// Whether a pinned place lies in `host`'s geography: a canonical space of it, or any place
+    /// whose scope is the host or nested under it — a process, a socket, a container of it.
     fn is_held(&self, host: &SpatialScope) -> bool {
-        self.held.iter().any(|id| {
-            self.known
-                .get(id)
-                .is_some_and(|(_, scope)| scope.as_ref() == Some(host))
+        self.held.iter().any(|(id, scope)| {
+            scope
+                .as_ref()
+                .is_some_and(|scope| scope.host_scope() == host)
+                || self
+                    .known
+                    .get(id)
+                    .is_some_and(|(_, scope)| scope.as_ref() == Some(host))
         })
     }
 
-    fn hold(&mut self, places: impl IntoIterator<Item = crate::SpatialId>) {
+    fn hold(&mut self, places: impl IntoIterator<Item = (crate::SpatialId, Option<SpatialScope>)>) {
         self.held = places.into_iter().collect();
     }
 }
@@ -312,9 +317,10 @@ pub fn learn_reported(scope: &SpatialScope) {
     }
 }
 
-/// Tells the geography which places the user holds a pin or bookmark on: a reported host one of
-/// them lies in is kept however many hosts are reported after it (review R2R-8).
-pub fn hold(places: impl IntoIterator<Item = crate::SpatialId>) {
+/// Tells the geography which places the user holds a pin or bookmark on, each with the scope it
+/// was observed in where that is known: a reported host one of them lies in or under is kept
+/// however many hosts are reported after it (reviews R2R-8, R3-9).
+pub fn hold(places: impl IntoIterator<Item = (crate::SpatialId, Option<SpatialScope>)>) {
     if let Ok(mut geographies) = geographies().write() {
         geographies.hold(places);
     }
@@ -789,12 +795,37 @@ mod reported_hosts {
     }
 
     #[test]
+    fn should_never_forget_a_reported_host_a_pin_on_a_place_below_it_is_held_on() {
+        // Review R3-9: a pin is on a process or a socket of the host far more often than on its
+        // root, and such a place is no canonical space of the geography.
+        let mut geographies = Geographies::local();
+        let pinned = host("pinned");
+        geographies.learn_reported(&pinned);
+        let process = crate::SpatialIdentity::stable(
+            crate::SpatialType::Process,
+            [("host", "pinned"), ("pid", "4419")],
+        )
+        .spatial_id();
+        let inside = pinned.nest(crate::ScopeKind::Container, "web");
+        geographies.hold([(process, Some(inside))]);
+        for index in 0..MAX_REPORTED_HOSTS + 10 {
+            geographies.learn_reported(&host(&format!("reported-{index}")));
+        }
+        assert!(
+            geographies
+                .known
+                .contains_key(&root().spatial_id_in(Some(&pinned))),
+            "a host a pin lies under keeps its geography"
+        );
+    }
+
+    #[test]
     fn should_never_forget_a_reported_host_a_pin_is_held_under() {
         let mut geographies = Geographies::local();
         let pinned = host("pinned");
         geographies.learn_reported(&pinned);
         let place = root().spatial_id_in(Some(&pinned));
-        geographies.hold([place.clone()]);
+        geographies.hold([(place.clone(), None)]);
         for index in 0..MAX_REPORTED_HOSTS + 10 {
             geographies.learn_reported(&host(&format!("reported-{index}")));
         }

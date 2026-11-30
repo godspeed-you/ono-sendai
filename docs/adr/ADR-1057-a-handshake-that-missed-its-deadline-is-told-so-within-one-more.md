@@ -207,3 +207,23 @@ now waits for the stranger's refusal to be recorded and its pending slot release
 behaviour; its assertions are unchanged (the late `Hello` still reads E1202). Against the
 listening binary, the reviewer's `strangers.py` with 17 fresh keys: all 17 and an 18th complete
 TLS, and each stranger already holds its 351-byte refusal followed by end of stream.
+
+## Amendment (v0.6.6 remediation, review R3-3)
+
+The R2R-5 amendment says that past `MAX_LINGERING_REFUSALS` a refused socket "is closed as soon
+as its refusal is written". What that costs a stranger is stated here: closing a socket while the
+peer's own bytes are still unread makes the kernel answer with a reset, and a reset that arrives
+before the peer has read the `Reject` can destroy it. So while 64 refused sockets already
+linger, a further stranger that keeps sending after TLS may see a closed or reset connection
+instead of its refusal (reproduced: strangers sending a `Hello` and 20 KB more, 64 others
+lingering — 15 of 20 read the `Reject`, 5 met end of stream or a reset). That is accepted:
+
+- it changes only *how* the stranger learns it was refused, never *whether* it is served — the
+  connection is refused either way, nothing is negotiated and nothing is disclosed;
+- it happens only while 64 other refused peers are being read out, which is a flood of
+  strangers, and the alternative — reading every refused socket out however many there are —
+  is the unbounded per-stranger cost the bound exists to remove;
+- a real `ono` client sends its `Hello` and then waits for the answer, so it has nothing unread
+  in flight and reads its refusal (the shipped `link host` printed E1202 five times of five with
+  64 strangers lingering), and authorized clients link normally meanwhile (80 strangers
+  lingering).

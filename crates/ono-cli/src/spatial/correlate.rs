@@ -413,7 +413,10 @@ pub async fn follow(
                 Value::list(names.iter().map(|name| Value::string(name))),
             )
             .with_help(
-                "the evidence cannot tell these links apart, or a partial table cannot exclude                  one, so nothing is picked (spec v0.4 §14.5); `map links --connections` shows                  what each link let this session read, and `jump <link>` stands on the one you                  mean (ADR-1098)",
+                "the evidence cannot tell these links apart, or a partial table cannot exclude \
+                one, so nothing is picked (spec v0.4 §14.5); `map links --connections` shows \
+                what each link let this session read, and `jump <link>` stands on the one you \
+                mean (ADR-1098)",
             ))
         }
         Verdict::Nowhere => {
@@ -433,7 +436,8 @@ pub async fn follow(
                 (
                     ono_core::ErrorCode::SpatialPermissionDenied,
                     format!(
-                        "no linked host is known to be reached by this connection, and {} did not                          permit its tables to be read (not_permitted), so it cannot be excluded",
+                        "no linked host is known to be reached by this connection, and {} did not \
+                        permit its tables to be read (not_permitted), so it cannot be excluded",
                         refused.join(", ")
                     ),
                 )
@@ -441,21 +445,24 @@ pub async fn follow(
                 (
                     ono_core::ErrorCode::SpatialRemoteUnavailable,
                     format!(
-                        "no linked host is known to be reached by this connection, and the                          tables of {} were partial or unavailable, so it cannot be excluded",
+                        "no linked host is known to be reached by this connection, and the \
+                        tables of {} were partial or unavailable, so it cannot be excluded",
                         incomplete.join(", ")
                     ),
                 )
             } else if whole.is_empty() {
                 (
                     ono_core::ErrorCode::SpatialRemoteUnavailable,
-                    "no linked host is known to be reached by this connection: no link this                      session holds is connected and answered by an agent"
+                    "no linked host is known to be reached by this connection: no link this \
+                    session holds is connected and answered by an agent"
                         .to_owned(),
                 )
             } else {
                 (
                     ono_core::ErrorCode::SpatialNoRelation,
                     format!(
-                        "no linked host is known to be reached by this connection: the tables of                          {} hold no evidence of it",
+                        "no linked host is known to be reached by this connection: the tables of \
+                        {} hold no evidence of it",
                         whole.join(", ")
                     ),
                 )
@@ -463,7 +470,8 @@ pub async fn follow(
             Err(ErrorValue::new(code, message)
                 .with_metadata("details", Value::list(read))
                 .with_help(
-                    "`details` says what each link let this session read; `map links                      --connections` reads the same for every connection (ADR-1098)",
+                    "`details` says what each link let this session read; `map links \
+                    --connections` reads the same for every connection (ADR-1098)",
                 ))
         }
     }
