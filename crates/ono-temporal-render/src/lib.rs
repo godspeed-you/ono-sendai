@@ -239,10 +239,12 @@ pub(crate) fn refers_to(stored: &str, event_id: &str) -> bool {
     !trimmed.is_empty() && body.starts_with(trimmed)
 }
 
-/// A value as a person reads it, with an unknown staying the word `unknown` (v0.2 §10.5).
+/// A value as a person reads it, with an unknown staying the word `unknown` (v0.2 §10.5): a field
+/// a temporal view has no value for at an instant was not recorded, which is the semantic unknown
+/// ADR-1160 gives its one marker.
 pub(crate) fn value_text(value: &Value) -> String {
     match value {
-        Value::Null => "unknown".to_owned(),
+        Value::Null => ono_render::UNKNOWN_TEXT.to_owned(),
         // v0.2 §33.5 asks for the human form where a renderer is what is doing the asking:
         // `512.00 MiB` and `4m 12s` read as themselves, and the canonical spelling stays what
         // `to json` and `to text` write.
