@@ -26,6 +26,7 @@
 
 #![forbid(unsafe_code)]
 
+mod descriptor;
 mod family;
 mod presentation;
 mod table;
@@ -33,6 +34,10 @@ mod theme;
 mod tree;
 mod value;
 
+pub use descriptor::{
+    Density, FieldPresentation, Importance, PresentationDescriptor, Request, Tier, Truncation,
+    WidthPolicy, annotation_token,
+};
 pub use family::ViewFamily;
 pub use presentation::Presentation;
 pub use table::{Align, Cell, Column, Detail, Layout, Table};

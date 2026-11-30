@@ -26,10 +26,12 @@ macro_rules! tokens {
         }
 
         impl Token {
-            /// Every token of spec §44, in the order it lists them.
+            /// Every token: spec §44's twenty-two in the order it lists them, then the two the
+            /// tree added beside them (`ui.value.path`, `ui.value.timestamp`) and the three gap
+            /// tokens of v0.7 §7.4 (ADR-1133).
             pub const ALL: &'static [Token] = &[ $( Token::$variant, )* ];
 
-            /// The token's name, spelled as spec §44 spells it.
+            /// The token's name, spelled `ui.*` as spec §44 spells its own.
             #[must_use]
             pub const fn name(self) -> &'static str {
                 match self { $( Token::$variant => $name, )* }
@@ -63,6 +65,9 @@ tokens! {
     GraphEdgeInferred => "ui.graph.edge_inferred", "An inferred relationship (spec §22.2).";
     Path => "ui.value.path", "A filesystem path.";
     Timestamp => "ui.value.timestamp", "A point in time.";
+    Identity => "ui.identity", "The fields that identify an object (v0.7 §7.4 IDENTITY, ADR-1133).";
+    Risk => "ui.risk", "A v0.6 risk class (v0.7 §7.4 RISK, ADR-1133); never `ui.danger`.";
+    Unknown => "ui.unknown", "A semantic unknown, distinct from a null value (v0.7 §7.4 UNKNOWN, §14.3).";
 }
 
 impl Token {
@@ -698,6 +703,18 @@ impl Default for Theme {
                 ),
                 (Token::Path, Style::color(Color::Indexed(109))),
                 (Token::Timestamp, Style::color(Color::Indexed(244))),
+                // ADR-1133's three gap tokens. Identity is emphasis and says nothing a marker
+                // could add; a risk and an unknown are meanings a reader without colour still
+                // needs (ADR-0332, ADR-0558).
+                (Token::Identity, Style::color(Color::Default).bold()),
+                (
+                    Token::Risk,
+                    Style::color(Color::Indexed(209)).bold().with_marker("risk"),
+                ),
+                (
+                    Token::Unknown,
+                    Style::color(Color::Indexed(244)).dim().with_marker("?"),
+                ),
             ],
         }
     }
