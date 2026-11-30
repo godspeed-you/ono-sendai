@@ -217,7 +217,7 @@ pub const CATALOGUE: &[SettingSpec] = &[
     SettingSpec {
         key: "render.table.max_rows",
         ty: SettingType::Int,
-        description: "How many rows a rendered table shows before a visible `... N more` line (spec §13.3); 0 shows every row.",
+        description: "How many rows a table shows at a terminal before a `showing N of M values` note says the rest were left out of the display only (spec §13.3, ADR-1159); a pipe or a file gets every row; 0 shows every row.",
         default: DefaultValue::Int(1000),
         range: None,
     },

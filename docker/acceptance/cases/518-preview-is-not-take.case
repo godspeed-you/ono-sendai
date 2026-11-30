@@ -1,0 +1,48 @@
+# v0.7 §15.5, §15.6 (ADR-1159): `get process | take 2` changes the result; a renderer showing two
+# of many changes only the display, and a person must be able to tell the two apart. At a terminal
+# `render.table.max_rows` is a preview that ends with `showing N of M values (… more hidden from
+# display only)`; `take` prints no such note; a pipe and a file are not a display and get every
+# value (§8.1, §27.3). The terminal runs are nested under script(1), which gives `ono` a real
+# terminal and keeps a transcript to check.
+case: a display preview is never mistaken for take, and a pipe or a file gets every value
+timeout: 90
+env: NO_COLOR=1
+run: |
+  at_a_terminal() {
+    script -q -e -c "stty cols 120 rows 40; ono --no-config -c '$1'" /tmp/transcript-518 >/dev/null 2>&1 || true
+    tr -d '\r' < /tmp/transcript-518
+  }
+
+  echo "== at a terminal the row limit is a preview, and it says so =="
+  preview=$(at_a_terminal 'set config render.table.max_rows = 1; get process')
+  note=$(printf '%s\n' "$preview" | grep '^showing 1 of ' | sed 's/[0-9][0-9]*/N/g')
+  if [ "$note" = "showing N of N values (N more hidden from display only)" ]; then
+    echo "PROVED preview-note: $note"
+  else
+    echo "FAILED preview-note"; printf '%s\n' "$preview" | tail -5
+  fi
+
+  echo "== take is a pipeline operation, and prints no note =="
+  taken=$(at_a_terminal 'get process | take 2')
+  if printf '%s\n' "$taken" | grep -q 'hidden from display'; then
+    echo "FAILED take-is-silent"; printf '%s\n' "$taken"
+  elif [ "$(printf '%s\n' "$taken" | grep -cE '^ *[0-9]+  ')" -eq 2 ]; then
+    echo "PROVED take-is-silent: the two values take kept, and no note"
+  else
+    echo "FAILED take-rows"; printf '%s\n' "$taken"
+  fi
+
+  echo "== a pipe and a file get every value =="
+  piped=$(ono --no-config -c 'set config render.table.max_rows = 1; get process' | wc -l)
+  ono --no-config -c 'set config render.table.max_rows = 1; get process' > /tmp/procs-518.txt
+  filed=$(wc -l < /tmp/procs-518.txt)
+  if [ "$piped" -gt 2 ] && [ "$filed" -gt 2 ] && ! grep -q 'hidden from display' /tmp/procs-518.txt; then
+    echo "PROVED pipe-and-file-get-every-value"
+  else
+    echo "FAILED pipe-and-file: piped=$piped filed=$filed"; cat /tmp/procs-518.txt
+  fi
+exit: 0
+stdout-contains: PROVED preview-note: showing N of N values (N more hidden from display only)
+stdout-contains: PROVED take-is-silent
+stdout-contains: PROVED pipe-and-file-get-every-value
+stdout-not-contains: FAILED

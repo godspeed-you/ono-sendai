@@ -216,7 +216,8 @@ impl Layout {
         }
     }
 
-    /// Shows at most `max_rows` rows, followed by a note saying how many were left out.
+    /// Shows at most `max_rows` rows or records — a display preview — followed by a note saying
+    /// how many values exist and that the rest were left out of the display only (ADR-1159).
     #[must_use]
     pub fn max_rows(mut self, max_rows: usize) -> Self {
         self.max_rows = Some(max_rows);
@@ -499,9 +500,8 @@ impl Layout {
                     }
                     lines.extend(self.node_with(item, paint));
                 }
-                let omitted = items.len() - shown;
-                if omitted > 0 {
-                    lines.push(self.paint_line(&format!("... {omitted} more"), Token::Dim, paint));
+                if shown < items.len() {
+                    lines.push(self.preview_note(shown, items.len(), paint));
                 }
                 lines
             }
@@ -623,9 +623,25 @@ impl Layout {
         };
 
         if omitted > 0 {
-            lines.push(self.paint_line(&format!("... {omitted} more"), Token::Dim, paint));
+            lines.push(self.preview_note(shown, table.rows.len(), paint));
         }
         lines
+    }
+
+    /// The line that ends a bounded display preview (v0.7 §15.5, §15.6; ADR-1159).
+    ///
+    /// It says how many values were shown, how many exist and that the rest were left out of the
+    /// display only, so it cannot be read as `take`: a `take` changes the result and prints
+    /// nothing at all.
+    fn preview_note(&self, shown: usize, total: usize, paint: Option<Paint<'_>>) -> String {
+        self.paint_line(
+            &format!(
+                "showing {shown} of {total} values ({} more hidden from display only)",
+                total - shown
+            ),
+            Token::Dim,
+            paint,
+        )
     }
 
     /// The width to give each column, or `None` when even the minimum does not fit.

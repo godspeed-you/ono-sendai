@@ -153,9 +153,10 @@ fn should_respect_the_row_limit_for_the_rows_of_a_hierarchy() {
             "  1  init          root",
             " 20  +-- sshd      root",
             " 30  |   +-- bash  root",
-            "... 3 more",
+            "showing 3 of 6 values (3 more hidden from display only)",
         ],
-        "`render.table.max_rows` counts the rows drawn, descendants included (review C7c)"
+        "`render.table.max_rows` counts the rows drawn, descendants included (review C7c); the \
+         note says the rest were left out of the display only (ADR-1159)"
     );
 }
 

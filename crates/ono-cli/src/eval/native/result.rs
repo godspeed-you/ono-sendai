@@ -491,7 +491,7 @@ pub(super) fn write_result(
             let bytes = if serialised {
                 bytes_of(values)
             } else {
-                rendered_bytes(values, table_row_limit(session))
+                rendered_bytes(values)
             };
             match file.write_all(&bytes).and_then(|()| file.flush()) {
                 Ok(()) => Ok(ExitStatus::SUCCESS),
@@ -542,14 +542,11 @@ pub(super) fn table_row_limit(session: &Session) -> Option<usize> {
         .filter(|rows| *rows > 0)
 }
 
-/// The rendered form, laid out at the fixed width a file gets (spec §4.6).
-pub(super) fn rendered_bytes(values: &[Value], max_rows: Option<usize>) -> Vec<u8> {
+/// The rendered form, laid out at the fixed width a file gets (spec §4.6), every value of it: a
+/// file is not a display, and `render.table.max_rows` bounds only a display (ADR-1159).
+pub(super) fn rendered_bytes(values: &[Value]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    let mut sink = Sink::for_file();
-    if let Some(limit) = max_rows {
-        sink = sink.with_max_rows(limit);
-    }
-    for line in sink.render(values) {
+    for line in Sink::for_file().render(values) {
         bytes.extend_from_slice(line.as_bytes());
         bytes.push(b'\n');
     }

@@ -71,7 +71,8 @@ impl Sink {
         self
     }
 
-    /// Shows at most `max_rows` rows, and says how many were left out.
+    /// Shows at most `max_rows` rows at a terminal, and says the rest were left out of the display
+    /// only; a pipe or a file gets every row (ADR-1159).
     #[must_use]
     pub fn with_max_rows(mut self, max_rows: usize) -> Self {
         self.max_rows = Some(max_rows);
@@ -148,7 +149,15 @@ impl Sink {
         let descriptor = PresentationDescriptor::compile(values, &request);
 
         let mut layout = Layout::new(self.width);
-        if let Some(max_rows) = self.max_rows {
+        // The row limit bounds a display, and only a display (v0.7 §15.5, §27.3; ADR-1159): a
+        // pipe, a file and a script get every value, because a reader there cannot scroll back to
+        // ask for the rest and a truncated file would look complete.
+        if let Some(max_rows) = self.max_rows
+            && matches!(
+                self.presentation,
+                Presentation::Terminal | Presentation::Plain
+            )
+        {
             layout = layout.max_rows(max_rows);
         }
         // Either way the output is nodes of the one host view tree (ADR-1158): a domain family's
