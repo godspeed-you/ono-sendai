@@ -891,7 +891,9 @@ fn prompt_of(session: &mut Session) -> ono_editor::Prompt {
         prompt = prompt.segment(format!(" {marker}"), Token::PromptRoot);
     }
 
-    let jobs = session.executor().jobs().len();
+    // v0.7 §18.6, ADR-1136 decision 2: every job the shell holds — a program's and a native
+    // background pipeline's alike, as `jobs` lists them.
+    let jobs = session.executor().jobs().len() + session.native_jobs().len();
     if jobs > 0 {
         prompt = prompt.segment(format!(" +{jobs}"), Token::Accent);
     }

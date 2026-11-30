@@ -153,6 +153,24 @@ fn should_keep_past_uncertain_distinct_from_past_with_colour() {
 }
 
 #[test]
+fn should_count_every_job_in_the_prompt() {
+    // v0.7 §18.6, ADR-1136 decision 2: `+N` counts every job the shell holds — a process job and a
+    // native background pipeline alike.
+    let home = scratch();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], WITHOUT_COLOUR);
+    assert!(terminal.wait_text("local://", PATIENCE));
+    run(&mut terminal, "sleep 30 &", "+1");
+    run(&mut terminal, "get process | count &", "local://");
+    let row = prompt_row(&terminal);
+    assert!(
+        row.contains("+2"),
+        "a native background pipeline is a job the shell holds, and the prompt counts it; \
+         saw {row:?}"
+    );
+    terminal.leave();
+}
+
+#[test]
 fn should_show_no_plan_marker_v06_does_not_define() {
     // ADR-1136 decision 3: v0.6 defines no session plan context, so planning a change leaves the
     // prompt exactly as it was — plan and risk visibility come from the plan's own result.
