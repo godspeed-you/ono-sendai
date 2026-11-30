@@ -37,8 +37,15 @@ pub(crate) async fn with_pins(
     for (name, id) in crate::spatial::pins::resolved_pins(&pins, session.index(), now) {
         pins.rebind(&name, id);
     }
-    // A host only a far agent reported keeps its geography while a pin lies in it (R2R-8).
-    ono_spatial_core::space::hold(pins.pins().map(|pin| pin.spatial_id().clone()));
+    // A host only a far agent reported keeps its geography while a pin lies in or under it
+    // (R2R-8, R3-9): the scope a pinned place was observed in names its host.
+    ono_spatial_core::space::hold(pins.pins().map(|pin| {
+        let scope = session
+            .index()
+            .get(pin.spatial_id())
+            .map(|entry| entry.object().scope().clone());
+        (pin.spatial_id().clone(), scope)
+    }));
     session.set_pins(pins);
     Ok(())
 }
