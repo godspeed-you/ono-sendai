@@ -34,6 +34,11 @@ pub struct Tap {
     delivered: Arc<std::sync::atomic::AtomicUsize>,
     /// Set once the agent's sending direction has ended.
     closed: Arc<tokio::sync::watch::Sender<bool>>,
+    /// Frames the client side put on the wire to the agent and the agent's socket accepted.
+    forwarded: Arc<std::sync::atomic::AtomicUsize>,
+    /// Where set, the client reads at most this many bytes at a time and pauses after each read:
+    /// a client that reads everything, slowly.
+    pace: Arc<Mutex<Option<(usize, std::time::Duration)>>>,
 }
 
 impl Default for Tap {
@@ -45,6 +50,8 @@ impl Default for Tap {
             holding: Arc::new(tokio::sync::watch::channel(false).0),
             delivered: Arc::default(),
             closed: Arc::new(tokio::sync::watch::channel(false).0),
+            forwarded: Arc::default(),
+            pace: Arc::default(),
         }
     }
 }
@@ -82,6 +89,20 @@ impl Tap {
     /// Reads what the agent writes again.
     pub fn release_answers(&self) {
         self.holding.send_replace(false);
+    }
+
+    /// Reads what the agent writes `chunk` bytes at a time, pausing `pause` after each read.
+    pub fn read_slowly(&self, chunk: usize, pause: std::time::Duration) {
+        *self
+            .pace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((chunk.max(1), pause));
+    }
+
+    /// How many frames for the agent its socket has accepted so far: what it read, plus at most
+    /// one socket buffer.
+    pub fn forwarded(&self) -> usize {
+        self.forwarded.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// How many bytes the agent wrote reached the client so far.
@@ -180,11 +201,19 @@ pub async fn connect_through<S: RemoteService>(
                     return;
                 }
             }
-            let Ok(read) = to_server_read.read(&mut chunk).await else {
+            let pace = *reading
+                .pace
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let most = pace.map_or(chunk.len(), |(most, _)| most.min(chunk.len()));
+            let Ok(read) = to_server_read.read(&mut chunk[..most]).await else {
                 break;
             };
             if read == 0 {
                 break;
+            }
+            if let Some((_, pause)) = pace {
+                tokio::time::sleep(pause).await;
             }
             reading
                 .delivered
@@ -227,6 +256,7 @@ pub async fn connect_through<S: RemoteService>(
                         if write(&mut to_server, &frame, &limits).await.is_err() {
                             return;
                         }
+                        forward.forwarded.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     }
                 }
                 Some(frame) = injected.recv() => {
@@ -234,6 +264,7 @@ pub async fn connect_through<S: RemoteService>(
                     if write(&mut to_server, &frame, &limits).await.is_err() {
                         return;
                     }
+                    forward.forwarded.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 }
             }
         }

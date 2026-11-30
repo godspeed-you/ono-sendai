@@ -1,10 +1,13 @@
-//! What an agent may queue for a peer that does not read: bounded by `max_streams × window` plus
-//! the allowance of unread answers, whatever the peer asks for (ADR-1115, review R2R-2).
+//! What an agent may queue for a peer that does not read: bounded by
+//! `2 × max_streams × (window + 1)` frames plus the allowance of unread answers, whatever the peer
+//! asks for (ADR-1115, reviews R2R-2, R3-1).
 //!
 //! Credit bounds what a stream may queue only while the stream holds its slot: a stream that
 //! fails at once spends its window on its failure, and its `end` costs nothing. So a stream keeps
 //! its slot until the writer has taken its last frame, and a producer never has more than its
-//! window waiting to be written, whatever credit the peer grants without reading.
+//! window waiting to be written, whatever credit the peer grants without reading. A cancelled
+//! stream gives its slot back at once, as the client's count does, and holds a place among the
+//! streams that drain instead; when those are taken the agent stops reading the peer.
 #![allow(
     clippy::expect_used,
     clippy::unwrap_used,
@@ -140,11 +143,164 @@ async fn should_not_queue_more_than_a_window_for_a_peer_that_grants_credit_witho
     common::settle().await;
     // What a 1 KiB socket took, and one window more: the frames are a dozen bytes each.
     let most = DEFAULT_CREDIT as usize * 2 + 1024 / 12;
+    // The bound is only exercised if the producer ran into it: it must have filled at least its
+    // window, or a producer that never started would pass (review R3-7).
+    assert!(
+        observed.sent() >= DEFAULT_CREDIT as usize,
+        "the producer ran: it sent {} values, fewer than one window",
+        observed.sent()
+    );
     assert!(
         observed.sent() <= most,
         "the agent produced {} values for a peer that read none of them; at most {most} may \
          wait",
         observed.sent()
+    );
+}
+
+// --- A cancelled stream gives its place back (review R3-1) ---------------------------------
+
+fn cancel(id: u32) -> Frame {
+    let payload = encode_message(&Message::Cancel, &Limits::default()).expect("a cancel encodes");
+    Frame::new(FrameKind::Cancel, id, payload)
+}
+
+/// Opens and at once cancels `streams` streams whose producers stop only a while after they are
+/// cancelled — the client never has more than one of them open — then asks for one stream it
+/// wants, and reads it.
+async fn cancel_in_bulk_then_ask(link: &ono_protocol::Link, streams: usize) -> Vec<RemoteMessage> {
+    for _ in 0..streams {
+        drop(
+            link.query(&RemoteQuery::target("busy"))
+                .expect("the client never has more than its own count open"),
+        );
+    }
+    let mut wanted = link
+        .query(&RemoteQuery::target("demo"))
+        .expect("the client has room for the stream it wants");
+    within(async {
+        let mut messages = Vec::new();
+        while let Some(message) = wanted.recv().await {
+            messages.push(message);
+        }
+        messages
+    })
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_admit_and_answer_a_prompt_reader_that_cancels_streams_in_bulk() {
+    let fixture = common::try_connect(client_config("testhost"), server_config(), None)
+        .await
+        .expect("the handshake succeeds");
+    let answer = cancel_in_bulk_then_ask(&fixture.link, 4 * ono_protocol::MAX_STREAMS).await;
+    assert!(
+        matches!(
+            answer.as_slice(),
+            [
+                RemoteMessage::Value(_),
+                RemoteMessage::Value(_),
+                RemoteMessage::Value(_)
+            ]
+        ),
+        "a stream opened within the client's own count is admitted and answered, got {answer:?}"
+    );
+    assert!(
+        fixture.link.is_alive(),
+        "a client that cancels is not cut off"
+    );
+    assert!(
+        !fixture.server.is_finished(),
+        "the agent still serves the client"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_admit_and_answer_a_slow_reader_that_cancels_streams_in_bulk() {
+    // It reads everything, a little at a time, through a socket that fills at once.
+    let tapped = tap::connect_through(
+        client_config("testhost"),
+        server_config(),
+        DemoService::new(Arc::new(Observed::default())),
+        None,
+        1024,
+    )
+    .await
+    .expect("the handshake succeeds");
+    tapped
+        .tap
+        .read_slowly(256, std::time::Duration::from_millis(5));
+    let answer = cancel_in_bulk_then_ask(&tapped.link, 4 * ono_protocol::MAX_STREAMS).await;
+    assert!(
+        matches!(
+            answer.as_slice(),
+            [
+                RemoteMessage::Value(_),
+                RemoteMessage::Value(_),
+                RemoteMessage::Value(_)
+            ]
+        ),
+        "a slow reader's stream is admitted and answered, got {answer:?}"
+    );
+    assert!(
+        tapped.link.is_alive(),
+        "a slow reader that cancels is not cut off"
+    );
+    assert!(
+        !tapped.server.is_finished(),
+        "the agent still serves the client"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn should_bound_what_a_peer_that_opens_and_cancels_and_reads_nothing_makes_the_agent_hold() {
+    // Every other stream is cancelled the moment it is opened, so the peer has one open; it
+    // reads nothing. The agent may hold only a bounded number of cancelled streams that have not
+    // drained; past that it stops reading the peer, and a peer that reads nothing is ended.
+    let audit = Arc::new(common::Recording::default());
+    let tapped = tap::connect_through(
+        client_config("testhost"),
+        server_config().with_audit(audit.clone()),
+        DemoService::new(Arc::new(Observed::default())),
+        None,
+        1024,
+    )
+    .await
+    .expect("the handshake succeeds");
+    tapped.tap.hold_answers();
+    // One stream it does not cancel, with more credit than the socket holds: the writer has
+    // something it cannot write, so what the cancelled streams leave queued stays queued.
+    tapped.tap.inject(start_query(1, "endless"));
+    let credit = encode_message(&Message::Credit(1_000), &Limits::default()).expect("credit");
+    tapped.tap.inject(Frame::new(FrameKind::Credit, 1, credit));
+    let pairs = 20_000u32;
+    for index in 0..pairs {
+        let id = 1_000_001 + index * 2;
+        tapped.tap.inject(start_query(id, "busy"));
+        tapped.tap.inject(cancel(id));
+    }
+    let ended = tokio::time::timeout(ono_protocol::WRITE_DEADLINE * 4, tapped.server)
+        .await
+        .expect("the agent does not serve a peer that reads nothing for ever")
+        .expect("the serving task does not panic");
+    ended.expect_err("a peer that reads nothing is not a session that ended well");
+    assert!(
+        audit
+            .lines()
+            .iter()
+            .any(|line| line.contains("connection.limit_denied")),
+        "the agent records why it ended the connection, got {:?}",
+        audit.lines()
+    );
+    // The stream it kept, `max_streams` cancelled streams that may drain and the one whose
+    // cancel waits for room, and what two 1 KiB buffers — the socket's and the agent's own read
+    // buffer — hold of frames no smaller than a header.
+    let most = 2 + 2 * (ono_protocol::MAX_STREAMS + 1) + 2 * 1024 / ono_protocol::FRAME_HEADER_LEN;
+    assert!(
+        tapped.tap.forwarded() <= most,
+        "the agent read {} frames from a peer that read none of its answers; at most {most} may \
+         be taken before it stops reading",
+        tapped.tap.forwarded()
     );
 }
 

@@ -289,6 +289,13 @@ impl RemoteService for DemoService {
                     index += 1;
                 }
             }
+            "busy" => {
+                // Work that does not look at the stream until it is done — a provider reading a
+                // large table — so a cancelled stream's producer stops only some time later.
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                let _ = responder.send(Value::Int(base)).await;
+                Ok(())
+            }
             "record" => {
                 let _ = responder
                     .send(remote_record(4419, "nginx").into_value())

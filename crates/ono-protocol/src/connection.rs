@@ -5,9 +5,20 @@
 //! What bounds a link's memory is **credit and the slots**, not the queue: a producer may not put
 //! a data message on the wire until its consumer has granted room for it (see [`crate::link`]),
 //! and never has more than its window of frames waiting to be written whatever credit is granted;
-//! a stream keeps its place among `max_streams` until the writer has taken its last frame (ADR-1115).
-//! So at most `max_streams × (credit_window + 1)` stream frames can be waiting at any moment,
-//! whatever the queue's capacity.
+//! a stream keeps its place among `max_streams` until it is cancelled or the writer has taken its
+//! last frame. A cancelled stream gives that place back at once — the client's count does the
+//! same, so the two ends agree on what is open — and holds instead one of `max_streams` places
+//! among the streams that *drain*, until its producer has stopped and the writer has taken its
+//! `end`; its frames but the `end` are let go unwritten as the writer reaches them, because the
+//! peer discards every frame of a stream it cancelled. When every draining place is taken the agent stops
+//! reading the peer until one comes back (ADR-1115, review R3-1).
+//!
+//! So at most `2 × max_streams × (credit_window + 1)` stream frames can be waiting at any moment —
+//! 16,896 at the default limits — plus the
+//! [`Limits::max_uncredited_frames`](crate::Limits::max_uncredited_frames) below (1,024) and the
+//! control frames of the handshake, whatever the queue's capacity. The bound is in frames, each
+//! up to [`Limits::max_frame_payload`](crate::Limits::max_frame_payload). Producers running at once
+//! are bounded the same way, by `2 × max_streams`: each started by one request read from the peer.
 //!
 //! Bounding the queue on top of that would buy nothing and cost something important: a full
 //! queue would block a `cancel` behind the very data the cancel is meant to stop, and a stream
@@ -30,7 +41,10 @@
 //!
 //! A peer that stops reading leaves the writer blocked in `write_all`. While the session lives, a
 //! write that makes no progress for [`WRITE_DEADLINE`](crate::WRITE_DEADLINE) ends the connection: a link that cannot
-//! deliver a frame in that long is not one anybody is reading. Once the session has ended — the
+//! deliver a frame in that long is not one anybody is reading. The deadline is on progress, with
+//! no overall bound: a peer that accepts a byte now and then holds the writer as long as it does
+//! — within the queue bound above — and the `flush` after a frame is bounded only from the last
+//! bytes the transport accepted. Once the session has ended — the
 //! caller hung up, the agent revoked it, the serving loop returned — what is still queued gets
 //! at most the handshake timeout to leave, and then the socket is dropped, so a peer that stops
 //! reading cannot hold it past its registry slot or its revocation (v0.4.1 §12.5, §12.6).
@@ -96,10 +110,16 @@ impl WriteFailure {
 /// Dropping it gives back what it holds.
 pub(crate) type Held = Box<dyn std::any::Any + Send>;
 
+/// Set once the peer has cancelled the stream a queued frame belongs to: the writer then lets the
+/// frame go without writing it, because the peer discards every frame of a stream it cancelled
+/// (ADR-1115, review R3-1). A stream's `end` is not withdrawn: every stream is closed on the wire.
+pub(crate) type Withdrawn = Arc<std::sync::atomic::AtomicBool>;
+
 /// What the writer task is asked to do next.
 enum Outbound {
-    /// Put this frame on the wire, then let go of what it holds.
-    Frame(Frame, Option<Held>),
+    /// Put this frame on the wire — unless its stream was withdrawn — then let go of what it
+    /// holds.
+    Frame(Frame, Option<Held>, Option<Withdrawn>),
     /// Flush what is queued ahead of this and shut the wire down.
     ///
     /// Hanging up is a queue entry rather than dropping the sink because the sink is shared:
@@ -132,16 +152,25 @@ impl FrameSink {
     /// Queues a frame. Never waits: see the module documentation.
     pub(crate) fn send(&self, frame: Frame) -> Result<(), Gone> {
         self.sender
-            .send(Outbound::Frame(frame, None))
+            .send(Outbound::Frame(frame, None, None))
             .map_err(|_| Gone)
     }
 
     /// Queues a frame that holds `held` until the writer has taken it: a frame of a stream
     /// holds a unit of that stream's window, its last frame the stream's slot. Where the writer
-    /// is gone, `held` is let go at once.
-    pub(crate) fn send_holding(&self, frame: Frame, held: Held) -> Result<(), Gone> {
+    /// is gone, `held` is let go at once. Once `withdrawn` is set the frame is let go unwritten.
+    pub(crate) fn send_holding(
+        &self,
+        frame: Frame,
+        held: Held,
+        withdrawn: Option<&Withdrawn>,
+    ) -> Result<(), Gone> {
         self.sender
-            .send(Outbound::Frame(frame, Some(held)))
+            .send(Outbound::Frame(
+                frame,
+                Some(held),
+                withdrawn.map(Arc::clone),
+            ))
             .map_err(|_| Gone)
     }
 
@@ -152,7 +181,7 @@ impl FrameSink {
             return Err(Refused::Overrun);
         };
         self.sender
-            .send(Outbound::Frame(frame, Some(Box::new(permit))))
+            .send(Outbound::Frame(frame, Some(Box::new(permit)), None))
             .map_err(|_| Refused::Gone)
     }
 
@@ -258,8 +287,14 @@ where
             };
             let Some(outbound) = outbound else { break };
             let frame = match outbound {
-                // What the frame held is given back as it leaves the queue.
-                Outbound::Frame(frame, _held) => frame,
+                // A frame of a stream its peer cancelled is not written: the peer would discard
+                // it. What it held is given back as it leaves the queue, written or not.
+                Outbound::Frame(_, _held, Some(withdrawn))
+                    if withdrawn.load(std::sync::atomic::Ordering::SeqCst) =>
+                {
+                    continue;
+                }
+                Outbound::Frame(frame, _held, _) => frame,
                 Outbound::Hangup => break,
             };
             buffer.clear();

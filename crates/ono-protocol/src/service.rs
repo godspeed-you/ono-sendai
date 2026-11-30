@@ -22,7 +22,7 @@ use tokio::sync::Semaphore;
 use crate::audit::{Audit, AuditEvent, AuditKind, NoAudit};
 use crate::authorization::{AuthorizationContext, AuthorizedClients, PeerAuthorization};
 use crate::connection::{
-    FrameReader, FrameSink, Refused, WriteFailure, refuse_within, spawn_writer,
+    FrameReader, FrameSink, Refused, Withdrawn, WriteFailure, refuse_within, spawn_writer,
 };
 use crate::error::unreachable;
 use crate::handshake::{
@@ -428,6 +428,9 @@ pub struct StreamResponder {
     /// Room for frames this stream has queued and the writer has not yet taken: its window,
     /// whatever credit the peer grants without reading (ADR-1115, review R2R-2).
     unwritten: Arc<Semaphore>,
+    /// Set when the peer cancels the stream: what it still has queued, but its `end`, is let go
+    /// unwritten.
+    withdrawn: Withdrawn,
     cancel: CancelToken,
     limits: Limits,
 }
@@ -526,18 +529,27 @@ impl StreamResponder {
             }
         };
         self.frames
-            .send_holding(Frame::new(kind, self.id, payload), Box::new(room))
+            .send_holding(
+                Frame::new(kind, self.id, payload),
+                Box::new(room),
+                Some(&self.withdrawn),
+            )
             .map_err(|_| SinkClosed)
     }
 
     /// Ends the stream. Costs no credit: a caller must always be able to learn that it is over.
     /// The `end` holds the stream's slot until the writer has taken it, so a finished stream
-    /// whose frames still wait counts against `max_streams` (ADR-1115, review R2R-2).
+    /// whose frames still wait counts against `max_streams` (ADR-1115, review R2R-2) — and a
+    /// cancelled one against the room for streams that drain (review R3-1). A cancelled stream's
+    /// `end` is still written, as it always was: every stream is closed on the wire, and a peer
+    /// that reads takes it at once.
     fn finish(&self, slot: Slot) {
         if let Ok(payload) = encode_message(&Message::End, &self.limits) {
-            let _ = self
-                .frames
-                .send_holding(Frame::new(FrameKind::End, self.id, payload), Box::new(slot));
+            let _ = self.frames.send_holding(
+                Frame::new(FrameKind::End, self.id, payload),
+                Box::new(slot),
+                None,
+            );
         }
     }
 }
@@ -548,13 +560,23 @@ struct ServerStream {
     credit: Arc<Semaphore>,
     /// Which opening of this id the entry is, so a slot let go late frees only its own.
     opening: u64,
+    withdrawn: Withdrawn,
+    /// Where the stream keeps its place among the streams that drain, once it is cancelled.
+    draining: Draining,
 }
 
-/// A stream's place among the `max_streams` of its connection, given back when dropped.
+/// A cancelled stream's place among the `max_streams` streams that may drain at once: held from
+/// the cancel until the writer has taken the stream's `end` — its producer has stopped and none
+/// of its frames is queued any more (ADR-1115, review R3-1).
+type Draining = Arc<Mutex<Option<tokio::sync::OwnedSemaphorePermit>>>;
+
+/// A stream's place among the `max_streams` of its connection, given back when dropped; a
+/// cancelled stream's place among those that drain goes with it.
 struct Slot {
     streams: Streams,
     id: u32,
     opening: u64,
+    _draining: Draining,
 }
 
 impl Drop for Slot {
@@ -927,6 +949,11 @@ where
 
     let service = Arc::new(service);
     let streams: Streams = Arc::new(Mutex::new(HashMap::new()));
+    // Cancelled streams whose producer has not stopped or whose frames are still queued: at most
+    // `max_streams` at once. Past that the loop stops reading the peer until one has drained, so
+    // a peer that opens and cancels without reading is held back rather than queued for
+    // (ADR-1115, review R3-1).
+    let draining = Arc::new(Semaphore::new(limits.max_streams()));
     // However this loop ends — the caller hung up, the transport failed, or the session was
     // dropped from outside (a revocation, a shutdown) — its streams end with it: every producer is
     // cancelled, and the wire is hung up before any of them can write a closing `end` that the
@@ -938,21 +965,22 @@ where
     };
 
     let session = async {
+        // The writer is half the session: when it gives up — the peer read nothing for the
+        // write deadline, or the transport failed — the session ends with it, rather than going
+        // on reading and running requests whose answers go nowhere (review R2R-3).
+        let gave_up = |failure: WriteFailure| {
+            let error = failure.error();
+            let (kind, result) = match failure {
+                WriteFailure::Stalled(_) => (AuditKind::ConnectionLimitDenied, "denied"),
+                WriteFailure::Failed => (AuditKind::ClientDisconnected, "ended"),
+            };
+            record(event(kind, result).with_error_code(error.code()));
+            error
+        };
         loop {
-            // The writer is half the session: when it gives up — the peer read nothing for the
-            // write deadline, or the transport failed — the session ends with it, rather than going
-            // on reading and running requests whose answers go nowhere (review R2R-3).
             let next = tokio::select! {
                 next = reader.next() => next,
-                failure = frames.failed() => {
-                    let error = failure.error();
-                    let (kind, result) = match failure {
-                        WriteFailure::Stalled(_) => (AuditKind::ConnectionLimitDenied, "denied"),
-                        WriteFailure::Failed => (AuditKind::ClientDisconnected, "ended"),
-                    };
-                    record(event(kind, result).with_error_code(error.code()));
-                    return Err(error);
-                }
+                failure = frames.failed() => return Err(gave_up(failure)),
             };
             let Some(frame) = next? else {
                 record(event(AuditKind::ClientDisconnected, "ended"));
@@ -1135,17 +1163,31 @@ where
                     .map_err(|refusal| overrun(refusal, &limits, &record, &event))?;
                 }
                 Message::Cancel => {
-                    // The stream keeps its slot until its last frame has left the queue: a peer that
-                    // cancels what it opened and reads nothing still has `max_streams` at most
-                    // (ADR-1115, review R2R-2).
-                    if let Some((cancel, credit)) = with_streams(&streams, |open| {
-                        open.get(&id)
-                            .map(|stream| (stream.cancel.clone(), Arc::clone(&stream.credit)))
-                    }) {
-                        cancel.cancel();
-                        // Closing the window wakes a producer that is waiting for credit it will
-                        // never be granted; without it, cancelling a stalled stream would do nothing.
-                        credit.close();
+                    // A cancelled stream gives its place among `max_streams` back at once, as the
+                    // client's own count does the moment it sends the cancel; what it still has —
+                    // a producer that has not stopped, frames not yet taken — holds a place among
+                    // the streams that drain instead, and this loop waits for one before it reads
+                    // on (ADR-1115, review R3-1).
+                    if with_streams(&streams, |open| open.contains_key(&id)) {
+                        let room = tokio::select! {
+                            room = Arc::clone(&draining).acquire_owned() => room.ok(),
+                            failure = frames.failed() => return Err(gave_up(failure)),
+                        };
+                        if let Some(stream) = with_streams(&streams, |open| open.remove(&id)) {
+                            // Withdrawn first, so nothing it queues from here on is written.
+                            stream
+                                .withdrawn
+                                .store(true, std::sync::atomic::Ordering::SeqCst);
+                            stream.cancel.cancel();
+                            // Closing the window wakes a producer that is waiting for credit it
+                            // will never be granted; without it, cancelling a stalled stream would
+                            // do nothing.
+                            stream.credit.close();
+                            *stream
+                                .draining
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) = room;
+                        }
                     }
                 }
                 Message::Credit(granted) => {
@@ -1227,9 +1269,11 @@ where
         frames: frames.clone(),
         credit: Arc::new(Semaphore::new(window as usize)),
         unwritten: Arc::new(Semaphore::new(window.max(1) as usize)),
+        withdrawn: Withdrawn::default(),
         cancel: CancelToken::new(),
         limits: limits.clone(),
     };
+    let draining = Draining::default();
     let admitted = with_streams(streams, |open| {
         if open.len() >= limits.max_streams() || open.contains_key(&id) {
             return false;
@@ -1240,6 +1284,8 @@ where
                 cancel: responder.cancel.clone(),
                 credit: Arc::clone(&responder.credit),
                 opening,
+                withdrawn: Arc::clone(&responder.withdrawn),
+                draining: Arc::clone(&draining),
             },
         );
         true
@@ -1268,6 +1314,7 @@ where
             streams,
             id: responder.id,
             opening,
+            _draining: draining,
         });
     });
     Ok(())
