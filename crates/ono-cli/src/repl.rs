@@ -207,8 +207,8 @@ impl ShellCompleter {
         // §9.4: after a spatial verb, completion is a lightweight local map — the places or
         // relations the session can see from where it stands, offered at once and *before* the
         // broader matches the registry and the filesystem know about.
-        let neighbourhood = if is_head || prefix.starts_with('-') {
-            Vec::new()
+        let (neighbourhood, pending) = if is_head || prefix.starts_with('-') {
+            (Vec::new(), false)
         } else {
             spatial_offers(line, start, prefix)
         };
@@ -315,7 +315,7 @@ impl ShellCompleter {
                 span,
                 candidates,
                 discovery: false,
-                complete: !incomplete,
+                complete: !incomplete && !pending,
             };
         }
 
@@ -337,7 +337,7 @@ impl ShellCompleter {
             span,
             candidates: merged,
             discovery: true,
-            complete: !incomplete,
+            complete: !incomplete && !pending,
         }
     }
 }
@@ -387,21 +387,30 @@ fn neighbourhood_kind(line: &str, start: usize) -> CandidateKind {
 /// The answer is prepended to the ordinary candidates rather than replacing them, because
 /// `enter service nginx` is still the v0.2 spelling and its targets are still offered — §9.4 asks
 /// for the neighbourhood *first*, not alone.
-fn spatial_offers(line: &str, start: usize, prefix: &str) -> Vec<crate::spatial::complete::Offer> {
+///
+/// The second half says whether the neighbourhood is pending: the spatial state was held by a
+/// reader behind the prompt, so what is offered is not all there is (ADR-1203).
+fn spatial_offers(
+    line: &str,
+    start: usize,
+    prefix: &str,
+) -> (Vec<crate::spatial::complete::Offer>, bool) {
     let stage = &line[..start];
     let stage = &stage[stage.rfind(['|', ';', '&']).map_or(0, |at| at + 1)..];
-    let offers = match stage.trim() {
+    let neighbourhood = match stage.trim() {
         // §6.3, §6.5, §6.9: all three take a place, and the places are the same ones.
         "enter" | "jump" | "map" => crate::spatial::complete::places_here(prefix),
         // §6.4, §9.4's second half: the relations this place actually has.
         "follow" => crate::spatial::complete::relations_here(),
-        _ => return Vec::new(),
+        _ => return (Vec::new(), false),
     };
     let prefix = prefix.to_lowercase();
-    offers
+    let offers = neighbourhood
+        .offers
         .into_iter()
         .filter(|offer| offer.insert.to_lowercase().starts_with(&prefix))
-        .collect()
+        .collect();
+    (offers, neighbourhood.pending)
 }
 
 fn path_candidates(prefix: &str) -> Vec<String> {
@@ -1691,6 +1700,26 @@ mod tests {
             "testbox://… [PAST?] > ",
             "and what cannot shrink further stays, wider than the budget, rather than lose the \
              link or the marker"
+        );
+    }
+
+    #[cfg(feature = "spatial")]
+    #[tokio::test]
+    async fn should_say_the_neighbourhood_is_pending_while_the_spatial_state_is_busy() {
+        // v0.7 §45.3, ADR-1203 decision 3: while something behind the prompt holds the spatial
+        // state, `enter <Tab>` cannot read the neighbourhood — and says so, marking the set
+        // partial, instead of answering an empty set as if the place had no neighbours (#311).
+        let held = crate::spatial::session::spatial_session().await;
+        let answer = completer().answer("enter ", 6);
+        drop(held);
+        assert!(
+            !answer.complete,
+            "a neighbourhood that could not be read is pending, not empty: {answer:?}"
+        );
+        let free = completer().answer("enter ", 6);
+        assert!(
+            free.complete,
+            "and once the state is free it is read: {free:?}"
         );
     }
 }

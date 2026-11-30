@@ -26,6 +26,32 @@ pub struct Offer {
     pub line: String,
 }
 
+/// What the neighbourhood answers: the offers, and whether the state could not be read just now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Neighbourhood {
+    /// What is offered.
+    pub offers: Vec<Offer>,
+    /// Whether the spatial state was held by something else — discovery behind the prompt — so
+    /// the neighbourhood is pending rather than empty (v0.7 §45.3, ADR-1203).
+    pub pending: bool,
+}
+
+impl Neighbourhood {
+    fn of(offers: Vec<Offer>) -> Self {
+        Self {
+            offers,
+            pending: false,
+        }
+    }
+
+    fn pending() -> Self {
+        Self {
+            offers: Vec::new(),
+            pending: true,
+        }
+    }
+}
+
 impl Offer {
     fn new(insert: impl Into<String>, detail: &str) -> Self {
         let insert = insert.into();
@@ -47,16 +73,18 @@ const HORIZON: usize = 24;
 /// The prefix is applied before the list is bounded: a collection of three hundred processes
 /// offers the ones the user is typing towards, not the first twenty-four of the alphabet.
 #[must_use]
-pub fn places_here(prefix: &str) -> Vec<Offer> {
+pub fn places_here(prefix: &str) -> Neighbourhood {
     let prefix = prefix.to_lowercase();
     let wanted = |name: &str| name.to_lowercase().starts_with(&prefix);
     if !crate::spatial::session::configured_flag_or("spatial.enabled", true) {
         // §47: with the layer off there is no neighbourhood to complete from, and offering one
         // would promise a `enter compute` that refuses.
-        return Vec::new();
+        return Neighbourhood::default();
     }
+    // Held by a reader behind the prompt (ADR-0984): what it will publish is not known yet, so
+    // the answer is "pending", which completion marks, and never "no neighbours" (ADR-1203).
     let Some(state) = crate::spatial::session::try_spatial_session() else {
-        return Vec::new();
+        return Neighbourhood::pending();
     };
     let here = state.current_place().clone();
     let index = state.index();
@@ -85,12 +113,12 @@ pub fn places_here(prefix: &str) -> Vec<Offer> {
         seen.truncate(HORIZON);
         offers.append(&mut seen);
         offers.dedup_by(|left, right| left.insert == right.insert);
-        return offers;
+        return Neighbourhood::of(offers);
     }
 
     // At an observed object the neighbourhood is the graph: the places its edges reach.
     let Some(entry) = index.get(&here) else {
-        return Vec::new();
+        return Neighbourhood::default();
     };
     let mut offers: Vec<Offer> = entry
         .edges()
@@ -107,21 +135,21 @@ pub fn places_here(prefix: &str) -> Vec<Offer> {
     offers.sort_by(|left, right| left.insert.cmp(&right.insert));
     offers.dedup_by(|left, right| left.insert == right.insert);
     offers.truncate(HORIZON);
-    offers
+    Neighbourhood::of(offers)
 }
 
 /// The relations the current place actually has, with the count or state §9.4 allows (§3.5, §12).
 #[must_use]
-pub fn relations_here() -> Vec<Offer> {
+pub fn relations_here() -> Neighbourhood {
     if !crate::spatial::session::configured_flag_or("spatial.enabled", true) {
-        return Vec::new();
+        return Neighbourhood::default();
     }
     let Some(state) = crate::spatial::session::try_spatial_session() else {
-        return Vec::new();
+        return Neighbourhood::pending();
     };
     let here = state.current_place().clone();
     let now = jiff::Timestamp::now();
-    state
+    let offers = state
         .index()
         .relation_summary(&here, usize::MAX, now)
         .into_iter()
@@ -135,5 +163,6 @@ pub fn relations_here() -> Vec<Offer> {
             };
             Offer::new(group.label(), &detail)
         })
-        .collect()
+        .collect();
+    Neighbourhood::of(offers)
 }
