@@ -70,6 +70,47 @@ fn should_make_zero_width_and_invisible_format_characters_visible() {
 }
 
 #[test]
+fn should_show_a_joiner_that_joins_no_picture_and_an_endless_flag() {
+    // F1-SEC N2, found again by the strengthened `rendered-values` oracle: a joiner followed by
+    // another joiner, by a variation selector or by a combining mark stays inside the cluster
+    // (UAX #29 GB9), so it was kept though it joins no picture — `root\u{200d}\u{fe0f}` drew as
+    // `root`. A flag's tags are a few letters and a cancel tag, not an unbounded hidden run.
+    for (hostile, shown) in [
+        ("root\u{200d}\u{fe0f}", "root\\u{200d}\u{fe0f}"),
+        ("a\u{200d}\u{200d}b", "a\\u{200d}\\u{200d}b"),
+        ("x\u{200d}\u{301}", "x\\u{200d}\u{301}"),
+        (
+            "\u{1f468}\u{200d}\u{200d}\u{1f469}",
+            "\u{1f468}\\u{200d}\\u{200d}\u{1f469}",
+        ),
+    ] {
+        assert_eq!(sanitise(hostile), shown, "{hostile:?}");
+    }
+    let smuggled: String = std::iter::once('\u{1f3f4}')
+        .chain(std::iter::repeat_n('\u{e0061}', 40))
+        .collect();
+    let drawn = sanitise(&smuggled);
+    assert!(
+        !drawn.contains('\u{e0061}'),
+        "forty hidden tag letters after a flag are shown: {drawn:?}"
+    );
+}
+
+#[test]
+fn should_show_the_invisible_letters_a_name_can_hide_behind() {
+    // F1-SEC N2: the combining grapheme joiner and the Hangul fillers draw nothing, so two names
+    // differing only by them look the same (ADR-1169).
+    for code in [0x034f, 0x115f, 0x1160, 0x3164, 0xffa0] {
+        let character = char::from_u32(code).expect("a scalar");
+        assert_eq!(
+            sanitise(&format!("root{character}")),
+            format!("root\\u{{{code:x}}}"),
+            "U+{code:04X}"
+        );
+    }
+}
+
+#[test]
 fn should_keep_emoji_sequences_and_ordinary_text_as_they_are() {
     for ordinary in [
         "nginx",

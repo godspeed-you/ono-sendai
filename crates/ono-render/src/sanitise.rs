@@ -78,14 +78,25 @@ pub fn sanitise(text: &str) -> String {
     }
     for cluster in text.graphemes(true) {
         let first = cluster.chars().next();
-        let last = cluster.char_indices().next_back().map_or(0, |(at, _)| at);
-        for (at, character) in cluster.char_indices() {
+        // A subdivision flag is U+1F3F4, a few tag letters and the cancel tag: a longer run of
+        // tags is text hidden behind a flag, not a flag (F1-SEC N2).
+        let tags = cluster
+            .chars()
+            .filter(|character| ('\u{e0020}'..='\u{e007f}').contains(character))
+            .count();
+        let flag = first == Some('\u{1f3f4}') && tags <= FLAG_TAGS;
+        let mut characters = cluster.chars().peekable();
+        while let Some(character) = characters.next() {
             let kept = match character {
-                // A joiner with something after it in the same cluster is joining an emoji
-                // sequence: UAX #29 (GB11) keeps a following character in the cluster only then.
-                '\u{200d}' => at < last,
+                // A joiner followed, inside its cluster, by a picture is joining an emoji
+                // sequence (UAX #29 GB11). One followed by another joiner, a variation selector
+                // or a mark stays in the cluster by GB9 and joins nothing.
+                '\u{200d}' => characters.peek().is_some_and(|next| {
+                    !unsafe_character(*next)
+                        && crate::grapheme_width(next.encode_utf8(&mut [0u8; 4])) > 0
+                }),
                 // The tag characters of a subdivision flag (U+1F3F4 + tags + U+E007F).
-                '\u{e0020}'..='\u{e007f}' => first == Some('\u{1f3f4}'),
+                '\u{e0020}'..='\u{e007f}' => flag,
                 _ => !unsafe_character(character),
             };
             if kept {
@@ -98,9 +109,23 @@ pub fn sanitise(text: &str) -> String {
     safe
 }
 
+/// The most tag characters a subdivision flag carries: the region, the subdivision and the
+/// cancel tag (`gbsct` and U+E007F).
+const FLAG_TAGS: usize = 7;
+
 /// Whether `character` is one the terminal must never receive raw from a value.
 fn unsafe_character(character: char) -> bool {
-    character.is_control() || format_character(character)
+    character.is_control() || format_character(character) || invisible_letter(character)
+}
+
+/// Characters that are not format characters but draw nothing a reader can see: the combining
+/// grapheme joiner and the Hangul fillers, behind which one name can pass for another
+/// (F1-SEC N2, ADR-1169).
+fn invisible_letter(character: char) -> bool {
+    matches!(
+        character,
+        '\u{034f}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'
+    )
 }
 
 /// The Unicode `Cf` (format) characters, and the line and paragraph separators: the one table,
