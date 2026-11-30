@@ -307,3 +307,52 @@ fn should_keep_typing_responsive_beside_a_slow_provider() {
     );
     terminal.leave();
 }
+
+/// How many threads `pid` has.
+fn threads(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/task"))
+        .map(|tasks| tasks.count())
+        .unwrap_or(0)
+}
+
+#[test]
+fn should_start_one_read_however_often_tab_is_pressed_at_a_slow_source() {
+    // §12.5, §40.5, ADR-1203: a source that does not answer gets one read at a time. Every Tab
+    // pressed while it is still reading answers "pending" at once instead of starting another
+    // read that would block beside it — so twenty Tabs at a hung source leave one reader, not
+    // twenty.
+    let home = scratch_outside_any_checkout();
+    std::fs::create_dir_all(home.path().join(".ssh")).expect("a .ssh directory");
+    let fifo = home.path().join(".ssh/config");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success(), "a pipe stands in for the slow source");
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], &[("NO_COLOR", "1")]);
+    assert!(terminal.wait_for(PATIENCE, |screen| screen.cursor_line().ends_with('>')));
+    terminal.settle(Duration::from_millis(500));
+    let pid = terminal.pid();
+
+    type_and_settle(&mut terminal, "get host zz");
+    type_and_settle(&mut terminal, TAB);
+    let before = threads(pid);
+    // Each round asks the completer again: Tab, then an edit that leaves no guidance behind.
+    for _ in 0..20 {
+        terminal.send(TAB);
+        terminal.settle(Duration::from_millis(80));
+        terminal.send("\u{7f}z");
+        terminal.settle(Duration::from_millis(20));
+    }
+    terminal.settle(Duration::from_millis(500));
+    let after = threads(pid);
+    // Open the pipe for writing once, so the blocked reader can finish and the shell can leave.
+    let _ = std::fs::write(&fifo, "");
+    assert!(
+        after <= before + 1,
+        "twenty more Tabs at a source that never answered started {} more threads ({before} → \
+         {after})",
+        after.saturating_sub(before)
+    );
+    terminal.leave();
+}

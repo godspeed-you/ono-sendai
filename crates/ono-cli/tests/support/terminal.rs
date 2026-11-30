@@ -146,6 +146,11 @@ impl Terminal {
         self.session.write_all(bytes.as_bytes()).expect("input");
     }
 
+    /// The process id of the shell.
+    pub fn pid(&self) -> u32 {
+        self.session.pid()
+    }
+
     /// The screen as it stands.
     pub fn screen(&self) -> &Screen {
         &self.screen
