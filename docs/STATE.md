@@ -114,10 +114,12 @@ profiles and constrained view tree into a production-quality rich terminal path,
 `HistoryEntry`/`ResultRef` and the v0.4–v0.6 context surfaced consistently near the prompt. Its
 own §0.5 states it exists so a later Deck workspace has something solid to compose, and must
 stay valuable even if that workspace is never built. Merged into `implementation`, checksummed
-(`docs/specs/spec.sha256`) and enumerated (AGENTS.md §5/§5.2), **not implemented**, and **the next
-tranche**: the first presentation release, now that the v0.6.4–v0.6.6 stabilization milestones are
-done. It has no `docs/ACCEPTANCE.md` checklist yet; writing one is its first task, and it claims
-§4.13 (§4.12 is v0.6's).
+(`docs/specs/spec.sha256`) and enumerated (AGENTS.md §5/§5.2), and **the active tranche** since
+2026-11-30: the first presentation release, now that the v0.6.4–v0.6.6 stabilization milestones are
+done. Its definition of done is `docs/ACCEPTANCE.md` §4.13 (198 boxes, acceptance cases 500–559),
+held to the tree by `xtask/tests/presentation_evidence.rs`; ADR-1127 is its canonical-owner
+crosswalk and inventory, and ADR-1128 … ADR-1138 are the Phase A decisions the later issues build
+on. The workspace declares `0.7.0` while it is built (ADR-1138); nothing of it is released.
 
 **v0.8 arrived on `main` the same day** as
 `docs/specs/ono_sendai_shell_spec_v0.8_deck_workspace_composition.md` — Deck Workspace Composition &
@@ -185,9 +187,14 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## What is left, and why
 
-**v0.7 — Presentation Consolidation & Rich TTY — is the next tranche** (above). It has no
-`docs/ACCEPTANCE.md` checklist yet, and writing one is its first task; its tracker milestone is
-`v0.7.0`. `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
+**v0.7 — Presentation Consolidation & Rich TTY — is the active tranche** (above). Its tracker
+milestone `v0.7.0` holds #225–#239 and its checklist is `docs/ACCEPTANCE.md` §4.13. Phase A (#225:
+the crosswalk, the decisions, the checklist and its harvester) is on the sub-branch
+`implementation-v070-foundation`. After it the issues build in three steps: the foundations in
+order — #228 (terminal capabilities, controls, settings), #229 (the sanitisation boundary and the
+one display-width helper), #226 (the descriptor), #227 (the host view tree and the plain renderer)
+— then rendering (#230, #234, #235, #237) and interaction (#231, #232, #233, #236) side by side,
+then #238 and the release proof #239. `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
 met, and released. The known problems are in the tracker,
 and most of them by release milestone (`v0.7.0` … `v0.10.0`). What v0.6.6 found outside its issues
 is under *Found, not yet filed* → *Found during the v0.6.6 run*, and what it states as limits —
@@ -283,6 +290,54 @@ gh issue list --limit 100        # the backlog
 gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
+
+**Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
+issue's scope, found by the three Phase A audits of `9e754878` (the value-to-terminal path, the
+interaction surfaces, the inherited contracts) and re-read there. Defects inside a v0.7 issue's
+scope are not here: ADR-1127's inventory (appendix, part g) routes each to its issue.
+
+- **ADR-0008 claims a per-stage status vector that no history record carries.** ADR-0008 says "The
+  full vector of stage statuses is retained on the history entry"; `ono_history::Entry`
+  (`crates/ono-history/src/entry.rs:18`) has one `status: Option<u8>`, and v0.7's `HistoryEntry`
+  work (ADR-1132) adds only v0.2 §20.1's fields. Severity low (a decision record that describes
+  nothing). Exit: an ADR amending ADR-0008's sentence, or the vector on the record with a test that
+  reads it back for a pipeline whose middle stage failed.
+- **`prompt.identity` is promised and refused.** ADR-0010 says the startup identity line "is
+  suppressed by `prompt.identity = false`"; the key is not in `ono_cli::settings::CATALOGUE`
+  (`crates/ono-cli/src/settings.rs:195`), so `set config prompt.identity = false` is
+  `type.unknown_field`. Severity low. Exit: the key exists and suppresses the line (a PTY test), or
+  an ADR retires the promise.
+- **`prompt.path` is a setting with no effect.** Declared "Recorded; no prompt style reads it yet"
+  (`crates/ono-cli/src/settings.rs:197-202`); the prompt's short cwd uses a hard-coded 32-character
+  budget (`crates/ono-cli/src/repl.rs:646-695`). Severity low. Exit: the prompt reads it, or it is
+  retired by ADR-0933's pattern.
+- **Every pipeline stage clones every retained result.** Command-argument binding copies the
+  retained results into each stage's scope up to `DEEPEST_REFERENCE = 4096`
+  (`crates/ono-cli/src/eval/native/bind.rs:70-79`, `crates/ono-cli/src/session.rs:195-201`), so with
+  the default `limits.history_bytes_total` of 64 MiB a stage can clone up to 64 MiB of `Value`s
+  whether or not it mentions `@-N`. Severity medium (performance, by reading; not measured).
+  Exit: a benchmark of a five-stage pipeline with full retention, and binding that clones only the
+  references the stage names.
+- **Spatial completion answers nothing while the spatial state is held.** `places_here` and
+  `relations_here` use `try_spatial_session()` and return empty when the read behind the prompt
+  holds the state (`crates/ono-cli/src/spatial/complete.rs:58-60`); #311's fix (ADR-1032) moved the
+  prompt and `cd` to the published standing, not completion. Severity low–medium (silent empty
+  candidates). Exit: completion reads the published standing; a test completes `enter <TAB>` while
+  the state is held.
+- **Completion inside a link frame answers from local providers** (by reading): provider-value
+  completion uses the local registry built once from the session environment
+  (`crates/ono-cli/src/complete.rs:286-292`) and has no link path. Severity low (candidates for the
+  wrong host). Exit: a test completing a provider value inside a link frame gets the far host's
+  values or none.
+- **The presentation crate owns a semantic type.** `ono_render::Confidence`
+  (`crates/ono-render/src/tree.rs:16`) is what `ono-graph` and `ono-spatial-core` depend on
+  `ono-render` for (`crates/ono-spatial-core/src/relation.rs:74-79`, both `Cargo.toml`s), a layering
+  inversion v0.7 §40.2 warns against. Severity low. Exit: the type moves to a semantic crate and
+  `docs/contracts/hardening/module_architecture.yaml` forbids the edge.
+- **A fatal signal leaves a full-screen view's alternate screen behind.** `on_termination`
+  restores the termios captured at startup (`crates/ono-cli/src/shutdown.rs:144-171`), but not the
+  alternate screen or the cursor a map, timeline or KUANG/11 view had taken. Severity low. Exit: a
+  PTY test sends SIGTERM while `map` is open and finds the main screen and a visible cursor.
 
 **Found during the v0.6.6 run (2026-11-24 … 2026-11-30).** Outside the milestone's issues, or the
 part of one that was left; each checked against the tracker (no existing issue) and against the
