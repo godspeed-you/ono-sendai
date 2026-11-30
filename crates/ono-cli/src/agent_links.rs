@@ -289,11 +289,7 @@ const FAR_WORDS: usize = 200;
 /// side wrote it, so its control characters — an escape that retitles the terminal, a newline that
 /// forges a line of the audit trail — are shown escaped, and it is cut short.
 fn far_words(message: &str) -> String {
-    let mut shown: String = message.chars().take(FAR_WORDS).collect();
-    if message.chars().count() > FAR_WORDS {
-        shown.push('…');
-    }
-    ono_render::sanitise(&shown)
+    ono_render::truncate(&ono_render::sanitise(message), FAR_WORDS)
 }
 
 #[cfg(test)]
