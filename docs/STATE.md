@@ -185,6 +185,12 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   cases 536–541, ADR-1191 … ADR-1200.
 - [perf-274-v070 | 2026-11-30] v0.7: acceptance case 274 (`timeline small`) over its 100 ms budget
   after #226–#229 — investigation on branch `implementation-v070-render`.
+- [fix1-v070 | 2026-11-30] v0.7: the independent review findings against #226–#229 (F1-ARC,
+  F1-SEC) — branch `implementation-v070-fix1`. Files: `crates/ono-render/`, `crates/ono-cli/src/`
+  (sink, repl, live, report, spatial picker, kuang dialogues, shutdown), `crates/ono-editor/src/terminal.rs`,
+  `crates/ono-value/src/{error,inert}.rs`, `crates/ono-command/src/impls/convert.rs`,
+  `crates/ono-temporal-render/src/timeline.rs`, `fuzz/src/targets.rs`, `xtask/src/reference.rs`,
+  `docs/ACCEPTANCE.md` §4.13, ADR-1163 … ADR-1170.
 
 ## What is left, and why
 
