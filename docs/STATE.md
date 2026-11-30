@@ -34,7 +34,8 @@ request.
 git push origin implementation && git push origin --tags
 ```
 
-**The workspace declares `0.6.6`.** `v0.6.6`, Remote and Change Stabilization over `v0.6.5`, is
+**The workspace declares `0.7.0`** while the v0.7 tranche is being built (ADR-1138, after
+ADR-0612): nothing of it is tagged or published. `v0.6.6`, Remote and Change Stabilization over `v0.6.5`, is
 **tagged, published (2026-11-30) and on `main`**, every one of its 22 milestone issues met. Four are met in a
 form an ADR records: #181 with the handshake deadline ADR-1057 states as a spec deviation (a peer
 that has not completed TLS is closed without an Ono code), #291 as `set package <name> --latest`
