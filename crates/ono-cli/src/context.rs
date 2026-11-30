@@ -663,7 +663,7 @@ pub fn link(session: &mut Session, stage: &Stage, source: &str) -> Eval<ExitStat
 
     // Spec §21.3: the fallback MUST be visible. What is reported is the mode the link is really
     // in — a link that fell back says so here, even though nobody asked for it (ADR-0106).
-    println!(
+    crate::sink::write_text(&format!(
         "linked {host} ({transport}{}): {}",
         if reduced { ", agentless" } else { "" },
         if targets.is_empty() {
@@ -671,7 +671,7 @@ pub fn link(session: &mut Session, stage: &Stage, source: &str) -> Eval<ExitStat
         } else {
             targets.join(" ")
         }
-    );
+    ));
     // v0.4 §19.1: a link just negotiated is one this session follows, whatever a `detach link`
     // of an earlier link by the same name left behind.
     crate::spatial::links::attach(&host);

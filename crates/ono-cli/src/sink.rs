@@ -336,6 +336,22 @@ impl Sink {
     }
 }
 
+/// Writes text a builtin produced — a help page, a job list, a link report — to standard output, as
+/// a `Text` node of the host view tree (ADR-1158): line by line, every line through the sanitiser,
+/// none of them shortened, so a value quoted in it can never drive the terminal (ADR-0015 T1, T9).
+pub fn write_text(text: &str) {
+    let lines = Layout::new(REDIRECTED_TEXT_WIDTH).render_nodes(&[Node::text(text.split('\n'))]);
+    let mut out = std::io::stdout().lock();
+    for line in lines {
+        let _ = writeln!(out, "{line}");
+    }
+    let _ = out.flush();
+}
+
+/// A `Text` node is never shortened, so the width it is laid out at says nothing; this one is the
+/// redirected default, for the reader of the code.
+const REDIRECTED_TEXT_WIDTH: usize = 80;
+
 /// The width a view is laid out for: the one the environment states, the terminal's own, or the
 /// width a redirected stream gets when nobody stated one (ADR-0979).
 ///
