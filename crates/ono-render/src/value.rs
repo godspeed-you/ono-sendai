@@ -520,6 +520,7 @@ impl Renderer {
             Value::Error(error) => format!("{}: {}", error.code().name(), error.message()),
             Value::Path(path) => path.display().to_string(),
             Value::Record(record) => self.record_text(record),
+            Value::Null => crate::NULL_TEXT.to_owned(),
             other => canonical_text(other).unwrap_or_else(|_| other.to_string()),
         }
     }
