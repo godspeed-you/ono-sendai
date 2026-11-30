@@ -4316,8 +4316,12 @@ Conventions this subsection relies on:
       `ResultRef` or `ValueRef`." (#225, #239) —
       xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
 - [x] **§46.1 One resolution path.** "Existing schema `default_view`/renderer hints/presentation
-      profiles feed one deterministic resolution path." (#226) —
-      `crates/ono-render/tests/descriptor.rs::should_compile_the_same_descriptor_from_the_same_inputs`.
+      profiles feed one deterministic resolution path." The sink's compiled descriptor is the one
+      the renderer draws by, and the user's `format table --columns` is its user projection rather
+      than a table built beside it (#226) —
+      `crates/ono-render/tests/descriptor.rs::should_compile_the_same_descriptor_from_the_same_inputs`,
+      `crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it`,
+      `crates/ono-command/tests/conversions.rs::should_draw_asked_for_columns_as_the_descriptor_draws_them`.
 - [x] **§46.1 One host tree.** "Ordinary human output uses the existing host-owned view/render
       concepts rather than a second public tree." (#227) —
       `crates/ono-render/tests/view_tree.rs::should_render_every_contract_component_and_every_host_form`.

@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ono_value::{FieldDef, FieldType, RecordValue, Unit, Value, canonical_text};
 
-use crate::descriptor::{PresentationDescriptor, Request, Shape};
+use crate::descriptor::{PresentationDescriptor, Request, Shape, Tier};
 use crate::sanitise;
 use crate::table::{Cell, Column, Table};
 use crate::theme::Token;
@@ -141,6 +141,21 @@ impl Renderer {
     pub fn table_for(&self, values: &[Value], descriptor: &PresentationDescriptor) -> Table {
         match descriptor.shape() {
             Shape::Records => self.record_table(descriptor, values),
+            // Columns the user named over values that are not records: each cell is the field
+            // read from the value, or the failure of reading it (spec §10.5).
+            _ if descriptor.columns_tier() == Tier::UserProjection => {
+                let mut table = Table::new(columns(descriptor));
+                for value in values {
+                    table.push_row(
+                        descriptor
+                            .summary_fields()
+                            .iter()
+                            .map(|name| self.read_cell(value, name))
+                            .collect(),
+                    );
+                }
+                table
+            }
             Shape::Maps => self.map_table(descriptor, values),
             Shape::Scalars => {
                 let mut table = Table::new(columns(descriptor));
@@ -428,6 +443,14 @@ impl Renderer {
         record: &RecordValue,
         name: &str,
     ) -> Cell {
+        // A column the user named that the record does not have is the failure of reading it,
+        // not a blank and not a null (spec §10.5).
+        if descriptor.columns_tier() == Tier::UserProjection
+            && record.get(name).is_none()
+            && record.schema().field(name).is_none()
+        {
+            return self.read_cell(&Value::Record(std::sync::Arc::new(record.clone())), name);
+        }
         // A field the schema does not declare renders as unknown rather than as a blank: the
         // default view is a rendering hint and a stale one must not silently produce empty cells.
         let value = record.get(name).unwrap_or(&Value::Null);
@@ -444,6 +467,14 @@ impl Renderer {
         match record.schema().field(name) {
             Some(field) => self.declared_cell(field, value),
             None => self.cell(value),
+        }
+    }
+
+    /// The cell of field `name` read from `value`, or of the failure of reading it.
+    fn read_cell(&self, value: &Value, name: &str) -> Cell {
+        match value.follow(&[ono_value::FieldStep::required(name)]) {
+            Ok(field) => self.cell(&field),
+            Err(error) => Cell::new(error.code().name()),
         }
     }
 
