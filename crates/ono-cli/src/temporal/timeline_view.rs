@@ -782,19 +782,26 @@ fn field_of<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     }
 }
 
-/// A text field of an event.
+/// A text field of an event, as it may reach the terminal.
+///
+/// A subject's label, a kind, a source and a scope are whatever the ledger was given — by a
+/// provider, a plugin or a remote peer — so they pass the one sanitisation boundary before they
+/// are drawn (v0.7 §32.1, ADR-1149).
 fn text_of(value: &Value, name: &str) -> Option<String> {
     match field_of(value, name) {
-        Some(Value::String(text)) if !text.is_empty() => Some(text.to_string()),
+        Some(Value::String(text)) if !text.is_empty() => Some(ono_render::sanitise(text)),
         _ => None,
     }
 }
 
-/// A field as a person reads it, absent where the record carries none (§35.3).
+/// A field as a person reads it, absent where the record carries none (§35.3), sanitised as
+/// [`text_of`] is.
 fn shown_field(event: &Value, name: &str) -> Option<String> {
     match field_of(event, name) {
         None | Some(Value::Null) => None,
-        Some(value) => ono_value::canonical_text(value).ok(),
+        Some(value) => ono_value::canonical_text(value)
+            .ok()
+            .map(|text| ono_render::sanitise(&text)),
     }
 }
 
@@ -834,9 +841,10 @@ fn instant_of(event: &Value) -> Option<Timestamp> {
     }
 }
 
-/// A line clipped to the terminal.
+/// A line clipped to the terminal with the one visible marker where it was cut (v0.7 §15.3,
+/// ADR-1143).
 fn clip(line: &str, width: usize) -> String {
-    line.chars().take(width.max(1)).collect::<String>()
+    ono_render::truncate(line, width.max(1))
 }
 
 /// A terminal that refused to be driven at all.
@@ -891,6 +899,35 @@ mod tests {
             ),
         }
         .seal()
+    }
+
+    #[test]
+    fn should_show_an_events_hostile_fields_inert_in_the_detail_overlay() {
+        // audit render-path.md S4: the event detail overlay printed a subject label, a kind, a
+        // source and a scope raw, so a ledger entry could forge timeline lines (v0.7 §32.1).
+        let mut event = ono_value::MapValue::new();
+        event.insert(
+            "source".into(),
+            Value::string("ono.\u{1b}[2J\u{1b}]0;pwned\u{7}plugin"),
+        );
+        event.insert(
+            "kind".into(),
+            Value::string("observed\u{202e}\nforged line"),
+        );
+        let event = Value::Map(std::sync::Arc::new(event));
+        for shown in [
+            text_of(&event, "kind").expect("a kind"),
+            shown_field(&event, "source").expect("a source"),
+        ] {
+            assert!(
+                !shown.chars().any(|c| c.is_control() || c == '\u{202e}'),
+                "a control reached the overlay: {shown:?}"
+            );
+        }
+        assert!(
+            clip(&"x".repeat(40), 10).ends_with("..."),
+            "a cut is visible"
+        );
     }
 
     #[tokio::test]

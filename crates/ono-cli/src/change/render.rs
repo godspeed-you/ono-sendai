@@ -169,11 +169,14 @@ fn resolution_lines(plan: &RecordValue, width: usize) -> Vec<String> {
         let Ok(map) = row.as_map() else {
             continue;
         };
+        // A path, a mount point and a device are names the machine was given: they pass the one
+        // sanitisation boundary before they are laid out (v0.7 §32.1, ADR-1149).
         let field = |name: &str| -> String {
-            map.get(name)
-                .and_then(|value| value.as_str().ok())
-                .unwrap_or("unknown")
-                .to_owned()
+            ono_render::sanitise(
+                map.get(name)
+                    .and_then(|value| value.as_str().ok())
+                    .unwrap_or("unknown"),
+            )
         };
         lines.push(String::new());
         lines.push(fit_path("  ", &field("path"), width));
@@ -216,23 +219,17 @@ fn blank(lines: &mut Vec<String>) {
 /// its end and gives up its beginning to `...` — `fit` would cut the file name, and two targets in
 /// one deep directory would print the same line. ASCII, because this drawing has no charset.
 fn fit_path(indent: &str, path: &str, width: usize) -> String {
-    const ELIDED: &str = "...";
-    let whole = format!("{indent}{path}");
-    let room = width.saturating_sub(indent.chars().count() + ELIDED.len());
-    if whole.chars().count() <= width || room == 0 {
-        return fit(&whole, width);
+    let room = width.saturating_sub(ono_render::display_width(indent));
+    if room <= ono_render::TRUNCATION_MARKER.len() {
+        return fit(&format!("{indent}{path}"), width);
     }
-    let count = path.chars().count();
-    let tail: String = path.chars().skip(count - room).collect();
-    format!("{indent}{ELIDED}{tail}")
+    format!("{indent}{}", ono_render::truncate_start(path, room))
 }
 
-/// One line, cut to `width` so a narrow terminal wraps nothing.
+/// One line, cut to `width` so a narrow terminal wraps nothing, with the one visible marker
+/// where it was cut (v0.7 §15.3, ADR-1143).
 fn fit(text: &str, width: usize) -> String {
-    if text.chars().count() <= width {
-        return text.to_owned();
-    }
-    text.chars().take(width).collect()
+    ono_render::truncate(text, width)
 }
 
 /// Whether the terminal can be promised box-drawing characters (§20.3, Appendix E.7).
@@ -316,6 +313,49 @@ mod tests {
             approval(&lines),
             vec!["  none required".to_owned()],
             "§40.1: a moderate plan applies on `apply` alone. Got {lines:?}"
+        );
+    }
+
+    #[test]
+    fn should_draw_a_hostile_resolved_path_inert_and_mark_where_it_was_cut() {
+        // audit render-path.md S5: `--resolution` printed filenames, mount points and devices
+        // raw (v0.7 §32.1), and cut them without a mark (§15.3).
+        let mut row = ono_value::MapValue::new();
+        row.insert(
+            "path".into(),
+            ono_value::Value::string("/srv/\u{1b}]0;pwned\u{7}evil\u{202e}gpj"),
+        );
+        row.insert(
+            "mount_point".into(),
+            ono_value::Value::string(&format!("/mnt/{}", "deep/".repeat(30))),
+        );
+        row.insert("source".into(), ono_value::Value::string("/dev/\u{9b}2J"));
+        let schema = ono_value::builtin_schemas()
+            .get(&ono_value::SchemaId::new("ono.config-setting", 1))
+            .expect("a built-in schema")
+            .clone();
+        let plan = ono_value::RecordValue::builder(
+            std::sync::Arc::clone(&schema),
+            ono_value::Provenance::local("test", schema.id().clone()),
+        )
+        .set_extra(
+            "ono.change/resolution",
+            ono_value::Value::list(vec![ono_value::Value::Map(std::sync::Arc::new(row))]),
+        )
+        .build();
+        let lines = resolution_lines(&plan, 60);
+        for line in &lines {
+            assert!(
+                !line.chars().any(|c| c.is_control() || c == '\u{202e}'),
+                "a control reached the terminal: {line:?}"
+            );
+            assert!(line.chars().count() <= 60, "past the edge: {line:?}");
+        }
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("mount") && line.ends_with("...")),
+            "a cut line is marked: {lines:?}"
         );
     }
 }
