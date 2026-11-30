@@ -1,6 +1,6 @@
 # ADR-0558: A marker is what a token means where a person reads without colour
 
-- Status: accepted
+- Status: accepted — amended by ADR-1128 (a marker is emitted wherever a person reads without colour, not only at `Presentation::Plain`)
 - Date: 2026-09-03
 - Spec refs: §44 ("No functionality may depend on color alone"), §4.6, §13.1, §13.2, §49;
   ADR-0332, ADR-0419

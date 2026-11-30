@@ -1,0 +1,35 @@
+# Issue #228, v0.7 §4.1, §4.7, §46.3: presentation is chosen from the session's facts — whether
+# stdout is a terminal, what TERM says — and not from a mode. Redirected `ono -c` output is
+# ANSI-clean at a capable terminal's TERM, into a pipe and into a file, for tables, a stream and a
+# diagnostic (§2 invariant 9, §33.5); and an interactive session whose stdin is a terminal and whose
+# stdout is a file (`ono > file`) writes only the answers into the file, never the editor's cursor
+# control (audit interaction.md Risk 5; ADR-1141, ADR-1144).
+case: presentation follows the session's terminal facts, and redirected output is escape-free
+timeout: 120
+run: |
+  export TERM=xterm-256color
+  unset NO_COLOR
+  check() {
+    if grep -q $'\e' "$2"; then echo "FAILED $1"; cat -v "$2" | head -5; else echo "PROVED $1"; fi
+  }
+  ono -c 'get config render.' > /tmp/table.out 2>&1
+  check table-to-file /tmp/table.out
+  ono -c 'get process | take 3' | cat > /tmp/pipe.out
+  check table-to-pipe /tmp/pipe.out
+  ono -c 'get nothing-is-called-this' > /tmp/error.out 2>&1
+  check diagnostic-to-file /tmp/error.out
+  grep -q 'resolve.target_not_found' /tmp/error.out && echo "PROVED the-diagnostic-was-written" || echo "FAILED the-diagnostic-was-written"
+  export TERM=xterm-256color
+  unset NO_COLOR
+  ( sleep 4; printf 'echo into-the-file\n'; sleep 1; printf 'exit\n' ) \
+    | script -qfc 'ono > /tmp/redirected.out' /tmp/redirected.typescript > /dev/null 2>&1
+  grep -q 'into-the-file' /tmp/redirected.out && echo "PROVED the-answer-reached-the-file" || echo "FAILED the-answer-reached-the-file"
+  if grep -q $'\e' /tmp/redirected.out; then echo "FAILED no-escape-in-the-file"; cat -v /tmp/redirected.out | head -5; else echo "PROVED no-escape-in-the-file"; fi
+exit: 0
+stdout-contains: PROVED table-to-file
+stdout-contains: PROVED table-to-pipe
+stdout-contains: PROVED diagnostic-to-file
+stdout-contains: PROVED the-diagnostic-was-written
+stdout-contains: PROVED the-answer-reached-the-file
+stdout-contains: PROVED no-escape-in-the-file
+stdout-not-contains: FAILED

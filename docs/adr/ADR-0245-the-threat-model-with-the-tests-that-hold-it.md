@@ -1,6 +1,6 @@
 # ADR-0245: The threat model, with the tests that hold it
 
-- Status: accepted
+- Status: accepted — amended by ADR-1134 (threat T8: no `Secret` semantic type exists; T8 is held by the history policy its proofs test)
 - Date: 2026-08-29
 - Spec refs: §17, §31.16, §35.6, §43, §49; ADR-0015 (superseded by this one), ADR-0203
 - Decided by: agent (autonomous)

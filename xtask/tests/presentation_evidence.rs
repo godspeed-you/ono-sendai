@@ -1,0 +1,1497 @@
+//! The release evidence of `docs/ACCEPTANCE.md` §4.13: the checklist of the v0.7 tranche is held
+//! against the tree, so it cannot rot — the way `xtask/tests/change_evidence.rs` holds §4.12 and
+//! `xtask/tests/temporal_evidence.rs` holds §4.11.
+//!
+//! §4.13 is written before the tranche it defines, so nearly every box is open and nearly every
+//! proof it names is one the delivering increment still owes. That is the condition this
+//! harvester has to survive: a guard that resolves nothing looks exactly like a guard that works.
+//! So each rule below is stated twice — once against the real `docs/ACCEPTANCE.md`, and once
+//! against a copy mutated to carry the defect, which proves the rule bites rather than merely
+//! passing.
+//!
+//! What it holds:
+//!
+//! * the passage read is §4.13 and neither §4.12 above it nor the stopping rule below it;
+//! * every proof a *ticked* box names exists and is not `#[ignore]`d;
+//! * the subsection keeps its shape — boxes at the left margin, bolded titles, `#### 4.13.N`
+//!   headings in order, seventeen of them;
+//! * the case numbers 500–559 belong to this tranche and to nothing else, and a case a box owes is
+//!   numbered inside the block of an issue that box cites;
+//! * every box cites the issue of #225–#239 that delivers it, and every issue is cited;
+//! * §46's thirty-four acceptance criteria, §47's fifteen matrix rows, §49's ten items and §50's
+//!   nineteen anti-requirements each have exactly one box, typed out here from the specification —
+//!   and checked against the specification's own text — so the test agrees with the specification
+//!   and not with the document;
+//! * and #225's own deliverables: ADR-1127's crosswalk names one owner for every concept v0.7
+//!   touches, its inventory routes every row to an issue, and the Phase A decisions are ADRs in
+//!   AGENTS.md §8's form.
+//!
+//! The passage bounds, the shape rule and the case-block rule are `xtask::evidence`'s, called with
+//! §4.13's numbers; the rest are this tranche's own.
+
+#![allow(
+    clippy::panic,
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "AGENTS.md §16: a helper shared by tests states its preconditions the same way a test does"
+)]
+
+use std::ops::RangeInclusive;
+use std::path::Path;
+
+use ono_testkit::{Scratch, scratch};
+use xtask::evidence::{
+    Checkbox, Proof, check_case_block_of, check_checklist_shape_of, check_ticked_proofs,
+    checkboxes, checklist_of, progress, proofs,
+};
+
+mod support;
+use support::{read, repo, report, section};
+
+/// The heading §4.13 opens with.
+const HEADING: &str = "### 4.13 The v0.7 tranche";
+
+/// Where §4.13's passage ends: at the next tranche, or at the stopping rule that follows the last
+/// one. §4.13 is the last today, so the second marker is the one in force.
+const ENDS: [&str; 2] = ["\n### 4.14", "\n## 5. Stopping rule"];
+
+/// The subsection's number, as its `####` headings and its problem reports spell it.
+const SECTION: &str = "4.13";
+
+/// The lowest and highest acceptance-case number §4.13's preamble claims for the tranche.
+const BLOCK: RangeInclusive<u32> = 500..=559;
+
+/// The seventeen subsubsections §4.13 is divided into.
+const SUBSUBSECTIONS: usize = 17;
+
+/// The v0.7 specification, which the typed lists below must agree with.
+const SPEC: &str = "docs/specs/ono_sendai_shell_spec_v0.7_presentation_consolidation_rich_tty.md";
+
+/// The issues of the milestone `v0.7.0`.
+const ISSUES: RangeInclusive<u32> = 225..=239;
+
+/// The case numbers each issue writes, as §4.13's preamble blocks them. #226 and #227 share one
+/// block; #225 writes no case.
+const CASE_BLOCKS: [(u32, RangeInclusive<u32>); 14] = [
+    (228, 500..=507),
+    (229, 508..=513),
+    (226, 514..=519),
+    (227, 514..=519),
+    (230, 520..=525),
+    (231, 526..=529),
+    (232, 530..=535),
+    (233, 536..=541),
+    (234, 542..=543),
+    (235, 544..=547),
+    (236, 548..=552),
+    (237, 553..=554),
+    (238, 555..=556),
+    (239, 557..=559),
+];
+
+/// §46's acceptance criteria, typed out from the specification: the subsection each sits in and
+/// its text without the closing punctuation.
+const ACCEPTANCE_CRITERIA: [(&str, &str); 34] = [
+    (
+        "46.1",
+        "No new synonym has replaced `Value`, `Stream<T>`, `HistoryEntry`, `ResultRef` or `ValueRef`",
+    ),
+    (
+        "46.1",
+        "Existing schema `default_view`/renderer hints/presentation profiles feed one deterministic resolution path",
+    ),
+    (
+        "46.1",
+        "Ordinary human output uses the existing host-owned view/render concepts rather than a second public tree",
+    ),
+    (
+        "46.1",
+        "Native command/provider semantics remain renderer-independent",
+    ),
+    (
+        "46.1",
+        "Machine serialization remains value-based and separate from human presentation",
+    ),
+    (
+        "46.2",
+        "A capable TTY receives materially better adaptive human output without entering a different semantic mode",
+    ),
+    (
+        "46.2",
+        "A low-capability TTY degrades cleanly to plain output",
+    ),
+    (
+        "46.2",
+        "Ordinary committed output preserves terminal scrollback",
+    ),
+    (
+        "46.2",
+        "Prompt-adjacent guidance clears safely on commit/cancel",
+    ),
+    (
+        "46.2",
+        "Resize does not corrupt the prompt or committed output",
+    ),
+    (
+        "46.2",
+        "Existing v0.2 interactive selection behavior remains semantically unchanged",
+    ),
+    (
+        "46.3",
+        "redirected `ono -c` output is ANSI-clean by default",
+    ),
+    (
+        "46.3",
+        "external interactive editors/TUIs retain expected terminal ownership",
+    ),
+    (
+        "46.3",
+        "tmux/screen/SSH basic scenarios pass integration tests",
+    ),
+    ("46.3", "`TERM=dumb` produces usable output"),
+    (
+        "46.3",
+        "Ctrl-C/Ctrl-D behavior is not changed by presentation",
+    ),
+    (
+        "46.3",
+        "existing `watch`/live-view behavior is not regressed",
+    ),
+    (
+        "46.4",
+        "v0.4 place/remote boundaries are projected without inventing a second context record",
+    ),
+    (
+        "46.4",
+        "v0.5 historical/gap/uncertainty state is textually distinguishable when relevant",
+    ),
+    (
+        "46.4",
+        "v0.6 proposed/protection/risk states are displayed only from semantic facts",
+    ),
+    (
+        "46.4",
+        "color is not required to understand important state",
+    ),
+    (
+        "46.5",
+        "implementation uses/evolves `HistoryEntry`, not `SessionEntry`",
+    ),
+    (
+        "46.5",
+        "implementation uses `ResultRef`, not a new reference type",
+    ),
+    ("46.5", "full result persistence is not silently enabled"),
+    ("46.5", "expired result refs fail explicitly"),
+    ("46.5", "conventional history navigation remains available"),
+    (
+        "46.6",
+        "terminal control injection from value text is prevented",
+    ),
+    ("46.6", "no-color and ASCII-safe paths are usable"),
+    (
+        "46.6",
+        "important meaning is not encoded solely by symbol/color",
+    ),
+    ("46.6", "reduced-motion/static progress is possible"),
+    (
+        "46.7",
+        "editing and cached local guidance remain responsive",
+    ),
+    (
+        "46.7",
+        "slow provider-backed completion does not freeze input",
+    ),
+    (
+        "46.7",
+        "large human results obey preview/width policies without excessive allocation",
+    ),
+    (
+        "46.7",
+        "rich TTY initialization does not materially regress startup",
+    ),
+];
+
+/// §47's required test matrix, typed out from the specification: each row's area and its cases.
+const MATRIX: [(&str, &str); 15] = [
+    ("Human sink", "rich TTY, plain TTY, `TERM=dumb`"),
+    (
+        "Non-human sink",
+        "redirect, script/`-c`, typed pipeline, explicit serializer",
+    ),
+    ("Width", "40, 59, 60, 79, 80, 120, 200 columns"),
+    ("Height", "10, 24, 50+ rows"),
+    ("Color", "none, 16, 256, truecolor where supported"),
+    (
+        "Unicode",
+        "ASCII, Latin accents, CJK, combining marks, emoji",
+    ),
+    (
+        "Context",
+        "local, remote, spatial, historical, proposed/change",
+    ),
+    (
+        "Results",
+        "scalar, record, list, empty, huge list, null/unknown-heavy",
+    ),
+    (
+        "History",
+        "`HistoryEntry`, `ResultRef`, expiry, sensitive exclusion",
+    ),
+    (
+        "Live regression",
+        "`watch`, cancellation, in-place TTY update, redirect behavior",
+    ),
+    (
+        "External programs",
+        "stdout/stderr, pager/editor/TUI, child terminal restoration",
+    ),
+    (
+        "Interaction",
+        "completion, inherited selection, cancel, resize, paste, history search",
+    ),
+    (
+        "Safety",
+        "risk, partial protection, unknown effect, recovery asset",
+    ),
+    (
+        "Security",
+        "embedded CSI/OSC/control chars, hostile labels/filenames",
+    ),
+    (
+        "Plugin regression",
+        "existing constrained KUANG/11 lens still host-rendered safely",
+    ),
+];
+
+/// §49's ten items, typed out from the specification without their closing punctuation.
+const DEFINITION_OF_DONE: [&str; 10] = [
+    "earlier presentation contracts have one coherent implementation path",
+    "no parallel `SessionEntry`, `ResultReference`, semantic UI-mode enum or second view ontology was introduced",
+    "schema defaults/render hints/profiles resolve deterministically",
+    "rich TTY behavior is progressive enhancement of the normal shell",
+    "plain, scripted, redirected and external-command behavior remain excellent",
+    "v0.4-v0.6 context, uncertainty and safety are visible without being re-modeled",
+    "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11 lenses remain valid",
+    "terminal differences degrade gracefully and safely",
+    "future Deck Mode can compose these existing contracts rather than forcing a semantic migration",
+    "deleting every future Deck-related release would still leave v0.7 as a worthwhile simplification and quality improvement",
+];
+
+/// §50's nineteen anti-requirements, typed out from the specification without their punctuation.
+const ANTI_REQUIREMENTS: [&str; 19] = [
+    "a semantic `Console Mode` branch in command execution",
+    "`SessionEntry` beside existing `HistoryEntry`",
+    "`ResultReference` beside existing `ResultRef`",
+    "a new semantic-value wrapper around existing `Value` solely for UI",
+    "a new public render/widget tree beside the v0.2 constrained view tree",
+    "duplicated schema/command registries for presentation",
+    "changing command output types depending on terminal capabilities",
+    "storing the only semantic copy of selection/context inside a visual component",
+    "converting arbitrary external output into fake native structure",
+    "permanent alternate-screen ownership for the ordinary shell",
+    "a general-purpose pane/window manager",
+    "a new `Live<T>`/`Observable<T>` type system or replacement backpressure model",
+    "redefinition of v0.5 observations/gaps/coverage",
+    "a second plugin widget ABI beside KUANG/11's inherited view protocol",
+    "a second theme DSL",
+    "a dashboard language",
+    "mouse dependence",
+    "safety state inferred from presentation heuristics",
+    "sacrificing redirected/script output quality for interactive cosmetics",
+];
+
+/// The crosswalk record of #225.
+const CROSSWALK: &str =
+    "docs/adr/ADR-1127-every-concept-v0-7-touches-has-one-owner-the-crosswalk.md";
+
+/// Every concept the crosswalk must name one owner for: v0.7 §3.1's table, then the concepts v0.7
+/// introduces or leans on (#225's scope). Each is a phrase the concept's row, and no other row,
+/// opens its first cell with or carries in it.
+const CONCEPTS: [&str; 28] = [
+    "`Value`",
+    "`Stream<T>`",
+    "renderer hints",
+    "presentation profiles",
+    "constrained view tree",
+    "`ValueRef`",
+    "`HistoryEntry`",
+    "`ResultRef`",
+    "command and schema registries",
+    "context stack",
+    "spatial place, trail, relationships",
+    "observations, events, coverage, gaps",
+    "change plan, risk, protection, recovery",
+    "`PresentationDescriptor`",
+    "TTY presentation profile",
+    "terminal capability record",
+    "Prompt Surface",
+    "Guidance Surface",
+    "theme tokens",
+    "completion candidate",
+    "host view tree",
+    "sanitiser",
+    "display-width and truncation helper",
+    "null / unknown spelling",
+    "row / preview limit",
+    "progress",
+    "child terminal handoff",
+    "context inspection",
+];
+
+/// The Phase A decisions, ADR-1127 … ADR-1138, by number.
+const DECISIONS: RangeInclusive<u32> = 1127..=1138;
+
+/// The text of §4.13 in the `docs/ACCEPTANCE.md` under `root`, or `None` without one.
+fn checklist(root: &Path) -> Option<String> {
+    checklist_of(root, HEADING, &ENDS)
+}
+
+/// The text of §4.13 as the repository carries it today.
+fn tranche() -> String {
+    checklist(&repo()).expect("docs/ACCEPTANCE.md carries §4.13, the v0.7 tranche")
+}
+
+/// Text with every run of whitespace folded to one space, which is how a box written over several
+/// indented lines compares with a sentence of the specification.
+fn folded(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A stand-in `docs/ACCEPTANCE.md` with a neighbour, a §4.13 of four boxes, and a stopping rule.
+///
+/// The boxes on either side name proofs no tree will ever carry, so a harvester that read past
+/// either end of the subsection would report them and be caught doing it.
+const DOCUMENT: &str = "\
+### 4.12 The v0.6 tranche — Prospective Change, Protection & Recovery
+
+- [x] **A box of the tranche before.** —
+      `crates/ono-elsewhere/tests/nowhere.rs::should_belong_to_the_v06_neighbour`.
+
+### 4.13 The v0.7 tranche — Presentation Consolidation & Rich TTY Interface
+
+- The case numbers **500–559** belong to this tranche.
+
+#### 4.13.1 Consolidation, vocabulary and the drift referee (§46.1, §49 1–3, §50, §51; #225 #226)
+
+- [x] **The harvester holds the checklist.** Each rule breaks one mutated copy (#225) —
+      `xtask/tests/presentation_evidence.rs::should_hold_the_scratch_checklist`.
+- [ ] **A capability record the tranche has not delivered.** Its proof is a file the delivering
+      increment writes (#228) — crates/ono-render/tests/capabilities.rs,
+      case 500-term-dumb-is-plain-and-still.
+
+#### 4.13.2 Presentation resolution, the view tree and the plain renderer (§5–§8; #226 #227)
+
+- [x] **Startup stays inside its baseline.** (#228) — `cargo run -p xtask -- perf`,
+      case `501-no-color-keeps-the-layout`.
+- [ ] **A sanitised lens.** (#229) — case 509-hostile-process-and-label-text.
+
+## 5. Stopping rule
+
+- [x] **A box of the stopping rule.** —
+      `crates/ono-elsewhere/tests/beyond.rs::should_belong_to_the_stopping_rule`.
+";
+
+/// A scratch repository whose §4.13 names only proofs its tree really carries.
+fn resolved() -> Scratch {
+    let tree = scratch();
+    tree.write("docs/ACCEPTANCE.md", DOCUMENT);
+    tree.write(
+        "xtask/tests/presentation_evidence.rs",
+        "#[test]\nfn should_hold_the_scratch_checklist() {}\n",
+    );
+    tree.write(
+        "docker/acceptance/cases/501-no-color-keeps-the-layout.case",
+        "name: no colour keeps the layout\ntimeout: 30\n",
+    );
+    tree.write(
+        "xtask/src/main.rs",
+        "fn main() {\n    match task {\n        Some(\"perf\") => perf(&rest),\n    }\n}\n",
+    );
+    tree
+}
+
+/// The same repository with its §4.13 rewritten: `was` becomes `now`.
+fn mutated(was: &str, now: &str) -> Scratch {
+    let tree = resolved();
+    let document = DOCUMENT.replace(was, now);
+    assert_ne!(document, DOCUMENT, "the mutation `{was}` changed nothing");
+    tree.write("docs/ACCEPTANCE.md", document);
+    tree
+}
+
+/// The passage §4.13 occupies in a scratch repository.
+fn passage(tree: &Scratch) -> String {
+    checklist(tree.path()).expect("the scratch document carries §4.13")
+}
+
+/// The real §4.13 with `was` rewritten to `now`, for the rules that need the whole checklist.
+fn rewritten(was: &str, now: &str) -> String {
+    let real = tranche();
+    let changed = real.replace(was, now);
+    assert_ne!(
+        changed, real,
+        "the rewrite of `{was}` changed nothing in §4.13"
+    );
+    changed
+}
+
+/// Asserts that a report names `needle`, printing the whole of it when it does not.
+fn assert_reports(found: &str, needle: &str) {
+    assert!(
+        found.contains(needle),
+        "§4.13's evidence rules must report this; expected a problem mentioning {needle:?}, and \
+         the harvester said:\n{found}"
+    );
+}
+
+/// Asserts that a report is empty, printing it when it is not.
+fn assert_clean(found: &str, what: &str) {
+    assert!(found.is_empty(), "{what}:\n{found}");
+}
+
+// --- the rules §4.13 states for itself -----------------------------------------------------------
+
+/// The issue numbers a box's text cites as `#NNN`.
+fn cited_issues(text: &str) -> Vec<u32> {
+    text.match_indices('#')
+        .filter_map(|(at, _)| {
+            let digits: String = text[at + 1..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        })
+        .collect()
+}
+
+/// Every box cites the issue of #225–#239 that delivers it, and every one of those issues is
+/// cited by at least one box — #225's "every acceptance criterion of every issue is reachable".
+fn check_issue_citations(passage: &str) -> String {
+    let boxes = checkboxes(passage);
+    let mut problems: Vec<String> = Vec::new();
+    for checkbox in &boxes {
+        if !cited_issues(&checkbox.text)
+            .iter()
+            .any(|issue| ISSUES.contains(issue))
+        {
+            problems.push(format!(
+                "  docs/ACCEPTANCE.md §{} — `{}` cites no issue of #225–#239, so no increment owns it",
+                checkbox.subsection, checkbox.title
+            ));
+        }
+    }
+    for issue in ISSUES {
+        if !boxes
+            .iter()
+            .any(|checkbox| cited_issues(&checkbox.text).contains(&issue))
+        {
+            problems.push(format!(
+                "  docs/ACCEPTANCE.md §{SECTION} — no box cites #{issue}, so its acceptance \
+                 criteria are reachable from nothing"
+            ));
+        }
+    }
+    problems.join("\n")
+}
+
+/// A case a box still owes is numbered inside the block of an issue that box cites (§4.13's
+/// preamble), so the increment that writes the case finds its number free.
+fn check_case_owners(passage: &str) -> String {
+    let mut problems: Vec<String> = Vec::new();
+    for checkbox in checkboxes(passage) {
+        let issues = cited_issues(&checkbox.text);
+        for proof in proofs(&checkbox.text) {
+            let Proof::Case {
+                name,
+                claimed: false,
+            } = proof
+            else {
+                continue;
+            };
+            let Some(number) = name.get(..3).and_then(|digits| digits.parse::<u32>().ok()) else {
+                continue;
+            };
+            let owned = CASE_BLOCKS
+                .iter()
+                .any(|(issue, block)| issues.contains(issue) && block.contains(&number));
+            if !owned {
+                problems.push(format!(
+                    "  docs/ACCEPTANCE.md §{} — `{}` owes case {name}, which is in no block of the \
+                     issues it cites ({issues:?})",
+                    checkbox.subsection, checkbox.title
+                ));
+            }
+        }
+    }
+    problems.join("\n")
+}
+
+/// The boxes of one subsubsection.
+fn boxes_of(passage: &str, subsection: &str) -> Vec<Checkbox> {
+    checkboxes(passage)
+        .into_iter()
+        .filter(|checkbox| checkbox.subsection == subsection)
+        .collect()
+}
+
+/// Each `(title, quoted)` pair has exactly one box in `subsection` whose bolded title starts with
+/// `title` and whose text quotes `quoted`; and the subsection holds no box beyond those `expected`.
+fn check_quoted(
+    passage: &str,
+    subsection: &str,
+    items: &[(String, &str)],
+    expected: usize,
+) -> String {
+    let boxes = boxes_of(passage, subsection);
+    let mut problems: Vec<String> = Vec::new();
+    for (title, quoted) in items {
+        let needle = format!("\"{}", folded(quoted));
+        let matching = boxes
+            .iter()
+            .filter(|checkbox| {
+                checkbox.title.starts_with(title.as_str())
+                    && folded(&checkbox.text).contains(&needle)
+            })
+            .count();
+        if matching != 1 {
+            problems.push(format!(
+                "  docs/ACCEPTANCE.md §{subsection} — {matching} boxes titled `{title}…` quote \
+                 \"{quoted}\", and the specification's item needs exactly one"
+            ));
+        }
+    }
+    let counted = boxes
+        .iter()
+        .filter(|checkbox| {
+            items
+                .iter()
+                .any(|(title, _)| checkbox.title.starts_with(title.as_str()))
+        })
+        .count();
+    if counted != expected {
+        problems.push(format!(
+            "  docs/ACCEPTANCE.md §{subsection} — {counted} boxes carry these titles, and the \
+             specification has {expected} items"
+        ));
+    }
+    problems.join("\n")
+}
+
+/// §46's criteria as `(title prefix, quoted text)` pairs.
+fn criteria() -> Vec<(String, &'static str)> {
+    ACCEPTANCE_CRITERIA
+        .iter()
+        .map(|(section, text)| (format!("§{section} "), *text))
+        .collect()
+}
+
+/// §47's rows as `(title, quoted cases)` pairs.
+fn matrix() -> Vec<(String, &'static str)> {
+    MATRIX
+        .iter()
+        .map(|(area, cases)| (format!("§47 {area}"), *cases))
+        .collect()
+}
+
+/// §49's items as `(title, quoted text)` pairs.
+fn definition_of_done() -> Vec<(String, &'static str)> {
+    DEFINITION_OF_DONE
+        .iter()
+        .enumerate()
+        .map(|(index, text)| (format!("§49 item {}.", index + 1), *text))
+        .collect()
+}
+
+/// §50's bullets as `(title prefix, quoted text)` pairs.
+fn anti_requirements() -> Vec<(String, &'static str)> {
+    ANTI_REQUIREMENTS
+        .iter()
+        .map(|text| ("§50 ".to_owned(), *text))
+        .collect()
+}
+
+/// Every typed item appears in the specification's own text, so a list typed wrong is caught here
+/// rather than enforced on the checklist.
+fn check_typed_from_specification(specification: &str, items: &[&str]) -> String {
+    let specification = folded(specification);
+    items
+        .iter()
+        .filter(|item| !specification.contains(&folded(item)))
+        .map(|item| {
+            format!("  {SPEC} — does not say \"{item}\", which this suite types out from it")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The rows of the crosswalk table of ADR-1127, as their cells.
+fn crosswalk_rows(record: &str) -> Vec<Vec<String>> {
+    let table = section(record, "### The crosswalk", &["\n## Consequences"])
+        .expect("ADR-1127 carries its crosswalk table");
+    table
+        .lines()
+        .filter(|line| {
+            line.starts_with("| ") && !line.starts_with("| Concept") && !line.starts_with("|---")
+        })
+        .map(|line| {
+            line.trim_matches('|')
+                .split(" | ")
+                .map(|cell| cell.trim().to_owned())
+                .collect()
+        })
+        .collect()
+}
+
+/// Every concept #225 lists has exactly one crosswalk row, and every row names an owner, a status
+/// and the issue that closes its gap.
+fn check_crosswalk(record: &str) -> String {
+    let rows = crosswalk_rows(record);
+    let mut problems: Vec<String> = Vec::new();
+    for concept in CONCEPTS {
+        let matching = rows.iter().filter(|row| row[0].contains(concept)).count();
+        if matching != 1 {
+            problems.push(format!(
+                "  {CROSSWALK} — {matching} crosswalk rows name the concept {concept}, and v0.7 §48.1 \
+                 asks for one canonical owner"
+            ));
+        }
+    }
+    for row in &rows {
+        let named = &row[0];
+        if row.len() != 5 {
+            problems.push(format!(
+                "  {CROSSWALK} — the row for {named} has {} cells, not concept, contract, owner, \
+                 status and issue",
+                row.len()
+            ));
+            continue;
+        }
+        if !["complete", "partial", "absent"]
+            .iter()
+            .any(|status| row[3].starts_with(status))
+        {
+            problems.push(format!(
+                "  {CROSSWALK} — the row for {named} states no status (complete, partial or absent)"
+            ));
+        }
+        if row[3].starts_with("complete") && row[2].is_empty() {
+            problems.push(format!(
+                "  {CROSSWALK} — the row for {named} names no owner"
+            ));
+        }
+        if !row[3].starts_with("complete")
+            && !cited_issues(&row[4])
+                .iter()
+                .any(|issue| ISSUES.contains(issue))
+        {
+            problems.push(format!(
+                "  {CROSSWALK} — the row for {named} is not complete and names no v0.7 issue that \
+                 closes it"
+            ));
+        }
+    }
+    problems.join("\n")
+}
+
+/// Every row of ADR-1127's appendix tables names the v0.7 issue that removes or legitimises its
+/// site, or says why it is legitimate.
+fn check_inventory(record: &str) -> String {
+    let appendix = &record[record
+        .find("## Appendix")
+        .expect("ADR-1127 carries its inventory appendix")..];
+    let mut problems: Vec<String> = Vec::new();
+    for part in [
+        "### a.", "### b.", "### c.", "### d.", "### e.", "### f.", "### g.",
+    ] {
+        if !appendix.contains(part) {
+            problems.push(format!(
+                "  {CROSSWALK} — the inventory has no part `{part}`"
+            ));
+        }
+    }
+    let mut heading = String::new();
+    for line in appendix.lines() {
+        if line.starts_with("### ") {
+            heading = line.to_owned();
+            continue;
+        }
+        let row = line.starts_with("| ") && !line.starts_with("|---");
+        let header = row
+            && (line.starts_with("| #")
+                || line.starts_with("| Site")
+                || line.starts_with("| Concept")
+                || line.starts_with("| Defect"));
+        if !row || header {
+            continue;
+        }
+        let routed = cited_issues(line)
+            .iter()
+            .any(|issue| ISSUES.contains(issue))
+            || cited_issues(&heading)
+                .iter()
+                .any(|issue| ISSUES.contains(issue))
+            || line.contains("legitimate");
+        if !routed {
+            problems.push(format!(
+                "  {CROSSWALK} — the inventory row `{}` names neither the issue that removes it \
+                 nor why it is legitimate",
+                line.chars().take(72).collect::<String>()
+            ));
+        }
+    }
+    problems.join("\n")
+}
+
+/// The Phase A decision records under `root`, by number, with their text.
+fn decisions(root: &Path) -> Vec<(u32, String, String)> {
+    let mut found: Vec<(u32, String, String)> = Vec::new();
+    for entry in std::fs::read_dir(root.join("docs/adr"))
+        .expect("docs/adr is readable")
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(number) = name
+            .strip_prefix("ADR-")
+            .and_then(|rest| rest.get(..4))
+            .and_then(|digits| digits.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if DECISIONS.contains(&number) {
+            let text =
+                std::fs::read_to_string(entry.path()).expect("a decision record is readable");
+            found.push((number, name, text));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Every Phase A decision exists once, in AGENTS.md §8's form, cites the v0.7 section it resolves,
+/// and an earlier record it amends says so in its own status line.
+fn check_decisions(root: &Path) -> String {
+    let records = decisions(root);
+    let mut problems: Vec<String> = Vec::new();
+    for number in DECISIONS {
+        let count = records
+            .iter()
+            .filter(|(found, ..)| *found == number)
+            .count();
+        if count != 1 {
+            problems.push(format!(
+                "  docs/adr — {count} records are numbered ADR-{number}, and the Phase A decisions \
+                 are one record each"
+            ));
+        }
+    }
+    for (number, name, text) in &records {
+        let mut lines = text.lines();
+        if !lines
+            .next()
+            .is_some_and(|title| title.starts_with(&format!("# ADR-{number}: ")))
+        {
+            problems.push(format!(
+                "  docs/adr/{name} — does not open with `# ADR-{number}: <title>`"
+            ));
+        }
+        let field = |prefix: &str| text.lines().find(|line| line.starts_with(prefix));
+        if field("- Status: accepted").is_none() {
+            problems.push(format!(
+                "  docs/adr/{name} — has no `- Status: accepted` line"
+            ));
+        }
+        if field("- Date: ").is_none() {
+            problems.push(format!("  docs/adr/{name} — has no `- Date:` line"));
+        }
+        if !field("- Spec refs:").is_some_and(|line| line.contains("v0.7 §")) {
+            problems.push(format!(
+                "  docs/adr/{name} — its spec references cite no `v0.7 §N.M`, and v0.7 §0.3 asks \
+                 every decision to name the section it resolves"
+            ));
+        }
+        if field("- Decided by: agent (autonomous)").is_none() {
+            problems.push(format!(
+                "  docs/adr/{name} — has no `- Decided by: agent (autonomous)` line"
+            ));
+        }
+        for heading in [
+            "## Context",
+            "## Decision",
+            "## Consequences",
+            "## Alternatives considered",
+        ] {
+            if !text.lines().any(|line| line == heading) {
+                problems.push(format!("  docs/adr/{name} — has no `{heading}` section"));
+            }
+        }
+        if let Some(amends) = field("- Amends: ") {
+            for (at, _) in amends.match_indices("ADR-") {
+                let earlier = &amends[at..at + 8];
+                let status = std::fs::read_dir(root.join("docs/adr"))
+                    .expect("docs/adr is readable")
+                    .flatten()
+                    .find(|entry| {
+                        entry
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(&format!("{earlier}-"))
+                    })
+                    .and_then(|entry| std::fs::read_to_string(entry.path()).ok())
+                    .and_then(|record| {
+                        record
+                            .lines()
+                            .find(|line| line.starts_with("- Status:"))
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_default();
+                if !status.contains(&format!("amended by ADR-{number}")) {
+                    problems.push(format!(
+                        "  docs/adr/{name} — amends {earlier}, whose status line does not say \
+                         `amended by ADR-{number}` (AGENTS.md §8)"
+                    ));
+                }
+            }
+        }
+    }
+    problems.join("\n")
+}
+
+// --- the passage ---------------------------------------------------------------------------------
+
+#[test]
+fn should_read_the_v07_checklist_apart_from_the_v06_one_and_the_stopping_rule() {
+    // Each harvester reads one checklist, so a proof named in §4.12 is never counted as evidence
+    // for a box in §4.13, and the stopping rule's prose — which talks *about* boxes — is never read
+    // as one.
+    let passage = tranche();
+    assert!(
+        passage.starts_with(HEADING),
+        "§4.13's passage begins at its own heading"
+    );
+    assert!(
+        !passage.contains("### 4.12 ") && !passage.contains("## 5. Stopping rule"),
+        "§4.13's passage reaches into a neighbouring section"
+    );
+    assert!(
+        passage.contains("#### 4.13.1 ") && passage.contains("#### 4.13.17 "),
+        "§4.13's passage carries the whole subsection, from its first heading to its last"
+    );
+    let acceptance = read("docs/ACCEPTANCE.md");
+    let stopping = &acceptance[acceptance
+        .find("## 5. Stopping rule")
+        .expect("docs/ACCEPTANCE.md carries the stopping rule")..];
+    assert!(
+        !passage.contains(stopping),
+        "§4.13's passage swallowed the stopping rule"
+    );
+    assert!(
+        passage.len() > 40_000,
+        "§4.13 is a whole tranche's checklist and the harvester read {} bytes",
+        passage.len()
+    );
+}
+
+#[test]
+fn should_report_no_checklist_when_the_document_carries_no_v07_subsection() {
+    let tree = scratch();
+    tree.write(
+        "docs/ACCEPTANCE.md",
+        "### 4.12 The v0.6 tranche\n\n- [x] **A box.**\n",
+    );
+    assert!(
+        checklist(tree.path()).is_none(),
+        "a document without §4.13 has no v0.7 checklist to harvest"
+    );
+}
+
+#[test]
+fn should_stop_at_the_stopping_rule_when_the_v07_subsection_is_the_last_one() {
+    let tree = resolved();
+    let passage = passage(&tree);
+    assert!(
+        passage.contains("The harvester holds the checklist"),
+        "the passage is §4.13's own boxes"
+    );
+    assert!(
+        !passage.contains("the tranche before") && !passage.contains("the stopping rule."),
+        "the passage keeps to §4.13: {passage}"
+    );
+}
+
+// --- the proofs a ticked box names ---------------------------------------------------------------
+
+#[test]
+fn should_find_every_proof_a_ticked_box_of_the_v07_checklist_names() {
+    // A box is ticked by a test that runs un-ignored in the gate or a case the referee collects.
+    // Open boxes name what their increments owe and are left alone; the counts keep the harvester
+    // honest about reading what it is meant to read.
+    let passage = tranche();
+    let cases = proofs(&passage)
+        .into_iter()
+        .filter(|proof| matches!(proof, Proof::Case { .. }))
+        .count();
+    assert!(
+        cases >= 60,
+        "§4.13 owes the tranche's sixty cases and the harvester found {cases} case names"
+    );
+    let problems = report(&check_ticked_proofs(&repo(), &passage));
+    assert_clean(
+        &problems,
+        "§4.13 ticks boxes whose proofs the tree does not carry",
+    );
+}
+
+#[test]
+fn should_report_a_box_of_the_real_v07_checklist_ticked_on_a_proof_nobody_wrote() {
+    let mutant = format!(
+        "{}\n- [x] **A box ticked before its increment landed.** (#228) — \
+         `crates/ono-render/tests/a_suite_nobody_will_ever_write.rs`.\n",
+        tranche()
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(&repo(), &mutant)),
+        "a_suite_nobody_will_ever_write.rs",
+    );
+}
+
+#[test]
+fn should_resolve_every_kind_of_proof_in_the_scratch_v07_checklist() {
+    let tree = resolved();
+    assert_clean(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "every proof the scratch checklist ticks is in its tree",
+    );
+}
+
+#[test]
+fn should_report_a_ticked_v07_box_whose_proof_is_ignored() {
+    let tree = resolved();
+    tree.write(
+        "xtask/tests/presentation_evidence.rs",
+        "#[test]\n#[ignore = \"later\"]\nfn should_hold_the_scratch_checklist() {}\n",
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "`#[ignore]`d",
+    );
+}
+
+#[test]
+fn should_report_a_ticked_v07_box_whose_case_the_referee_does_not_collect() {
+    let tree = mutated(
+        "`501-no-color-keeps-the-layout`",
+        "`501-no-color-keeps-the-colour`",
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "501-no-color-keeps-the-colour",
+    );
+}
+
+#[test]
+fn should_report_a_ticked_v07_box_whose_command_xtask_does_not_dispatch() {
+    let tree = mutated(
+        "cargo run -p xtask -- perf",
+        "cargo run -p xtask -- latency",
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "dispatches no `latency` task",
+    );
+}
+
+// --- the shape of the subsection -----------------------------------------------------------------
+
+#[test]
+fn should_keep_every_box_of_the_v07_checklist_in_the_shape_the_release_check_reads() {
+    assert_clean(
+        &report(&check_checklist_shape_of(&tranche(), SECTION)),
+        "§4.13 has lost the shape a script can read",
+    );
+}
+
+#[test]
+fn should_report_a_v07_box_indented_out_of_the_release_checks_sight() {
+    let tree = mutated(
+        "- [ ] **A sanitised lens.**",
+        "  - [ ] **A sanitised lens.**",
+    );
+    assert_reports(
+        &report(&check_checklist_shape_of(&passage(&tree), SECTION)),
+        "left margin",
+    );
+}
+
+#[test]
+fn should_report_a_v07_box_without_a_bolded_title() {
+    let tree = mutated("- [ ] **A sanitised lens.**", "- [ ] A sanitised lens.");
+    assert_reports(
+        &report(&check_checklist_shape_of(&passage(&tree), SECTION)),
+        "no bolded title",
+    );
+}
+
+#[test]
+fn should_keep_the_seventeen_v07_subsubsections_in_order() {
+    let passage = tranche();
+    let headings: Vec<&str> = passage
+        .lines()
+        .filter(|line| line.starts_with("#### "))
+        .collect();
+    assert_eq!(
+        headings.len(),
+        SUBSUBSECTIONS,
+        "§4.13 is {SUBSUBSECTIONS} subsubsections and the harvester found {}: {headings:#?}",
+        headings.len()
+    );
+    for (index, heading) in headings.iter().enumerate() {
+        let expected = format!("#### 4.13.{} ", index + 1);
+        assert!(
+            heading.starts_with(&expected),
+            "§4.13's subsubsections run in order without a gap, and `{heading}` stands where \
+             `{expected}` should"
+        );
+    }
+}
+
+#[test]
+fn should_report_a_v07_subsubsection_heading_out_of_order() {
+    let tree = mutated("#### 4.13.2 Presentation", "#### 4.13.5 Presentation");
+    assert_reports(
+        &report(&check_checklist_shape_of(&passage(&tree), SECTION)),
+        "4.13.5",
+    );
+}
+
+// --- the case-number block -----------------------------------------------------------------------
+
+#[test]
+fn should_keep_the_case_numbers_of_the_v07_checklist_inside_its_own_block() {
+    assert_clean(
+        &report(&check_case_block_of(
+            &repo(),
+            &tranche(),
+            SECTION,
+            &BLOCK,
+            "v0.7",
+        )),
+        "§4.13 and `docker/acceptance/cases/` disagree about the 500–559 block",
+    );
+}
+
+#[test]
+fn should_report_a_case_in_the_v07_block_that_the_checklist_never_names() {
+    let tree = resolved();
+    tree.write(
+        "docker/acceptance/cases/520-rich-table-at-every-width.case",
+        "name: rich table\ntimeout: 30\n",
+    );
+    assert_reports(
+        &report(&check_case_block_of(
+            tree.path(),
+            &passage(&tree),
+            SECTION,
+            &BLOCK,
+            "v0.7",
+        )),
+        "520-rich-table-at-every-width",
+    );
+}
+
+#[test]
+fn should_report_a_case_the_v07_checklist_owes_outside_its_block() {
+    let tree = mutated(
+        "case 509-hostile-process-and-label-text",
+        "case 409-hostile-process-and-label-text",
+    );
+    assert_reports(
+        &report(&check_case_block_of(
+            tree.path(),
+            &passage(&tree),
+            SECTION,
+            &BLOCK,
+            "v0.7",
+        )),
+        "owes case 409-hostile-process-and-label-text",
+    );
+}
+
+#[test]
+fn should_report_a_v07_case_recorded_absent_that_the_referee_already_collects() {
+    let tree = resolved();
+    tree.write(
+        "docker/acceptance/cases/509-hostile-process-and-label-text.case",
+        "name: hostile labels\ntimeout: 30\n",
+    );
+    assert_reports(
+        &report(&check_case_block_of(
+            tree.path(),
+            &passage(&tree),
+            SECTION,
+            &BLOCK,
+            "v0.7",
+        )),
+        "backticks",
+    );
+}
+
+#[test]
+fn should_report_two_different_v07_cases_sharing_one_number() {
+    let tree = mutated(
+        "case 509-hostile-process-and-label-text",
+        "case 500-hostile-labels",
+    );
+    assert_reports(
+        &report(&check_case_block_of(
+            tree.path(),
+            &passage(&tree),
+            SECTION,
+            &BLOCK,
+            "v0.7",
+        )),
+        "names two cases under the number 500",
+    );
+}
+
+#[test]
+fn should_number_every_owed_v07_case_inside_the_block_of_an_issue_its_box_cites() {
+    assert_clean(
+        &check_case_owners(&tranche()),
+        "§4.13 owes cases numbered outside their issue's block",
+    );
+}
+
+#[test]
+fn should_report_an_owed_v07_case_numbered_in_another_issues_block() {
+    // The scratch box cites #229 and owes 509, inside #229's 508–513; numbering it 500 puts it in
+    // #228's block, which the box does not cite.
+    let tree = mutated(
+        "case 509-hostile-process-and-label-text",
+        "case 502-hostile-process-and-label-text",
+    );
+    assert_reports(
+        &check_case_owners(&passage(&tree)),
+        "owes case 502-hostile-process-and-label-text",
+    );
+}
+
+// --- the issues --------------------------------------------------------------------------------
+
+#[test]
+fn should_cite_an_issue_in_every_v07_box_and_every_issue_in_some_box() {
+    assert_clean(
+        &check_issue_citations(&tranche()),
+        "§4.13 has a box no issue owns, or an issue no box reaches",
+    );
+}
+
+#[test]
+fn should_report_a_v07_box_that_cites_no_issue() {
+    let mutant = rewritten("(§23.4, #232) —", "(§23.4) —");
+    assert_reports(&check_issue_citations(&mutant), "cites no issue");
+}
+
+#[test]
+fn should_report_an_issue_no_v07_box_cites() {
+    let mutant = tranche().replace("#234", "#2340");
+    assert_reports(&check_issue_citations(&mutant), "no box cites #234");
+}
+
+// --- the four lists the tranche is written from ---------------------------------------------------
+
+#[test]
+fn should_type_the_four_lists_exactly_as_the_specification_writes_them() {
+    let specification = read(SPEC);
+    let mut items: Vec<&str> = ACCEPTANCE_CRITERIA.iter().map(|(_, text)| *text).collect();
+    items.extend(DEFINITION_OF_DONE);
+    items.extend(ANTI_REQUIREMENTS);
+    assert_clean(
+        &check_typed_from_specification(&specification, &items),
+        "this suite's typed lists disagree with the specification",
+    );
+    let rows: Vec<String> = MATRIX
+        .iter()
+        .map(|(area, cases)| format!("| {area} | {cases} |"))
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    assert_clean(
+        &check_typed_from_specification(&specification, &rows),
+        "this suite's §47 matrix disagrees with the specification",
+    );
+}
+
+#[test]
+fn should_report_a_list_item_the_specification_does_not_say() {
+    let specification = read(SPEC);
+    assert_reports(
+        &check_typed_from_specification(&specification, &["a third theme DSL"]),
+        "a third theme DSL",
+    );
+}
+
+#[test]
+fn should_give_each_of_section_46_s_criteria_one_box() {
+    assert_clean(
+        &check_quoted(
+            &tranche(),
+            "4.13.16",
+            &criteria(),
+            ACCEPTANCE_CRITERIA.len(),
+        ),
+        "§4.13.16 does not carry §46's criteria one box each",
+    );
+}
+
+#[test]
+fn should_report_a_section_46_criterion_that_lost_its_box() {
+    let mutant = rewritten(
+        "\"expired result refs fail explicitly\"",
+        "\"expired result refs fail\"",
+    );
+    assert_reports(
+        &check_quoted(&mutant, "4.13.16", &criteria(), ACCEPTANCE_CRITERIA.len()),
+        "expired result refs fail explicitly",
+    );
+}
+
+#[test]
+fn should_give_each_of_section_47_s_rows_one_box() {
+    assert_clean(
+        &check_quoted(&tranche(), "4.13.14", &matrix(), MATRIX.len()),
+        "§4.13.14 does not carry §47's matrix one box per row",
+    );
+}
+
+#[test]
+fn should_report_a_section_47_row_that_lost_its_box() {
+    let mutant = rewritten("\"10, 24, 50+ rows\"", "\"10, 24 rows\"");
+    assert_reports(
+        &check_quoted(&mutant, "4.13.14", &matrix(), MATRIX.len()),
+        "`§47 Height…`",
+    );
+}
+
+#[test]
+fn should_give_each_of_section_49_s_items_one_box() {
+    assert_clean(
+        &check_quoted(
+            &tranche(),
+            "4.13.17",
+            &definition_of_done(),
+            DEFINITION_OF_DONE.len(),
+        ),
+        "§4.13.17 does not carry §49's items one box each",
+    );
+}
+
+#[test]
+fn should_report_a_section_49_item_that_lost_its_box() {
+    let mutant = rewritten("**§49 item 8.**", "**§49 item eight.**");
+    assert_reports(
+        &check_quoted(
+            &mutant,
+            "4.13.17",
+            &definition_of_done(),
+            DEFINITION_OF_DONE.len(),
+        ),
+        "§49 item 8.",
+    );
+}
+
+#[test]
+fn should_give_each_of_section_50_s_anti_requirements_one_box() {
+    assert_clean(
+        &check_quoted(
+            &tranche(),
+            "4.13.17",
+            &anti_requirements(),
+            ANTI_REQUIREMENTS.len(),
+        ),
+        "§4.13.17 does not carry §50's anti-requirements one box each",
+    );
+}
+
+#[test]
+fn should_report_a_section_50_anti_requirement_quoted_twice() {
+    let mutant = rewritten("\"a dashboard language\"", "\"a second theme DSL\"");
+    assert_reports(
+        &check_quoted(
+            &mutant,
+            "4.13.17",
+            &anti_requirements(),
+            ANTI_REQUIREMENTS.len(),
+        ),
+        "2 boxes titled `§50 …` quote \"a second theme DSL\"",
+    );
+}
+
+// --- #225's own deliverables ---------------------------------------------------------------------
+
+#[test]
+fn should_name_one_owner_for_every_concept_v07_touches() {
+    let record = read(CROSSWALK);
+    assert!(
+        crosswalk_rows(&record).len() >= CONCEPTS.len(),
+        "the crosswalk has fewer rows than #225 has concepts"
+    );
+    assert_clean(
+        &check_crosswalk(&record),
+        "ADR-1127's crosswalk does not name one owner per concept",
+    );
+}
+
+#[test]
+fn should_report_a_concept_the_crosswalk_lost_or_doubled() {
+    let record = read(CROSSWALK);
+    let lost = record.replace("| child terminal handoff (", "| terminal handoff (");
+    assert_ne!(lost, record, "the crosswalk names child terminal handoff");
+    assert_reports(
+        &check_crosswalk(&lost),
+        "0 crosswalk rows name the concept child terminal handoff",
+    );
+    let doubled = record.replace("| progress (", "| progress and sanitiser (");
+    assert_ne!(doubled, record, "the crosswalk names progress");
+    assert_reports(
+        &check_crosswalk(&doubled),
+        "2 crosswalk rows name the concept sanitiser",
+    );
+}
+
+#[test]
+fn should_route_every_inventory_row_to_an_issue() {
+    let record = read(CROSSWALK);
+    let rows = record[record
+        .find("## Appendix")
+        .expect("ADR-1127 has an appendix")..]
+        .lines()
+        .filter(|line| line.starts_with("| "))
+        .count();
+    assert!(
+        rows >= 80,
+        "ADR-1127's inventory lists every site, and the harvester read {rows} rows"
+    );
+    assert_clean(
+        &check_inventory(&record),
+        "ADR-1127's inventory has a row no issue removes",
+    );
+}
+
+#[test]
+fn should_report_an_inventory_row_routed_nowhere() {
+    let record = read(CROSSWALK);
+    let mutant = record.replace(
+        "| `ono-cli/src/change/gates.rs:312-323` | `ask()`: plan id, risk, intent text, gate reasons | C | #229 (S11) |",
+        "| `ono-cli/src/change/gates.rs:312-323` | `ask()`: plan id, risk, intent text, gate reasons | C | later |",
+    );
+    assert_ne!(mutant, record, "the inventory routes `ask()` to #229");
+    assert_reports(&check_inventory(&mutant), "change/gates.rs:312-323");
+}
+
+#[test]
+fn should_hold_every_phase_a_decision_to_the_adr_form() {
+    assert_clean(
+        &check_decisions(&repo()),
+        "a Phase A decision is not an ADR in AGENTS.md §8's form",
+    );
+}
+
+#[test]
+fn should_report_a_phase_a_decision_out_of_form() {
+    let tree = scratch();
+    let root = repo();
+    for (_, name, text) in decisions(&root) {
+        tree.write(format!("docs/adr/{name}"), text);
+    }
+    for earlier in ["ADR-0226", "ADR-0245", "ADR-0558"] {
+        let entry = std::fs::read_dir(root.join("docs/adr"))
+            .expect("docs/adr is readable")
+            .flatten()
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(&format!("{earlier}-"))
+            })
+            .expect("the amended record exists");
+        tree.write(
+            format!("docs/adr/{}", entry.file_name().to_string_lossy()),
+            std::fs::read_to_string(entry.path()).expect("readable"),
+        );
+    }
+    assert_clean(
+        &check_decisions(tree.path()),
+        "the copied decisions are in form",
+    );
+
+    let (_, name, text) = decisions(&root)
+        .into_iter()
+        .find(|(number, ..)| *number == 1133)
+        .expect("ADR-1133 exists");
+    tree.write(
+        format!("docs/adr/{name}"),
+        text.replace("- Decided by: agent (autonomous)\n", ""),
+    );
+    assert_reports(&check_decisions(tree.path()), "Decided by");
+
+    let amended = std::fs::read_dir(tree.path().join("docs/adr"))
+        .expect("scratch docs/adr")
+        .flatten()
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("ADR-0558-"))
+        .expect("the scratch copy of ADR-0558");
+    let record = std::fs::read_to_string(amended.path()).expect("readable");
+    std::fs::write(
+        amended.path(),
+        record.replacen("amended by ADR-1128", "amended later", 1),
+    )
+    .expect("the scratch copy is writable");
+    assert_reports(&check_decisions(tree.path()), "`amended by ADR-1128`");
+}
+
+// --- progress ------------------------------------------------------------------------------------
+
+#[test]
+fn should_report_how_far_the_v07_tranche_has_come() {
+    // Printed rather than judged: `scripts/release-check.sh` owns the verdict on open boxes, and
+    // this suite runs in the gate on every increment of a tranche in progress.
+    let passage = tranche();
+    let progress = progress(&passage);
+    println!(
+        "docs/ACCEPTANCE.md §4.13 — the v0.7 presentation tranche: {} of {} boxes ticked, {} open",
+        progress.ticked,
+        progress.total(),
+        progress.open
+    );
+    assert!(
+        progress.total() >= 190,
+        "§4.13 is the definition of done for a whole tranche and the harvester counted {} boxes",
+        progress.total()
+    );
+    assert_eq!(
+        progress.open,
+        passage
+            .lines()
+            .filter(|line| line.starts_with("- [ ] "))
+            .count(),
+        "the harvester counts the open boxes `scripts/release-check.sh` greps for"
+    );
+}
+
+#[test]
+fn should_count_a_ticked_v07_box_when_the_checklist_ticks_one() {
+    let before = progress(&passage(&resolved()));
+    assert_eq!(
+        (before.ticked, before.open),
+        (2, 2),
+        "the scratch checklist ticks two of its four boxes"
+    );
+    let after = progress(&passage(&mutated(
+        "- [ ] **A sanitised lens.**",
+        "- [x] **A sanitised lens.**",
+    )));
+    assert_eq!(
+        (after.ticked, after.open),
+        (3, 1),
+        "ticking a box moves the count"
+    );
+}
