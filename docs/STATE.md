@@ -178,12 +178,17 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [phase-a-v070 | 2026-11-30] v0.7 Phase A, issue #225: the canonical-owner crosswalk and its
-  inventory (ADR-1127), the Phase A decisions (ADR-1128 … ADR-1138), `docs/ACCEPTANCE.md` §4.13 and
-  its harvester `xtask/tests/presentation_evidence.rs` — branch `implementation-v070-foundation`.
-  Files: `docs/adr/ADR-1127-*.md` … `docs/adr/ADR-1138-*.md`, `docs/ACCEPTANCE.md`,
-  `docs/releases/v0.7.0.md`, `xtask/src/evidence.rs`, `xtask/tests/presentation_evidence.rs`,
-  `docs/STATE.md`, `Cargo.toml`, `Cargo.lock`, `README.md`.
+- [f1a-terminal-v070 | 2026-11-30] v0.7 issues #228 (terminal capability record, controls,
+  render configuration) and #229 (the one sanitisation boundary) — branch
+  `implementation-v070-terminal`. Files: `crates/ono-render/src/{presentation,theme}.rs` and a
+  capability module, `crates/ono-editor/src/terminal.rs`, `crates/ono-cli/src/{main,invocation,settings,report,repl}.rs`,
+  the `Presentation::choose` sites and the S1–S16 paths of ADR-1127's inventory, `fuzz/`,
+  cases 500–513, ADR-1141 … ADR-1155.
+- [f1b-descriptor-v070 | 2026-11-30] v0.7 issues #226 (presentation-descriptor resolution) and
+  #227 (host view tree and plain renderer) — branch `implementation-v070-descriptor`. Files:
+  `crates/ono-render/src/{value,table,tree}.rs` and descriptor/view-tree modules,
+  `crates/ono-cli/src/sink.rs`, `crates/ono-provider-api/src/label.rs`, the domain render crates,
+  `docs/contracts/schemas/*.yaml`, cases 514–519, ADR-1156 … ADR-1170.
 
 ## What is left, and why
 
