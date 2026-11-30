@@ -252,7 +252,16 @@ pub fn render(tree: &Json, columns: usize, rows: usize, theme: &Theme) -> Vec<St
 
 fn component(node: &Json, width: usize, height: usize, theme: &Theme) -> Vec<String> {
     match node.get("component").and_then(Json::as_str).unwrap_or("") {
-        "Text" => wrap(&clean(&text(node, "text")), width),
+        // A Text component is a paragraph, and its own line breaks are layout the package asked
+        // for; every line of it still passes the sanitisation boundary (ADR-1149).
+        "Text" => wrap(
+            &text(node, "text")
+                .split('\n')
+                .map(clean)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            width,
+        ),
         "Table" => table(node, width, theme),
         "Tree" => tree(node, width),
         "Graph" => graph(node, width),
@@ -273,18 +282,12 @@ fn component(node: &Json, width: usize, height: usize, theme: &Theme) -> Vec<Str
     }
 }
 
-/// Every string a package sends is cleaned of control characters before it reaches the
-/// terminal (ADR-0015 T1, T2, T9): no escape sequence, no line break, no tab.
+/// Every string a package sends passes the one sanitisation boundary before it reaches the
+/// terminal (ADR-0015 T1, T2, T9; v0.7 §32.1, ADR-1149): no escape sequence, no line break, no
+/// tab, no bidi override — each shown as the visible escape every renderer uses, so a reader can
+/// see that the package sent one.
 fn clean(text: &str) -> String {
-    text.chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect()
+    ono_render::sanitise(text)
 }
 
 fn text(node: &Json, field: &str) -> String {
@@ -295,21 +298,14 @@ fn text(node: &Json, field: &str) -> String {
     }
 }
 
+/// A line cut to `width` cells with the one visible marker (v0.7 §15.3, ADR-1143).
 fn fit(line: &str, width: usize) -> String {
-    let count = line.chars().count();
-    if count <= width {
-        return line.to_owned();
-    }
-    let mut cut: String = line.chars().take(width.saturating_sub(1)).collect();
-    cut.push('…');
-    cut
+    ono_render::truncate(line, width)
 }
 
+/// A line padded to `width` cells, measured by the one display width (ADR-1143).
 fn pad(line: &str, width: usize) -> String {
-    let count = line.chars().count();
-    let mut padded = line.to_owned();
-    padded.extend(std::iter::repeat_n(' ', width.saturating_sub(count)));
-    padded
+    ono_render::pad(line, width)
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
@@ -803,14 +799,16 @@ mod tests {
     }
 
     #[test]
-    fn should_strip_control_characters_from_everything_the_package_sends() {
+    fn should_show_every_control_character_a_package_sends_inert() {
         let lines = render(
             &json!({"component": "Text", "text": "safe\x1b[31m text\x07"}),
             40,
             5,
             &plain(),
         );
-        assert_eq!(lines, ["safe [31m text"]);
+        // ADR-1149: shown as the visible escape every renderer uses, never passed through and
+        // never silently blanked.
+        assert_eq!(lines, ["safe\\u{1b}[31m text\\u{7}"]);
     }
 
     #[test]
