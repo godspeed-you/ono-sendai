@@ -292,7 +292,7 @@ The enhancements present, newest first:
   implemented**; `docs/STATE.md` records it as the first presentation tranche and the next one
   to build, after the three stabilization milestones: `v0.6.4` (System and Spatial Model) and
   `v0.6.5` (KUANG/11 Ecosystem) are released, and `v0.6.6` (Remote and Change) is implemented and
-  in release qualification on `implementation`, not yet tagged.
+  release-qualified on `implementation` (`94591452`), not yet tagged.
 - `docs/specs/ono_sendai_shell_spec_v0.6.1_stabilization_polish.md` — Stabilization and Polish:
   a patch release over the released v0.6.0 that fixes and consolidates existing behaviour —
   permission/scope state, plugin target resolution in functions, unknown `ss` socket types, REPL

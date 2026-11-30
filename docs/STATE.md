@@ -44,8 +44,11 @@ ADR-0942 had already delivered and this release pins with a test. Its note, with
 of all 22 issues, is `docs/releases/v0.6.6.md`, and its run record
 `docs/runs/v0.6.6-2026-11-24.md`. Thirteen of the issues are closed in the tracker; #140, #144,
 #219, #291, #292, #300, #308, #309 and #310 wait for their closing comments, which the run's token
-cannot write. Release qualification is the orchestrator's last step:
-<!-- ORCHESTRATOR: qualification result -->. `v0.6.6` is **not tagged, not published and not on
+cannot write. `scripts/release-check.sh` printed `the shell is
+release-ready` on `94591452` (2026-11-30 03:13 UTC: the gate with 8,197 tests passed and none
+failed, all 332 acceptance cases, the packages installed in Debian bookworm, Debian trixie and
+Fedora, two byte-for-byte identical builds, the checksum manifest), and CI is green on that commit
+(run 46345721141, 23 jobs). `v0.6.6` is **not tagged, not published and not on
 `main`**; promoting it is the user's decision (AGENTS.md §12.1).
 
 `v0.6.5`, KUANG/11 Ecosystem Stabilization, is **tagged, published (2026-11-11) and on `main`**
@@ -92,7 +95,7 @@ as immutable (ADR-1035).
 
 **Build order for what remains: v0.7, v0.8, v0.9 and v0.10.**
 v0.4.1, v0.5, v0.6, v0.6.1, v0.6.2, v0.6.3, v0.6.4 and v0.6.5 are implemented and released
-(`v0.4.1` … `v0.6.5`); v0.6.6 is implemented and in release qualification. The three
+(`v0.4.1` … `v0.6.5`); v0.6.6 is implemented and release-qualified on `implementation`, not tagged. The three
 stabilization tranches are complete, each a GitHub milestone that is its authoritative inventory,
 as v0.6.2's and v0.6.3's were (ADR-0862, ADR-0929): `v0.6.4` — System and Spatial Model
 Stabilization (providers, adapters and process execution; spatial navigation and the map),
