@@ -1968,6 +1968,22 @@ async fn follow_to_linked_host(
         index.clear_withheld(&here, "hosts");
         index.record_edge(reached.edge);
     }
+    // The session was let go while the far sides were read; if it moved meanwhile, a step from
+    // `here` would start where nobody stands (review R3-5). The edge stays recorded — it is a
+    // fact about the connection, wherever the session is — but nothing moves.
+    if session.current_place() != &here {
+        return Err(ErrorValue::new(
+            ErrorCode::SpatialStale,
+            format!(
+                "the session moved while the far sides were read; `follow {relation}` was asked \
+                from {here}, so nothing was followed"
+            ),
+        )
+        .with_help(
+            "the connection's edge to the linked host is recorded; `follow host --resolve` from \
+            the connection place follows it (ADR-1098)",
+        ));
+    }
     let link = reached.link.name.clone();
     ono_core::diagnostic!(
         "{}: this connection reaches the linked host `{link}` on {} evidence ({}); crossed the \
