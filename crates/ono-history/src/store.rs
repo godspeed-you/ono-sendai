@@ -5,7 +5,6 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use crate::cursor::Cursor;
 use crate::entry::{HistoryEntry, Outcome};
 use crate::id::IdSource;
 use crate::policy::Policy;
@@ -248,23 +247,6 @@ impl History {
     #[must_use]
     pub fn entries(&self) -> &[HistoryEntry] {
         &self.entries
-    }
-
-    /// A cursor positioned on the line being typed.
-    #[must_use]
-    pub fn cursor(&self) -> Cursor<'_> {
-        Cursor::new(&self.entries)
-    }
-
-    /// The index of the newest entry containing `needle` strictly before `before`.
-    ///
-    /// `None` for `before` searches from the newest entry. This is what Ctrl-R repeats against.
-    #[must_use]
-    pub fn search_before(&self, needle: &str, before: Option<usize>) -> Option<usize> {
-        let upper = before.unwrap_or(self.entries.len()).min(self.entries.len());
-        self.entries[..upper]
-            .iter()
-            .rposition(|entry| entry.command_text().contains(needle))
     }
 
     /// How many lines of the file could not be read and were skipped when it was opened.

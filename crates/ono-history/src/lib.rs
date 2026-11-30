@@ -31,14 +31,12 @@
 
 #![forbid(unsafe_code)]
 
-mod cursor;
 mod entry;
 mod id;
 mod policy;
 mod results;
 mod store;
 
-pub use cursor::{Cursor, Direction};
 pub use entry::{ContextSnapshot, HistoryEntry, MutationSummary, Outcome};
 pub use policy::Policy;
 pub use results::{
