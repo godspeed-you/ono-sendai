@@ -21,6 +21,9 @@ ono-core.workspace = true
 ono-pipeline.workspace = true
 ono-protocol.workspace = true
 ono-provider-api.workspace = true
+# The one sanitisation boundary for the operator-facing diagnostics a peer can influence
+# (v0.7 §32.1, ADR-1150).
+ono-render.workspace = true
 # The three clocks and the ordering model of v0.5 §24–§26. This crate supplies the domain an
 # arriving event belongs to; it never invents a second ordering model (INTERFACES §2.1).
 ono-spatial-core.workspace = true

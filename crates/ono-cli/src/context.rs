@@ -663,13 +663,16 @@ pub fn link(session: &mut Session, stage: &Stage, source: &str) -> Eval<ExitStat
 
     // Spec §21.3: the fallback MUST be visible. What is reported is the mode the link is really
     // in — a link that fell back says so here, even though nobody asked for it (ADR-0106).
+    // The target names are the remote agent's words: they pass the one sanitisation boundary
+    // on their way to the terminal (v0.7 §32.1, ADR-1150).
     println!(
-        "linked {host} ({transport}{}): {}",
+        "linked {} ({transport}{}): {}",
+        ono_render::sanitise(&host),
         if reduced { ", agentless" } else { "" },
         if targets.is_empty() {
             "no targets negotiated".to_owned()
         } else {
-            targets.join(" ")
+            ono_render::sanitise(&targets.join(" "))
         }
     );
     // v0.4 §19.1: a link just negotiated is one this session follows, whatever a `detach link`

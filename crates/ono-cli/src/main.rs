@@ -40,7 +40,11 @@ fn main() -> ExitCode {
             ExitStatus::SUCCESS
         }
         Invocation::Usage(message) => {
-            ono_core::diagnostic!("{}: {message}", ono_core::SHORT_NAME);
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(&message)
+            );
             ono_core::diagnostic!("try `{} --help`", ono_core::SHORT_NAME);
             ExitStatus::USAGE
         }
@@ -59,9 +63,17 @@ fn main() -> ExitCode {
                     ExitStatus::SUCCESS
                 }
                 Err(error) => {
-                    ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+                    ono_core::diagnostic!(
+                        "{}: {}",
+                        ono_core::SHORT_NAME,
+                        ono_render::sanitise(error.message())
+                    );
                     if let Some(help) = error.help() {
-                        ono_core::diagnostic!("{}: {help}", ono_core::SHORT_NAME);
+                        ono_core::diagnostic!(
+                            "{}: {}",
+                            ono_core::SHORT_NAME,
+                            ono_render::sanitise(help)
+                        );
                     }
                     ExitStatus::FAILURE
                 }
@@ -103,7 +115,11 @@ fn main() -> ExitCode {
             let identity = match agent_identity(&agent_options) {
                 Ok(identity) => identity,
                 Err(error) => {
-                    ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+                    ono_core::diagnostic!(
+                        "{}: {}",
+                        ono_core::SHORT_NAME,
+                        ono_render::sanitise(error.message())
+                    );
                     return ExitCode::from(ExitStatus::FAILURE);
                 }
             };
@@ -136,7 +152,11 @@ fn main() -> ExitCode {
                     }
                     Ok(link) => declared.push(link),
                     Err(usage) => {
-                        ono_core::diagnostic!("{}: {usage}", ono_core::SHORT_NAME);
+                        ono_core::diagnostic!(
+                            "{}: {}",
+                            ono_core::SHORT_NAME,
+                            ono_render::sanitise(&usage)
+                        );
                         return ExitCode::from(ExitStatus::USAGE);
                     }
                 }
@@ -166,7 +186,11 @@ fn main() -> ExitCode {
                 let outbound = match agent_identity(&agent_options) {
                     Ok(identity) => std::sync::Arc::new(identity),
                     Err(error) => {
-                        ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+                        ono_core::diagnostic!(
+                            "{}: {}",
+                            ono_core::SHORT_NAME,
+                            ono_render::sanitise(error.message())
+                        );
                         return ExitCode::from(ExitStatus::FAILURE);
                     }
                 };
@@ -403,9 +427,13 @@ async fn serve_authenticated(
     let store = match authorization_store() {
         Ok(store) => store,
         Err(error) => {
-            ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(error.message())
+            );
             if let Some(help) = error.help() {
-                ono_core::diagnostic!("{}: {help}", ono_core::SHORT_NAME);
+                ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, ono_render::sanitise(help));
             }
             return ExitCode::from(ExitStatus::FAILURE);
         }
@@ -414,14 +442,22 @@ async fn serve_authenticated(
     let listener = match ono_remote::TlsListener::bind(address, identity).await {
         Ok(listener) => listener,
         Err(error) => {
-            ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(error.message())
+            );
             return ExitCode::from(ExitStatus::FAILURE);
         }
     };
     let bound = match listener.local_addr() {
         Ok(bound) => bound,
         Err(error) => {
-            ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(error.message())
+            );
             return ExitCode::from(ExitStatus::FAILURE);
         }
     };
@@ -443,7 +479,11 @@ async fn serve_authenticated(
         // connection without a restart, and read again by the revocation sweep of §12.5.
         .with_authorization_source(authorization_store);
     let error = agent.run().await;
-    ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+    ono_core::diagnostic!(
+        "{}: {}",
+        ono_core::SHORT_NAME,
+        ono_render::sanitise(error.message())
+    );
     ExitCode::from(ExitStatus::FAILURE)
 }
 
@@ -553,7 +593,7 @@ fn configured_limits(options: &ono_cli::invocation::Options) -> Option<ono_proto
             problems.len()
         );
         for problem in &problems {
-            ono_core::diagnostic!("{name}: {}", problem.message());
+            ono_core::diagnostic!("{name}: {}", ono_render::sanitise(problem.message()));
         }
         ono_core::diagnostic!(
             "{name}: fix the setting named above, or start with `ono --no-config --agent \

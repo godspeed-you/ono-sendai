@@ -2192,6 +2192,7 @@ dependencies = [
  "ono-pipeline",
  "ono-protocol",
  "ono-provider-api",
+ "ono-render",
  "ono-spatial-core",
  "ono-temporal-core",
  "ono-value",

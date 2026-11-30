@@ -146,6 +146,21 @@ impl Reporter {
     }
 }
 
+/// Writes a line the shell composed from data it was given — a package's name, version or
+/// description, a catalog's words, a reference the user typed — to standard error, each line
+/// through the one sanitisation boundary (v0.7 §32.1, ADR-1150).
+///
+/// For dialogue that carries no styling of its own; a styled line goes through a [`Reporter`].
+macro_rules! say {
+    ($($argument:tt)*) => {{
+        let text = format!($($argument)*);
+        for line in text.split('\n') {
+            ono_core::diagnostic!("{}", ono_render::sanitise(line));
+        }
+    }};
+}
+pub(crate) use say;
+
 /// How many of a refusal's listed candidates reach the terminal.
 ///
 /// The message already says how many there are, and a diagnostic that fills the screen with

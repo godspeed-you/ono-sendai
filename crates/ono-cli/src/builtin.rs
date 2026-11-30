@@ -338,7 +338,8 @@ fn help(session: &mut Session, arguments: &[OsString]) -> Eval<ExitStatus> {
     // place." It cannot be a registry topic like the others, because the answer is a fact about
     // the session's current place and the registry knows nothing about where anybody is standing.
     if topic == "here" {
-        println!("{}", crate::spatial::here_help(session)?.render());
+        // A place's name is data; the page passes the boundary line by line (ADR-1150).
+        print_safely(&crate::spatial::here_help(session)?.render());
         return Ok(ExitStatus::SUCCESS);
     }
 
@@ -364,7 +365,8 @@ fn help(session: &mut Session, arguments: &[OsString]) -> Eval<ExitStatus> {
 
     match page {
         Ok(page) => {
-            println!("{}", page.render());
+            // A plugin contributes help text; it passes the boundary line by line (ADR-1150).
+            print_safely(&page.render());
             Ok(ExitStatus::SUCCESS)
         }
         Err(error) => Err(Flow::Failed(error)),

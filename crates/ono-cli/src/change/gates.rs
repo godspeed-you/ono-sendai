@@ -315,10 +315,12 @@ fn ask(plan: &ChangePlan, gate: &Gate) -> Result<bool, ErrorValue> {
         plan.id().short(),
         plan.risk().classify().as_str()
     );
-    ono_core::diagnostic!("{}", plan.intent().text());
+    // The intent quotes the command, and the command quotes paths: both pass the one
+    // sanitisation boundary before the question is asked (v0.7 §32.1, ADR-1150).
+    ono_core::diagnostic!("{}", ono_render::sanitise(plan.intent().text()));
     ono_core::diagnostic!();
     for reason in &gate.reasons {
-        ono_core::diagnostic!("  {reason}");
+        ono_core::diagnostic!("  {}", ono_render::sanitise(reason));
     }
     ono_core::diagnostic!();
     let answer = crate::kuang_permissions::read_answer(&format!(
