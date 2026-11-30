@@ -689,9 +689,14 @@ fn prompt(
             "" if default_yes => return Ok(true),
             "d" | "details" => {
                 let rendered = ono_value::to_yaml_data(plan_value).unwrap_or_default();
-                crate::report::say!("INSTALL PLAN\n{rendered}");
+                crate::report::say!("INSTALL PLAN");
+                for line in rendered.lines() {
+                    crate::report::say!("{line}");
+                }
                 for descriptor in &plan.set.descriptors {
-                    crate::report::say!("{}", describe_descriptor(descriptor));
+                    for line in describe_descriptor(descriptor) {
+                        crate::report::say!("{line}");
+                    }
                 }
             }
             _ => return Ok(false),

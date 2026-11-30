@@ -1312,7 +1312,9 @@ fn confirm_widening(
                 "y" | "yes" => return Ok(()),
                 "d" | "details" => {
                     for descriptor in widening {
-                        crate::report::say!("{}", describe_descriptor(descriptor));
+                        for line in describe_descriptor(descriptor) {
+                            crate::report::say!("{line}");
+                        }
                     }
                 }
                 _ => {
@@ -1366,9 +1368,10 @@ fn confirm_widening(
     ))
 }
 
-/// One descriptor in full, for `details` (K11P §5.3).
+/// One descriptor in full, a line per entry, for `details` (K11P §5.3): each line is said on its
+/// own, so a title or purpose a package wrote cannot start a line of the dialogue.
 #[must_use]
-pub fn describe_descriptor(descriptor: &PermissionDescriptor) -> String {
+pub fn describe_descriptor(descriptor: &PermissionDescriptor) -> Vec<String> {
     let mut lines = vec![format!(
         "  {} [{}] — kind {}, risk {}, decided {}{}",
         descriptor.title,
@@ -1399,7 +1402,7 @@ pub fn describe_descriptor(descriptor: &PermissionDescriptor) -> String {
             }
         ));
     }
-    lines.join("\n")
+    lines
 }
 
 /// Reads the repeated `--scope key=value[,value]` words (ADR-0264's spelling) against the
@@ -1675,7 +1678,9 @@ impl ConsentSource for ShellConsent {
                     };
                 }
                 "d" | "details" => {
-                    crate::report::say!("{}", describe_descriptor(&request.permission));
+                    for line in describe_descriptor(&request.permission) {
+                        crate::report::say!("{line}");
+                    }
                     crate::report::say!(
                         "    this call: capability {}, {}",
                         request.capability,
