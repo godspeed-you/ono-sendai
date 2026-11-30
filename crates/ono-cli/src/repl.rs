@@ -825,8 +825,63 @@ fn print_identity_line(session: &Session, theme: &Theme, presentation: Presentat
     let _ = session;
 }
 
-/// The prompt as a HUD (spec §4.2): where commands will run, and where you are.
+/// The prompt as a HUD (spec §4.2): where commands will run, and where you are — fitted to the
+/// room the terminal leaves for typing (v0.7 §10.3).
 fn prompt_of(session: &mut Session) -> ono_editor::Prompt {
+    let elevated = ono_process::effective_uid() == 0;
+    fit_prompt(
+        prompt_segments(session, elevated),
+        prompt_budget(terminal_width()),
+    )
+}
+
+/// What one prompt segment is, which decides what width pressure may do to it (v0.7 §10.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// Where the next command runs: `local`, or the linked host. Never dropped.
+    Link,
+    /// The spatial place beside the link (v0.4 §21.2).
+    Place,
+    /// ` root`: an elevated identity (v0.7 §11.5). Never dropped.
+    Root,
+    /// `://`, which ties the link to the location.
+    Separator,
+    /// The entered object, or the working directory.
+    Location,
+    /// `git:<branch>`: decoration (§10.3 item 5).
+    Vcs,
+    /// `@12:07:14`: decoration of the historical marker beside it.
+    Clock,
+    /// `[PAST]` or `[PAST?]`, verbatim from v0.5 (v0.7 §11.3). Never dropped.
+    Marker,
+    /// `+N`: the jobs the shell holds (§10.3 item 4, §18.6).
+    Jobs,
+    /// ` > ` or ` # `. Never dropped.
+    Terminator,
+}
+
+/// One segment of the prompt: its text, the token that paints it, and its role.
+#[derive(Debug, Clone)]
+struct Segment {
+    text: String,
+    token: Token,
+    role: Role,
+}
+
+impl Segment {
+    fn new(text: impl Into<String>, token: Token, role: Role) -> Self {
+        Self {
+            text: text.into(),
+            token,
+            role,
+        }
+    }
+}
+
+/// The segments of the prompt, read from the context sources the earlier releases defined — the
+/// context stack, the published spatial standing, the published temporal coordinate and the job
+/// tables — and nothing else (v0.7 §3.8, ADR-1136).
+fn prompt_segments(session: &mut Session, elevated: bool) -> Vec<Segment> {
     // Spec §14.4: the active link frame determines where provider calls and processes run, and
     // the prompt MUST make that unambiguous — the host takes `local`'s place entirely.
     // v0.4 §19.2/§21.1: standing on a linked host is the same fact about where the next command
@@ -839,73 +894,156 @@ fn prompt_of(session: &mut Session) -> ono_editor::Prompt {
     #[cfg(feature = "spatial")]
     let linked = linked.or_else(crate::spatial::host_segment);
     let location = linked.unwrap_or_else(|| "local".to_owned());
-    let mut prompt = ono_editor::Prompt::plain("").segment(location, Token::PromptLink);
+    let mut segments = vec![Segment::new(location, Token::PromptLink, Role::Link)];
 
     // Spec v0.4 §21.1: the current spatial place is a semantic component of the prompt beside the
     // link, and §21.2 keeps it to `<host>/<place-kind>/<display-name>` so a deep traversal never
     // takes the line the user is typing with it. The link segment above is the path's first
     // segment, so only what the place adds to it is painted here.
     if let Some(place) = spatial_place(session) {
-        prompt = prompt.segment(place, Token::PromptContext);
+        segments.push(Segment::new(place, Token::PromptContext, Role::Place));
     }
 
     // Spec §17.2: an elevated context must be impossible to miss. The kernel's answer, not
     // `$USER`'s — and painted in the token the theme reserves for exactly this.
-    if ono_process::effective_uid() == 0 {
-        prompt = prompt.segment(" root", Token::PromptRoot);
+    if elevated {
+        segments.push(Segment::new(" root", Token::PromptRoot, Role::Root));
     }
-    prompt = prompt.segment("://", Token::Dim);
+    segments.push(Segment::new("://", Token::Dim, Role::Separator));
 
     // Spec §14.3: inside an object context the prompt names the object — `local://service/nginx`
     // — because a frame that changes what commands act on must be impossible to miss
-    // (ADR-0023). The working directory returns to the prompt when the frame is left.
+    // (ADR-0023). The working directory returns to the prompt when the frame is left, shown the
+    // way `prompt.path` asks (v0.2 §30, ADR-1200).
     let object = session.frames().iter().rev().find_map(|entry| {
         matches!(entry.frame.kind(), ono_command::FrameKind::Object)
             .then(|| format!("{}/{}", entry.frame.target(), entry.frame.identity()))
     });
-    match object {
-        Some(entered) => {
-            prompt = prompt.segment(entered, Token::PromptContext);
-        }
-        None => {
-            prompt = prompt.segment(
-                short_path(session.cwd(), session.home().as_deref()),
-                Token::PromptContext,
-            );
-        }
-    }
+    let shown = object.unwrap_or_else(|| {
+        let style = session.settings().text("prompt.path").unwrap_or("smart");
+        path_in_style(session.cwd(), session.home().as_deref(), style)
+    });
+    segments.push(Segment::new(shown, Token::PromptContext, Role::Location));
 
     // Spec §4.2's optional `vcs` segment: `git:main` when the working directory is inside a
     // checkout, and nothing at all when it is not (ADR-0250).
     if let Some(branch) = vcs_segment(session) {
-        prompt = prompt.segment(format!(" {branch}"), Token::Dim);
+        segments.push(Segment::new(format!(" {branch}"), Token::Dim, Role::Vcs));
     }
 
     // v0.5 §4.6: `local/service/nginx:// @12:07:14 [PAST] >`. Two segments, because they carry
     // two different facts: the dim clock says which instant is being read, and the emphasised
     // marker says that a historical instant is being read at all. §45.2 requires the second to
     // survive monochrome, so it is a word — the colour is decoration over a meaning the
-    // characters already have, exactly as the `root` segment above works.
+    // characters already have. The word is v0.5's own (`TemporalContext::prompt_marker`), and an
+    // exceptional context gets the theme's warning emphasis, not the privilege token (v0.7 §11.2).
     if let Some((clock, marker)) = crate::temporal::marker_segments() {
-        // A coordinate nothing vouches for any more may have no clock to show (ADR-1136).
         if !clock.is_empty() {
-            prompt = prompt.segment(format!(" {clock}"), Token::Dim);
+            segments.push(Segment::new(format!(" {clock}"), Token::Dim, Role::Clock));
         }
-        prompt = prompt.segment(format!(" {marker}"), Token::PromptRoot);
+        segments.push(Segment::new(
+            format!(" {marker}"),
+            Token::Warning,
+            Role::Marker,
+        ));
     }
 
     // v0.7 §18.6, ADR-1136 decision 2: every job the shell holds — a program's and a native
-    // background pipeline's alike, as `jobs` lists them.
+    // background pipeline's alike.
     let jobs = session.executor().jobs().len() + session.native_jobs().len();
     if jobs > 0 {
-        prompt = prompt.segment(format!(" +{jobs}"), Token::Accent);
+        segments.push(Segment::new(format!(" +{jobs}"), Token::Accent, Role::Jobs));
     }
-    let marker = if ono_process::effective_uid() == 0 {
-        " # "
-    } else {
-        " > "
+    let terminator = if elevated { " # " } else { " > " };
+    segments.push(Segment::new(terminator, Token::Dim, Role::Terminator));
+    segments
+}
+
+/// How many cells the prompt may take of a terminal `width` wide: two thirds, so the line being
+/// typed keeps at least a third of the row (v0.7 §10.3, ADR-1200).
+fn prompt_budget(width: usize) -> usize {
+    (width * 2 / 3).max(16)
+}
+
+/// The prompt, reduced in v0.7 §10.3's order until it fits `budget` cells: the decoration first
+/// (the branch, then the clock), then the jobs summary, then the location and the place shrink to
+/// their last component, the location to `…`, and the place goes. The link identity, the
+/// privilege segment, the historical marker and the terminator are never dropped — a prompt that
+/// cannot fit without them wraps instead (invariant 13, ADR-1136 decision 6).
+fn fit_prompt(mut segments: Vec<Segment>, budget: usize) -> ono_editor::Prompt {
+    let width = |segments: &[Segment]| -> usize {
+        segments
+            .iter()
+            .map(|segment| ono_render::display_width(&ono_render::sanitise(&segment.text)))
+            .sum()
     };
-    prompt.segment(marker, Token::Dim)
+    let reductions: [fn(&mut Vec<Segment>); 7] = [
+        |segments| segments.retain(|segment| segment.role != Role::Vcs),
+        |segments| segments.retain(|segment| segment.role != Role::Clock),
+        |segments| segments.retain(|segment| segment.role != Role::Jobs),
+        |segments| shorten(segments, Role::Location, last_component),
+        |segments| shorten(segments, Role::Place, last_component),
+        |segments| shorten(segments, Role::Location, |_| "…".to_owned()),
+        |segments| segments.retain(|segment| segment.role != Role::Place),
+    ];
+    for reduce in reductions {
+        if width(&segments) <= budget {
+            break;
+        }
+        reduce(&mut segments);
+    }
+    segments
+        .into_iter()
+        .fold(ono_editor::Prompt::plain(""), |prompt, segment| {
+            prompt.segment(segment.text, segment.token)
+        })
+}
+
+/// Rewrites the text of every segment playing `role`.
+fn shorten(segments: &mut [Segment], role: Role, rewrite: fn(&str) -> String) {
+    for segment in segments.iter_mut().filter(|segment| segment.role == role) {
+        segment.text = rewrite(&segment.text);
+    }
+}
+
+/// `…/nginx` for `/compute/process/nginx`, `…/five` for `~/one/two/three/four/five`: the
+/// component that says where you are, kept whole.
+fn last_component(text: &str) -> String {
+    let leading = if text.starts_with('/') { "/" } else { "" };
+    let trimmed = text.trim_matches('/');
+    match trimmed.rsplit_once('/') {
+        Some((_, last)) => format!("{leading}…/{last}"),
+        None => text.to_owned(),
+    }
+}
+
+/// The working directory in the style `prompt.path` names (v0.2 §30, ADR-1200): `smart` (the
+/// default, and what an unknown word reads as) shortens the leading components of a long path,
+/// `full` shows it whole, `name` shows its last component. Home is `~` in every style.
+fn path_in_style(path: &std::path::Path, home: Option<&std::path::Path>, style: &str) -> String {
+    match style {
+        "full" => {
+            if let Some(home) = home
+                && let Ok(rest) = path.strip_prefix(home)
+            {
+                if rest.as_os_str().is_empty() {
+                    return "~".to_owned();
+                }
+                return format!("~/{}", rest.display());
+            }
+            path.display().to_string()
+        }
+        "name" => {
+            if home.is_some_and(|home| path == home) {
+                return "~".to_owned();
+            }
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        }
+        _ => short_path(path, home),
+    }
 }
 
 /// The source-control segment of spec §4.2, or nothing when there is none to show.
@@ -1481,5 +1619,91 @@ mod tests {
     fn should_leave_a_single_component_alone_however_long_it_is() {
         let long = "/a-directory-with-an-unreasonably-long-single-name";
         assert_eq!(short_path(Path::new(long), None), long);
+    }
+
+    /// The prompt as a person reads it at a terminal of `width` columns, without colour.
+    fn prompt_at(session: &mut crate::session::Session, elevated: bool, width: usize) -> String {
+        super::fit_prompt(
+            super::prompt_segments(session, elevated),
+            super::prompt_budget(width),
+        )
+        .render(
+            &ono_render::Theme::default(),
+            ono_render::Presentation::Pipe,
+        )
+    }
+
+    #[test]
+    fn should_mark_an_elevated_identity() {
+        // v0.7 §11.5: "When Ono knows it is operating with materially elevated privileges, the
+        // prompt SHOULD make that visible without resorting to alarm fatigue" — v0.2's ` root`
+        // segment and `#` terminator, in words, and at every width (ADR-1136 decision 4).
+        let mut session = crate::session::Session::new(false);
+        for width in [20, 40, 80, 120] {
+            let elevated = prompt_at(&mut session, true, width);
+            assert!(
+                elevated.contains(" root") && elevated.ends_with(" # "),
+                "at {width} columns an elevated identity is named and ends in `#`: {elevated:?}"
+            );
+            let ordinary = prompt_at(&mut session, false, width);
+            assert!(
+                !ordinary.contains("root") && ordinary.ends_with(" > "),
+                "an ordinary identity carries neither: {ordinary:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_shorten_the_location_before_it_drops_the_place_or_the_link() {
+        // v0.7 §10.3: the place and path rank below the link identity and above decoration, so
+        // under width pressure they shrink to the component that says where you are.
+        let segments = vec![
+            super::Segment::new("testbox", ono_render::Token::PromptLink, super::Role::Link),
+            super::Segment::new(
+                "/compute/process/nginx",
+                ono_render::Token::PromptContext,
+                super::Role::Place,
+            ),
+            super::Segment::new("://", ono_render::Token::Dim, super::Role::Separator),
+            super::Segment::new(
+                "~/one/two/three/four",
+                ono_render::Token::PromptContext,
+                super::Role::Location,
+            ),
+            super::Segment::new(" git:main", ono_render::Token::Dim, super::Role::Vcs),
+            super::Segment::new(" [PAST?]", ono_render::Token::Warning, super::Role::Marker),
+            super::Segment::new(" > ", ono_render::Token::Dim, super::Role::Terminator),
+        ];
+        let shown = |budget: usize| {
+            super::fit_prompt(segments.clone(), budget).render(
+                &ono_render::Theme::default(),
+                ono_render::Presentation::Pipe,
+            )
+        };
+        assert_eq!(
+            shown(200),
+            "testbox/compute/process/nginx://~/one/two/three/four git:main [PAST?] > "
+        );
+        assert_eq!(
+            shown(70),
+            "testbox/compute/process/nginx://~/one/two/three/four [PAST?] > ",
+            "the decoration goes first"
+        );
+        assert_eq!(
+            shown(49),
+            "testbox/compute/process/nginx://…/four [PAST?] > ",
+            "then the location shrinks to where you are"
+        );
+        assert_eq!(
+            shown(36),
+            "testbox/…/nginx://…/four [PAST?] > ",
+            "then the place does"
+        );
+        assert_eq!(
+            shown(10),
+            "testbox://… [PAST?] > ",
+            "and what cannot shrink further stays, wider than the budget, rather than lose the \
+             link or the marker"
+        );
     }
 }

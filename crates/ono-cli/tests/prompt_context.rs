@@ -232,3 +232,119 @@ fn should_inspect_context_independently_of_the_prompt() {
         "the record carries the identity, not the prompt's spelling of it: {plain}"
     );
 }
+
+/// A session standing on a linked host, in a deep directory inside a checkout, in the past and
+/// holding a job — every segment of the prompt asking for room at once.
+fn crowded(columns: u16, environment: &[(&str, &str)]) -> String {
+    let home = scratch();
+    home.write(".git/HEAD", "ref: refs/heads/a-rather-long-branch-name\n");
+    let deep = home.path().join("one/two/three/four/five");
+    std::fs::create_dir_all(&deep).expect("a deep directory");
+    // A recording session, so it has a past to stand in (v0.5 §10.7).
+    let mut recording = vec![("ONO_TEMPORAL_RECORDING_ENABLED", "true")];
+    recording.extend_from_slice(environment);
+    let mut terminal = Terminal::start(home.path(), 30, columns, &[], &recording);
+    assert!(terminal.wait_text("local", PATIENCE));
+    terminal.settle(Duration::from_secs(3));
+    run(&mut terminal, "cd one/two/three/four/five", "five");
+    run(&mut terminal, "sleep 30 &", "local");
+    run(
+        &mut terminal,
+        "link host testbox --transport local",
+        "local",
+    );
+    run(&mut terminal, "at -2s", "[PAST");
+    run(&mut terminal, "enter link testbox", "testbox");
+    let row = prompt_row(&terminal);
+    terminal.leave();
+    row
+}
+
+#[test]
+fn should_keep_the_link_identity_at_every_width() {
+    // v0.7 §10.3 and invariant 13: under width pressure decoration goes first, and a non-local
+    // link identity and the historical marker are never dropped before it. The prompt fits the
+    // budget the editor leaves for typing instead of wrapping the line away.
+    let mut seen = Vec::new();
+    for columns in [40u16, 60, 80, 120, 160] {
+        for environment in [WITHOUT_COLOUR, WITH_COLOUR] {
+            let row = crowded(columns, environment);
+            assert!(
+                row.starts_with("testbox"),
+                "at {columns} columns the link identity leads the prompt; saw {row:?}"
+            );
+            assert!(
+                row.contains("[PAST?]"),
+                "at {columns} columns the historical marker stays; saw {row:?}"
+            );
+            assert!(
+                row.trim_end().ends_with('>'),
+                "at {columns} columns the whole prompt fits on its row; saw {row:?}"
+            );
+            if row.contains("git:") {
+                assert!(
+                    row.contains("+1"),
+                    "the jobs summary outranks the source-control decoration: at {columns} \
+                     columns the branch must go before the job count does; saw {row:?}"
+                );
+            }
+            seen.push(row);
+        }
+    }
+    let (narrow, wide) = (&seen[0], &seen[seen.len() - 2]);
+    assert!(
+        !narrow.contains("git:") && !narrow.contains('@'),
+        "at 40 columns the decoration has given way; saw {narrow:?}"
+    );
+    assert!(
+        wide.contains("git:") && wide.contains("+1") && wide.contains('@'),
+        "with room for everything, everything is shown; saw {wide:?}"
+    );
+}
+
+#[test]
+fn should_show_the_working_directory_the_way_prompt_path_asks() {
+    // v0.2 §30's `prompt.path`: `smart` shortens the leading components of a long path, `full`
+    // shows it whole and `name` shows only where you are.
+    let home = ono_testkit::scratch_outside_any_checkout();
+    let deep = home.path().join("alpha/bravo/charlie/delta/echo/foxtrot");
+    std::fs::create_dir_all(&deep).expect("a deep directory");
+    let mut terminal = Terminal::start(home.path(), 30, 120, &[], WITHOUT_COLOUR);
+    assert!(terminal.wait_text("local://", PATIENCE));
+    run(
+        &mut terminal,
+        "cd alpha/bravo/charlie/delta/echo/foxtrot",
+        "foxtrot",
+    );
+    run(
+        &mut terminal,
+        "set config prompt.path = \"name\"",
+        "foxtrot",
+    );
+    let named = prompt_row(&terminal);
+    assert!(
+        named.starts_with("local://foxtrot >"),
+        "`name` shows the last component alone; saw {named:?}"
+    );
+    run(
+        &mut terminal,
+        "set config prompt.path = \"full\"",
+        "foxtrot",
+    );
+    let full = prompt_row(&terminal);
+    assert!(
+        full.contains("~/alpha/bravo/charlie/delta/echo/foxtrot"),
+        "`full` shows the path whole; saw {full:?}"
+    );
+    run(
+        &mut terminal,
+        "set config prompt.path = \"smart\"",
+        "foxtrot",
+    );
+    let smart = prompt_row(&terminal);
+    assert!(
+        smart.contains("/foxtrot") && !smart.contains("alpha") && smart != full,
+        "`smart` shortens what leads to the last component; saw {smart:?}"
+    );
+    terminal.leave();
+}

@@ -19,7 +19,7 @@ These flags are the invocation layer's spelling of a setting, so they outrank a 
 
 | Key | Type | Default | Variable | Description |
 |---|---|---|---|---|
-| `prompt.path` | string | `smart` | `ONO_PROMPT_PATH` | How the prompt shows the working directory (spec §30). Recorded; no prompt style reads it yet. |
+| `prompt.path` | string | `smart` | `ONO_PROMPT_PATH` | How the prompt shows the working directory (v0.2 §30, ADR-1200): `smart` shortens the leading components of a long path, `full` shows it whole, `name` shows its last component; home is `~` in each, and any other word reads as `smart`. Width pressure shortens it further (v0.7 §10.3). |
 | `prompt.vcs` | bool | `true` | `ONO_PROMPT_VCS` | Whether the prompt carries the source-control segment of spec §4.2 — `git:<branch>`, read from the checkout's own files (ADR-0250). |
 | `theme.name` | string | `ono` | `ONO_THEME_NAME` | Which theme paints the semantic tokens of spec §44: a theme this build ships (`ono`, `neon`), or the name of a `themes/<name>.toml` beside the configuration (spec §30, ADR-0332). |
 | `render.table.max_rows` | int | `1000` | `ONO_RENDER_TABLE_MAX_ROWS` | How many rows a table shows at a terminal before a `showing N of M values` note says the rest were left out of the display only (spec §13.3, ADR-1159); a pipe or a file gets every row; 0 shows every row. |

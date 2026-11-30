@@ -196,7 +196,7 @@ pub const CATALOGUE: &[SettingSpec] = &[
     SettingSpec {
         key: "prompt.path",
         ty: SettingType::String,
-        description: "How the prompt shows the working directory (spec §30). Recorded; no prompt style reads it yet.",
+        description: "How the prompt shows the working directory (v0.2 §30, ADR-1200): `smart` shortens the leading components of a long path, `full` shows it whole, `name` shows its last component; home is `~` in each, and any other word reads as `smart`. Width pressure shortens it further (v0.7 §10.3).",
         default: DefaultValue::Str("smart"),
         range: None,
     },

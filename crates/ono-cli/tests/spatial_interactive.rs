@@ -961,9 +961,13 @@ fn should_preserve_the_current_place_when_the_terminal_is_resized_with_a_place_o
         "the view closes; saw:\n{}",
         plain(&after(session.seen(), ALTERNATE_SCREEN_ON))
     );
+    // The place is the prompt's link-and-place segment, before `://`. What follows it is fitted
+    // to the width (v0.7 §10.3, ADR-1200): at sixty columns the branch gives way, at a hundred it
+    // did not, and neither is the place.
+    let place = |prompt: &str| prompt.split("://").next().unwrap_or_default().to_owned();
     assert_eq!(
-        session.prompt("RS1"),
-        inside,
+        place(&session.prompt("RS1")),
+        place(&inside),
         "§43.4: a resize preserves the current place"
     );
 
