@@ -155,6 +155,49 @@ fn should_expire_a_result_older_than_its_configured_age() {
 }
 
 #[test]
+fn should_fail_an_item_of_an_expired_current_result_as_expired() {
+    // v0.7 §17.3, §45.7: `@N` reads item N of the current result (ADR-1192 decision 6). When that
+    // result was retained and has aged out, the item is not "not found" — the result it belonged to
+    // is gone, and the answer is the reference's own expiry error, with nothing run again.
+    let directory = scratch();
+    let script = format!(
+        "set config limits.history_result_age_ms = 0; {}; @1 | to json",
+        producing(1)
+    );
+    let run = run_in(&directory, &script);
+    assert!(
+        !run.status().is_success(),
+        "an item of an expired result fails: stdout {:?}",
+        run.stdout()
+    );
+    assert!(
+        run.stderr().contains("result.expired"),
+        "§45.7: the failure is the expiry error, not a lookup miss: {:?}",
+        run.stderr()
+    );
+    assert!(
+        !run.stderr().contains("target_not_found"),
+        "an expired result is not an absent item: {:?}",
+        run.stderr()
+    );
+    assert_eq!(runs(&directory), 1, "§17.3: nothing ran a second time");
+}
+
+#[test]
+fn should_still_fail_an_item_past_the_end_of_a_live_result_as_not_found() {
+    // ADR-1192 decision 6: `@N` past the end of a result that is still retained keeps
+    // `resolve.target_not_found` — the result answers, and it has no such item.
+    let directory = scratch();
+    let script = format!("{}; @5 | to json", producing(1));
+    let run = run_in(&directory, &script);
+    assert!(
+        run.stderr().contains("target_not_found"),
+        "an item a live result does not have is not found: {:?}",
+        run.stderr()
+    );
+}
+
+#[test]
 fn should_keep_a_sensitive_value_out_of_retention() {
     // v0.7 §17.4 under the configured policy (ADR-1193): with
     // `history.exclude_sensitive_results` on, a result holding a secret the history policy names

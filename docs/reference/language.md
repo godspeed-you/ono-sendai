@@ -177,7 +177,7 @@ Scalars: `null`, `bool`, `int`, `float`, `decimal`, `string`, `bytes`, `path`, `
 |---|---|
 | `@` | The item bound by the enclosing block (spec §19.4), or the interactive selection at the prompt (spec §6.4). |
 | `@-N` | The Nth previous retained pipeline result, resolved to its result reference when evaluated (ADR-1132). `@-1` is the previous one. A result that has expired fails `result.expired`; one withheld as sensitive or never produced fails `result.not_retained` — never `null`, and nothing runs again (v0.7 §17.3, ADR-1192). |
-| `@N` | Item N of the current result. |
+| `@N` | Item N of the current result. An item the result does not have fails `resolve.target_not_found`; an item of a current result that has expired fails `result.expired`, and nothing runs again (v0.7 §17.3, §45.7, ADR-1199). |
 
 **Namespaces**, `<namespace>:<name>`: A qualified head forces one stage of the resolution order and skips the rest. A qualified name that does not resolve is `resolve.command_not_found` and is never silently retried in another namespace (ADR-0011). A head containing `/` is never a namespace: `./build.sh` and `/usr/bin/env` are paths.
 

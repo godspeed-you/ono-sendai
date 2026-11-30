@@ -1774,6 +1774,26 @@ impl Session {
             .map_err(|unavailable| unavailable_result(&written, &unavailable))
     }
 
+    /// The result `@N` reads an item of — the most recent one (v0.2 §6.4) — or, when that result
+    /// was retained and has expired, the expiry error naming `written` (v0.7 §17.3, §45.7).
+    ///
+    /// `None` where no retained result answers at all: the session produced none, or it was
+    /// withheld. An item of nothing is not found, as ADR-1192 decision 6 keeps it.
+    pub fn current_result(
+        &self,
+        written: &str,
+    ) -> Option<Result<std::sync::Arc<[Value]>, ErrorValue>> {
+        let results = &self.history.results;
+        let reference = results.relative(1)?;
+        match results.resolve(reference) {
+            Ok(values) => Some(Ok(std::sync::Arc::clone(values))),
+            Err(unavailable @ ono_history::Unavailable::Expired { .. }) => {
+                Some(Err(unavailable_result(written, &unavailable)))
+            }
+            Err(_) => None,
+        }
+    }
+
     /// The `n`th previous result, `1` for the most recent (spec §6.4 `@-1`).
     #[must_use]
     pub fn previous_result(&self, n: u32) -> Option<&[Value]> {
