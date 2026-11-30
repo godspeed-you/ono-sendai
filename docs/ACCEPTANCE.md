@@ -3733,32 +3733,32 @@ Conventions this subsection relies on:
 
 #### 4.13.1 Consolidation, vocabulary and the drift referee (§46.1, §49 1–3, §50, §51; #225 #226)
 
-- [ ] **This subsection is held to the tree.** Every proof a ticked box names resolves to a test
+- [x] **This subsection is held to the tree.** Every proof a ticked box names resolves to a test
       that exists and is not `#[ignore]`d, or to a case file the referee collects; every box sits
       at column 0 where `release-check.sh`'s `^- \[ \]` grep can see it and cites an issue of
       #225–#239; the case numbers stay inside 500–559 and inside the block of an issue the box
       cites; and §46, §47, §49 and §50 each keep one box per item, typed from the specification
       rather than counted from this document. Each rule is proven twice, once against this
       document and once against a mutated copy it must refuse (#225) —
-      xtask/tests/presentation_evidence.rs.
-- [ ] **One owner for every concept v0.7 touches.** ADR-1127's crosswalk names exactly one owner,
+      `xtask/tests/presentation_evidence.rs`.
+- [x] **One owner for every concept v0.7 touches.** ADR-1127's crosswalk names exactly one owner,
       or "absent" with the issue that creates it, for every concept of v0.7 §3.1 and for
       `PresentationDescriptor`, the TTY presentation profile, the terminal capability record, the
       Prompt and Guidance Surfaces, theme tokens, the completion candidate, the host view tree, the
       sanitiser, the display-width helper, the null/unknown spelling, the preview limit, progress,
       child terminal handoff and context inspection; no concept has two rows (#225) —
-      xtask/tests/presentation_evidence.rs::should_name_one_owner_for_every_concept_v07_touches.
-- [ ] **The inventory routes every site to an issue.** Every row of ADR-1127's appendix — direct
+      `xtask/tests/presentation_evidence.rs::should_name_one_owner_for_every_concept_v07_touches`.
+- [x] **The inventory routes every site to an issue.** Every row of ADR-1127's appendix — direct
       print, ANSI emission, ad hoc layout, scattered terminal-capability check, unsanitised render
       path, duplicate, in-scope defect — names the v0.7 issue that removes it or the reason it is
       legitimate (#225) —
-      xtask/tests/presentation_evidence.rs::should_route_every_inventory_row_to_an_issue.
-- [ ] **Every Phase A decision is an ADR in AGENTS.md §8's form.** ADR-1128 … ADR-1138 each carry a
+      `xtask/tests/presentation_evidence.rs::should_route_every_inventory_row_to_an_issue`.
+- [x] **Every Phase A decision is an ADR in AGENTS.md §8's form.** ADR-1128 … ADR-1138 each carry a
       status, a date, spec references citing `v0.7 §N.M`, the line `Decided by: agent
       (autonomous)`, and the sections Context, Decision, Consequences and Alternatives considered;
       an amended earlier ADR says so in its status line (#225) —
-      xtask/tests/presentation_evidence.rs::should_hold_every_phase_a_decision_to_the_adr_form.
-- [ ] **The checklist's open boxes are the release notes' open boxes.** `docs/releases/v0.7.0.md`
+      `xtask/tests/presentation_evidence.rs::should_hold_every_phase_a_decision_to_the_adr_form`.
+- [x] **The checklist's open boxes are the release notes' open boxes.** `docs/releases/v0.7.0.md`
       names every open box of this subsection by its title, so `spec-check`'s release-notes rule
       passes while the tranche is built (ADR-1138, #225) — `xtask/tests/scan.rs`,
       `cargo run -p xtask -- spec-check`.
