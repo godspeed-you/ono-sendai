@@ -65,7 +65,7 @@ pub struct Options {
     /// A configuration file replacing the system and user layers.
     pub config: Option<PathBuf>,
     /// Settings the command line spells as flags — `--plain`, `--rich`, `--no-color`,
-    /// `--color` — applied at the invocation layer, in the order given (PHASE-A D2, ADR-1142).
+    /// `--color` — applied at the invocation layer, in the order given (ADR-1129, ADR-1142).
     pub settings: Vec<(&'static str, String)>,
 }
 

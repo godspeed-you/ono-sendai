@@ -1,5 +1,5 @@
 //! The terminal capability record and the TTY presentation profile (v0.7 §4.7, §4.8, §20;
-//! PHASE-A D1; ADR-1141).
+//! ADR-1128; ADR-1141).
 //!
 //! Presentation is chosen from inspectable facts, the same facts always choose the same thing,
 //! and unknown means the safer choice.
@@ -122,7 +122,7 @@ fn should_not_move_the_cursor_when_stdout_is_redirected_even_though_a_person_typ
 
 #[test]
 fn should_turn_colour_off_and_nothing_else_when_colour_is_refused() {
-    // PHASE-A D1: NO_COLOR (read as render.color=never) turns colour off only; a person still
+    // ADR-1128: NO_COLOR (read as render.color=never) turns colour off only; a person still
     // reads, so the markers of ADR-0558 carry the meaning.
     let mut preferences = Preferences::default();
     preferences.color = ColorPreference::Never;

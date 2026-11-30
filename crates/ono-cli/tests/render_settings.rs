@@ -1,5 +1,5 @@
 //! The presentation controls of v0.7 §4.6, §28 and §39.1 as settings of the existing catalogue
-//! (PHASE-A D2, ADR-1142): `render.tty`, `render.color`, `render.unicode`, `render.density`,
+//! (ADR-1129, ADR-1142): `render.tty`, `render.color`, `render.unicode`, `render.density`,
 //! `render.progress`, `render.reduced_motion` and `completion.guidance`, the `--plain`,
 //! `--no-color`, `--color` and `--rich` spellings of the invocation layer, and `NO_COLOR` as an
 //! environment-layer `render.color = never`.

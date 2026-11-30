@@ -5,7 +5,7 @@
 - Spec refs: v0.7 §10.6, §15.3, §20.3, §45.5; v0.2 §13.3
 - Issues: #228
 - Canonical earlier contracts: `ono_render::Layout`'s `...` marker (v0.2 §13.3), ADR-0073
-- Follows: PHASE-A D2 (ADR-1127 crosswalk)
+- Follows: ADR-1129
 - Decided by: agent (autonomous)
 
 ## Context

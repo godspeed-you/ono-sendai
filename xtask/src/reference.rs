@@ -1087,7 +1087,7 @@ fn streaming_page(document: Option<&Yaml>) -> String {
 /// `xtask::terminology` reads the same rows before it judges a document — a paraphrase cannot
 /// drift from the rule because there is no paraphrase.
 /// Every setting the shell declares, and the flags that are a setting's command-line spelling
-/// (spec §30, v0.7 §28.2, §39.1; PHASE-A D2, ADR-1142).
+/// (spec §30, v0.7 §28.2, §39.1; ADR-1129, ADR-1142).
 ///
 /// Rendered from `ono_cli::settings::CATALOGUE` and `ono_cli::invocation::SETTING_FLAGS`, the
 /// registries `get config` and the argument reader themselves read, so this page cannot name a

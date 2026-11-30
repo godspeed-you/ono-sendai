@@ -221,7 +221,7 @@ pub const CATALOGUE: &[SettingSpec] = &[
         default: DefaultValue::Int(1000),
         range: None,
     },
-    // --- presentation, v0.7 §28.2, PHASE-A D2 (ADR-1142) -------------------------------------
+    // --- presentation, v0.7 §28.2, ADR-1129 (ADR-1142) -------------------------------------
     // The `--plain`, `--no-color` and `--color` flags are invocation-layer spellings of the first
     // two, and `NO_COLOR` is an environment-layer `render.color = never`. Every one is read by
     // `crate::terminal`, which derives the TTY presentation profile from them (ADR-1141).

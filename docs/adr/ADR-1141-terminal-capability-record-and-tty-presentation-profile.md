@@ -9,7 +9,7 @@
   ADR-0558 (markers where a person reads without colour), ADR-0166 (UTF-8 locale rule),
   ADR-0979 (a stated `COLUMNS` is the width of every view), ADR-0073 (readable column width),
   ADR-0861 (the first prompt asks the terminal nothing)
-- Follows: PHASE-A D1 (ADR-1127 crosswalk)
+- Follows: ADR-1128
 - Decided by: agent (autonomous)
 
 ## Context
@@ -76,7 +76,7 @@ normalised model; §4.1 forbids a semantic execution-mode enum; D1 fixes the sha
    reads `TERM`, `NO_COLOR`, `COLUMNS` or the locale for presentation.
 6. **Width tiers are centralised** in `ono_render::WidthTier` (§9.4): ≥ 80 full, 60–79 compact,
    < 60 narrow, with `render.density = compact` never offering the full tier. They are density
-   defaults over ADR-0073 and ADR-0979, never a mode (PHASE-A D2). `NARROWEST_USABLE_WIDTH` (20),
+   defaults over ADR-0073 and ADR-0979, never a mode (ADR-1129). `NARROWEST_USABLE_WIDTH` (20),
    `ASSUMED_WIDTH` (80) and `ASSUMED_HEIGHT` (24) are the one home of the fallbacks.
 
 ## Consequences

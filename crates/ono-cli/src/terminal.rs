@@ -1,5 +1,5 @@
 //! The session's terminal: its capability record, built once, and the presentation profile the
-//! settings derive from it (v0.7 §3.5, §4.1, §20; PHASE-A D1; ADR-1141).
+//! settings derive from it (v0.7 §3.5, §4.1, §20; ADR-1128; ADR-1141).
 //!
 //! Every decision about how much decoration human output gets is answered here — colour, markers,
 //! cursor movement, the width a view is laid out for, whether the terminal is asked where its
@@ -188,7 +188,7 @@ pub fn theme() -> Theme {
 ///
 /// Every note, notice and failure the shell reports goes through one of these, so `NO_COLOR`,
 /// `--plain`, `TERM=dumb` and the configured theme hold for a stream failure deep in a pipeline
-/// as they do for the top-level error (PHASE-A D1).
+/// as they do for the top-level error (ADR-1128).
 #[must_use]
 pub fn reporter() -> Reporter {
     let held = current();

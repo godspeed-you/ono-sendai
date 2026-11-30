@@ -1,5 +1,5 @@
 //! The session's terminal capability record and presentation profile, seen from a real
-//! pseudo-terminal (v0.7 §4.3, §4.6, §4.8, §20; PHASE-A D1; ADR-1141, ADR-1144).
+//! pseudo-terminal (v0.7 §4.3, §4.6, §4.8, §20; ADR-1128; ADR-1141, ADR-1144).
 //!
 //! Each test runs the real binary at a PTY it controls and asserts on the bytes the terminal
 //! received: escape sequences are the observable outcome here.

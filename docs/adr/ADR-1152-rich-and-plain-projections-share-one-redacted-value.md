@@ -6,7 +6,7 @@
 - Issues: #229
 - Canonical earlier contracts: ADR-0262 (retention applies history's policy to what it keeps),
   ADR-0624 (redaction is a property of the argument type)
-- Follows: PHASE-A D7 (ADR-1127 crosswalk)
+- Follows: ADR-1134
 - Decided by: agent (autonomous)
 
 ## Context

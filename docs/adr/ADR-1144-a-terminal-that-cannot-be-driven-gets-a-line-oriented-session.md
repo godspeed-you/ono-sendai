@@ -5,7 +5,7 @@
 - Spec refs: v0.7 §2 invariant 9, §4.3, §4.4, §4.8, §10.4, §18.5, §29.5; v0.2 §4.6
 - Issues: #228
 - Canonical earlier contracts: ADR-0013 (raw mode only while reading), ADR-0861, ADR-1141
-- Follows: PHASE-A D1 (ADR-1127 crosswalk)
+- Follows: ADR-1128
 - Decided by: agent (autonomous)
 
 ## Context

@@ -13,7 +13,7 @@
 //! interactive. This type decides only how much decoration a destination gets.
 
 /// How much decoration one destination of human output receives — the v0.2 §4.6 destination
-/// projection (PHASE-A D1, ADR-1141).
+/// projection (ADR-1128, ADR-1141).
 ///
 /// It is not an execution mode (v0.7 §4.1): nothing about a command changes with it. The session
 /// derives it per stream from its [`TerminalProfile`](crate::TerminalProfile) — colour where

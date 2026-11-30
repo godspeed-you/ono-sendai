@@ -6,7 +6,7 @@
 - Issues: #228
 - Canonical earlier contracts: ADR-0010 (the five layers and the `ONO_*` mapping), ADR-0094
   (the typed catalogue and `get config` provenance), `config-setting.v1`, ADR-0073, ADR-0979
-- Follows: PHASE-A D2 (ADR-1127 crosswalk)
+- Follows: ADR-1129
 - Decided by: agent (autonomous)
 
 ## Context
@@ -42,7 +42,7 @@ domain, and read `NO_COLOR` ad hoc in four places.
    is honoured even under `--no-config`, which otherwise leaves the environment layer out: it is a
    person's accessibility setting for every program, not configuration of this one.
 5. **No `render.max_preview_rows`.** §28.2's preview row control *is* the existing
-   `render.table.max_rows` (one figure, one home; PHASE-A D2). No `console.*`, no `--console`, no
+   `render.table.max_rows` (one figure, one home; ADR-1129). No `console.*`, no `--console`, no
    `keymap.*` domain.
 6. **Settings stay declarative** (§28.3): they are typed values read by the terminal profile
    (ADR-1141); none of them names a program, a path to run or an expression.

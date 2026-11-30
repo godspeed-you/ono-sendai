@@ -1,5 +1,5 @@
 //! The terminal capability record and the TTY presentation profile (v0.7 §3.5, §4.1, §4.7,
-//! §4.8, §20; PHASE-A D1; ADR-1141, ADR-1142).
+//! §4.8, §20; ADR-1128; ADR-1141, ADR-1142).
 //!
 //! Two values, each a pure function of inspectable inputs, so the same inputs always choose the
 //! same presentation (v0.7 §4.7):
@@ -417,7 +417,7 @@ pub enum Progress {
 }
 
 /// The TTY presentation profile of v0.7 §3.5: what the session's human output looks like, derived
-/// deterministically from the terminal capabilities and the user's preferences (PHASE-A D1).
+/// deterministically from the terminal capabilities and the user's preferences (ADR-1128).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TerminalProfile {
@@ -619,7 +619,7 @@ impl TerminalProfile {
 /// The width tier of v0.7 §9.4: the one place a rich feature asks how much room it has.
 ///
 /// The tiers are density defaults layered over ADR-0073's per-column readable width and ADR-0979's
-/// `COLUMNS` rule, never a mode (PHASE-A D2): a feature that needs a tier asks for it here rather
+/// `COLUMNS` rule, never a mode (ADR-1129): a feature that needs a tier asks for it here rather
 /// than comparing a width against a number of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WidthTier {
