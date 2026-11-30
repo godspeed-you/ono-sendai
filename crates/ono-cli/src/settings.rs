@@ -390,6 +390,13 @@ pub const CATALOGUE: &[SettingSpec] = &[
         range: None,
     },
     SettingSpec {
+        key: "history.strict_durability",
+        ty: SettingType::Bool,
+        description: "Whether a command history that cannot be opened or written ends the interactive shell with status 74 instead of a warning (v0.7 §45.6, ADR-1195).",
+        default: DefaultValue::Bool(false),
+        range: None,
+    },
+    SettingSpec {
         key: "limits.materialize_items",
         ty: SettingType::Int,
         description: "How many values one global operation may hold at once (v0.4.1 §22.2, Appendix A). Zero permits none; it is not unlimited.",

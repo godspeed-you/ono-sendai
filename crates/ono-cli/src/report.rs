@@ -45,6 +45,22 @@ impl Reporter {
         let _ = out.flush();
     }
 
+    /// Reports a warning: something went wrong that the shell carries on through (v0.7 §45.6,
+    /// ADR-1135's textual severity). On stderr and sanitised, as a note is.
+    pub fn warning(&self, text: &str) {
+        let mut out = std::io::stderr().lock();
+        let label = self
+            .theme
+            .paint("warning", Token::ErrorHint, self.presentation);
+        let _ = writeln!(
+            out,
+            "{}: {label}: {}",
+            ono_core::SHORT_NAME,
+            ono_render::sanitise(text)
+        );
+        let _ = out.flush();
+    }
+
     /// Reports a structured error in its terse form (spec §16.2).
     ///
     /// The message is sanitised, not merely the code and the hint. An error message is where

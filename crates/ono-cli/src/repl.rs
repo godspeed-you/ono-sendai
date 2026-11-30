@@ -470,7 +470,12 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     let presentation =
         Presentation::choose(std::io::stdout().is_terminal(), &environment_pairs(session));
 
-    let mut history = open_history(session, options);
+    let mut history = match open_history(session, options, reporter) {
+        Ok(history) => history,
+        Err(status) => return status,
+    };
+    // A flush that failed is reported once, not after every command (ADR-1195).
+    let mut flush_failing = false;
     let mut editor = Editor::new()
         .with_highlighter(ParserHighlighter)
         .with_completer(ShellCompleter::for_session(session));
@@ -571,7 +576,22 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
                 .with_context(context_snapshot(session));
             let outcome = with_result(session, newest_before, outcome);
             history.record(&line, session.cwd(), outcome);
-            let _ = history.flush();
+            match history.flush() {
+                Ok(()) => flush_failing = false,
+                Err(error) => {
+                    if strict_durability(session) {
+                        reporter.error(&history_failure(&error));
+                        return ExitStatus::from_code(EX_IOERR);
+                    }
+                    if !flush_failing {
+                        reporter.warning(&format!(
+                            "{error}; this command was not saved to history, and the shell keeps \
+                             running (v0.7 §45.6)"
+                        ));
+                    }
+                    flush_failing = true;
+                }
+            }
             editor.push_history(line.clone());
         }
 
@@ -928,12 +948,70 @@ fn environment_pairs(session: &Session) -> Vec<(&str, &str)> {
     pairs
 }
 
-fn open_history(session: &Session, options: &Options) -> Option<History> {
+/// `EX_IOERR` of `sysexits.h`: what the shell leaves with when history it was told must be durable
+/// cannot be kept (ADR-1195).
+const EX_IOERR: u8 = 74;
+
+/// Whether the user's policy makes a history failure fatal (v0.7 §45.6, ADR-1195).
+fn strict_durability(session: &Session) -> bool {
+    session.settings().flag("history.strict_durability") == Some(true)
+}
+
+/// A history failure as the structured error a strict policy reports it as.
+fn history_failure(error: &ono_history::HistoryError) -> ono_value::ErrorValue {
+    let code = match error.kind() {
+        std::io::ErrorKind::NotFound => ono_core::ErrorCode::IoNotFound,
+        std::io::ErrorKind::NotADirectory | std::io::ErrorKind::IsADirectory => {
+            ono_core::ErrorCode::IoNotDirectory
+        }
+        _ => ono_core::ErrorCode::IoPermissionDenied,
+    };
+    ono_value::ErrorValue::new(code, error.to_string()).with_help(
+        "`history.strict_durability` is on, so the shell does not run commands it cannot record \
+         (v0.7 §45.6, ADR-1195)",
+    )
+}
+
+/// Opens the persistent history, saying what went wrong rather than losing it silently (v0.7
+/// §42.3, §45.6, ADR-1195): unreadable entries are skipped with a warning, and a history that
+/// cannot be opened leaves the session without one — or, under `history.strict_durability`, ends
+/// it with `EX_IOERR`.
+fn open_history(
+    session: &Session,
+    options: &Options,
+    reporter: &Reporter,
+) -> Result<Option<History>, ExitStatus> {
     if options.no_config {
-        return None;
+        return Ok(None);
     }
-    let path = config::history_path(session)?;
-    History::open(&path, Policy::default()).ok()
+    let Some(path) = config::history_path(session) else {
+        return Ok(None);
+    };
+    match History::open(&path, Policy::default()) {
+        Ok(history) => {
+            let skipped = history.unreadable();
+            if skipped > 0 {
+                reporter.warning(&format!(
+                    "{skipped} history {} in {} could not be read and {} skipped; the rest of the \
+                     history is intact",
+                    if skipped == 1 { "entry" } else { "entries" },
+                    path.display(),
+                    if skipped == 1 { "was" } else { "were" },
+                ));
+            }
+            Ok(Some(history))
+        }
+        Err(error) if strict_durability(session) => {
+            reporter.error(&history_failure(&error));
+            Err(ExitStatus::from_code(EX_IOERR))
+        }
+        Err(error) => {
+            reporter.warning(&format!(
+                "{error}; this session's commands will not be remembered (v0.7 §45.6)"
+            ));
+            Ok(None)
+        }
+    }
 }
 
 /// The context the command ran in, projected onto the history entry (v0.2 §20.1, ADR-1194): the

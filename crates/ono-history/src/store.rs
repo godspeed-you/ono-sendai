@@ -28,6 +28,12 @@ impl HistoryError {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// The kind of I/O failure behind it, so a caller can report it with the matching code.
+    #[must_use]
+    pub fn kind(&self) -> std::io::ErrorKind {
+        self.cause.kind()
+    }
 }
 
 impl fmt::Display for HistoryError {
