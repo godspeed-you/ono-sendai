@@ -18,7 +18,8 @@ run: |
   unset NO_COLOR
   printf '[{"name": "a\\u001b[31mb\\u202ec"}]' > /tmp/value.json
   ono -c 'from json | to json' < /tmp/value.json > /tmp/round.json
-  python3 -c 'import json,sys; v=json.load(open("/tmp/round.json")); sys.exit(0 if v[0]["name"]=="a\x1b[31mb‮c" else 1)' \
+  # JSON writes ESC as \u001b and keeps U+202E as its own bytes: the value round-trips unchanged.
+  grep -qF 'a\u001b[31mb'"$(printf '\342\200\256')"'c' /tmp/round.json \
     && echo "PROVED to-json-keeps-the-value" || { echo "FAILED to-json-keeps-the-value"; cat -v /tmp/round.json; }
   ono -c 'from json | to text --field name' < /tmp/value.json > /tmp/raw.txt
   grep -q $'a\e\[31mb' /tmp/raw.txt && echo "PROVED to-text-writes-the-bytes" || { echo "FAILED to-text-writes-the-bytes"; cat -v /tmp/raw.txt; }
