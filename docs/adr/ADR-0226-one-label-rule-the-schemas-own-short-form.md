@@ -1,6 +1,6 @@
 # ADR-0226: One label rule for an object — the schema's own short form
 
-- Status: accepted
+- Status: accepted — amended by ADR-1131 (the short form lives in the schema contract; until it does, "the short form its schema declares" means the Rust table)
 - Date: 2026-08-29
 - Spec refs: §11.5, §22.4, §27.3, §33.1
 - Decided by: agent (autonomous, `close-data`)
