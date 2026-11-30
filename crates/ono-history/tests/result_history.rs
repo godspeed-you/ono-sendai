@@ -37,7 +37,25 @@ fn limits(results: usize, items: usize, per_result: u64, total: u64) -> Retentio
         items_per_result: items,
         bytes_per_result: per_result,
         bytes_total: total,
+        max_age: std::time::Duration::from_secs(24 * 60 * 60),
     }
+}
+
+/// The values `@-back` reaches, as the evaluator resolves it: relative sugar for a reference
+/// (ADR-1132), and nothing for a reference that no longer answers.
+fn previous(history: &ResultHistory, back: u32) -> Option<Vec<Value>> {
+    let reference = history.relative(back)?;
+    history
+        .resolve(reference)
+        .ok()
+        .map(|values| values.to_vec())
+}
+
+/// Whether the result `@-back` reaches was kept only in part (§24.3).
+fn was_truncated(history: &ResultHistory, back: u32) -> bool {
+    history
+        .relative(back)
+        .is_some_and(|reference| history.inspect(reference).truncated())
 }
 
 #[test]
@@ -86,16 +104,16 @@ fn should_evict_the_oldest_result_when_the_slot_count_is_reached() {
     }
     assert_eq!(history.len(), 3);
     assert_eq!(
-        history.previous(1),
-        Some(&[Value::Int(4)][..]),
+        previous(&history, 1),
+        Some(vec![Value::Int(4)]),
         "`@-1` is the newest result"
     );
     assert_eq!(
-        history.previous(3),
-        Some(&[Value::Int(2)][..]),
+        previous(&history, 3),
+        Some(vec![Value::Int(2)]),
         "the oldest two were evicted, not the newest"
     );
-    assert_eq!(history.previous(4), None);
+    assert_eq!(previous(&history, 4), None);
 }
 
 #[test]
@@ -120,12 +138,12 @@ fn should_mark_a_result_it_kept_only_in_part_and_say_how_much_it_kept() {
     );
 
     assert_eq!(
-        history.previous(1).map(<[Value]>::len),
+        previous(&history, 1).map(|values| values.len()),
         Some(4),
         "what `@-1` answers is the retained subset"
     );
     assert!(
-        history.was_truncated(1),
+        was_truncated(&history, 1),
         "§24.3: inspecting the entry tells the user it is partial, so the marker outlives the run"
     );
 
@@ -133,7 +151,7 @@ fn should_mark_a_result_it_kept_only_in_part_and_say_how_much_it_kept() {
     let whole = history.retain(&result_of(2, 16));
     assert!(!whole.truncated_for_history());
     assert_eq!(whole.notice(), None);
-    assert!(!history.was_truncated(1));
+    assert!(!was_truncated(&history, 1));
 }
 
 #[test]

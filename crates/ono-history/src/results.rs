@@ -27,6 +27,8 @@ pub struct RetentionLimits {
     pub bytes_per_result: u64,
     /// How many bytes the whole history may hold before oldest-first eviction.
     pub bytes_total: u64,
+    /// How old a result may grow before it expires (v0.7 §31.1). Zero keeps nothing reusable.
+    pub max_age: std::time::Duration,
 }
 
 impl Default for RetentionLimits {
@@ -40,6 +42,9 @@ impl Default for RetentionLimits {
             items_per_result: 10_000,
             bytes_per_result: 16 * 1024 * 1024,
             bytes_total: 64 * 1024 * 1024,
+            // Not Appendix A's: v0.7 §31.1 adds age, and a day keeps a working session's
+            // results while expiring what the previous day left behind (ADR-1191).
+            max_age: std::time::Duration::from_secs(24 * 60 * 60),
         }
     }
 }
@@ -77,9 +82,23 @@ pub struct Retained {
     kept: usize,
     total: usize,
     stopped_by: Option<StoppedBy>,
+    reference: Option<ResultRef>,
+    withheld: bool,
 }
 
 impl Retained {
+    /// The reference the result was given; `None` for a result with no values.
+    #[must_use]
+    pub const fn reference(self) -> Option<ResultRef> {
+        self.reference
+    }
+
+    /// Whether the result was excluded from retention as sensitive (v0.7 §17.4).
+    #[must_use]
+    pub const fn withheld(self) -> bool {
+        self.withheld
+    }
+
     /// How many values were retained.
     #[must_use]
     pub const fn kept(self) -> usize {
@@ -101,7 +120,7 @@ impl Retained {
     /// §24.2 rule 3's marker: whether the stored result is part of the original.
     #[must_use]
     pub const fn truncated_for_history(self) -> bool {
-        self.kept < self.total
+        !self.withheld && self.kept < self.total
     }
 
     /// Which ceiling stopped the retention, where one did.
@@ -119,6 +138,15 @@ impl Retained {
     /// stop a retention, and a sentence that does not say which one leaves the reader guessing.
     #[must_use]
     pub fn notice(self) -> Option<String> {
+        if self.withheld {
+            // v0.7 §17.4: excluded on purpose, so the notice says why `@-1` will not answer.
+            return Some(
+                "result history withheld this result because it holds a secret the history \
+                 policy names (`history.exclude_sensitive_results` is `true`); the command's own \
+                 output was complete"
+                    .to_owned(),
+            );
+        }
         self.truncated_for_history().then(|| {
             let because = match self.stopped_by {
                 Some(stop) => format!(
@@ -126,7 +154,7 @@ impl Retained {
                     stop.written(),
                     stop.setting()
                 ),
-                // Unreachable through `retain_mapped`, which always records the ceiling it
+                // Unreachable through `retain_with`, which always records the ceiling it
                 // stopped at. Stated rather than unwrapped, because a notice is not worth a panic.
                 None => "because a retention budget was reached".to_owned(),
             };
@@ -139,7 +167,272 @@ impl Retained {
     }
 }
 
-/// The session's recent structured results, bounded and honest (v0.4.1 §24, §31.3).
+/// The stable identity of one retained result: v0.2 §20.1's `ResultRef` (v0.7 §3.10, §17).
+///
+/// A result number, issued in order and never reissued within a session (ADR-1132). `@-N` is
+/// relative sugar the evaluator resolves to one of these; the reference itself does not move when
+/// the next command produces a result, so an evicted result is *expired* rather than silently
+/// replaced by whatever now sits N back (v0.7 §31.2).
+///
+/// Its human spelling is `result 17` (ADR-1196): `@17` already means item 17 of the current
+/// result (spec §6.4, ADR-0033), so the display form cannot borrow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ResultRef(u64);
+
+impl ResultRef {
+    /// The reference with the given result number; `None` for zero, which no result has.
+    #[must_use]
+    pub const fn from_number(number: u64) -> Option<Self> {
+        if number == 0 {
+            None
+        } else {
+            Some(Self(number))
+        }
+    }
+
+    /// The result number: 1 for the first result a session retained.
+    #[must_use]
+    pub const fn number(self) -> u64 {
+        self.0
+    }
+}
+
+impl std::fmt::Display for ResultRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "result {}", self.0)
+    }
+}
+
+/// What a result was, independent of whether it is still held (v0.7 §16.3, §17.2).
+///
+/// Presentation-oriented metadata: the type, the item count, and whether the retained copy is
+/// only part of the result. It never holds a value, so it can outlive the values it describes and
+/// be persisted on a history entry without persisting the result (§16.5, §42.2).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ResultSummary {
+    #[serde(rename = "type")]
+    type_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schema: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    count: Option<u64>,
+    #[serde(
+        default,
+        rename = "truncated_for_history",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    truncated: bool,
+}
+
+impl ResultSummary {
+    /// The summary of `values`, of which `kept` were retained.
+    #[must_use]
+    pub fn of(values: &[Value], kept: usize) -> Self {
+        let (type_name, schema) = identity(values);
+        Self {
+            type_name,
+            schema,
+            count: u64::try_from(values.len()).ok(),
+            truncated: kept < values.len(),
+        }
+    }
+
+    /// The result's type: a schema's semantic name such as `Process`, a value type such as `int`,
+    /// or `value` for a result of mixed types.
+    #[must_use]
+    pub fn type_name(&self) -> &str {
+        &self.type_name
+    }
+
+    /// The schema identity, such as `ono.process/1`, where every value carries the same one.
+    #[must_use]
+    pub fn schema(&self) -> Option<&str> {
+        self.schema.as_deref()
+    }
+
+    /// How many values the result held, where that is known.
+    #[must_use]
+    pub const fn count(&self) -> Option<u64> {
+        self.count
+    }
+
+    /// Whether the retained copy is only part of the result (v0.4.1 §24.3).
+    #[must_use]
+    pub const fn truncated(&self) -> bool {
+        self.truncated
+    }
+}
+
+/// The type a result's values share: the schema's name and id where every value is a record of
+/// one schema, the value type where every value has one, and `value` otherwise.
+fn identity(values: &[Value]) -> (String, Option<String>) {
+    let mut records = values.iter().map(|value| match value {
+        Value::Record(record) => Some(record.schema()),
+        _ => None,
+    });
+    if let Some(Some(first)) = records.next()
+        && records.all(|schema| schema.is_some_and(|schema| schema.id() == first.id()))
+    {
+        return (first.name().to_owned(), Some(first.id().to_string()));
+    }
+    let mut names = values.iter().map(Value::type_name);
+    match names.next() {
+        Some(first) if names.all(|name| name == first) => (first.to_owned(), None),
+        _ => ("value".to_owned(), None),
+    }
+}
+
+/// What a sensitive result does to retention (v0.7 §17.4, ADR-1134, ADR-1193).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SensitiveResults {
+    /// Retained with every secret the history policy names replaced (ADR-0262). The default.
+    #[default]
+    Redact,
+    /// Not retained at all when any retained value holds a secret the policy names; the
+    /// reference says it was withheld.
+    Exclude,
+}
+
+/// The secrecy restriction a reference carries (v0.7 §17.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Secrecy {
+    /// Nothing the history policy names was found.
+    Clear,
+    /// Retained with secrets replaced by the history policy (ADR-0262).
+    Redacted,
+    /// Excluded from reusable retention because it held a secret (§17.4).
+    Withheld,
+}
+
+/// Why an expired reference no longer answers (v0.7 §31.1, §45.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expiry {
+    /// Evicted to keep the count of retained results within `limits.history_results`.
+    Count,
+    /// Evicted to keep the whole history within `limits.history_bytes_total`.
+    Bytes,
+    /// Older than `limits.history_result_age_ms`.
+    Age,
+    /// Evicted long enough ago that what evicted it is no longer remembered.
+    Forgotten,
+}
+
+impl Expiry {
+    /// The setting whose ceiling expired the result, where one is known.
+    #[must_use]
+    pub const fn setting(self) -> Option<&'static str> {
+        match self {
+            Expiry::Count => Some("limits.history_results"),
+            Expiry::Bytes => Some("limits.history_bytes_total"),
+            Expiry::Age => Some("limits.history_result_age_ms"),
+            Expiry::Forgotten => None,
+        }
+    }
+}
+
+/// Why a reference does not resolve to values (v0.7 §17.3, §45.7).
+///
+/// Every variant is an explicit answer: a reference never resolves to `null`, never to another
+/// result's values, and never by running anything again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unavailable {
+    /// The result was retained and has since been evicted or aged out (§31.2).
+    Expired {
+        /// The reference asked for.
+        reference: ResultRef,
+        /// What expired it.
+        expiry: Expiry,
+        /// What the result was, where that is still remembered.
+        summary: Option<ResultSummary>,
+    },
+    /// The result was produced and excluded from retention as sensitive (§17.4).
+    Withheld {
+        /// The reference asked for.
+        reference: ResultRef,
+        /// What the result was.
+        summary: ResultSummary,
+    },
+    /// No result of this session ever had this number.
+    NeverRetained {
+        /// The reference asked for.
+        reference: ResultRef,
+    },
+}
+
+/// Everything v0.7 §17.2 requires a reference to be able to say about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultState {
+    reference: ResultRef,
+    summary: Option<ResultSummary>,
+    availability: Availability,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Availability {
+    Materialised(Secrecy),
+    Withheld,
+    Expired(Expiry),
+    NeverRetained,
+}
+
+impl ResultState {
+    /// Which prior result this is.
+    #[must_use]
+    pub const fn reference(&self) -> ResultRef {
+        self.reference
+    }
+
+    /// The result's type, schema identity, count and truncation, where they are known.
+    #[must_use]
+    pub const fn summary(&self) -> Option<&ResultSummary> {
+        self.summary.as_ref()
+    }
+
+    /// Whether its values are still held and reusable.
+    #[must_use]
+    pub const fn is_materialised(&self) -> bool {
+        matches!(self.availability, Availability::Materialised(_))
+    }
+
+    /// Whether it was retained once and has expired since.
+    #[must_use]
+    pub const fn is_expired(&self) -> bool {
+        matches!(self.availability, Availability::Expired(_))
+    }
+
+    /// What expired it, when it has expired.
+    #[must_use]
+    pub const fn expiry(&self) -> Option<Expiry> {
+        match self.availability {
+            Availability::Expired(expiry) => Some(expiry),
+            _ => None,
+        }
+    }
+
+    /// Whether no result of the session ever had this number.
+    #[must_use]
+    pub const fn is_never_retained(&self) -> bool {
+        matches!(self.availability, Availability::NeverRetained)
+    }
+
+    /// The secrecy restriction: clear, redacted, or withheld from retention.
+    #[must_use]
+    pub const fn secrecy(&self) -> Secrecy {
+        match self.availability {
+            Availability::Materialised(secrecy) => secrecy,
+            Availability::Withheld => Secrecy::Withheld,
+            Availability::Expired(_) | Availability::NeverRetained => Secrecy::Clear,
+        }
+    }
+
+    /// Whether the retained copy is only part of the result (v0.4.1 §24.3).
+    #[must_use]
+    pub fn truncated(&self) -> bool {
+        self.summary.as_ref().is_some_and(ResultSummary::truncated)
+    }
+}
+
+/// The session's recent structured results, bounded and honest (v0.4.1 §24, §31.3; v0.7 §17, §31).
 ///
 /// ```
 /// use ono_history::{ResultHistory, RetentionLimits};
@@ -148,20 +441,45 @@ impl Retained {
 /// let mut history = ResultHistory::new(RetentionLimits::default());
 /// let outcome = history.retain(&[Value::Int(1), Value::Int(2)]);
 /// assert!(!outcome.truncated_for_history());
-/// assert_eq!(history.previous(1), Some(&[Value::Int(1), Value::Int(2)][..]));
+/// let reference = history.relative(1).expect("`@-1` names the result just retained");
+/// assert_eq!(Some(reference), outcome.reference());
+/// assert_eq!(&history.resolve(reference)?[..], &[Value::Int(1), Value::Int(2)][..]);
+/// # Ok::<(), ono_history::Unavailable>(())
 /// ```
 #[derive(Debug, Clone)]
 pub struct ResultHistory {
     limits: RetentionLimits,
-    entries: std::collections::VecDeque<Entry>,
+    entries: std::collections::VecDeque<Slot>,
+    /// What eviction removed, newest last and bounded: enough to say what an expired reference
+    /// was and why it went, never its values.
+    forgotten: std::collections::VecDeque<Tombstone>,
+    /// The number the next result is given. Never decreases, so no number is issued twice.
+    next: u64,
 }
 
 #[derive(Debug, Clone)]
-struct Entry {
-    values: Vec<Value>,
+struct Slot {
+    reference: ResultRef,
+    /// Shared rather than copied: a pipeline or a job that resolved the reference keeps the values
+    /// it was given after the history lets them go (v0.7 §31.1's active references, ADR-1191).
+    values: std::sync::Arc<[Value]>,
     bytes: u64,
     outcome: Retained,
+    summary: ResultSummary,
+    secrecy: Secrecy,
+    at: std::time::Instant,
 }
+
+#[derive(Debug, Clone)]
+struct Tombstone {
+    reference: ResultRef,
+    expiry: Expiry,
+    summary: ResultSummary,
+}
+
+/// How many evicted results are remembered by summary. Small: a summary is a few words, and an
+/// older reference still answers *expired*, only without saying what it was.
+const TOMBSTONES: usize = 256;
 
 impl ResultHistory {
     /// An empty history bounded by `limits`.
@@ -170,6 +488,8 @@ impl ResultHistory {
         Self {
             limits,
             entries: std::collections::VecDeque::new(),
+            forgotten: std::collections::VecDeque::new(),
+            next: 1,
         }
     }
 
@@ -189,7 +509,7 @@ impl ResultHistory {
         self.evict_to_fit();
     }
 
-    /// How many results are retained.
+    /// How many results are retained, withheld ones included.
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -209,23 +529,86 @@ impl ResultHistory {
             .fold(0u64, |total, entry| total.saturating_add(entry.bytes))
     }
 
-    /// The `n`th previous result, `1` for the most recent (spec §6.4's `@-1`).
+    /// The reference of the newest result.
     #[must_use]
-    pub fn previous(&self, n: u32) -> Option<&[Value]> {
-        self.entry(n).map(|entry| entry.values.as_slice())
+    pub fn newest(&self) -> Option<ResultRef> {
+        ResultRef::from_number(self.next - 1)
     }
 
-    /// Whether the `n`th previous result is only part of what the command produced (§24.3).
+    /// The reference `@-back` names: `1` for the newest result (spec §6.4, ADR-1132).
+    ///
+    /// `None` when no result of this session is that far back. A reference that is that far back
+    /// and has expired is still returned: it is [`resolve`](Self::resolve) that says it expired.
     #[must_use]
-    pub fn was_truncated(&self, n: u32) -> bool {
-        self.entry(n)
-            .is_some_and(|entry| entry.outcome.truncated_for_history())
+    pub fn relative(&self, back: u32) -> Option<ResultRef> {
+        let back = u64::from(back.checked_sub(1)?);
+        ResultRef::from_number((self.next - 1).checked_sub(back)?)
     }
 
-    /// What retaining the `n`th previous result did, for a caller that inspects it (§24.3).
+    /// The values `reference` names.
+    ///
+    /// # Errors
+    ///
+    /// [`Unavailable`] when the result expired, was withheld or never existed. Never another
+    /// result's values (v0.7 §31.2), and never a re-run (§17.3).
+    pub fn resolve(&self, reference: ResultRef) -> Result<&std::sync::Arc<[Value]>, Unavailable> {
+        match self.slot(reference) {
+            Some(slot) if self.aged(slot) => Err(Unavailable::Expired {
+                reference,
+                expiry: Expiry::Age,
+                summary: Some(slot.summary.clone()),
+            }),
+            Some(slot) if slot.secrecy == Secrecy::Withheld => Err(Unavailable::Withheld {
+                reference,
+                summary: slot.summary.clone(),
+            }),
+            Some(slot) => Ok(&slot.values),
+            None if reference.number() >= self.next => {
+                Err(Unavailable::NeverRetained { reference })
+            }
+            None => {
+                let tombstone = self
+                    .forgotten
+                    .iter()
+                    .find(|tombstone| tombstone.reference == reference);
+                Err(Unavailable::Expired {
+                    reference,
+                    expiry: tombstone.map_or(Expiry::Forgotten, |tombstone| tombstone.expiry),
+                    summary: tombstone.map(|tombstone| tombstone.summary.clone()),
+                })
+            }
+        }
+    }
+
+    /// Everything v0.7 §17.2 asks of a reference: which result, its type, whether it is still
+    /// materialised or has expired, and its secrecy and retention restrictions.
     #[must_use]
-    pub fn retention_of(&self, n: u32) -> Option<Retained> {
-        self.entry(n).map(|entry| entry.outcome)
+    pub fn inspect(&self, reference: ResultRef) -> ResultState {
+        let (summary, availability) = match self.resolve(reference) {
+            Ok(_) => {
+                let slot = self.slot(reference);
+                (
+                    slot.map(|slot| slot.summary.clone()),
+                    Availability::Materialised(slot.map_or(Secrecy::Clear, |slot| slot.secrecy)),
+                )
+            }
+            Err(Unavailable::Expired {
+                expiry, summary, ..
+            }) => (summary, Availability::Expired(expiry)),
+            Err(Unavailable::Withheld { summary, .. }) => (Some(summary), Availability::Withheld),
+            Err(Unavailable::NeverRetained { .. }) => (None, Availability::NeverRetained),
+        };
+        ResultState {
+            reference,
+            summary,
+            availability,
+        }
+    }
+
+    /// What retaining the result `reference` names did, for a caller that inspects it (§24.3).
+    #[must_use]
+    pub fn retention_of(&self, reference: ResultRef) -> Option<Retained> {
+        self.slot(reference).map(|slot| slot.outcome)
     }
 
     /// Retains as much of `values` as the limits allow, evicting older results to make room.
@@ -239,17 +622,49 @@ impl ResultHistory {
     /// evicted until the total fits (rule 4). A single value larger than the per-result byte cap
     /// is not retained at all (rule 5) — and the result still flowed through the pipeline, which
     /// is the whole point of the cache being a cache.
+    ///
+    /// A result with no values is given no reference: there is nothing to reuse.
     pub fn retain(&mut self, values: &[Value]) -> Retained {
-        self.retain_mapped(values, Clone::clone)
+        self.retain_inner(
+            values,
+            &|value| (value.clone(), false),
+            SensitiveResults::Redact,
+        )
     }
 
-    /// [`retain`](Self::retain), storing `map(value)` in place of each value it keeps.
+    /// [`retain`](Self::retain), applying the history `policy` to what it keeps (spec §20.2,
+    /// §17.5; v0.7 §17.4, §32.5; ADR-0262, ADR-1134).
     ///
-    /// For the session's redaction policy (spec §20.2, §17.5, ADR-0262): the values that will not
-    /// be kept are never passed through it, so a result of eighty thousand values costs the policy
-    /// only what history retains. The mapped value is what is charged, because the mapped value is
-    /// what is stored.
-    pub fn retain_mapped(&mut self, values: &[Value], map: impl Fn(&Value) -> Value) -> Retained {
+    /// Every secret the policy names is replaced in the retained copy, or — under
+    /// [`SensitiveResults::Exclude`] — a result holding one is not retained at all and its
+    /// reference says it was withheld. Only the values that would be kept pass through the policy,
+    /// so a result of eighty thousand values costs it only what history retains.
+    pub fn retain_with(
+        &mut self,
+        values: &[Value],
+        policy: &crate::Policy,
+        sensitive: SensitiveResults,
+    ) -> Retained {
+        let redact = |value: &Value| {
+            let changed = std::cell::Cell::new(false);
+            let stored = value.map_text(&|text| {
+                let redacted = policy.redact(text);
+                (redacted != text).then(|| {
+                    changed.set(true);
+                    std::sync::Arc::from(redacted.as_str())
+                })
+            });
+            (stored, changed.get())
+        };
+        self.retain_inner(values, &redact, sensitive)
+    }
+
+    fn retain_inner(
+        &mut self,
+        values: &[Value],
+        map: &dyn Fn(&Value) -> (Value, bool),
+        sensitive: SensitiveResults,
+    ) -> Retained {
         let total = values.len();
         // The shared abstraction of §21.1, spending the estimator of §21.2. What differs from
         // every other caller is the response: this one evicts and never raises (§21.3).
@@ -264,8 +679,9 @@ impl ResultHistory {
         );
         let mut kept = Vec::new();
         let mut stopped_by = None;
+        let mut redacted = false;
         for value in values {
-            let stored = map(value);
+            let (stored, changed) = map(value);
             if let Err(exceeded) = budget.charge(&stored) {
                 stopped_by = Some(StoppedBy {
                     ceiling: exceeded.ceiling(),
@@ -274,57 +690,99 @@ impl ResultHistory {
                 });
                 break;
             }
+            redacted |= changed;
             kept.push(stored);
         }
-        let outcome = Retained {
-            kept: kept.len(),
-            total,
-            stopped_by,
-        };
-
-        if kept.is_empty() {
-            // Nothing to store, and nothing to evict for. The result is still reported as
-            // truncated when it held values, so `@-1` answering nothing is explained rather than
-            // mysterious (§24.3).
-            if total == 0 {
-                return outcome;
-            }
-            self.push(Entry {
-                values: Vec::new(),
-                bytes: 0,
-                outcome,
-            });
-            return outcome;
+        if total == 0 {
+            // Nothing to store, nothing to number, and nothing to evict for.
+            return Retained {
+                kept: 0,
+                total,
+                stopped_by,
+                reference: None,
+                withheld: false,
+            };
         }
 
-        self.push(Entry {
-            bytes: budget.consumed_bytes(),
-            values: kept,
+        let withheld = redacted && sensitive == SensitiveResults::Exclude;
+        let reference = ResultRef(self.next);
+        self.next += 1;
+        let outcome = Retained {
+            kept: if withheld { 0 } else { kept.len() },
+            total,
+            stopped_by,
+            reference: Some(reference),
+            withheld,
+        };
+        let summary = ResultSummary::of(values, outcome.kept);
+        let (values, bytes, secrecy) = if withheld {
+            (std::sync::Arc::from(Vec::new()), 0, Secrecy::Withheld)
+        } else {
+            let secrecy = if redacted {
+                Secrecy::Redacted
+            } else {
+                Secrecy::Clear
+            };
+            (std::sync::Arc::from(kept), budget.consumed_bytes(), secrecy)
+        };
+        self.entries.push_back(Slot {
+            reference,
+            values,
+            bytes,
             outcome,
+            summary,
+            secrecy,
+            at: std::time::Instant::now(),
         });
+        self.evict_to_fit();
         outcome
     }
 
-    fn entry(&self, n: u32) -> Option<&Entry> {
-        let index = self.entries.len().checked_sub(n as usize)?;
-        self.entries.get(index)
+    fn slot(&self, reference: ResultRef) -> Option<&Slot> {
+        self.entries
+            .binary_search_by_key(&reference, |slot| slot.reference)
+            .ok()
+            .and_then(|index| self.entries.get(index))
     }
 
-    fn push(&mut self, entry: Entry) {
-        self.entries.push_back(entry);
-        self.evict_to_fit();
+    fn aged(&self, slot: &Slot) -> bool {
+        slot.at.elapsed() >= self.limits.max_age
     }
 
-    /// §24.2 rule 4: evict oldest-first until the slot count and the total byte budget are met.
+    fn forget(&mut self, slot: Slot, expiry: Expiry) {
+        self.forgotten.push_back(Tombstone {
+            reference: slot.reference,
+            expiry,
+            summary: slot.summary,
+        });
+        while self.forgotten.len() > TOMBSTONES {
+            self.forgotten.pop_front();
+        }
+    }
+
+    /// §24.2 rule 4 and v0.7 §31.1: evict oldest-first until the age limit, the slot count and the
+    /// total byte budget are met. What is evicted leaves a tombstone, never a gap a later result
+    /// could fill (§31.2).
     fn evict_to_fit(&mut self) {
+        while let Some(oldest) = self.entries.front()
+            && self.aged(oldest)
+        {
+            if let Some(slot) = self.entries.pop_front() {
+                self.forget(slot, Expiry::Age);
+            }
+        }
         while self.entries.len() > self.limits.results {
-            self.entries.pop_front();
+            if let Some(slot) = self.entries.pop_front() {
+                self.forget(slot, Expiry::Count);
+            }
         }
         // The newest entry is never evicted to satisfy the total: a history that answered nothing
         // after every command would be a cache that is never a cache. Its own bytes were already
         // bounded by the per-result ceiling, so keeping it cannot be unbounded.
         while self.retained_bytes() > self.limits.bytes_total && self.entries.len() > 1 {
-            self.entries.pop_front();
+            if let Some(slot) = self.entries.pop_front() {
+                self.forget(slot, Expiry::Bytes);
+            }
         }
     }
 }

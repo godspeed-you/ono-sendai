@@ -861,13 +861,11 @@ impl ResultHistoryState {
         // out of history is the one that keeps it out of what `@-1` replays, or the shell would
         // redact the command that read a token and keep the token (spec §17.5, ADR-0262). It runs
         // inside retention, so only what is kept pays for it.
-        let policy = redaction_policy();
-        self.results.retain_mapped(values, |value| {
-            value.map_text(&|text| {
-                let redacted = policy.redact(text);
-                (redacted != text).then(|| std::sync::Arc::from(redacted.as_str()))
-            })
-        })
+        self.results.retain_with(
+            values,
+            redaction_policy(),
+            ono_history::SensitiveResults::Redact,
+        )
     }
 
     /// Narrows the four retention dimensions to what the settings declare (v0.4.1 §24.1, §55.1).
@@ -878,6 +876,7 @@ impl ResultHistoryState {
             items_per_result: limits.items_per_result,
             bytes_per_result: limits.bytes_per_result,
             bytes_total: limits.bytes_total,
+            max_age: ono_history::RetentionLimits::default().max_age,
         });
     }
 }
@@ -1737,14 +1736,20 @@ impl Session {
     /// The `n`th previous result, `1` for the most recent (spec §6.4 `@-1`).
     #[must_use]
     pub fn previous_result(&self, n: u32) -> Option<&[Value]> {
-        self.history.results.previous(n)
+        let reference = self.history.results.relative(n)?;
+        self.history
+            .results
+            .resolve(reference)
+            .ok()
+            .map(|values| &values[..])
     }
 
     /// What retaining the `n`th previous result did, so an inspection can say it is partial
     /// (v0.4.1 §24.3).
     #[must_use]
     pub fn previous_result_retention(&self, n: u32) -> Option<ono_history::Retained> {
-        self.history.results.retention_of(n)
+        let reference = self.history.results.relative(n)?;
+        self.history.results.retention_of(reference)
     }
 
     /// The retained result history, for a diagnostic that reports what it holds.
