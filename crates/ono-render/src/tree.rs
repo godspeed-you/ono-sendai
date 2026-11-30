@@ -147,7 +147,7 @@ impl TreeLine {
 pub(crate) fn render(root: &TreeNode, width: usize, max_depth: Option<usize>) -> Vec<String> {
     lines(root, max_depth)
         .iter()
-        .map(|line| shorten(&line.text(), width))
+        .map(|line| shorten(&crate::sanitise(&line.text()), width))
         .collect()
 }
 

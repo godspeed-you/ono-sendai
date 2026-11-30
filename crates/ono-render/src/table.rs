@@ -38,10 +38,14 @@ pub struct Column {
 
 impl Column {
     /// A left-aligned column with the given header.
+    ///
+    /// The header is sanitised here, before anything measures it: a map key or a plugin's
+    /// column name is data, and a column laid out to the width of a raw escape sequence would be
+    /// laid out to the width of something that is never drawn (v0.7 §32.1, ADR-1149).
     #[must_use]
     pub fn new(header: impl Into<String>) -> Self {
         Self {
-            header: header.into(),
+            header: crate::sanitise(&header.into()),
             align: Align::Left,
         }
     }
@@ -86,10 +90,12 @@ impl PartialEq for Cell {
 
 impl Cell {
     /// A cell showing `text`, painted as an ordinary value.
+    ///
+    /// The text is sanitised here, before anything measures it (v0.7 §32.1, ADR-1149).
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            text: text.into(),
+            text: crate::sanitise(&text.into()),
             token: Token::Foreground,
         }
     }
@@ -431,14 +437,16 @@ impl Layout {
     fn colour_full(&self, text: &str, token: Token, paint: Option<Paint<'_>>) -> String {
         match paint {
             Some(paint) => paint.theme.colour(text, token, paint.presentation),
-            None => text.to_owned(),
+            // Unpainted is not unchecked: `format table` and a plugin's table draw through here,
+            // and their headers and cells are data like any other (v0.7 §32.1, ADR-1149).
+            None => crate::sanitise(text),
         }
     }
 
     fn paint_full(&self, text: &str, token: Token, paint: Option<Paint<'_>>) -> String {
         match paint {
             Some(paint) => paint.theme.paint(text, token, paint.presentation),
-            None => text.to_owned(),
+            None => crate::sanitise(text),
         }
     }
 
