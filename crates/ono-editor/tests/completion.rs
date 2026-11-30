@@ -361,3 +361,25 @@ fn should_show_the_marker_alone_when_a_cut_short_search_found_nothing_yet() {
         "an empty partial set is not an empty answer, and says so"
     );
 }
+
+#[test]
+fn should_leave_the_cursor_after_what_completed_an_empty_word() {
+    // `get <Tab>` with one target: the target is inserted and the next character typed follows
+    // it, rather than landing in front of it.
+    let mut editor = Editor::new().with_completer(WordCompleter::new(vec!["process"]));
+    type_text(&mut editor, "get ");
+    tab(&mut editor);
+    assert_eq!(editor.line(), "get process");
+    type_text(&mut editor, " |");
+    assert_eq!(editor.line(), "get process |");
+
+    let mut editor = Editor::new().with_completer(WordCompleter::new(vec!["process", "procfs"]));
+    type_text(&mut editor, "get ");
+    tab(&mut editor);
+    type_text(&mut editor, "e");
+    assert_eq!(
+        editor.line(),
+        "get proce",
+        "the common prefix inserted into an empty word puts the cursor after it"
+    );
+}
