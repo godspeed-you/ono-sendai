@@ -196,6 +196,24 @@ pub fn load_settings(
     // with `--no-config`, which reads no configuration at all.
     if !options.no_config {
         problems.extend(load_environment(session, reporter));
+    } else {
+        // `NO_COLOR` is a person's statement about every program, not configuration of this one,
+        // so leaving the configuration out does not leave it out (ADR-1142).
+        let environment = session.env().clone();
+        session.settings_mut().apply_no_color(&environment);
+    }
+    // Layer 5: the flags that spell a setting outrank every layer below them (v0.7 §28.4).
+    for (key, word) in &options.settings {
+        if let Err(error) = session.settings_mut().assign(
+            key,
+            crate::settings::Given::Word(word.clone()),
+            Layer::Invocation,
+            None,
+            None,
+        ) {
+            reporter.error(&error);
+            problems.push(error);
+        }
     }
     problems
 }

@@ -221,6 +221,59 @@ pub const CATALOGUE: &[SettingSpec] = &[
         default: DefaultValue::Int(1000),
         range: None,
     },
+    // --- presentation, v0.7 §28.2, PHASE-A D2 (ADR-1142) -------------------------------------
+    // The `--plain`, `--no-color` and `--color` flags are invocation-layer spellings of the first
+    // two, and `NO_COLOR` is an environment-layer `render.color = never`. Every one is read by
+    // `crate::terminal`, which derives the TTY presentation profile from them (ADR-1141).
+    SettingSpec {
+        key: "render.tty",
+        ty: SettingType::String,
+        description: "How rich terminal output is (v0.7 §4.6, §28.2): `auto` is rich where the terminal can and plain where it cannot, `rich` is rich at any terminal (`--rich`), `plain` is line-oriented with no colour and no cursor movement (`--plain`).",
+        default: DefaultValue::Str("auto"),
+        range: None,
+    },
+    SettingSpec {
+        key: "render.color",
+        ty: SettingType::String,
+        description: "Whether human output is coloured (v0.7 §4.6, §28.2): `auto` where a person reads a capable terminal, `always` even into a pipe (`--color=always`), `never` (`--no-color`, `--color=never`, or `NO_COLOR` in the environment).",
+        default: DefaultValue::Str("auto"),
+        range: None,
+    },
+    SettingSpec {
+        key: "render.unicode",
+        ty: SettingType::String,
+        description: "Whether box drawing and symbols are drawn (v0.7 §28.2): `auto` when the locale promises UTF-8 and the terminal is not dumb (ADR-0166), `on`, or `off` for ASCII spellings.",
+        default: DefaultValue::Str("auto"),
+        range: None,
+    },
+    SettingSpec {
+        key: "render.density",
+        ty: SettingType::String,
+        description: "How much a rich view puts on one screen (v0.7 §9.4, §28.2): `normal`, or `compact` for fewer fields and tighter guidance at any width.",
+        default: DefaultValue::Str("normal"),
+        range: None,
+    },
+    SettingSpec {
+        key: "render.progress",
+        ty: SettingType::String,
+        description: "Whether a running operation's progress is shown (v0.7 §18.3, §28.2): `auto` where the terminal can update it in place, `on` (statically where it cannot), or `off`.",
+        default: DefaultValue::Str("auto"),
+        range: None,
+    },
+    SettingSpec {
+        key: "render.reduced_motion",
+        ty: SettingType::Bool,
+        description: "Whether non-essential motion is avoided everywhere (v0.7 §29.3): progress is static rather than animated. `spatial.reduced_motion` stays the spatial override.",
+        default: DefaultValue::Bool(false),
+        range: None,
+    },
+    SettingSpec {
+        key: "completion.guidance",
+        ty: SettingType::Bool,
+        description: "Whether bounded command guidance may be shown beside the prompt at a capable terminal (v0.7 §13, §28.2).",
+        default: DefaultValue::Bool(true),
+        range: None,
+    },
     SettingSpec {
         key: "safety.confirm.remote_destructive",
         ty: SettingType::Bool,
@@ -747,6 +800,23 @@ pub const CATALOGUE: &[SettingSpec] = &[
     },
 ];
 
+/// The words a string setting accepts, where it accepts only some (ADR-1142).
+///
+/// A presentation setting is a choice between named behaviours, and a word nothing reads would
+/// be a setting that silently does nothing: it is refused as `type.mismatch` like a value of the
+/// wrong type, and the earlier layer stays in force.
+#[must_use]
+pub fn words(key: &str) -> Option<&'static [&'static str]> {
+    Some(match key {
+        "render.tty" => ono_render::TtyPreference::WORDS,
+        "render.color" => ono_render::ColorPreference::WORDS,
+        "render.unicode" => ono_render::UnicodePreference::WORDS,
+        "render.density" => ono_render::Density::WORDS,
+        "render.progress" => ono_render::ProgressPreference::WORDS,
+        _ => return None,
+    })
+}
+
 /// The declaration of `key`, if there is one.
 #[must_use]
 pub fn spec(key: &str) -> Option<&'static SettingSpec> {
@@ -1008,6 +1078,22 @@ impl Settings {
                 }
             }
         };
+        if let (Some(accepted), Value::String(text)) = (words(setting.key), &value)
+            && !accepted.contains(&text.as_ref())
+        {
+            return Err(ErrorValue::new(
+                ErrorCode::TypeMismatch,
+                format!(
+                    "`{}` is one of {}, and `{text}` is not one",
+                    setting.key,
+                    accepted.join(", ")
+                ),
+            )
+            .with_help(format!(
+                "`{}` keeps its current value (ADR-1142)",
+                setting.key
+            )));
+        }
         // v0.4.1 §55.2: numeric limits are range-checked here rather than at each read site, so
         // one check covers the file, the environment and `set config` at the prompt. Nothing is
         // stored when it fails, which is what keeps the earlier layer in force.
@@ -1040,6 +1126,9 @@ impl Settings {
         variables: &BTreeMap<OsString, OsString>,
         report: &mut dyn FnMut(&ErrorValue),
     ) {
+        // `NO_COLOR` first, so `ONO_RENDER_COLOR`, read below at the same layer, wins when both
+        // are set: the shell's own variable is the more specific statement (ADR-1142).
+        self.apply_no_color(variables);
         // A retired name's variable first, so the replacement's own variable, read below at the
         // same layer, wins when both are set (ADR-0933).
         for retired in RETIRED {
@@ -1079,6 +1168,24 @@ impl Settings {
                 report(&error);
                 self.note_problem(&error);
             }
+        }
+    }
+
+    /// Reads `NO_COLOR` as the environment layer's `render.color = never` (PHASE-A D2).
+    ///
+    /// Any value counts, the empty one included, as v0.6 always read it. It is
+    /// applied even where `--no-config` leaves the rest of the environment layer out: it is an
+    /// accessibility convention a person set for every program, not configuration of this one
+    /// (ADR-1142).
+    pub fn apply_no_color(&mut self, variables: &BTreeMap<OsString, OsString>) {
+        if variables.contains_key(OsStr::new("NO_COLOR")) {
+            let _ = self.assign(
+                "render.color",
+                Given::Word("never".to_owned()),
+                Layer::Environment,
+                None,
+                None,
+            );
         }
     }
 

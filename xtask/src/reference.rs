@@ -111,6 +111,10 @@ pub fn generate(root: &Path) -> Result<Vec<Page>, GenerateError> {
             contents: streaming_page(streaming.as_ref()),
         },
         Page {
+            path: "docs/reference/configuration.md".to_owned(),
+            contents: configuration_page(),
+        },
+        Page {
             path: "docs/reference/terminology.md".to_owned(),
             contents: terminology_page(),
         },
@@ -252,6 +256,9 @@ fn index_page() -> String {
          | [Release verification](release-verification.md) | \
          `docs/contracts/hardening/release_verification.yaml` — how to check a release's checksums, \
          signature and provenance before installing it (v0.4.1 §47.5, §67.7) |\n\
+         | [Configuration](configuration.md) | `ono_cli::settings::CATALOGUE` — every setting, its \
+         type, default and `ONO_*` variable, and the command-line flags that spell a setting (spec \
+         §30, v0.7 §28, ADR-1142) |\n\
          | [Errors](errors.md) | `docs/contracts/errors.yaml` — the stable taxonomy of spec §43 |\n\
          | [Capabilities](capabilities.md) | `docs/contracts/capabilities.yaml` — provider and KUANG/11 \
          capabilities |\n\
@@ -1079,6 +1086,65 @@ fn streaming_page(document: Option<&Yaml>) -> String {
 /// duplicated in prose."* So this page is the one place a reader is shown the definitions, and
 /// `xtask::terminology` reads the same rows before it judges a document — a paraphrase cannot
 /// drift from the rule because there is no paraphrase.
+/// Every setting the shell declares, and the flags that are a setting's command-line spelling
+/// (spec §30, v0.7 §28.2, §39.1; PHASE-A D2, ADR-1142).
+///
+/// Rendered from `ono_cli::settings::CATALOGUE` and `ono_cli::invocation::SETTING_FLAGS`, the
+/// registries `get config` and the argument reader themselves read, so this page cannot name a
+/// setting the shell does not have or miss one it does.
+fn configuration_page() -> String {
+    let mut page = header(
+        "Configuration",
+        "Every setting the shell declares, in the order `get config` lists them. A setting is \
+         set by a configuration file (`set config <key> = <value>`), by its `ONO_*` variable, or \
+         by `set config` at the prompt; later layers override earlier ones, and `get config` \
+         reports the layer, file and line that set each value (spec \u{a7}30, ADR-0010, \
+         ADR-0094). Rendered from `ono_cli::settings::CATALOGUE`.",
+    );
+    page.push_str(
+        "\n## Command-line flags\n\nThese flags are the invocation layer's spelling of a setting, \
+         so they outrank a configuration file and the environment (v0.7 \u{a7}4.6, \u{a7}28.4). \
+         `NO_COLOR`, set to anything, is read as the environment layer's `render.color = never`.\n\n\
+         | Flag | Setting |\n|---|---|\n",
+    );
+    for (flag, key, word) in ono_cli::invocation::SETTING_FLAGS {
+        let spelled = match word {
+            Some(word) => format!("`{key} = {word}`"),
+            None => format!(
+                "`{key}`, one of {}",
+                ono_cli::settings::words(key)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|word| format!("`{word}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+        let shown = if word.is_none() {
+            format!("`{flag}=<word>`")
+        } else {
+            format!("`{flag}`")
+        };
+        page.push_str(&format!("| {shown} | {spelled} |\n"));
+    }
+    page.push_str("\n## Settings\n\n| Key | Type | Default | Variable | Description |\n|---|---|---|---|---|\n");
+    for setting in ono_cli::settings::CATALOGUE {
+        let ty = match ono_cli::settings::words(setting.key) {
+            Some(words) => words.join(" \\| "),
+            None => setting.ty.name().to_owned(),
+        };
+        page.push_str(&format!(
+            "| `{}` | {} | `{}` | `{}` | {} |\n",
+            setting.key,
+            ty,
+            cell(&setting.default_value().to_string()),
+            setting.environment_variable(),
+            cell(setting.description),
+        ));
+    }
+    page
+}
+
 fn terminology_page() -> String {
     let mut page = header(
         "Security terminology",

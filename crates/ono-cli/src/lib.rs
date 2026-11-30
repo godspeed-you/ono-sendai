@@ -138,6 +138,10 @@ pub fn usage_text() -> String {
          \x20 --config <path>  read this configuration file instead of the usual layers\n\
          {peer_key}\
          \x20 --no-config      read no configuration at all\n\
+         \x20 --plain          plain, line-oriented output: no colour, no cursor movement\n\
+         \x20 --rich           rich output at any terminal, even one that says it is dumb\n\
+         \x20 --no-color       no colour (as NO_COLOR in the environment does)\n\
+         \x20 --color=<when>   colour auto, always or never\n\
          \x20 -V, --version    print the version and exit\n\
          \x20 -h, --help       print this help and exit\n\
          \n\

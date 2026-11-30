@@ -45,6 +45,8 @@ fn isolated(dir: &Scratch) -> Shell {
             dir.path().join("ono").display().to_string(),
         )
         .env_remove("ONO_CONFIG")
+        // `NO_COLOR` is the environment layer's `render.color = never` (ADR-1142).
+        .env_remove("NO_COLOR")
         .env_remove("ONO_RENDER_TABLE_MAX_ROWS")
         .env_remove("ONO_LIMITS_MATERIALIZE_ITEMS")
         .env_remove("ONO_LIMITS_MATERIALIZE_BYTES")
