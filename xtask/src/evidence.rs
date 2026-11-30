@@ -54,9 +54,18 @@ const CASES: &str = "docker/acceptance/cases";
 /// prose as a checklist would have §4.11 proving whatever §5 happens to mention.
 #[must_use]
 pub fn checklist(root: &Path) -> Option<String> {
+    checklist_of(root, HEADING, &ENDS)
+}
+
+/// The text of the subsection of `docs/ACCEPTANCE.md` under `root` that opens with `heading` and
+/// ends at the earliest of `ends`, or `None` when the document carries no such subsection.
+///
+/// [`checklist`] is this for §4.11; a later tranche's harvester names its own heading and bounds.
+#[must_use]
+pub fn checklist_of(root: &Path, heading: &str, ends: &[&str]) -> Option<String> {
     let acceptance = std::fs::read_to_string(root.join("docs/ACCEPTANCE.md")).ok()?;
-    let start = acceptance.find(HEADING)?;
-    let end = ENDS
+    let start = acceptance.find(heading)?;
+    let end = ends
         .iter()
         .filter_map(|marker| acceptance[start..].find(marker))
         .min()
@@ -464,20 +473,27 @@ fn declaration(source: &str, item: &str) -> Option<bool> {
 /// are the reader's map of the tranche: one per area, in order, with nothing missing between them.
 #[must_use]
 pub fn check_checklist_shape(passage: &str) -> Vec<Problem> {
+    check_checklist_shape_of(passage, "4.11")
+}
+
+/// [`check_checklist_shape`] for the subsection numbered `section` — `"4.11"`, `"4.13"` — whose
+/// `#### <section>.N` headings run from 1 upwards.
+#[must_use]
+pub fn check_checklist_shape_of(passage: &str, section: &str) -> Vec<Problem> {
     let mut problems = Vec::new();
-    let mut subsection = String::from("4.11");
+    let mut subsection = String::from(section);
     let mut expected = 1_u32;
     let mut headed = false;
     for line in passage.lines() {
         if let Some(heading) = line.strip_prefix("#### ") {
             let number = heading.split_whitespace().next().unwrap_or_default();
-            if number != format!("4.11.{expected}") {
+            if number != format!("{section}.{expected}") {
                 problems.push(Problem::new(
                     format!("docs/ACCEPTANCE.md §{subsection}"),
                     format!(
-                        "`#### {heading}` follows §{subsection}, and §4.11's subsubsections run \
-                         from 4.11.1 upwards without gaps — §4.11.{expected} is where this one \
-                         should be numbered"
+                        "`#### {heading}` follows §{subsection}, and §{section}'s subsubsections \
+                         run from {section}.1 upwards without gaps — §{section}.{expected} is where \
+                         this one should be numbered"
                     ),
                 ));
             }
@@ -520,7 +536,7 @@ pub fn check_checklist_shape(passage: &str) -> Vec<Problem> {
         if !headed {
             problems.push(Problem::new(
                 at,
-                format!("`{trimmed}` stands above §4.11's first `####` heading"),
+                format!("`{trimmed}` stands above §{section}'s first `####` heading"),
             ));
         }
     }
@@ -547,6 +563,19 @@ pub fn check_checklist_shape(passage: &str) -> Vec<Problem> {
 /// claimed as ADR-0401 asks.
 #[must_use]
 pub fn check_case_block(root: &Path, passage: &str) -> Vec<Problem> {
+    check_case_block_of(root, passage, "4.11", &BLOCK, "v0.5")
+}
+
+/// [`check_case_block`] for the subsection numbered `section`, which claims the case numbers
+/// `block` for the tranche `tranche` (`"v0.5"`, `"v0.7"`).
+#[must_use]
+pub fn check_case_block_of(
+    root: &Path,
+    passage: &str,
+    section: &str,
+    block: &std::ops::RangeInclusive<u32>,
+    tranche: &str,
+) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mentioned = mentions(passage);
     let collected = collected_cases(root);
@@ -558,7 +587,7 @@ pub fn check_case_block(root: &Path, passage: &str) -> Vec<Problem> {
         if let Some(number) = number {
             numbered.push((number, name.clone()));
         }
-        let at = "docs/ACCEPTANCE.md §4.11".to_owned();
+        let at = format!("docs/ACCEPTANCE.md §{section}");
         match (claimed, exists) {
             (true, false) => problems.push(Problem::new(
                 at,
@@ -577,14 +606,14 @@ pub fn check_case_block(root: &Path, passage: &str) -> Vec<Problem> {
                 ),
             )),
             (false, false) => {
-                if number.is_none_or(|number| !BLOCK.contains(&number)) {
+                if number.is_none_or(|number| !block.contains(&number)) {
                     problems.push(Problem::new(
                         at,
                         format!(
-                            "owes case {name}, which is numbered outside the {}–{} block §4.11 \
-                             claims for the tranche",
-                            BLOCK.start(),
-                            BLOCK.end()
+                            "owes case {name}, which is numbered outside the {}–{} block \
+                             §{section} claims for the tranche",
+                            block.start(),
+                            block.end()
                         ),
                     ));
                 }
@@ -598,7 +627,7 @@ pub fn check_case_block(root: &Path, passage: &str) -> Vec<Problem> {
     for pair in numbered.windows(2) {
         if pair[0].0 == pair[1].0 {
             problems.push(Problem::new(
-                "docs/ACCEPTANCE.md §4.11".to_owned(),
+                format!("docs/ACCEPTANCE.md §{section}"),
                 format!(
                     "names two cases under the number {}: `{}` and `{}`. One number is one \
                      scenario",
@@ -612,15 +641,15 @@ pub fn check_case_block(root: &Path, passage: &str) -> Vec<Problem> {
         let Some(number) = case_number(case) else {
             continue;
         };
-        if BLOCK.contains(&number) && !mentioned.iter().any(|(name, _)| name == case) {
+        if block.contains(&number) && !mentioned.iter().any(|(name, _)| name == case) {
             problems.push(Problem::new(
                 format!("{CASES}/{case}.case"),
                 format!(
-                    "is numbered inside the {}–{} block §4.11 claims for the v0.5 tranche, and no \
-                     box of §4.11 names it — a scenario the referee runs and the checklist does \
-                     not know about",
-                    BLOCK.start(),
-                    BLOCK.end()
+                    "is numbered inside the {}–{} block §{section} claims for the {tranche} \
+                     tranche, and no box of §{section} names it — a scenario the referee runs and \
+                     the checklist does not know about",
+                    block.start(),
+                    block.end()
                 ),
             ));
         }
