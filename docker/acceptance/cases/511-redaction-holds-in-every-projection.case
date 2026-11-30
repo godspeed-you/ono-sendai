@@ -1,0 +1,25 @@
+# Issue #229, v0.7 §32.4: a field the plain projection redacts is redacted in every rich projection
+# of the same value. A retained result is redacted by history's policy when it is kept (ADR-0262),
+# and every projection — plain or at a colour terminal, table, list, tree, raw — draws from that one
+# value (ADR-1134, ADR-1152).
+case: a field redacted in plain output is redacted in every rich projection
+timeout: 90
+run: |
+  unset NO_COLOR
+  printf '%s\n' "echo '[{\"user\": \"ann\", \"note\": \"password=hunter2\"}]' | from json; @-1; @-1 | format list; @-1 | format tree; @-1 | format raw" > /tmp/secret.ono
+  ono /tmp/secret.ono > /tmp/plain.out 2>&1
+  TERM=xterm-256color script -qfec "ono /tmp/secret.ono" /tmp/rich.typescript > /dev/null 2>&1
+  for name in plain rich; do
+    file=/tmp/plain.out; [ "$name" = rich ] && file=/tmp/rich.typescript
+    retained=$(awk 'found {print} /password=hunter2/ && !found {found=1}' "$file")
+    if printf '%s' "$retained" | grep -q hunter2; then echo "FAILED $name-hides-the-secret"; else echo "PROVED $name-hides-the-secret"; fi
+    [ "$(printf '%s' "$retained" | grep -o '<redacted>' | wc -l)" -ge 4 ] && echo "PROVED $name-shows-the-redaction" || { echo "FAILED $name-shows-the-redaction"; printf '%s\n' "$retained" | head; }
+  done
+  grep -q $'\e\[' /tmp/rich.typescript && echo "PROVED rich-is-coloured" || echo "FAILED rich-is-coloured"
+exit: 0
+stdout-contains: PROVED plain-hides-the-secret
+stdout-contains: PROVED plain-shows-the-redaction
+stdout-contains: PROVED rich-hides-the-secret
+stdout-contains: PROVED rich-shows-the-redaction
+stdout-contains: PROVED rich-is-coloured
+stdout-not-contains: FAILED

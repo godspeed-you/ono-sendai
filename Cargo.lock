@@ -1710,7 +1710,6 @@ dependencies = [
  "ono-render",
  "ono-testkit",
  "ono-value",
- "unicode-width",
 ]
 
 [[package]]
@@ -1845,6 +1844,7 @@ dependencies = [
  "ono-recovery-btrfs",
  "ono-recovery-files",
  "ono-recovery-zfs",
+ "ono-render",
  "ono-spatial-core",
  "ono-spatial-index",
  "ono-temporal-core",
@@ -2193,6 +2193,7 @@ dependencies = [
  "ono-pipeline",
  "ono-protocol",
  "ono-provider-api",
+ "ono-render",
  "ono-spatial-core",
  "ono-temporal-core",
  "ono-value",
@@ -2213,6 +2214,7 @@ dependencies = [
  "ono-testkit",
  "ono-value",
  "toml",
+ "unicode-segmentation",
  "unicode-width",
 ]
 

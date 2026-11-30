@@ -280,12 +280,20 @@ pub fn load_plugin_with(
         }
         if package.manifest.runtime.is_none() {
             if !options.silent {
-                println!("loaded {id} (adapters): {}", listed.join("; "));
+                println!(
+                    "loaded {} (adapters): {}",
+                    ono_render::sanitise(id),
+                    ono_render::sanitise(&listed.join("; "))
+                );
             }
             return Ok(ExitStatus::SUCCESS);
         }
         if !options.silent {
-            println!("adapters of {id}: {}", listed.join("; "));
+            println!(
+                "adapters of {}: {}",
+                ono_render::sanitise(id),
+                ono_render::sanitise(&listed.join("; "))
+            );
         }
     }
 
@@ -373,8 +381,11 @@ pub fn load_plugin_with(
         .map_err(|error| Flow::Failed(error_value(&error)))?;
 
     if !options.silent {
+        // A package's identifiers are validated by its manifest, and pass the one sanitisation
+        // boundary on their way to the terminal all the same (v0.7 §32.1, ADR-1150).
         println!(
-            "loaded {id} ({}): {}",
+            "loaded {} ({}): {}",
+            ono_render::sanitise(id),
             loaded.state().as_str(),
             if loaded.commands().is_empty() {
                 "no commands contributed".to_owned()
@@ -382,7 +393,7 @@ pub fn load_plugin_with(
                 loaded
                     .commands()
                     .iter()
-                    .map(|command| command.contribution.id.clone())
+                    .map(|command| ono_render::sanitise(&command.contribution.id))
                     .collect::<Vec<_>>()
                     .join(" ")
             }
@@ -401,7 +412,7 @@ pub fn load_plugin_with(
             println!(
                 "  answerable, not spellable: {} (declared at handshake; not in \
                  contributions.targets, so no `get` word)",
-                unspellable.join(" ")
+                ono_render::sanitise(&unspellable.join(" "))
             );
         }
     }

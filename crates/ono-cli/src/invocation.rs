@@ -64,7 +64,20 @@ pub struct Options {
     pub no_config: bool,
     /// A configuration file replacing the system and user layers.
     pub config: Option<PathBuf>,
+    /// Settings the command line spells as flags — `--plain`, `--rich`, `--no-color`,
+    /// `--color` — applied at the invocation layer, in the order given (ADR-1129, ADR-1142).
+    pub settings: Vec<(&'static str, String)>,
 }
+
+/// The presentation flags, each the invocation-layer spelling of a setting (v0.7 §4.6, §39.1,
+/// ADR-1142): the flag, the setting it sets and the word it sets it to. `--color` takes its word
+/// from the command line.
+pub const SETTING_FLAGS: &[(&str, &str, Option<&str>)] = &[
+    ("--plain", "render.tty", Some("plain")),
+    ("--rich", "render.tty", Some("rich")),
+    ("--no-color", "render.color", Some("never")),
+    ("--color", "render.color", None),
+];
 
 impl Invocation {
     /// Reads the command line, which is `args` without the program name.
@@ -177,6 +190,33 @@ impl Invocation {
                         cursor,
                         options,
                     };
+                }
+                "--plain" | "--rich" | "--no-color" => {
+                    rest.next();
+                    if let Some((_, key, Some(word))) = SETTING_FLAGS
+                        .iter()
+                        .find(|(flag, ..)| *flag == argument.as_str())
+                    {
+                        options.settings.push((key, (*word).to_owned()));
+                    }
+                }
+                flag if flag == "--color" || flag.starts_with("--color=") => {
+                    rest.next();
+                    let word = match flag.strip_prefix("--color=") {
+                        Some(word) => Some(word.to_owned()),
+                        None => rest.next(),
+                    };
+                    match word {
+                        Some(word) if ono_render::ColorPreference::from_word(&word).is_some() => {
+                            options.settings.push(("render.color", word));
+                        }
+                        _ => {
+                            return Self::Usage(format!(
+                                "--color takes one of {}",
+                                ono_render::ColorPreference::WORDS.join(", ")
+                            ));
+                        }
+                    }
                 }
                 "--no-config" => {
                     rest.next();

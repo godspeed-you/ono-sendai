@@ -1305,7 +1305,6 @@ impl Session {
     /// person is at the terminal — and nothing beyond it. No environment, no history.
     #[cfg(feature = "kuang")]
     fn context_for_packages(&self) -> serde_json::Value {
-        use std::io::IsTerminal;
         let object = self
             .navigation
             .frames
@@ -1332,7 +1331,7 @@ impl Session {
             "link": link,
             "host": host,
             "interactive": self.execution.interactive,
-            "redirected": !std::io::stdout().is_terminal(),
+            "redirected": !crate::terminal::capabilities().facts().stdout_is_tty,
         })
     }
 
@@ -1596,10 +1595,7 @@ impl Session {
     /// nobody can collect it any more, so the failures themselves are reported, as the
     /// foreground would have reported them (spec §43).
     pub fn report_failed_jobs(&mut self, leaving: bool) {
-        let reporter = crate::report::Reporter::new(ono_render::Presentation::choose(
-            std::io::IsTerminal::is_terminal(&std::io::stderr()),
-            &[],
-        ));
+        let reporter = crate::terminal::reporter();
         for job in &mut self.jobs.native_jobs {
             let Some(status) = job.handle.status() else {
                 continue;
@@ -2079,18 +2075,6 @@ impl Session {
                     ono_provider_linux::EnvBinding::shell(name, value, true)
                 }
             }));
-    }
-
-    /// The environment pairs the presentation choice consults (spec §4.3, §4.6).
-    #[must_use]
-    pub fn presentation_environment(&self) -> Vec<(String, String)> {
-        ["NO_COLOR", "TERM"]
-            .into_iter()
-            .filter_map(|name| {
-                self.env_var(name)
-                    .map(|value| (name.to_owned(), value.to_string_lossy().into_owned()))
-            })
-            .collect()
     }
 
     /// The current working directory.

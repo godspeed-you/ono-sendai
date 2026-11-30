@@ -254,7 +254,7 @@ pub(super) fn external_demand(
             matches!(demand, OutputDemand::Structured { .. }).then_some(demand)
         }
         Some(Segment::External(_)) => None,
-        None if last && std::io::IsTerminal::is_terminal(&std::io::stdout()) => {
+        None if last && crate::terminal::capabilities().facts().stdout_is_tty => {
             Some(OutputDemand::Interactive)
         }
         None => None,

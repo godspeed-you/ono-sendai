@@ -1,19 +1,12 @@
 //! Table and stacked-record layout for a terminal of a known width.
 
-use unicode_width::UnicodeWidthChar;
-use unicode_width::UnicodeWidthStr;
+use crate::display_width;
 
 use crate::theme::{Theme, Token};
 use ono_value::Value;
 
 use crate::view_tree::{self, Node};
 use crate::{Presentation, Renderer, View};
-
-/// The marker that tells a reader a value was shortened.
-///
-/// Spec §13.3 requires truncation to be visible and favours ASCII-safe output, so the marker is
-/// three full stops rather than a single-character ellipsis.
-const TRUNCATION_MARKER: &str = "...";
 
 /// Cells between two columns.
 const COLUMN_GAP: usize = 2;
@@ -46,10 +39,14 @@ pub struct Column {
 
 impl Column {
     /// A left-aligned column with the given header.
+    ///
+    /// The header is sanitised here, before anything measures it: a map key or a plugin's
+    /// column name is data, and a column laid out to the width of a raw escape sequence would be
+    /// laid out to the width of something that is never drawn (v0.7 §32.1, ADR-1149).
     #[must_use]
     pub fn new(header: impl Into<String>) -> Self {
         Self {
-            header: header.into(),
+            header: crate::sanitise(&header.into()),
             align: Align::Left,
         }
     }
@@ -94,10 +91,12 @@ impl PartialEq for Cell {
 
 impl Cell {
     /// A cell showing `text`, painted as an ordinary value.
+    ///
+    /// The text is sanitised here, before anything measures it (v0.7 §32.1, ADR-1149).
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            text: text.into(),
+            text: crate::sanitise(&text.into()),
             token: Token::Foreground,
         }
     }
@@ -125,7 +124,7 @@ impl Cell {
     /// The cell's width in terminal cells.
     #[must_use]
     pub fn width(&self) -> usize {
-        self.text.width()
+        display_width(&self.text)
     }
 }
 
@@ -401,9 +400,7 @@ impl Layout {
             // reaches a terminal (spec §49).
             Node::Text(lines) => lines
                 .iter()
-                .map(|line| {
-                    self.paint_full(&crate::theme::sanitise(line.text()), line.token(), paint)
-                })
+                .map(|line| self.paint_full(&crate::sanitise(line.text()), line.token(), paint))
                 .collect(),
             Node::Table(table) => self.render_with(table.table(), paint),
             Node::Tree(tree) => self.tree_with(tree, paint),
@@ -476,13 +473,13 @@ impl Layout {
             Node::Timeline(entries) => {
                 let at = entries
                     .iter()
-                    .map(|(instant, _)| instant.width())
+                    .map(|(instant, _)| display_width(instant))
                     .max()
                     .unwrap_or(0);
                 entries
                     .iter()
                     .map(|(instant, what)| {
-                        let padding = " ".repeat(at.saturating_sub(instant.width()));
+                        let padding = " ".repeat(at.saturating_sub(display_width(instant)));
                         self.paint_line(
                             &format!("{instant}{padding}  {what}"),
                             Token::Foreground,
@@ -532,7 +529,7 @@ impl Layout {
     fn key_values(&self, pairs: &[(String, Cell)], paint: Option<Paint<'_>>) -> Vec<String> {
         let label_width = pairs
             .iter()
-            .map(|(label, _)| label.width())
+            .map(|(label, _)| display_width(label))
             .max()
             .unwrap_or(0)
             .min(self.width.saturating_sub(2));
@@ -540,7 +537,7 @@ impl Layout {
             .iter()
             .map(|(label, cell)| {
                 let label = shorten(label, label_width);
-                let padding = label_width.saturating_sub(label.width());
+                let padding = label_width.saturating_sub(display_width(&label));
                 let available = self.width.saturating_sub(label_width + 1);
                 let value = shorten(cell.text(), available);
                 let label = self.colour_full(&label, Token::TableKey, paint);
@@ -559,14 +556,16 @@ impl Layout {
     fn colour_full(&self, text: &str, token: Token, paint: Option<Paint<'_>>) -> String {
         match paint {
             Some(paint) => paint.theme.colour(text, token, paint.presentation),
-            None => text.to_owned(),
+            // Unpainted is not unchecked: `format table` and a plugin's table draw through here,
+            // and their headers and cells are data like any other (v0.7 §32.1, ADR-1149).
+            None => crate::sanitise(text),
         }
     }
 
     fn paint_full(&self, text: &str, token: Token, paint: Option<Paint<'_>>) -> String {
         match paint {
             Some(paint) => paint.theme.paint(text, token, paint.presentation),
-            None => text.to_owned(),
+            None => crate::sanitise(text),
         }
     }
 
@@ -665,7 +664,7 @@ impl Layout {
                     .map(Cell::width)
                     .max()
                     .unwrap_or(0);
-                column.header.width().max(widest_value)
+                display_width(&column.header).max(widest_value)
             })
             .collect();
 
@@ -730,7 +729,7 @@ impl Layout {
             let cell = row.get(index);
             let text = cell.map_or("", Cell::text);
             let shortened = shorten(text, *width);
-            let padding = width.saturating_sub(shortened.width());
+            let padding = width.saturating_sub(display_width(&shortened));
             let token = cell.map_or(Token::Foreground, Cell::token);
             let shortened = self.colour_full(&shortened, token, paint);
             let align = table
@@ -763,7 +762,7 @@ impl Layout {
         let label_width = table
             .columns
             .iter()
-            .map(|column| column.header.width())
+            .map(|column| display_width(&column.header))
             .max()
             .unwrap_or(0)
             .min(self.width.saturating_sub(2));
@@ -775,7 +774,7 @@ impl Layout {
             }
             for (column, cell) in table.columns.iter().zip(row) {
                 let label = shorten(&column.header.to_lowercase(), label_width);
-                let padding = label_width.saturating_sub(label.width());
+                let padding = label_width.saturating_sub(display_width(&label));
                 let available = self.width.saturating_sub(label_width + 1);
                 let value = shorten(cell.text(), available);
                 let label = self.colour_full(&label, Token::TableKey, paint);
@@ -862,32 +861,7 @@ pub(crate) fn hex_dump(bytes: &[u8]) -> Vec<String> {
 /// Never splits a character, and never returns something wider than asked for — a line that
 /// escapes the terminal wraps and destroys the alignment of everything below it.
 pub(crate) fn shorten(text: &str, width: usize) -> String {
-    if text.width() <= width {
-        return text.to_owned();
-    }
-    if width <= TRUNCATION_MARKER.len() {
-        return take_cells(text, width);
-    }
-    let kept = take_cells(text, width - TRUNCATION_MARKER.len());
-    format!("{kept}{TRUNCATION_MARKER}")
-}
-
-/// The longest prefix of `text` that fits in `width` terminal cells.
-///
-/// A wide character that would straddle the limit is dropped rather than half-printed, so the
-/// result is always at most `width` cells and always valid UTF-8.
-fn take_cells(text: &str, width: usize) -> String {
-    let mut used = 0;
-    let mut kept = String::new();
-    for character in text.chars() {
-        let cells = character.width().unwrap_or(0);
-        if used + cells > width {
-            break;
-        }
-        used += cells;
-        kept.push(character);
-    }
-    kept
+    crate::truncate(text, width)
 }
 
 #[cfg(test)]
@@ -904,16 +878,16 @@ mod tests {
     fn should_never_exceed_the_requested_width_when_shortening_wide_characters() {
         for width in 0..12 {
             assert!(
-                shorten("日本語のプロセス", width).width() <= width,
+                display_width(&shorten("日本語のプロセス", width)) <= width,
                 "width {width}"
             );
         }
     }
 
     #[test]
-    fn should_drop_a_character_that_would_straddle_the_limit_when_taking_cells() {
-        // A wide character in a one-cell budget cannot be half-printed.
-        assert_eq!(take_cells("日", 1), "");
-        assert_eq!(take_cells("日", 2), "日");
+    fn should_drop_a_character_that_would_straddle_the_limit_when_shortening() {
+        // A wide character in a one-cell budget cannot be half-printed; the marker stays.
+        assert_eq!(shorten("日本語", 4), "...");
+        assert_eq!(shorten("日本語", 5), "日...");
     }
 }

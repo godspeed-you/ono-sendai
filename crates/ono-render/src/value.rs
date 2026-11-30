@@ -16,8 +16,9 @@ use ono_value::{FieldDef, FieldType, RecordValue, Schema, Unit, Value, canonical
 
 use crate::descriptor::{PresentationDescriptor, Request};
 use crate::family::ViewFamily;
+use crate::sanitise;
 use crate::table::{Cell, Column, Table};
-use crate::theme::{Token, sanitise};
+use crate::theme::Token;
 use crate::tree::TreeNode;
 use crate::view_tree::{Node, TableNode};
 

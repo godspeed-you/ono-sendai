@@ -190,7 +190,6 @@ fn should_emit_no_escape_sequence_when_the_destination_takes_no_colour() {
         Presentation::Plain,
         Presentation::Pipe,
         Presentation::Redirect,
-        Presentation::Script,
     ] {
         let painted = theme.paint("1.20 GiB", Token::ValueUnit, presentation);
         assert!(!painted.contains('\u{1b}'), "for {presentation:?}");

@@ -29,11 +29,14 @@
 mod descriptor;
 mod family;
 mod presentation;
+mod sanitise;
 mod table;
+mod terminal;
 mod theme;
 mod tree;
 mod value;
 mod view_tree;
+mod width;
 
 /// How a null value reads wherever data is drawn: never `0`, `""` or `false` (v0.7 §14.3,
 /// ADR-1160).
@@ -44,13 +47,22 @@ pub const NULL_TEXT: &str = "null";
 pub const UNKNOWN_TEXT: &str = "unknown";
 
 pub use descriptor::{
-    Density, FieldPresentation, Importance, PresentationDescriptor, Request, Tier, Truncation,
-    WidthPolicy, annotation_token,
+    FieldPresentation, Importance, PresentationDescriptor, Request, Tier, Truncation, WidthPolicy,
+    annotation_token,
 };
 pub use family::ViewFamily;
 pub use presentation::Presentation;
+pub use sanitise::sanitise;
 pub use table::{Align, Cell, Column, Detail, Layout, Table};
-pub use theme::{Color, Style, Theme, Token, sanitise};
+pub use terminal::{
+    ASSUMED_HEIGHT, ASSUMED_WIDTH, ColorDepth, ColorPreference, Density, NARROWEST_USABLE_WIDTH,
+    Preferences, Progress, ProgressPreference, Styling, TerminalCapabilities, TerminalFacts,
+    TerminalProfile, TtyPreference, UnicodeLevel, UnicodePreference, WidthTier,
+};
+pub use theme::{Color, Style, Theme, Token};
 pub use tree::{Confidence, TreeNode, natural_width};
 pub use value::{Renderer, View};
 pub use view_tree::{CONTRACT_COMPONENTS, HOST_ONLY_FORMS, Node, Severity, TableNode};
+pub use width::{
+    TRUNCATION_MARKER, display_width, fit, grapheme_width, graphemes, pad, truncate, truncate_start,
+};

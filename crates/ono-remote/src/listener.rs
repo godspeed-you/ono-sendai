@@ -586,7 +586,11 @@ async fn serve_one(
                 AuditEvent::new(AuditKind::ClientVerificationFailed, "unaccepted", "denied")
                     .with_error_code(error.code()),
             );
-            ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(error.message())
+            );
             return;
         }
         Err(_elapsed) => {
@@ -598,7 +602,11 @@ async fn serve_one(
                 AuditEvent::new(AuditKind::ConnectionLimitDenied, "unaccepted", "denied")
                     .with_error_code(refusal.code()),
             );
-            ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, refusal.message());
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(refusal.message())
+            );
             return;
         }
     };
@@ -633,7 +641,11 @@ async fn serve_one(
                     .with_peer(fingerprint)
                     .with_error_code(error.code()),
             );
-            ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(error.message())
+            );
             refuse_stranger(
                 transport,
                 &as_told_to_the_peer(&error),
@@ -710,7 +722,7 @@ async fn serve_one(
     tokio::select! {
         result = serve_registry(transport, config) => {
             if let Err(error) = result {
-                ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+                ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, ono_render::sanitise(error.message()));
             }
         }
         () = revoked => {

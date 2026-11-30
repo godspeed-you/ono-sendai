@@ -19,6 +19,8 @@ ono-change-impact.workspace = true
 ono-change-plan.workspace = true
 ono-change-protection.workspace = true
 ono-recovery-files.workspace = true
+# v0.7 §33.6: the renderer a hostile value is drawn by (ADR-1151).
+ono-render.workspace = true
 ono-recovery-btrfs.workspace = true
 ono-recovery-zfs.workspace = true
 ono-kuang-protocol.workspace = true

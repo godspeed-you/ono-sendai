@@ -447,11 +447,7 @@ pub(super) fn drive_segment(
             // reported now, as a line is written now.
             Driven::Event(StreamEvent::Failure(error)) => match output.as_deref() {
                 Some(_) => {
-                    crate::report::Reporter::new(ono_render::Presentation::choose(
-                        std::io::IsTerminal::is_terminal(&std::io::stderr()),
-                        &[],
-                    ))
-                    .error(&error);
+                    crate::terminal::reporter().error(&error);
                     drained.reported += 1;
                     drained.unanswered |= error.kind() == ono_core::ErrorKind::Provider;
                     if drained.first_reported.is_none() {

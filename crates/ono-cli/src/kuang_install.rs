@@ -161,7 +161,7 @@ pub fn install(session: &mut Session, reference: &str, options: &InstallOptions)
     for warning in
         session.with_kuang(|host| crate::kuang_catalog::rejected_roots(&host.system_scan()))
     {
-        ono_core::diagnostic!("warning: {} {}", warning.code(), warning.message());
+        crate::report::say!("warning: {} {}", warning.code(), warning.message());
     }
 
     // 1. Resolve. An ambiguity is a picker interactively and a structured refusal otherwise
@@ -323,7 +323,7 @@ pub fn install(session: &mut Session, reference: &str, options: &InstallOptions)
             .is_some_and(|runtime| runtime.kind == RuntimeKind::NativeProcess)
     {
         // K11P §13.4: local development semantics, said rather than silent.
-        ono_core::diagnostic!(
+        crate::report::say!(
             "warning: `{name}` is an unsigned native plugin; it runs as your user account and \
              this execution tier is not complete filesystem or network isolation (K11P §27.1)"
         );
@@ -333,7 +333,7 @@ pub fn install(session: &mut Session, reference: &str, options: &InstallOptions)
     {
         // K11A §11.1: a system package is provenance, not publisher trust, and the difference is
         // said at the one moment it is decided.
-        ono_core::diagnostic!(
+        crate::report::say!(
             "warning: `{name}` is signed by a key no trust store enrols ({}); it came from a \
              system package, which is provenance and not publisher trust (K11A §11.1) — enrol \
              the key in `<config>/kuang/trust.yaml` to make it trusted",
@@ -377,17 +377,17 @@ pub fn install(session: &mut Session, reference: &str, options: &InstallOptions)
         if interactive {
             match previous {
                 Some(previous) => {
-                    ono_core::diagnostic!(
+                    crate::report::say!(
                         "Updated {name} {} -> {version}",
                         previous.manifest.package.version
                     );
                     if plan.delta.as_ref().is_some_and(Vec::is_empty) {
-                        ono_core::diagnostic!("Permissions unchanged.");
+                        crate::report::say!("Permissions unchanged.");
                     }
                 }
-                None => ono_core::diagnostic!("Installed {name} {version}"),
+                None => crate::report::say!("Installed {name} {version}"),
             }
-            ono_core::diagnostic!("Ready to use.");
+            crate::report::say!("Ready to use.");
         }
     }
     let mut result = action_result(outcome, "ono.plugin.install", started);
@@ -403,9 +403,9 @@ pub fn install(session: &mut Session, reference: &str, options: &InstallOptions)
 /// The interactive picker of K11P §10.3: numbered candidates, one chosen by number, none by
 /// order.
 fn pick(reference: &str, candidates: &[crate::kuang_catalog::Candidate]) -> Option<String> {
-    ono_core::diagnostic!("`{reference}` names {} packages:", candidates.len());
+    crate::report::say!("`{reference}` names {} packages:", candidates.len());
     for (index, candidate) in candidates.iter().enumerate() {
-        ono_core::diagnostic!(
+        crate::report::say!(
             "  [{}] {} — {} ({})",
             index + 1,
             candidate.id,
@@ -557,14 +557,14 @@ fn prompt(
         && !matches!(trust.standing, Trust::SystemTrusted | Trust::UserTrusted);
     loop {
         ono_core::diagnostic!();
-        ono_core::diagnostic!(
+        crate::report::say!(
             "{} {}",
             capitalise(&manifest.package.name),
             manifest.package.version
         );
-        ono_core::diagnostic!("Publisher: {}", trust.publisher);
-        ono_core::diagnostic!("Signature: {}", trust.signature);
-        ono_core::diagnostic!(
+        crate::report::say!("Publisher: {}", trust.publisher);
+        crate::report::say!("Signature: {}", trust.signature);
+        crate::report::say!(
             "Publisher trust: {}",
             match trust.standing {
                 Trust::SystemTrusted => "system-trusted",
@@ -574,7 +574,7 @@ fn prompt(
                 Trust::Unknown => "unknown",
             }
         );
-        ono_core::diagnostic!(
+        crate::report::say!(
             "Runtime: {}",
             match manifest.runtime.as_ref().map(|runtime| runtime.kind) {
                 Some(RuntimeKind::NativeProcess) => "native process",
@@ -584,11 +584,11 @@ fn prompt(
             }
         );
         if let Some((catalog, verification)) = &located.catalog {
-            ono_core::diagnostic!("Catalog: {catalog} ({})", verification.id());
+            crate::report::say!("Catalog: {catalog} ({})", verification.id());
         }
         // Where the payload came from, as a fact beside the trust facts and never in place of
         // the permission plan (K11A §11.1, §12).
-        ono_core::diagnostic!(
+        crate::report::say!(
             "Source: {}{}",
             located
                 .origin
@@ -602,61 +602,61 @@ fn prompt(
         );
         if native {
             // Gate M: the isolation statement of K11P §18.2, on every native install.
-            ono_core::diagnostic!("  {}", isolation_statement(manifest));
+            crate::report::say!("  {}", isolation_statement(manifest));
         }
         if unknown_native {
             ono_core::diagnostic!();
-            ono_core::diagnostic!("Runtime warning");
-            ono_core::diagnostic!("This is a native plugin. It runs as your user account.");
-            ono_core::diagnostic!(
+            crate::report::say!("Runtime warning");
+            crate::report::say!("This is a native plugin. It runs as your user account.");
+            crate::report::say!(
                 "Ono can mediate brokered capabilities, but this execution tier does not prevent"
             );
-            ono_core::diagnostic!("direct filesystem or network access available to your user.");
-            ono_core::diagnostic!("No trust store enrols its publisher key ({}).", trust.key);
+            crate::report::say!("direct filesystem or network access available to your user.");
+            crate::report::say!("No trust store enrols its publisher key ({}).", trust.key);
         } else if native && trust.signature == "absent" {
             ono_core::diagnostic!();
-            ono_core::diagnostic!(
+            crate::report::say!(
                 "Warning: this package is unsigned; it installs with local-development semantics \
                  (K11P §13.4)."
             );
         }
         if let Some(entries) = plan.delta.as_ref().filter(|entries| !entries.is_empty()) {
             ono_core::diagnostic!();
-            ono_core::diagnostic!(
+            crate::report::say!(
                 "{} {} requests additional access:",
                 capitalise(&manifest.package.name),
                 manifest.package.version
             );
             for entry in entries {
-                ono_core::diagnostic!("  {}", entry.detail);
+                crate::report::say!("  {}", entry.detail);
             }
             ono_core::diagnostic!();
-            ono_core::diagnostic!("Existing access is unchanged.");
+            crate::report::say!("Existing access is unchanged.");
         } else {
             let profile_title = plan.profile.as_ref().map_or_else(
                 || "No".to_owned(),
                 |profile| profile_title(&plan.set, profile),
             );
             ono_core::diagnostic!();
-            ono_core::diagnostic!("{profile_title} access:");
+            crate::report::say!("{profile_title} access:");
             for descriptor in plan.granted.iter().chain(&plan.automatic) {
-                ono_core::diagnostic!("  - {}", line_of(descriptor));
+                crate::report::say!("  - {}", line_of(descriptor));
             }
             if plan.granted.is_empty() && plan.automatic.is_empty() {
-                ono_core::diagnostic!("  (nothing)");
+                crate::report::say!("  (nothing)");
             }
             if !plan.jit.is_empty() {
                 ono_core::diagnostic!();
-                ono_core::diagnostic!("Asked only when needed:");
+                crate::report::say!("Asked only when needed:");
                 for descriptor in &plan.jit {
-                    ono_core::diagnostic!("  - {}", descriptor.title);
+                    crate::report::say!("  - {}", descriptor.title);
                 }
             }
             if !plan.explicit.is_empty() {
                 ono_core::diagnostic!();
-                ono_core::diagnostic!("Not granted:");
+                crate::report::say!("Not granted:");
                 for descriptor in &plan.explicit {
-                    ono_core::diagnostic!("  - {}", descriptor.title);
+                    crate::report::say!("  - {}", descriptor.title);
                 }
             }
         }
@@ -689,9 +689,9 @@ fn prompt(
             "" if default_yes => return Ok(true),
             "d" | "details" => {
                 let rendered = ono_value::to_yaml_data(plan_value).unwrap_or_default();
-                ono_core::diagnostic!("INSTALL PLAN\n{rendered}");
+                crate::report::say!("INSTALL PLAN\n{rendered}");
                 for descriptor in &plan.set.descriptors {
-                    ono_core::diagnostic!("{}", describe_descriptor(descriptor));
+                    crate::report::say!("{}", describe_descriptor(descriptor));
                 }
             }
             _ => return Ok(false),
@@ -990,7 +990,7 @@ fn transact(
             .map(|decision| decision.permission.clone())
             .collect();
         for permission in stale {
-            ono_core::diagnostic!(
+            crate::report::say!(
                 "note: the earlier decision about `{permission}` was made for another publisher \
                  key and does not apply"
             );

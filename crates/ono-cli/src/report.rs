@@ -98,7 +98,7 @@ impl Reporter {
             .checked_sub(SHOWN_DETAILS)
             .filter(|rest| *rest > 0)
         {
-            let _ = writeln!(out, "  … {rest} more");
+            let _ = writeln!(out, "  ... {rest} more");
         }
         // v0.4.1 §54.1: a refusal tells the user which boundary decided. The census in
         // `docs/contracts/hardening/refusals.yaml` declares, per error, the metadata that says so,
@@ -161,6 +161,21 @@ impl Reporter {
         }
     }
 }
+
+/// Writes a line the shell composed from data it was given — a package's name, version or
+/// description, a catalog's words, a reference the user typed — to standard error, each line
+/// through the one sanitisation boundary (v0.7 §32.1, ADR-1150).
+///
+/// For dialogue that carries no styling of its own; a styled line goes through a [`Reporter`].
+macro_rules! say {
+    ($($argument:tt)*) => {{
+        let text = format!($($argument)*);
+        for line in text.split('\n') {
+            ono_core::diagnostic!("{}", ono_render::sanitise(line));
+        }
+    }};
+}
+pub(crate) use say;
 
 /// How many of a refusal's listed candidates reach the terminal.
 ///
@@ -243,10 +258,7 @@ fn explained(error: &ErrorValue) -> Vec<(String, String)> {
                 other => ono_value::canonical_text(other)
                     .unwrap_or_else(|_| format!("<{}>", other.type_name())),
             };
-            let mut shown = ono_render::sanitise(&text).replace('\n', " ");
-            if shown.chars().count() > SHOWN_VALUE_WIDTH {
-                shown = shown.chars().take(SHOWN_VALUE_WIDTH).collect::<String>() + "…";
-            }
+            let shown = ono_render::truncate(&ono_render::sanitise(&text), SHOWN_VALUE_WIDTH);
             Some((key.clone(), shown))
         })
         .collect()
@@ -296,15 +308,21 @@ fn window(line: &str, column: u32) -> (String, u32) {
 }
 
 /// A caret run under the offending text, measured in display cells so it lines up.
+///
+/// `column` counts characters, as a span does; what the caret needs is cells, by the renderers'
+/// one display width — a CJK character before the error is two of them, a combining accent none
+/// (v0.7 §10.6, ADR-1143).
 fn marker(shown: &str, column: u32, width: u32) -> String {
     let start = column.saturating_sub(1) as usize;
-    let width = shown
+    let before: String = shown.chars().take(start).collect();
+    let under: String = shown
         .chars()
         .skip(start)
         .take(width.max(1) as usize)
-        .count()
-        .max(1);
-    format!("{}{}", " ".repeat(start), "^".repeat(width))
+        .collect();
+    let indent = ono_render::display_width(&ono_render::sanitise(&before));
+    let run = ono_render::display_width(&ono_render::sanitise(&under)).max(1);
+    format!("{}{}", " ".repeat(indent), "^".repeat(run))
 }
 
 /// A note about what the shell did with an answer, on standard error and out of the data.
@@ -312,10 +330,7 @@ fn marker(shown: &str, column: u32, width: u32) -> String {
 /// Spec §33.2 keeps stdout for the answer, so anything the shell says *about* the answer goes to
 /// stderr, where a redirected run does not see it and a person does.
 pub fn notice(text: &str) {
-    let reporter = Reporter::new(Presentation::choose(
-        std::io::IsTerminal::is_terminal(&std::io::stderr()),
-        &[],
-    ));
+    let reporter = crate::terminal::reporter();
     reporter.notice(text);
 }
 

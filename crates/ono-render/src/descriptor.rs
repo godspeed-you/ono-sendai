@@ -15,6 +15,7 @@
 //! never replaces an object's identity (§6.4), and it is never serialised, so it has no format to
 //! version (§6.7).
 
+use crate::Density;
 use std::sync::Arc;
 
 use ono_value::{Annotation, FieldType, Schema, SchemaId, Unit, Value};
@@ -62,14 +63,6 @@ pub enum WidthPolicy {
 pub enum Truncation {
     /// Shortened with the visible marker; never silently.
     Marked,
-}
-
-/// How dense the presentation is (v0.7 §6.2 `DensityHint`; `render.density`, ADR-1129).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Density {
-    /// The ordinary layout.
-    #[default]
-    Normal,
 }
 
 /// What a renderer needs to know about one field (v0.7 §6.2 `FieldPresentation`).

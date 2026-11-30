@@ -1,7 +1,7 @@
 //! Foregrounding a native job: its rendering comes back, and Ctrl-C ends it (ADR-0024).
 
 use ono_core::ExitStatus;
-use ono_render::{Layout, Presentation, Renderer, Theme, View};
+use ono_render::{Layout, Renderer, Theme, View};
 use ono_value::Value;
 
 use crate::eval::{Eval, Flow};
@@ -54,7 +54,8 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
         return Err(no_such_job(number));
     };
 
-    let terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
+    // The table repaints in place only where the cursor may be moved (v0.7 §4.8, ADR-1141).
+    let terminal = crate::terminal::profile().cursor_movement();
     let renderer = Renderer::new();
     let theme = Theme::clone(session.theme());
     let (width, height) = crate::eval::native::live_geometry();
@@ -113,10 +114,7 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
     show(session, &values, shown.as_deref().unwrap_or_default());
     // Spec §43: what a job could not do is reported as the foreground would report it — code,
     // name and help — when the job is collected (ADR-0952).
-    let reporter = crate::report::Reporter::new(Presentation::choose(
-        std::io::IsTerminal::is_terminal(&std::io::stderr()),
-        &[],
-    ));
+    let reporter = crate::terminal::reporter();
     for failure in job
         .failures
         .lock()
@@ -156,8 +154,13 @@ fn repaint(
     painted: usize,
 ) -> usize {
     use std::io::Write as _;
-    let lines =
-        layout.render_view_styled(renderer, rows, View::Table, theme, Presentation::Terminal);
+    let lines = layout.render_view_styled(
+        renderer,
+        rows,
+        View::Table,
+        theme,
+        crate::terminal::profile().stdout(),
+    );
     let mut out = std::io::stdout().lock();
     if painted > 0 {
         let _ = write!(out, "\x1b[{painted}A\x1b[0J");
@@ -185,24 +188,10 @@ fn show(session: &mut Session, values: &[Value], painted: &[Value]) {
     if !objects.is_empty() {
         crate::report::retention_notice(session.retain(&objects));
     }
-    let environment: Vec<(String, String)> = session
-        .env()
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.to_string_lossy().into_owned(),
-                value.to_string_lossy().into_owned(),
-            )
-        })
-        .collect();
-    let borrowed: Vec<(&str, &str)> = environment
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
     if values.is_empty() {
         return;
     }
-    let sink = crate::sink::Sink::for_stdout(&borrowed).with_theme(session.theme());
+    let sink = crate::sink::Sink::for_stdout().with_theme(session.theme());
     let mut pending: Vec<Value> = Vec::new();
     for value in values {
         if let Value::Bytes(bytes) = value {

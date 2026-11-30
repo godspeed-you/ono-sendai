@@ -560,10 +560,7 @@ fn stale_early_protection(state: &ChangeState, plan: &ChangePlan) -> Vec<String>
 
 /// Prints `lines` as the shell's notes.
 fn report_notes(lines: &[String]) {
-    let reporter = crate::report::Reporter::new(ono_render::Presentation::choose(
-        std::io::IsTerminal::is_terminal(&std::io::stderr()),
-        &[],
-    ));
+    let reporter = crate::terminal::reporter();
     for line in lines {
         reporter.note(line);
     }
@@ -577,10 +574,7 @@ fn report_shortfall(shortfall: &[ono_change_executor::ProtectionShortfall]) {
     if shortfall.is_empty() {
         return;
     }
-    let reporter = crate::report::Reporter::new(ono_render::Presentation::choose(
-        std::io::IsTerminal::is_terminal(&std::io::stderr()),
-        &[],
-    ));
+    let reporter = crate::terminal::reporter();
     for missing in shortfall {
         reporter.note(&format!(
             "protection not obtained: {} ({}): {}",
@@ -747,10 +741,7 @@ fn report_progress(plan: &ChangePlan, outcome: &ono_change_executor::ApplyOutcom
             &record, &results, width,
         ));
     }
-    let reporter = crate::report::Reporter::new(ono_render::Presentation::choose(
-        std::io::IsTerminal::is_terminal(&std::io::stderr()),
-        &[],
-    ));
+    let reporter = crate::terminal::reporter();
     for line in lines {
         reporter.note(&line);
     }

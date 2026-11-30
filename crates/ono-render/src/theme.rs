@@ -4,7 +4,7 @@
 //! functionality may depend on color alone" — so a token may also carry a text marker that
 //! survives a monochrome terminal, a pipe and a colour-blind reader.
 
-use std::fmt::Write as _;
+use crate::sanitise;
 use std::sync::Arc;
 
 use ono_core::ErrorCode;
@@ -187,7 +187,7 @@ impl Style {
 
     /// The ANSI escape sequence that begins this style, or `None` when it paints nothing.
     #[must_use]
-    fn ansi_prefix(&self) -> Option<String> {
+    fn ansi_prefix(&self, depth: crate::ColorDepth) -> Option<String> {
         let mut codes: Vec<String> = Vec::new();
         if self.bold {
             codes.push("1".to_owned());
@@ -202,7 +202,10 @@ impl Style {
             codes.push("4".to_owned());
         }
         if let Color::Indexed(index) = self.color {
-            codes.push(format!("38;5;{index}"));
+            codes.push(match depth {
+                crate::ColorDepth::None | crate::ColorDepth::Ansi16 => ansi16(index).to_string(),
+                _ => format!("38;5;{index}"),
+            });
         }
         if codes.is_empty() {
             None
@@ -220,6 +223,56 @@ impl Style {
     }
 }
 
+/// The SGR foreground code of the ANSI colour nearest to xterm palette entry `index`.
+///
+/// The first sixteen entries are the ANSI colours themselves. The 6×6×6 cube and the grey ramp
+/// are compared with the sixteen by the xterm palette's own RGB values, nearest by squared
+/// distance — exact enough that a theme's danger red stays red on a terminal with sixteen.
+fn ansi16(index: u8) -> u8 {
+    const BASE: [(u8, u8, u8); 16] = [
+        (0, 0, 0),
+        (205, 0, 0),
+        (0, 205, 0),
+        (205, 205, 0),
+        (0, 0, 238),
+        (205, 0, 205),
+        (0, 205, 205),
+        (229, 229, 229),
+        (127, 127, 127),
+        (255, 0, 0),
+        (0, 255, 0),
+        (255, 255, 0),
+        (92, 92, 255),
+        (255, 0, 255),
+        (0, 255, 255),
+        (255, 255, 255),
+    ];
+    let nearest = if index < 16 {
+        index
+    } else {
+        let (red, green, blue) = if index < 232 {
+            let cube = index - 16;
+            let level = |step: u8| if step == 0 { 0 } else { 55 + step * 40 };
+            (level(cube / 36), level((cube / 6) % 6), level(cube % 6))
+        } else {
+            let grey = 8 + (index - 232) * 10;
+            (grey, grey, grey)
+        };
+        let distance = |(r, g, b): (u8, u8, u8)| {
+            let delta = |x: u8, y: u8| (i32::from(x) - i32::from(y)).pow(2);
+            delta(r, red) + delta(g, green) + delta(b, blue)
+        };
+        (0u8..16)
+            .min_by_key(|candidate| distance(BASE[usize::from(*candidate)]))
+            .unwrap_or(7)
+    };
+    if nearest < 8 {
+        30 + nearest
+    } else {
+        90 + nearest - 8
+    }
+}
+
 /// The mapping from semantic tokens to styles.
 ///
 /// The default theme is dark, restrained and legible, as spec §44 requires of the theme that
@@ -228,6 +281,9 @@ impl Style {
 pub struct Theme {
     name: String,
     styles: Vec<(Token, Style)>,
+    /// How many colours the terminal it paints for can show (v0.7 §20.1). A theme is written in
+    /// the 256-colour palette; a 16-colour terminal gets the nearest of its own sixteen.
+    depth: crate::ColorDepth,
 }
 
 impl Theme {
@@ -256,6 +312,21 @@ impl Theme {
             Some(entry) => entry.1 = style,
             None => self.styles.push((token, style)),
         }
+    }
+
+    /// This theme for a terminal that shows `depth` colours: indexed colours beyond the sixteen
+    /// ANSI ones become the nearest of those sixteen, and [`ColorDepth::None`](crate::ColorDepth)
+    /// paints no colour at all, whatever the destination (v0.7 §20.1).
+    ///
+    /// ```
+    /// use ono_render::{ColorDepth, Presentation, Theme, Token};
+    /// let theme = Theme::default().with_depth(ColorDepth::None);
+    /// assert_eq!(theme.paint("x", Token::Danger, Presentation::Terminal), "x");
+    /// ```
+    #[must_use]
+    pub fn with_depth(mut self, depth: crate::ColorDepth) -> Self {
+        self.depth = depth;
+        self
     }
 
     /// Renders `text` in `token`'s style, as far as `presentation` allows: its marker where a
@@ -320,48 +391,14 @@ impl Theme {
     #[must_use]
     pub fn colour(&self, text: &str, token: Token, presentation: Presentation) -> String {
         let safe = sanitise(text);
-        if !presentation.allows_color() {
+        if !presentation.allows_color() || self.depth == crate::ColorDepth::None {
             return safe;
         }
-        match self.style(token).ansi_prefix() {
+        match self.style(token).ansi_prefix(self.depth) {
             Some(prefix) => format!("{prefix}{safe}\u{1b}[0m"),
             None => safe,
         }
     }
-}
-
-/// Replaces every control character with a visible, inert representation.
-///
-/// Escape sequences, carriage returns and backspaces let a value rewrite the screen, retitle the
-/// window or hide what came before it. A shell that prints system data must assume that data is
-/// hostile, so nothing here is conditional on a policy setting.
-///
-/// **A newline and a tab are control characters too, and they are escaped like the rest.** An
-/// earlier version let them through on the grounds that they are ordinary text — but a table cell
-/// holding `"evil\nroot      1"` then rendered as two terminal lines, the second of them
-/// indistinguishable from a real row. A value cannot be allowed to forge the frame it is being
-/// displayed in, and a filename may contain a newline, so this is reachable by anyone who can
-/// create a file.
-///
-/// A caller with genuinely multi-line output splits it into lines and sanitises each, which is
-/// what every renderer in this crate does. Nothing that needs the layout to survive can afford to
-/// have a value decide where its lines end.
-#[must_use]
-pub fn sanitise(text: &str) -> String {
-    if !text.chars().any(char::is_control) {
-        return text.to_owned();
-    }
-    let mut safe = String::with_capacity(text.len());
-    for character in text.chars() {
-        if character.is_control() {
-            // `\u{1b}` becomes a printable escape rather than vanishing, so a value that
-            // contained one is still visibly different from one that did not.
-            let _ = write!(safe, "\\u{{{:x}}}", character as u32);
-        } else {
-            safe.push(character);
-        }
-    }
-    safe
 }
 
 /// The names of every theme this build ships.
@@ -615,6 +652,7 @@ fn unknown(message: String) -> ErrorValue {
 fn neon() -> Theme {
     let mut theme = Theme {
         name: "neon".to_owned(),
+        depth: crate::ColorDepth::Ansi256,
         ..Theme::default()
     };
     for (token, style) in [
@@ -655,6 +693,7 @@ impl Default for Theme {
         // relied on alone — every token whose meaning matters also carries a marker.
         Self {
             name: "ono".to_owned(),
+            depth: crate::ColorDepth::Ansi256,
             styles: vec![
                 (Token::Foreground, Style::color(Color::Default)),
                 (Token::Dim, Style::color(Color::Indexed(244)).dim()),

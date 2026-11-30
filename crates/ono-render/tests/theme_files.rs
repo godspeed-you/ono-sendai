@@ -165,11 +165,7 @@ fn should_paint_nothing_at_all_whatever_the_theme_when_the_bytes_are_the_answer(
     .expect("a valid theme file");
 
     for theme in [Theme::default(), loud] {
-        for presentation in [
-            Presentation::Pipe,
-            Presentation::Redirect,
-            Presentation::Script,
-        ] {
+        for presentation in [Presentation::Pipe, Presentation::Redirect] {
             for token in Token::ALL {
                 assert_eq!(
                     theme.paint("nginx", *token, presentation),

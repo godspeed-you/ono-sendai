@@ -214,14 +214,14 @@ const EXPECTED: &str = r"== 40 columns ==
 ||
 |    SYSTEM  local|
 |>   +- COMPUTE  available|
-|    |  `- a-long-unit-name-that-a-narrow|
+|    |  `- a-long-unit-name-that-a-nar...|
 |    `- NETWORK  available|
 ||
 ||
 ||
 ||
 ||
-| Enter enter  b back  u up  Esc close  ?|
+| Enter enter  b back  u up  Esc close...|
 == 80 columns ==
 | map SYSTEM  L1  4 nodes  bounded|
 ||

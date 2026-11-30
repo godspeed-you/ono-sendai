@@ -400,3 +400,46 @@ fn should_hand_the_query_to_the_shell_when_nothing_drawn_matches_it() {
         "searching is a view action: the cursor stays where it was"
     );
 }
+
+#[test]
+fn should_draw_a_hostile_detail_overlay_inert() {
+    // audit render-path.md S1/S2: the `i` overlay and the search overlay carry a process name, a
+    // container label or a path, and reached the terminal raw (v0.7 §32.1, ADR-1149).
+    let mut view = view();
+    view.show_detail(vec![
+        "  nginx\u{1b}]0;pwned\u{7}\u{1b}[2J".to_owned(),
+        "  path      /srv/\u{202e}txt.exe".to_owned(),
+    ]);
+    view.say("found \u{1b}[31mred\u{9b}0m");
+    for line in view.frame() {
+        assert!(
+            !line
+                .chars()
+                .any(|character| character.is_control() || character == '\u{202e}'),
+            "a control reached the frame: {line:?}"
+        );
+    }
+}
+
+#[test]
+fn should_mark_a_line_it_had_to_cut_at_the_right_edge() {
+    // v0.7 §15.3: a truncated value MUST NOT be visually indistinguishable from the full value.
+    let mut view = MapView::new(
+        &map_record(),
+        24,
+        12,
+        Charset::Ascii,
+        Keymap::default_bindings(),
+    );
+    view.show_detail(vec![format!(
+        "  {}",
+        "a-very-long-container-label-indeed".repeat(2)
+    )]);
+    let frame = view.frame();
+    let cut = frame
+        .iter()
+        .find(|line| line.contains("a-very-long"))
+        .expect("the overlay is drawn");
+    assert!(cut.ends_with("..."), "the cut is visible: {cut:?}");
+    assert!(cut.chars().count() <= 24, "and inside the edge: {cut:?}");
+}

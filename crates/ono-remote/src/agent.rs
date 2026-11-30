@@ -274,7 +274,11 @@ where
     match serve_registry(StdioTransport::new(input, output), config).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            ono_core::diagnostic!("ono --agent: {}", error.render_full());
+            // A peer's words reach the operator's terminal here, so they pass the one
+            // sanitisation boundary, line by line (v0.7 §32.1, ADR-1150).
+            for line in error.render_full().lines() {
+                ono_core::diagnostic!("ono --agent: {}", ono_render::sanitise(line));
+            }
             ExitCode::FAILURE
         }
     }

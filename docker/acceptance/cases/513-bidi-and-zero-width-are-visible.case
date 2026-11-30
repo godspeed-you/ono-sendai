@@ -1,0 +1,20 @@
+# Issue #229, v0.7 §32.1, §2 invariant 20: a bidi override reorders what a terminal draws and a
+# zero-width space makes two names look alike, so both are shown as their visible spelling — while
+# an emoji sequence, whose joiners are part of one picture, is drawn as it is (ADR-1149).
+case: bidi and invisible characters in a name are shown, emoji stay as they are
+timeout: 60
+run: |
+  unset NO_COLOR
+  dir=/tmp/names && mkdir -p "$dir"
+  touch "$dir/invoice$(printf '\342\200\256')fdp.exe" "$dir/ng$(printf '\342\200\213')inx" "$dir/family-$(printf '\360\237\221\250\342\200\215\360\237\221\251\342\200\215\360\237\221\247')"
+  ono -c "get dir $dir" > /tmp/names.out 2>&1
+  grep -q 'invoice\\u{202e}fdp.exe' /tmp/names.out && echo "PROVED bidi-override-shown" || echo "FAILED bidi-override-shown"
+  grep -q 'ng\\u{200b}inx' /tmp/names.out && echo "PROVED zero-width-space-shown" || echo "FAILED zero-width-space-shown"
+  grep -q "family-$(printf '\360\237\221\250\342\200\215\360\237\221\251\342\200\215\360\237\221\247')" /tmp/names.out && echo "PROVED emoji-sequence-intact" || echo "FAILED emoji-sequence-intact"
+  grep -q $'\xe2\x80\xae\|\xe2\x80\x8b' /tmp/names.out && echo "FAILED no-raw-format-character" || echo "PROVED no-raw-format-character"
+exit: 0
+stdout-contains: PROVED bidi-override-shown
+stdout-contains: PROVED zero-width-space-shown
+stdout-contains: PROVED emoji-sequence-intact
+stdout-contains: PROVED no-raw-format-character
+stdout-not-contains: FAILED

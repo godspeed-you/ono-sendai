@@ -1,0 +1,19 @@
+# Issue #229, v0.7 §32.1 ("No path from a value to the terminal bypasses the boundary, including
+# error messages and diagnostics"): a missing directory and a missing script whose names carry
+# escape sequences are named inert in the diagnostics that quote them (ADR-1150 S12).
+case: a hostile name in a diagnostic is shown inert
+timeout: 60
+run: |
+  unset NO_COLOR
+  bad="/tmp/missing$(printf '\033]0;pwned\007\033[2J')dir"
+  ono -c "cd '$bad'" > /tmp/cd.err 2>&1
+  ono "$bad/script.ono" > /tmp/script.err 2>&1
+  for f in cd script; do
+    if grep -q $'\e\|\a' /tmp/$f.err; then echo "FAILED inert-$f"; cat -v /tmp/$f.err | head -3
+    elif grep -q 'missing\\u{1b}' /tmp/$f.err; then echo "PROVED inert-$f"
+    else echo "FAILED named-$f"; cat /tmp/$f.err | head -3; fi
+  done
+exit: 0
+stdout-contains: PROVED inert-cd
+stdout-contains: PROVED inert-script
+stdout-not-contains: FAILED

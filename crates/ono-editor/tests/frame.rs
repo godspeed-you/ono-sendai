@@ -27,7 +27,6 @@ fn should_emit_no_escape_sequence_when_the_destination_takes_no_colour() {
         Presentation::Plain,
         Presentation::Pipe,
         Presentation::Redirect,
-        Presentation::Script,
     ] {
         let mut editor = Editor::new().with_highlighter(DemoHighlighter);
         type_text(&mut editor, "echo \"hello\" | to json");

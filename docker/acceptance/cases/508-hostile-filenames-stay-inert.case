@@ -1,0 +1,26 @@
+# Issue #229, v0.7 §32.1, §32.2: a filename carrying CSI, OSC (title, OSC 52 clipboard, OSC 8
+# hyperlink), C0, C1 and a bare ESC is drawn with every control visible and inert — redirected
+# (plain) and at a colour terminal under script(1) — and nothing but the renderer's own colour
+# sequences reaches the terminal (ADR-1149).
+case: a hostile filename is shown inert in plain and in colour output
+timeout: 90
+run: |
+  unset NO_COLOR
+  dir=/tmp/hostile && mkdir -p "$dir"
+  touch "$dir/title$(printf '\033]0;pwned\007')x" "$dir/clip$(printf '\033]52;c;cm0gLXJm\007')x" \
+        "$dir/link$(printf '\033]8;;https:evil\033\\')x" "$dir/clear$(printf '\033[2J')x" \
+        "$dir/c1$(printf '\302\233')31mx" "$dir/bare$(printf '\033')x" "$dir/bell$(printf '\007\010\015')x"
+  ono -c "get dir $dir" > /tmp/plain.out 2>&1
+  if grep -q $'\e\|\a\|\x9b' /tmp/plain.out; then echo "FAILED plain-output-is-inert"; cat -v /tmp/plain.out | head; else echo "PROVED plain-output-is-inert"; fi
+  [ "$(grep -c '\\u{1b}' /tmp/plain.out)" -ge 5 ] && echo "PROVED controls-stay-visible" || echo "FAILED controls-stay-visible"
+  TERM=xterm-256color script -qfec "ono -c 'get dir $dir'" /tmp/colour.typescript > /dev/null 2>&1
+  grep -q $'\e\[[0-9;]*m' /tmp/colour.typescript && echo "PROVED colour-output-is-coloured" || echo "FAILED colour-output-is-coloured"
+  # Every escape left is a colour (SGR) sequence the renderer wrote; none is a value's.
+  others=$(grep -ao $'\e[^[]\|\e\[[0-9;?]*[^0-9;?m]' /tmp/colour.typescript | cat -v | sort -u | tr '\n' ' ')
+  [ -z "$others" ] && echo "PROVED colour-output-is-inert" || echo "FAILED colour-output-is-inert: $others"
+exit: 0
+stdout-contains: PROVED plain-output-is-inert
+stdout-contains: PROVED controls-stay-visible
+stdout-contains: PROVED colour-output-is-coloured
+stdout-contains: PROVED colour-output-is-inert
+stdout-not-contains: FAILED

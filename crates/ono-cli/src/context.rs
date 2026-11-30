@@ -669,7 +669,7 @@ pub fn link(session: &mut Session, stage: &Stage, source: &str) -> Eval<ExitStat
         if targets.is_empty() {
             "no targets negotiated".to_owned()
         } else {
-            targets.join(" ")
+            ono_render::sanitise(&targets.join(" "))
         }
     ));
     // v0.4 §19.1: a link just negotiated is one this session follows, whatever a `detach link`

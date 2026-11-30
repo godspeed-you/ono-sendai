@@ -17,6 +17,7 @@ Derived from the machine-readable contracts in `docs/contracts/`, which are the 
 | [Remote trust](remote-trust.md) | `docs/contracts/hardening/remote_trust.yaml` — the six things a remote link keeps apart, and what each one does not establish (v0.4.1 §51.3) |
 | [Security boundaries](security-boundaries.md) | `docs/contracts/hardening/security_boundaries.yaml` — where untrusted input enters, what has to hold before it goes on, which crate owns it and the test that proves the refusal (v0.4.1 §6.1, §6.2, §20) |
 | [Release verification](release-verification.md) | `docs/contracts/hardening/release_verification.yaml` — how to check a release's checksums, signature and provenance before installing it (v0.4.1 §47.5, §67.7) |
+| [Configuration](configuration.md) | `ono_cli::settings::CATALOGUE` — every setting, its type, default and `ONO_*` variable, and the command-line flags that spell a setting (spec §30, v0.7 §28, ADR-1142) |
 | [Errors](errors.md) | `docs/contracts/errors.yaml` — the stable taxonomy of spec §43 |
 | [Capabilities](capabilities.md) | `docs/contracts/capabilities.yaml` — provider and KUANG/11 capabilities |
 

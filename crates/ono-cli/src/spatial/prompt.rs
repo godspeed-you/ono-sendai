@@ -13,7 +13,6 @@
 //! asks [`at_terminal`] first. It is false in `ono -c`, false when a script is read from a pipe,
 //! and false the moment either standard stream is not a terminal.
 
-use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Set once, by the interactive loop, before the first prompt is drawn.
@@ -32,9 +31,10 @@ pub fn mark_interactive() {
 /// question, because the evaluator tells it so ([`ono_command::Invocation::displays`]).
 #[must_use]
 pub fn at_terminal() -> bool {
-    INTERACTIVE.load(Ordering::Relaxed)
-        && std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
+    // Whether keys can be read and a drawing seen is the terminal capability layer's fact
+    // (ADR-1141); whether the terminal may be *driven* is `terminal_is_dumb`'s question.
+    let facts = crate::terminal::capabilities().facts();
+    INTERACTIVE.load(Ordering::Relaxed) && facts.stdin_is_tty && facts.stdout_is_tty
 }
 
 /// The place segment of the prompt: `local`, `local/compute`, `local/process/nginx` (§21.1, §21.2).

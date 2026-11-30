@@ -34,8 +34,6 @@
 
 #![forbid(unsafe_code)]
 
-use unicode_width::UnicodeWidthStr;
-
 pub(crate) use field::{
     Fields, Item, byte_size, count, duration_seconds, flag, items, list_len, nested, strings, text,
     timestamp,
@@ -88,40 +86,30 @@ pub(crate) const MIN_WIDTH: usize = 20;
 /// than ASCII the renderer chose, so counting `char`s would misalign the moment a CJK filename
 /// arrives. `ono-render` measures the same way for the same reason.
 pub(crate) fn display_width(text: &str) -> usize {
-    UnicodeWidthStr::width(text)
+    ono_render::display_width(text)
 }
-
-/// The marker a cut line ends with, as `ono-render`'s tables use it (spec v0.2 §13.3).
-const TRUNCATION_MARKER: &str = "...";
 
 /// A line cut to `width` cells, with trailing space removed and the cut made visible.
 ///
-/// Truncation is by display width rather than by byte or `char`, so a wide glyph is never split
-/// across the boundary and the drawn line never exceeds what the caller promised.
+/// Truncation is `ono-render`'s one helper, by grapheme and display width, with its one marker
+/// (v0.7 §15.3, §20.3; ADR-1143), so a wide glyph is never split across the boundary and the
+/// drawn line never exceeds what the caller promised.
 ///
 /// v0.2 §13.3 requires the truncation to be visible, and a path is the reason: a plan whose
 /// target is `/srv/app/config` and one whose target is `/srv/app/config.bak` cut to the same
 /// column are the same line, and an operator reading a change before applying it has to be able
-/// to tell them apart. The marker is `ono-render`'s own, so the two agree.
+/// to tell them apart.
 pub(crate) fn fit(line: &str, width: usize) -> String {
     let width = width.max(MIN_WIDTH);
     if display_width(line) <= width {
         return line.trim_end().to_owned();
     }
-    let budget = width.saturating_sub(display_width(TRUNCATION_MARKER));
-    let mut kept = String::with_capacity(line.len());
-    let mut used = 0usize;
-    for character in line.chars() {
-        let cell = display_width(character.encode_utf8(&mut [0u8; 4]));
-        if used + cell > budget {
-            break;
-        }
-        kept.push(character);
-        used += cell;
-    }
-    let mut cut = kept.trim_end().to_owned();
-    cut.push_str(TRUNCATION_MARKER);
-    cut
+    let cut = ono_render::truncate(line, width);
+    let kept = cut
+        .strip_suffix(ono_render::TRUNCATION_MARKER)
+        .unwrap_or(&cut)
+        .trim_end();
+    format!("{kept}{}", ono_render::TRUNCATION_MARKER)
 }
 
 /// `  label      value` — the indented two-column shape §20.2 uses inside a block.

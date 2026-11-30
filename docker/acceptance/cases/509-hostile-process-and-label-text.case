@@ -1,0 +1,23 @@
+# Issue #229, v0.7 §32.1: a process whose name carries an escape sequence and a bidi override is
+# listed with both visible and inert, plain and in colour (ADR-1149).
+case: a hostile process name is shown inert
+timeout: 90
+run: |
+  unset NO_COLOR
+  name="p$(printf '\033]0;x\007')$(printf '\342\200\256')q"
+  cp /bin/sleep "/tmp/$name"
+  "/tmp/$name" 60 &
+  pid=$!
+  sleep 1
+  ono -c "get process | where pid == $pid" > /tmp/plain.out 2>&1
+  grep -q 'p\\u{1b}' /tmp/plain.out && echo "PROVED the-process-is-listed-visibly" || { echo "FAILED the-process-is-listed-visibly"; cat -v /tmp/plain.out | head -5; }
+  if grep -q $'\e\|\a\|\xe2\x80\xae' /tmp/plain.out; then echo "FAILED plain-output-is-inert"; else echo "PROVED plain-output-is-inert"; fi
+  TERM=xterm-256color script -qfec "ono -c 'get process | where pid == $pid'" /tmp/colour.typescript > /dev/null 2>&1
+  others=$(grep -ao $'\e[^[]\|\e\[[0-9;?]*[^0-9;?m]\|\xe2\x80\xae' /tmp/colour.typescript | cat -v | sort -u | tr '\n' ' ')
+  [ -z "$others" ] && echo "PROVED colour-output-is-inert" || echo "FAILED colour-output-is-inert: $others"
+  kill %1 2>/dev/null
+exit: 0
+stdout-contains: PROVED the-process-is-listed-visibly
+stdout-contains: PROVED plain-output-is-inert
+stdout-contains: PROVED colour-output-is-inert
+stdout-not-contains: FAILED

@@ -332,15 +332,10 @@ fn change_lines(changed: &RecordValue) -> Vec<String> {
         .collect()
 }
 
+/// A line cut to `width` cells with the one visible marker where it was cut (v0.7 §15.3,
+/// ADR-1143), trailing padding dropped.
 pub(crate) fn fit(line: &str, width: usize) -> String {
-    if line.chars().count() <= width {
-        return line.trim_end().to_owned();
-    }
-    line.chars()
-        .take(width)
-        .collect::<String>()
-        .trim_end()
-        .to_owned()
+    ono_render::truncate(line.trim_end(), width)
 }
 
 /// A text field of a record, with its control characters neutralised.

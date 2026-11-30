@@ -185,12 +185,13 @@ pub fn live_by_default() -> bool {
 }
 
 /// A terminal that cannot be driven at all. `TERM=dumb` is the honest case: no cursor
-/// addressing, no alternate screen, so §23.2's text map is the whole answer (§39.2).
+/// addressing, no alternate screen, so §23.2's text map is the whole answer (§39.2). `--plain`
+/// asks for the same, and the terminal capability layer answers both (v0.7 §4.8, ADR-1141).
 ///
 /// Shared with the full-screen timeline of v0.5 §19, which asks the same question about the same
 /// terminal and must not answer it a second way.
 pub(crate) fn terminal_is_dumb() -> bool {
-    std::env::var("TERM").is_ok_and(|term| term.is_empty() || term == "dumb")
+    !crate::terminal::profile().cursor_movement()
 }
 
 /// The full-screen map: draw, read a key, act, redraw (spec v0.4 §23.3).
@@ -1085,20 +1086,31 @@ pub fn pick(selector: &str, candidates: &[Candidate]) -> Option<usize> {
 /// Draws the picker where it stands, over its own previous drawing.
 fn draw_picker(out: &mut std::io::Stdout, selector: &str, candidates: &[Candidate], chosen: usize) {
     use std::io::Write;
+    let rows: Vec<String> = candidates.iter().map(Candidate::row).collect();
+    let _ = out.write_all(picker_screen(selector, &rows, chosen).as_bytes());
+    let _ = out.flush();
+}
+
+/// The bytes of one picker frame: the question, a row per candidate, and the way back up.
+///
+/// The selector was typed and every row is a place's name — data the machine was given — so both
+/// pass the one sanitisation boundary; the only control sequences in the frame are the picker's
+/// own (v0.7 §32.1, §32.2, ADR-1149).
+fn picker_screen(selector: &str, rows: &[String], chosen: usize) -> String {
     let mut screen = String::new();
     screen.push_str(&format!(
-        "\r\x1b[J`{selector}` names {} places — Up/Down to choose, Enter to go, Esc to stay\r\n",
-        candidates.len()
+        "\r\x1b[J`{}` names {} places — Up/Down to choose, Enter to go, Esc to stay\r\n",
+        ono_render::sanitise(selector),
+        rows.len()
     ));
-    for (index, candidate) in candidates.iter().enumerate() {
+    for (index, row) in rows.iter().enumerate() {
         // §39.1: the focused item must be legible without colour, so the cursor is a character.
         let cursor = if index == chosen { '>' } else { ' ' };
-        screen.push_str(&format!("{cursor} {}\r\n", candidate.row()));
+        screen.push_str(&format!("{cursor} {}\r\n", ono_render::sanitise(row)));
     }
     // Back to the first line of the drawing, so the next frame paints over this one.
-    screen.push_str(&format!("\x1b[{}A\r", candidates.len() + 1));
-    let _ = out.write_all(screen.as_bytes());
-    let _ = out.flush();
+    screen.push_str(&format!("\x1b[{}A\r", rows.len() + 1));
+    screen
 }
 
 /// Wipes the picker off the screen once it has answered.
@@ -1129,6 +1141,31 @@ mod tests {
     )]
 
     use super::*;
+
+    #[test]
+    fn should_draw_hostile_place_names_and_a_hostile_selector_inert_in_the_picker() {
+        // audit render-path.md S3: the picker wrote place names and the typed selector raw.
+        let rows = vec![
+            "nginx\u{1b}]0;pwned\u{7}   service".to_owned(),
+            "evil\u{202e}gpj\u{9b}2J   file".to_owned(),
+        ];
+        let screen = picker_screen("ng\u{1b}[31m", &rows, 0);
+        let own: Vec<&str> = vec!["\r\x1b[J", "\x1b[3A\r"];
+        let mut rest = screen.clone();
+        for sequence in own {
+            rest = rest.replacen(sequence, "", 1);
+        }
+        assert!(
+            !rest
+                .chars()
+                .any(|c| (c.is_control() && c != '\r' && c != '\n') || c == '\u{202e}'),
+            "only the picker's own sequences may reach the terminal: {screen:?}"
+        );
+        assert!(
+            rest.contains("nginx\\u{1b}]0;pwned"),
+            "and the name stays visible: {rest:?}"
+        );
+    }
 
     /// v0.4 §34: a slow provider may not cost the user the key that gets them out. Without the
     /// race this never returns, which is what the timeout turns into a failure rather than a hang.

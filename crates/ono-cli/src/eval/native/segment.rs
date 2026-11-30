@@ -52,7 +52,7 @@ pub fn claims(session: &mut Session, list: &StageList) -> bool {
 /// not redirected, and never for a background job (ADR-0057 point 2).
 #[must_use]
 pub fn adapts_at_terminal(session: &mut Session, list: &StageList) -> bool {
-    if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+    if !crate::terminal::capabilities().facts().stdout_is_tty {
         return false;
     }
     let Some(stage) = list.stages.last() else {

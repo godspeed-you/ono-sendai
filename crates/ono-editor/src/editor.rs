@@ -10,7 +10,7 @@ use ono_render::{Presentation, Theme, Token};
 
 use crate::buffer::LineBuffer;
 use crate::complete::{Completer, Completion, NoCompleter};
-use crate::frame::{Frame, RowDraft, candidate_lines, described_lines, display_char};
+use crate::frame::{Frame, RowDraft, candidate_lines, described_lines, display_cluster};
 use crate::highlight::{Highlighter, PlainHighlighter};
 use crate::key::KeyPress;
 use crate::keymap::{EditAction, Keymap};
@@ -229,6 +229,21 @@ impl Editor {
         }
     }
 
+    /// Inserts pasted text at the cursor, as text: a newline in it is a line break of the
+    /// statement being written, never a key that submits it (v0.7 §20.5, ADR-1145).
+    ///
+    /// The statement still follows the normal commit rules — Enter submits it when it is complete
+    /// — so pasting a script does not run it line by line behind the user's back. Carriage
+    /// returns become newlines, as a terminal's line discipline would have made them.
+    pub fn paste(&mut self, text: &str) -> Outcome {
+        self.clear_listing();
+        self.completion_offered = false;
+        let normalised = text.replace("\r\n", "\n").replace('\r', "\n");
+        self.buffer.insert_str(&normalised);
+        self.refresh_highlight();
+        Outcome::Continue
+    }
+
     /// Renders the editor's state for a terminal `width` display cells across.
     ///
     /// The lines are soft-wrapped at `width` and the cursor is reported in display cells, so a
@@ -255,9 +270,12 @@ impl Editor {
         let mut cursor_column = prompt_width;
         let mut cursor_placed = false;
         let mut span_index = 0;
-        let mut scratch = String::new();
 
-        for (offset, character) in self.buffer.text().char_indices() {
+        // By grapheme cluster, with the renderers' segmentation and width (v0.7 §20.3, §10.6).
+        let mut next_offset = 0;
+        for cluster in ono_render::graphemes(self.buffer.text()) {
+            let offset = next_offset;
+            next_offset += cluster.len();
             while span_index < self.highlight.len()
                 && (self.highlight[span_index].0.end() as usize) <= offset
             {
@@ -269,8 +287,10 @@ impl Editor {
                 .filter(|(span, _)| (span.start() as usize) <= offset)
                 .map_or(Token::Foreground, |(_, token)| *token);
 
-            if character == '\n' {
-                if offset == cursor {
+            let at_cursor =
+                offset == cursor || (offset < cursor && cursor < offset + cluster.len());
+            if cluster == "\n" {
+                if at_cursor {
                     cursor_row = rows.len() - 1;
                     cursor_column = column;
                     cursor_placed = true;
@@ -280,18 +300,18 @@ impl Editor {
                 continue;
             }
 
-            let (display, cells) = display_char(character, &mut scratch);
+            let (display, cells) = display_cluster(cluster);
             if column + cells > width && column > 0 {
                 rows.push(RowDraft::new(String::new()));
                 column = 0;
             }
-            if offset == cursor {
+            if at_cursor {
                 cursor_row = rows.len() - 1;
                 cursor_column = column;
                 cursor_placed = true;
             }
             if let Some(row) = rows.last_mut() {
-                row.push(display, token);
+                row.push(&display, token);
             }
             column += cells;
         }

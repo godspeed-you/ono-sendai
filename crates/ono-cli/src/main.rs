@@ -10,7 +10,6 @@ use ono_cli::report::Reporter;
 use ono_cli::session::Session;
 use ono_cli::{config, repl};
 use ono_core::ExitStatus;
-use ono_render::Presentation;
 
 fn main() -> ExitCode {
     let invocation = Invocation::from_args(std::env::args().skip(1));
@@ -41,7 +40,11 @@ fn main() -> ExitCode {
             ExitStatus::SUCCESS
         }
         Invocation::Usage(message) => {
-            ono_core::diagnostic!("{}: {message}", ono_core::SHORT_NAME);
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(&message)
+            );
             ono_core::diagnostic!("try `{} --help`", ono_core::SHORT_NAME);
             ExitStatus::USAGE
         }
@@ -60,9 +63,17 @@ fn main() -> ExitCode {
                     ExitStatus::SUCCESS
                 }
                 Err(error) => {
-                    ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+                    ono_core::diagnostic!(
+                        "{}: {}",
+                        ono_core::SHORT_NAME,
+                        ono_render::sanitise(error.message())
+                    );
                     if let Some(help) = error.help() {
-                        ono_core::diagnostic!("{}: {help}", ono_core::SHORT_NAME);
+                        ono_core::diagnostic!(
+                            "{}: {}",
+                            ono_core::SHORT_NAME,
+                            ono_render::sanitise(help)
+                        );
                     }
                     ExitStatus::FAILURE
                 }
@@ -104,7 +115,11 @@ fn main() -> ExitCode {
             let identity = match agent_identity(&agent_options) {
                 Ok(identity) => identity,
                 Err(error) => {
-                    ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+                    ono_core::diagnostic!(
+                        "{}: {}",
+                        ono_core::SHORT_NAME,
+                        ono_render::sanitise(error.message())
+                    );
                     return ExitCode::from(ExitStatus::FAILURE);
                 }
             };
@@ -137,7 +152,11 @@ fn main() -> ExitCode {
                     }
                     Ok(link) => declared.push(link),
                     Err(usage) => {
-                        ono_core::diagnostic!("{}: {usage}", ono_core::SHORT_NAME);
+                        ono_core::diagnostic!(
+                            "{}: {}",
+                            ono_core::SHORT_NAME,
+                            ono_render::sanitise(&usage)
+                        );
                         return ExitCode::from(ExitStatus::USAGE);
                     }
                 }
@@ -167,7 +186,11 @@ fn main() -> ExitCode {
                 let outbound = match agent_identity(&agent_options) {
                     Ok(identity) => std::sync::Arc::new(identity),
                     Err(error) => {
-                        ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+                        ono_core::diagnostic!(
+                            "{}: {}",
+                            ono_core::SHORT_NAME,
+                            ono_render::sanitise(error.message())
+                        );
                         return ExitCode::from(ExitStatus::FAILURE);
                     }
                 };
@@ -263,46 +286,27 @@ fn main() -> ExitCode {
 #[cfg(not(feature = "remote"))]
 fn not_in_build(flag: &str) -> ExitStatus {
     let error = ono_cli::absent::not_in_build(flag, ono_cli::absent::Tier::Remote);
-    Reporter::new(Presentation::choose(std::io::stderr().is_terminal(), &[])).error(&error);
+    ono_cli::terminal::reporter().error(&error);
     ono_cli::eval::status_for(&error)
 }
 
 /// Builds the session and reads configuration (ADR-0010).
 fn start(interactive: bool, options: &Options) -> (Session, Reporter) {
     let mut session = Session::new(interactive);
-    let presentation = Presentation::choose(
-        std::io::stderr().is_terminal(),
-        &[
-            (
-                "NO_COLOR",
-                session
-                    .env_var("NO_COLOR")
-                    .and_then(|v| v.to_str())
-                    .unwrap_or(""),
-            ),
-            (
-                "TERM",
-                session
-                    .env_var("TERM")
-                    .and_then(|v| v.to_str())
-                    .unwrap_or(""),
-            ),
-        ],
-    );
-    let presentation = if session.env_var("NO_COLOR").is_none() {
-        presentation
-    } else {
-        Presentation::Plain
-    };
-    let reporter = Reporter::new(presentation);
+    // The terminal capability record is built once, here, from the streams and the session's
+    // environment; the reporter that reads the configuration already honours it (ADR-1141).
+    ono_cli::terminal::install(&session);
+    let reporter = ono_cli::terminal::reporter();
     // A signal that ends the shell ends what it owns first (issue #303, ADR-0959).
     if let Err(error) = ono_cli::shutdown::on_termination(interactive) {
         reporter.error(&error);
     }
     config::load(&mut session, options, &reporter);
-    // The theme is only known once the configuration has been read, and the reporter that read
-    // it had to exist first — so the one the session keeps is themed afterwards (ADR-0332).
-    let reporter = reporter.with_theme(session.theme());
+    // The theme and the presentation settings are only known once the configuration has been
+    // read, and the reporter that read it had to exist first — so the one the session keeps is
+    // built afterwards (ADR-0332, ADR-1141).
+    ono_cli::terminal::publish(&mut session);
+    let reporter = ono_cli::terminal::reporter();
     (session, reporter)
 }
 
@@ -423,9 +427,13 @@ async fn serve_authenticated(
     let store = match authorization_store() {
         Ok(store) => store,
         Err(error) => {
-            ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(error.message())
+            );
             if let Some(help) = error.help() {
-                ono_core::diagnostic!("{}: {help}", ono_core::SHORT_NAME);
+                ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, ono_render::sanitise(help));
             }
             return ExitCode::from(ExitStatus::FAILURE);
         }
@@ -434,14 +442,22 @@ async fn serve_authenticated(
     let listener = match ono_remote::TlsListener::bind(address, identity).await {
         Ok(listener) => listener,
         Err(error) => {
-            ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(error.message())
+            );
             return ExitCode::from(ExitStatus::FAILURE);
         }
     };
     let bound = match listener.local_addr() {
         Ok(bound) => bound,
         Err(error) => {
-            ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(error.message())
+            );
             return ExitCode::from(ExitStatus::FAILURE);
         }
     };
@@ -463,7 +479,11 @@ async fn serve_authenticated(
         // connection without a restart, and read again by the revocation sweep of §12.5.
         .with_authorization_source(authorization_store);
     let error = agent.run().await;
-    ono_core::diagnostic!("{}: {}", ono_core::SHORT_NAME, error.message());
+    ono_core::diagnostic!(
+        "{}: {}",
+        ono_core::SHORT_NAME,
+        ono_render::sanitise(error.message())
+    );
     ExitCode::from(ExitStatus::FAILURE)
 }
 
@@ -556,8 +576,9 @@ fn print_startup_summary(
 /// a limit the operator narrowed (§55.2). `None` once the refusal has been said.
 #[cfg(feature = "remote")]
 fn configured_limits(options: &ono_cli::invocation::Options) -> Option<ono_protocol::Limits> {
-    let reporter = Reporter::new(Presentation::choose(std::io::stderr().is_terminal(), &[]));
     let mut session = Session::new(false);
+    ono_cli::terminal::install(&session);
+    let reporter = ono_cli::terminal::reporter();
     let mut problems = config::load_settings(&mut session, options, &reporter);
     // `--no-config` leaves the files out; the environment's ceilings still hold, as they did
     // before the files were read at all (ADR-1042, review COR-R1).
@@ -572,7 +593,7 @@ fn configured_limits(options: &ono_cli::invocation::Options) -> Option<ono_proto
             problems.len()
         );
         for problem in &problems {
-            ono_core::diagnostic!("{name}: {}", problem.message());
+            ono_core::diagnostic!("{name}: {}", ono_render::sanitise(problem.message()));
         }
         ono_core::diagnostic!(
             "{name}: fix the setting named above, or start with `ono --no-config --agent \

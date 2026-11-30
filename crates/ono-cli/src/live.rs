@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use ono_pipeline::{StreamEvent, ValueStream};
-use ono_render::{Layout, Presentation, Renderer, Theme, View};
+use ono_render::{Layout, Renderer, Theme, View};
 use ono_value::{ErrorValue, Value};
 
 /// How often the screen repaints at most. Spec §4.4 forbids animation for its own sake: a tick
@@ -168,7 +168,7 @@ fn repaint(
         &values,
         View::Table,
         theme,
-        Presentation::Terminal,
+        crate::terminal::profile().stdout(),
     );
 
     let mut out = std::io::stdout().lock();

@@ -45,6 +45,8 @@ fn isolated(dir: &Scratch) -> Shell {
             dir.path().join("ono").display().to_string(),
         )
         .env_remove("ONO_CONFIG")
+        // `NO_COLOR` is the environment layer's `render.color = never` (ADR-1142).
+        .env_remove("NO_COLOR")
         .env_remove("ONO_RENDER_TABLE_MAX_ROWS")
         .env_remove("ONO_LIMITS_MATERIALIZE_ITEMS")
         .env_remove("ONO_LIMITS_MATERIALIZE_BYTES")
@@ -1064,4 +1066,88 @@ fn should_list_one_key_for_the_history_ceiling() {
         "[{\"key\":\"limits.history_bytes_total\"}]",
         "reading the retired name answers the setting that replaced it"
     );
+}
+
+// --- the presentation settings of v0.7 §28 (ADR-1129, ADR-1142) ---------------------------------
+
+#[test]
+fn should_order_the_render_settings_invocation_environment_configuration() {
+    // v0.7 §28.4: deterministic, inspectable precedence. A file says `always`, `NO_COLOR` says
+    // `never` at the environment layer, and the command line says `auto`; `get config` names the
+    // layer that won each time.
+    let dir = scratch();
+    dir.write(
+        "ono/config.ono",
+        "set config render.color = always\nset config render.tty = rich\n",
+    );
+    let effective = |shell: Shell, key: &str| {
+        let run = shell
+            .args(["-c", &format!("get config {key} | to json")])
+            .run();
+        run.assert_success();
+        let setting = single(&run);
+        (text(&setting, "value"), text(&setting, "layer"))
+    };
+    assert_eq!(
+        effective(isolated(&dir), "render.color"),
+        ("always".to_owned(), "user".to_owned())
+    );
+    assert_eq!(
+        effective(isolated(&dir).env("NO_COLOR", "1"), "render.color"),
+        ("never".to_owned(), "environment".to_owned())
+    );
+    assert_eq!(
+        effective(
+            isolated(&dir).env("NO_COLOR", "1").args(["--color=auto"]),
+            "render.color"
+        ),
+        ("auto".to_owned(), "invocation".to_owned())
+    );
+    assert_eq!(
+        effective(isolated(&dir).args(["--plain"]), "render.tty"),
+        ("plain".to_owned(), "invocation".to_owned())
+    );
+    let all = isolated(&dir).args(["-c", "get config | to json"]).run();
+    all.assert_success();
+    assert!(
+        rows(&all)
+            .iter()
+            .all(|setting| !text(setting, "key").starts_with("console.")),
+        "no console.* key exists (v0.7 §28.1)"
+    );
+}
+
+#[test]
+fn should_start_with_a_bad_render_setting_and_say_so() {
+    // v0.7 §28.3 and ADR-0010: a configuration that sets every render key runs no command at
+    // startup, and a word a setting does not know is reported and never stops the shell.
+    let dir = scratch();
+    let marker = dir.path().join("ran");
+    dir.write(
+        "ono/config.ono",
+        format!(
+            "set config render.tty = plain\nset config render.color = sometimes\n\
+             set config render.unicode = off\nset config render.density = compact\n\
+             set config render.progress = off\nset config render.reduced_motion = true\n\
+             set config completion.guidance = false\n\
+             set config prompt.path = \"$(touch {})\"\n",
+            marker.display()
+        ),
+    );
+    let run = isolated(&dir)
+        .args(["-c", "get config render.color | to json"])
+        .run();
+    run.assert_success();
+    assert!(
+        run.stderr().contains("type.mismatch") && run.stderr().contains("render.color"),
+        "the bad word is reported: {}",
+        run.stderr()
+    );
+    let setting = single(&run);
+    assert_eq!(
+        text(&setting, "value"),
+        "auto",
+        "and the earlier layer stays in force"
+    );
+    assert!(!marker.exists(), "a setting runs nothing at startup");
 }

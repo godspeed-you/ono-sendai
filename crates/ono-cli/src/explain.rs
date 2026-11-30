@@ -226,7 +226,7 @@ fn plan(
     let registry = crate::eval::native::registry().map_err(Flow::Failed)?;
     // The last stage's consumer is whatever the shell's stdout is, and a plan that assumed a
     // terminal would promise interactive rendering to a script (spec v0.3 §1.4).
-    let stdout = if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+    let stdout = if crate::terminal::capabilities().facts().stdout_is_tty {
         ono_adapter::Stdout::Terminal
     } else {
         ono_adapter::Stdout::Stream

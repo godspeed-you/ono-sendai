@@ -110,11 +110,7 @@ pub fn run(
                 produced.values,
             )?;
             if let Some(failure) = produced.failure {
-                crate::report::Reporter::new(ono_render::Presentation::choose(
-                    std::io::IsTerminal::is_terminal(&std::io::stderr()),
-                    &[],
-                ))
-                .error(&failure);
+                crate::terminal::reporter().error(&failure);
                 return Ok(ExitStatus::FAILURE);
             }
             Ok(status)

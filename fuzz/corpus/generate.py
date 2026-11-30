@@ -267,5 +267,23 @@ put("system-decoders", "fstab.txt",
     "# a comment\nUUID=1234-5678 /            ext4 defaults 0 1\n"
     "/dev/sda1      /boot\\040efi  vfat umask=0077 0 2\ntmpfs /tmp tmpfs rw,nosuid 0 0\n")
 
+# ------------------------------------------------------- rendered-values
+# v0.7 §33.6: hostile control characters in values that reach a renderer. The first byte chooses
+# the width the value is laid out at; the rest is the value's text (ADR-1151).
+def rendered(width, text):
+    return bytes([width]) + (text.encode() if isinstance(text, str) else text)
+
+put("rendered-values", "csi-clear.bin", rendered(40, "nginx\x1b[2J\x1b[H"))
+put("rendered-values", "osc-title.bin", rendered(80, "a\x1b]0;pwned\x07b"))
+put("rendered-values", "osc52-clipboard.bin", rendered(80, "\x1b]52;c;cm0gLXJmIH4=\x07"))
+put("rendered-values", "osc8-hyperlink.bin", rendered(60, "\x1b]8;;https://evil.example\x1b\\click\x1b]8;;\x1b\\"))
+put("rendered-values", "c1-csi.bin", rendered(30, "\xc2\x9b31m\xc2\x9d0;t\xc2\x9c"))
+put("rendered-values", "bare-escape.bin", rendered(12, "tail\x1b"))
+put("rendered-values", "c0-forged-row.bin", rendered(80, "evil\nroot      1\r\x08\x7f"))
+put("rendered-values", "bidi-override.bin", rendered(50, "invoice‮fdp.exe⁦x⁩"))
+put("rendered-values", "zero-width.bin", rendered(20, "ng​inx﻿­ "))
+put("rendered-values", "emoji-and-cjk.bin", rendered(7, "\U0001f468‍\U0001f469‍\U0001f467 日本語 café"))
+put("rendered-values", "invalid-utf8.bin", rendered(9, b"\xff\xfe\x1b[31m\xc0\x80"))
+
 total = sum(1 for _ in (ROOT / "corpus").rglob("*") if _.is_file())
 print(f"{total} seed files under {ROOT / 'corpus'}")

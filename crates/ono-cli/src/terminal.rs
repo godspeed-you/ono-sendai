@@ -1,0 +1,209 @@
+//! The session's terminal: its capability record, built once, and the presentation profile the
+//! settings derive from it (v0.7 §3.5, §4.1, §20; ADR-1128; ADR-1141).
+//!
+//! Every decision about how much decoration human output gets is answered here — colour, markers,
+//! cursor movement, the width a view is laid out for, whether the terminal is asked where its
+//! cursor is — so no other module reads `TERM`, `NO_COLOR` or `COLUMNS`, or probes a stream for
+//! being a terminal to decide presentation.
+//!
+//! The record is published process-wide, the way the prompt's spatial and temporal snapshots
+//! are (ADR-1032): a note reported from deep inside the evaluator, a live table and a job's
+//! failure have no session in hand, and before this they each chose a presentation of their own
+//! from an empty environment.
+
+use std::io::IsTerminal;
+use std::sync::{OnceLock, PoisonError, RwLock};
+
+use ono_render::{
+    ColorPreference, Density, Preferences, ProgressPreference, TerminalCapabilities, TerminalFacts,
+    TerminalProfile, Theme, TtyPreference, UnicodePreference,
+};
+
+use crate::report::Reporter;
+use crate::session::Session;
+use crate::settings::Settings;
+
+/// What the session published: the record, the preferences in force and the theme.
+#[derive(Debug, Clone)]
+struct Published {
+    capabilities: TerminalCapabilities,
+    preferences: Preferences,
+    theme: Theme,
+}
+
+fn published() -> &'static RwLock<Option<Published>> {
+    static PUBLISHED: OnceLock<RwLock<Option<Published>>> = OnceLock::new();
+    PUBLISHED.get_or_init(|| RwLock::new(None))
+}
+
+/// The facts about this process's standard streams, and the terminal's size where standard output
+/// is one.
+#[must_use]
+pub fn facts(interactive: bool) -> TerminalFacts {
+    let stdout_is_tty = std::io::stdout().is_terminal();
+    TerminalFacts {
+        stdin_is_tty: std::io::stdin().is_terminal(),
+        stdout_is_tty,
+        stderr_is_tty: std::io::stderr().is_terminal(),
+        interactive,
+        size: measured(),
+    }
+}
+
+/// The terminal's size as it reports it now, where any standard stream is a terminal.
+fn measured() -> Option<(usize, usize)> {
+    ono_editor::window_size()
+}
+
+/// Builds the session's capability record from its streams and its environment.
+#[must_use]
+pub fn detect(session: &Session) -> TerminalCapabilities {
+    let environment: Vec<(String, String)> = [
+        "TERM",
+        "COLORTERM",
+        "COLUMNS",
+        "LINES",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LANG",
+    ]
+    .iter()
+    .filter_map(|name| {
+        session
+            .env_var(name)
+            .map(|value| ((*name).to_owned(), value.to_string_lossy().into_owned()))
+    })
+    .collect();
+    let borrowed: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    TerminalCapabilities::detect(facts(session.is_interactive()), &borrowed)
+}
+
+/// The presentation preferences the settings hold (`render.*`, `completion.guidance`).
+#[must_use]
+pub fn preferences(settings: &Settings) -> Preferences {
+    let word = |key: &str| settings.text(key).unwrap_or("");
+    let mut preferences = Preferences::default();
+    if let Some(tty) = TtyPreference::from_word(word("render.tty")) {
+        preferences.tty = tty;
+    }
+    if let Some(color) = ColorPreference::from_word(word("render.color")) {
+        preferences.color = color;
+    }
+    if let Some(unicode) = UnicodePreference::from_word(word("render.unicode")) {
+        preferences.unicode = unicode;
+    }
+    if let Some(density) = Density::from_word(word("render.density")) {
+        preferences.density = density;
+    }
+    if let Some(progress) = ProgressPreference::from_word(word("render.progress")) {
+        preferences.progress = progress;
+    }
+    preferences.reduced_motion = settings.flag("render.reduced_motion").unwrap_or(false);
+    preferences.guidance = settings.flag("completion.guidance").unwrap_or(true);
+    preferences
+}
+
+/// Builds the session's capability record from its streams and environment and publishes it with
+/// the settings' preferences, which are the defaults until the configuration is read.
+///
+/// Called once, when the session starts; [`publish`] follows whenever a setting the profile reads
+/// changes.
+pub fn install(session: &Session) {
+    let capabilities = detect(session);
+    let preferences = preferences(session.settings());
+    let theme = Theme::clone(session.theme());
+    *published().write().unwrap_or_else(PoisonError::into_inner) = Some(Published {
+        capabilities,
+        preferences,
+        theme,
+    });
+}
+
+/// Re-reads the preferences and the theme from `session` and publishes them over the record
+/// [`install`] built. The session's theme is given the colour depth the profile allows, so every
+/// renderer that paints with it paints for this terminal (v0.7 §20.1).
+pub fn publish(session: &mut Session) {
+    let preferences = preferences(session.settings());
+    let capabilities = {
+        let held = published().read().unwrap_or_else(PoisonError::into_inner);
+        held.as_ref().map(|held| held.capabilities.clone())
+    }
+    .unwrap_or_else(|| detect(session));
+    let depth = TerminalProfile::derive(&capabilities, &preferences).color_depth();
+    let theme = Theme::clone(session.theme()).with_depth(depth);
+    session.set_theme(theme.clone());
+    *published().write().unwrap_or_else(PoisonError::into_inner) = Some(Published {
+        capabilities,
+        preferences,
+        theme,
+    });
+}
+
+/// What was published, or — for a caller in a process no session published in, such as a test
+/// that builds a session of its own — the record the process's own streams and environment give,
+/// with every preference at its default.
+fn current() -> Published {
+    if let Some(held) = published()
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        return held.clone();
+    }
+    let environment: Vec<(String, String)> = std::env::vars().collect();
+    let borrowed: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    Published {
+        capabilities: TerminalCapabilities::detect(facts(false), &borrowed),
+        preferences: Preferences::default(),
+        theme: Theme::default(),
+    }
+}
+
+/// The session's terminal capability record, at the terminal's current size.
+#[must_use]
+pub fn capabilities() -> TerminalCapabilities {
+    current().capabilities.resized(measured())
+}
+
+/// The session's TTY presentation profile, at the terminal's current size.
+#[must_use]
+pub fn profile() -> TerminalProfile {
+    let held = current();
+    TerminalProfile::derive(&held.capabilities.resized(measured()), &held.preferences)
+}
+
+/// The theme every renderer paints with, at the depth the profile allows.
+#[must_use]
+pub fn theme() -> Theme {
+    current().theme
+}
+
+/// The one reporter of the session: standard error's presentation and the session's theme.
+///
+/// Every note, notice and failure the shell reports goes through one of these, so `NO_COLOR`,
+/// `--plain`, `TERM=dumb` and the configured theme hold for a stream failure deep in a pipeline
+/// as they do for the top-level error (ADR-1128).
+#[must_use]
+pub fn reporter() -> Reporter {
+    let held = current();
+    let profile = TerminalProfile::derive(&held.capabilities, &held.preferences);
+    Reporter::new(profile.stderr()).with_theme(&held.theme)
+}
+
+/// Records that the terminal left a cursor-position question unanswered, so it is not asked
+/// again this session (v0.7 §30.5).
+pub fn cursor_position_unanswered() {
+    if let Some(held) = published()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        held.capabilities.cursor_position_unanswered();
+    }
+}

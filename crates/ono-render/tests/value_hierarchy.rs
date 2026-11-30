@@ -88,11 +88,7 @@ fn should_draw_the_hierarchy_with_tree_guides_when_a_person_reads_it() {
 
 #[test]
 fn should_keep_the_table_of_the_roots_when_the_output_is_not_read_by_a_person() {
-    for presentation in [
-        Presentation::Pipe,
-        Presentation::Redirect,
-        Presentation::Script,
-    ] {
+    for presentation in [Presentation::Pipe, Presentation::Redirect] {
         let drawn = lines(presentation, 80).join("\n");
         assert!(
             drawn.contains("init") && drawn.contains("kthreadd") && !drawn.contains("sshd"),

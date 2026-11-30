@@ -554,11 +554,7 @@ pub(super) fn run_stage_list(
         let produced = crate::plugins::run(session, request, &words)?;
         let status = super::native::run_seeded(session, list, source, produced.values)?;
         if let Some(failure) = produced.failure {
-            crate::report::Reporter::new(ono_render::Presentation::choose(
-                std::io::IsTerminal::is_terminal(&std::io::stderr()),
-                &[],
-            ))
-            .error(&failure);
+            crate::terminal::reporter().error(&failure);
             return Ok(ExitStatus::FAILURE);
         }
         return Ok(status);

@@ -11,10 +11,12 @@ run: |
   export ONO_CONFIG_DIR=/tmp/theme-config
   mkdir -p "$ONO_CONFIG_DIR/themes"
 
-  # `ono` on a terminal of its own, with the escapes made visible.
+  # `ono` on a terminal of its own, with the escapes made visible. The terminal says it has 256
+  # colours: a theme is written in that palette, and a terminal that names none is given the
+  # sixteen ANSI colours (ADR-1141), which would prove the downgrade rather than the theme.
   painted() {
     printf '%s\n' "$1" > /tmp/theme-script.ono
-    script --quiet --return --command "ono /tmp/theme-script.ono" /dev/null 2>/dev/null | cat -v
+    TERM=xterm-256color script --quiet --return --command "ono /tmp/theme-script.ono" /dev/null 2>/dev/null | cat -v
   }
 
   write_theme() {

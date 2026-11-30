@@ -1,0 +1,26 @@
+# Issue #228, v0.7 §20.3: "Rendering MUST use a consistent implementation for grapheme and display
+# width" — ASCII, accented Latin (decomposed: e + combining acute), CJK and an emoji ZWJ sequence
+# are each measured in the cells a terminal draws them in, so the next column of a table starts in
+# the same column on every row (ADR-1143). The expected padding is computed by hand: the widest
+# name is six cells wide, so KIND starts at cell 8.
+case: one display width lines up ASCII, accented Latin, CJK and emoji in a table
+timeout: 60
+run: |
+  unset NO_COLOR
+  export COLUMNS=80
+  dir=/tmp/widths && mkdir -p "$dir"
+  cafe="$(printf 'cafe\314\201')"
+  family="$(printf '\360\237\221\250\342\200\215\360\237\221\251\342\200\215\360\237\221\247')"
+  touch "$dir/abcdef" "$dir/日本語" "$dir/$cafe" "$dir/$family"
+  ono -c "get dir $dir | select name kind" > /tmp/widths.out 2>&1
+  row() { grep -qxF -- "$1" /tmp/widths.out && echo "PROVED $2" || { echo "FAILED $2"; cat -A /tmp/widths.out; }; }
+  row "abcdef  file" ascii-six-cells
+  row "日本語  file" cjk-two-cells-each
+  row "$cafe    file" combining-mark-no-cell
+  row "$family      file" emoji-sequence-two-cells
+exit: 0
+stdout-contains: PROVED ascii-six-cells
+stdout-contains: PROVED cjk-two-cells-each
+stdout-contains: PROVED combining-mark-no-cell
+stdout-contains: PROVED emoji-sequence-two-cells
+stdout-not-contains: FAILED

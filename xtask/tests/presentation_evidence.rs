@@ -1701,3 +1701,91 @@ fn should_find_no_ad_hoc_column_layout_outside_the_renderer() {
     );
     assert!(padded_columns("format!(\"{a} {b:?} {c:.1}\")").is_empty());
 }
+
+// --- #228: no terminal check outside the capability layer -----------------------------------------
+
+/// The reads that decide presentation, which only the capability layer may make (v0.7 §20.1,
+/// §48.4's exit criterion, ADR-1128, ADR-1141).
+const TERMINAL_CHECKS: [&str; 10] = [
+    "\"TERM\"",
+    "\"NO_COLOR\"",
+    "\"COLUMNS\"",
+    "\"LINES\"",
+    "\"COLORTERM\"",
+    "\"LC_ALL\"",
+    "\"LC_CTYPE\"",
+    "\"LANG\"",
+    "Presentation::choose",
+    "is_terminal(",
+];
+
+/// The places outside `terminal.rs` that may name one, each with the reason it is not a
+/// presentation decision.
+const ALLOWED_CHECKS: [(&str, &str); 3] = [
+    // Whether `ono` with no arguments is a conversation or a script on stdin is the invocation's
+    // decision, made before a session exists (ADR-0010).
+    (
+        "crates/ono-cli/src/main.rs",
+        "std::io::stdin().is_terminal()",
+    ),
+    // `NO_COLOR` is the environment layer of a setting, `render.color` (ADR-1129, ADR-1147).
+    (
+        "crates/ono-cli/src/settings.rs",
+        ".get(OsStr::new(\"NO_COLOR\"))",
+    ),
+    // A child's locale, set for a program the shell runs; nothing about the terminal is read.
+    ("crates/ono-cli/src/session.rs", ".env(\"LC_ALL\", \"C\")"),
+];
+
+fn rust_files(directory: &Path, found: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(directory).expect("a readable source directory") {
+        let path = entry.expect("a directory entry").path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn should_find_no_terminal_check_outside_the_capability_layer() {
+    let root = repo();
+    let mut files = Vec::new();
+    rust_files(&root.join("crates/ono-cli/src"), &mut files);
+    let mut found = Vec::new();
+    for file in files {
+        let relative = file
+            .strip_prefix(&root)
+            .expect("inside the repository")
+            .display()
+            .to_string();
+        if relative == "crates/ono-cli/src/terminal.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).expect("a readable source file");
+        for (number, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            for check in TERMINAL_CHECKS {
+                if !code.contains(check) {
+                    continue;
+                }
+                let allowed = ALLOWED_CHECKS
+                    .iter()
+                    .any(|(path, line)| *path == relative && code.contains(line));
+                if !allowed {
+                    found.push(format!("{relative}:{}: {}", number + 1, code));
+                }
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a terminal check outside crates/ono-cli/src/terminal.rs — read the session's capability \
+         record or profile instead (ADR-1141):\n{}",
+        found.join("\n")
+    );
+}

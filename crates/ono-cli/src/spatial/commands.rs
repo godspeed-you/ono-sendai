@@ -1406,8 +1406,11 @@ pub async fn resolved_place_at(
     }
     // §27.2: "Interactive ambiguity opens a picker." §29.3: a script never sees one, so the same
     // resolution turns into `spatial.ambiguous_selector` wherever there is nobody to ask.
+    // The picker repaints in place, so a terminal whose cursor may not be moved — `TERM=dumb`,
+    // `--plain` — gets the refusal and its candidate list instead (v0.7 §4.8, ADR-1144).
     if let ono_spatial_query::Resolution::Ambiguous(candidates) = &resolution
         && crate::spatial::at_terminal()
+        && !crate::spatial::interactive::terminal_is_dumb()
         && let Some(chosen) = crate::spatial::interactive::pick(selector, candidates)
         && let Some(candidate) = candidates.get(chosen)
     {
