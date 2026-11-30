@@ -40,7 +40,7 @@ a file while stdin was a terminal (`ono > file`), which wrote cursor motion into
 - A dumb terminal and a redirected session receive no escape sequence from Ono at all.
 - Completion, history recall and highlighting are not available without cursor movement — the
   price of a terminal that cannot be driven, and the same as `bash` at `TERM=dumb`.
-- Tests: `crates/ono-cli/tests/terminal_presentation.rs` (`TERM=dumb`, `--plain`, stdout
+- Tests: `crates/ono-cli/tests/presentation_pty.rs` (`TERM=dumb`, `--plain`, stdout
   redirected from a terminal, `NO_COLOR` and `--plain` notes inside a pipeline, colour into a
   pipe only on `--color=always`).
 

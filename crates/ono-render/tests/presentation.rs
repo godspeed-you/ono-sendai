@@ -9,7 +9,7 @@ use ono_render::{Presentation, Style, Theme, Token};
 #[test]
 fn should_offer_colour_only_to_a_terminal_and_markers_only_to_a_person_without_colour() {
     // Spec §4.6: a pipe gets structure, never decoration. Choosing which destination a stream is
-    // belongs to the terminal profile (ADR-1141; `tests/terminal_capabilities.rs`).
+    // belongs to the terminal profile (ADR-1141; `tests/capabilities.rs`).
     assert!(Presentation::Terminal.allows_color());
     assert!(!Presentation::Terminal.marks());
     assert!(!Presentation::Plain.allows_color());

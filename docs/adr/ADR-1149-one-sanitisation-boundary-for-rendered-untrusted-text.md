@@ -48,7 +48,7 @@ The audit listed seventeen render paths that bypass the boundary altogether (`re
 ## Consequences
 
 - A KUANG/11 view that sent a control character now shows `\u{1b}` where it showed a blank.
-- Tests: `crates/ono-render/tests/sanitisation.rs` (CSI, OSC incl. 52 and 8, bare ESC, C0, C1, DEL,
+- Tests: `crates/ono-render/tests/sanitise.rs` (CSI, OSC incl. 52 and 8, bare ESC, C0, C1, DEL,
   bidi, zero-width; emoji, flags and RTL text untouched), the bypass tests of ADR-1150, and the
   fuzz target of ADR-1151.
 

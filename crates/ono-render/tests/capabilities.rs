@@ -161,7 +161,7 @@ fn should_colour_even_a_pipe_when_colour_is_forced() {
 }
 
 #[test]
-fn should_choose_the_same_profile_every_time_for_the_same_inputs() {
+fn should_select_the_same_profile_from_the_same_facts() {
     let mut preferences = Preferences::default();
     for facts in [at_a_terminal(), redirected()] {
         for environment in [CAPABLE, &[("TERM", "dumb")][..], &[][..]] {
@@ -226,7 +226,7 @@ fn should_read_the_width_columns_states_before_the_terminals_own() {
 }
 
 #[test]
-fn should_never_offer_hyperlinks_or_focus_events_that_nothing_detects() {
+fn should_emit_a_hyperlink_only_when_detected_and_enabled() {
     // v0.7 §20.4: OSC 8 only when detected and enabled; v0.7 detects none (ADR-1141).
     let capabilities = TerminalCapabilities::detect(at_a_terminal(), CAPABLE);
     assert!(!capabilities.hyperlinks());
@@ -280,7 +280,7 @@ fn should_show_progress_statically_when_motion_is_reduced() {
 }
 
 #[test]
-fn should_place_widths_in_one_centralised_set_of_tiers() {
+fn should_compact_at_the_documented_width_tiers() {
     // v0.7 §9.4: thresholds MUST be centralized and deterministic.
     assert_eq!(WidthTier::of(120, Density::Normal), WidthTier::Full);
     assert_eq!(WidthTier::of(80, Density::Normal), WidthTier::Full);
@@ -313,4 +313,39 @@ fn should_open_an_interactive_view_only_where_keys_are_read_and_the_cursor_moves
     assert!(
         !profile(at_a_terminal(), &[("TERM", "dumb")], Preferences::default()).interactive_views()
     );
+}
+
+#[test]
+fn should_choose_the_safer_value_for_an_unknown_capability() {
+    // v0.7 §20.2: "If a capability is not known, Ono SHOULD choose the safer fallback."
+    // A terminal that names itself `unknown` promises nothing; one that names nothing at all is
+    // given the least colour; an unknown size is the assumed one; a locale that promises nothing
+    // gets ASCII; a terminal that has not been asked has no focus events or hyperlinks.
+    let unknown = TerminalCapabilities::detect(at_a_terminal(), &[("TERM", "unknown")]);
+    assert_eq!(unknown.color_depth(), ColorDepth::None);
+    assert!(!unknown.cursor_addressing());
+    let unnamed = TerminalCapabilities::detect(
+        TerminalFacts {
+            size: None,
+            ..at_a_terminal()
+        },
+        &[],
+    );
+    assert_eq!(
+        unnamed.color_depth(),
+        ColorDepth::Ansi16,
+        "the least colour, not the most"
+    );
+    assert_eq!(
+        unnamed.unicode(),
+        UnicodeLevel::Ascii,
+        "no locale, no promise of UTF-8"
+    );
+    assert_eq!(unnamed.width(), 80, "an unknown size is the assumed width");
+    assert_eq!(
+        unnamed.height(),
+        None,
+        "and an unknown height stays unknown"
+    );
+    assert!(!unnamed.focus_events() && !unnamed.hyperlinks());
 }

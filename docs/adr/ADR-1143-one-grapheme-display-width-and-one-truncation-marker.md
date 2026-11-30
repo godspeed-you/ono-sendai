@@ -41,7 +41,7 @@ characters, against §10.6.
 ## Consequences
 
 - Renderer snapshots that cut a line now show `...` (spatial `widths.rs` at 40 columns).
-- Tests: `crates/ono-render/tests/display_width.rs` (ASCII, accented Latin, CJK, combining marks,
+- Tests: `crates/ono-render/tests/width.rs` (ASCII, accented Latin, CJK, combining marks,
   emoji and ZWJ sequences, ambiguous width; truncation never overruns or splits),
   `crates/ono-editor/tests/graphemes_and_paste.rs` (caret), `crates/ono-cli/tests/diagnostic_width.rs`,
   and the marker tests of each domain renderer.

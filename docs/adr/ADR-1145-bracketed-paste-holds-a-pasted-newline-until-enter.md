@@ -30,7 +30,7 @@ and commit rules."
 ## Consequences
 
 - Tests: `crates/ono-editor/tests/graphemes_and_paste.rs` (a paste inserts text and does not
-  submit; Enter submits it under the normal rule), `crates/ono-cli/tests/terminal_presentation.rs`
+  submit; Enter submits it under the normal rule), `crates/ono-cli/tests/presentation_pty.rs`
   (PTY: a pasted newline runs nothing until Enter; paste mode is off before the command runs),
   acceptance case 506.
 

@@ -280,3 +280,63 @@ fn should_still_let_a_configuration_file_set_a_value() {
     run.assert_success();
     assert!(run.stdout().contains("probe=yes"), "{:?}", run.stdout());
 }
+
+#[test]
+fn should_accept_the_presentation_flags() {
+    // v0.7 §4.6, §39.1, ADR-1129: `--plain`, `--no-color`, `--color=auto|always|never` and `--rich`
+    // are accepted before `-c`, are in the usage text, set `render.tty` / `render.color` at the
+    // invocation layer, and there is no `--console` mode.
+    for flags in [
+        &["--plain"][..],
+        &["--rich"][..],
+        &["--no-color"][..],
+        &["--color=auto"][..],
+        &["--color=always"][..],
+        &["--color=never"][..],
+        &["--color", "never"][..],
+    ] {
+        let run = Shell::new()
+            .args(flags.iter().copied().chain(["-c", "echo accepted"]))
+            .run();
+        run.assert_success();
+        assert_eq!(
+            run.stdout().trim(),
+            "accepted",
+            "{flags:?}: {}",
+            run.stderr()
+        );
+    }
+    let usage = Shell::new().args(["--help"]).run();
+    for flag in ["--plain", "--rich", "--no-color", "--color="] {
+        assert!(usage.stdout().contains(flag), "`--help` names {flag}");
+    }
+    let layer = Shell::new()
+        .env_remove("NO_COLOR")
+        .args([
+            "--plain",
+            "--no-color",
+            "-c",
+            "get config render. | to json",
+        ])
+        .run();
+    layer.assert_success();
+    for (key, value) in [("render.tty", "plain"), ("render.color", "never")] {
+        let record = layer
+            .stdout()
+            .split("},")
+            .find(|record| record.contains(&format!("\"key\":\"{key}\"")))
+            .unwrap_or_default();
+        assert!(
+            record.contains(&format!("\"value\":\"{value}\""))
+                && record.contains("\"layer\":\"invocation\""),
+            "{key} = {value} at the invocation layer: {record}"
+        );
+    }
+    let console = Shell::new().args(["--console", "-c", "true"]).run();
+    assert_eq!(
+        console.status().code(),
+        2,
+        "there is no --console mode: {}",
+        console.stderr()
+    );
+}

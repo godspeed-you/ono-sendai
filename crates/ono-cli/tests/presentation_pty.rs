@@ -80,7 +80,7 @@ fn cursor_control(text: &str) -> Option<String> {
 }
 
 #[test]
-fn should_emit_neither_colour_nor_cursor_movement_at_a_dumb_terminal() {
+fn should_emit_no_cursor_movement_at_a_dumb_terminal() {
     // v0.7 §4.8: "For TERM=dumb, Ono MUST use a plain, line-oriented presentation and MUST NOT
     // emit color or cursor movement" — the prompt and the editor included.
     let dir = scratch();
@@ -229,7 +229,7 @@ fn should_keep_an_interactive_session_line_oriented_when_plain_is_asked_for() {
 }
 
 #[test]
-fn should_hold_a_pasted_newline_until_enter_and_release_paste_mode_before_running() {
+fn should_not_submit_a_pasted_newline() {
     // v0.7 §20.5: pasted multiline text follows the normal commit rules — a pasted newline must
     // not execute by itself. §43.4: the program that runs finds the terminal without a mode Ono
     // switched on for its own editor.
@@ -263,7 +263,7 @@ fn should_hold_a_pasted_newline_until_enter_and_release_paste_mode_before_runnin
 }
 
 #[test]
-fn should_tell_a_child_only_the_terminal_it_really_has() {
+fn should_pass_the_child_the_terminal_it_really_has() {
     // v0.7 §43.4: Ono MUST NOT claim a terminal capability to children it has not made
     // available — it passes the session's own TERM and adds no colour or size claim.
     let dir = scratch();
@@ -317,4 +317,37 @@ fn should_write_no_escape_sequence_into_a_pipe_unless_colour_is_forced() {
         refused.stdout().contains("\u{1b}["),
         "the command line outranks NO_COLOR"
     );
+}
+
+#[test]
+fn should_keep_the_layout_and_markers_without_colour() {
+    // ADR-1128 decision 4: NO_COLOR turns colour off and nothing else. The editor still edits in
+    // place, and a meaning a hue carried arrives as ADR-0558's marker instead (`ok` for success).
+    let dir = scratch();
+    let mut shell = at_a_terminal(
+        dir.path(),
+        &[],
+        &[("TERM", "xterm-256color"), ("NO_COLOR", "1")],
+    );
+    let prompt = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    shell
+        .write_all(b"set config render.table.max_rows = 7 | where true\r")
+        .expect("input");
+    let answer = support::read_until(&mut shell, "success", Duration::from_secs(10));
+    shell.write_all(b"exit\r").expect("input");
+    let seen = format!("{prompt}{answer}{}", everything(&mut shell));
+    assert!(
+        cursor_control(&seen).is_some(),
+        "the rich editor still repaints in place: {seen:?}"
+    );
+    assert!(
+        seen.contains("ok success"),
+        "the success marker carries what the colour did: {seen:?}"
+    );
+    let painted = seen.match_indices("\u{1b}[").any(|(at, _)| {
+        let tail = &seen[at + 2..];
+        tail.find(|c: char| !c.is_ascii_digit() && c != ';')
+            .is_some_and(|end| tail[end..].starts_with('m'))
+    });
+    assert!(!painted, "no SGR colour reached the terminal: {seen:?}");
 }

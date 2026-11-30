@@ -124,3 +124,37 @@ fn should_fit_text_to_exactly_the_width_asked_for() {
     assert_eq!(display_width(&fit("日本語テキスト", 9)), 9);
     assert_eq!(pad("日本", 6), "日本  ");
 }
+
+#[test]
+fn should_measure_every_script_of_the_matrix_the_same_way_everywhere() {
+    // v0.7 §20.3: one measure for the cell count, the cut, the padding and the table layout. A
+    // column laid out over every script of the matrix lines up: each row is as wide as the header.
+    use ono_render::{Cell, Column, Layout, Table};
+    let matrix = [
+        ("ASCII", "nginx", 5),
+        ("accented Latin", "cafe\u{301}", 4),
+        ("CJK", "日本語", 6),
+        ("combining marks", "a\u{300}\u{301}", 1),
+        ("emoji", "👨\u{200d}👩\u{200d}👧", 2),
+        ("ambiguous width", "½→—", 3),
+    ];
+    let mut table = Table::new(vec![Column::new("NAME"), Column::new("NEXT")]);
+    for (script, text, cells) in matrix {
+        assert_eq!(display_width(text), cells, "{script}: {text:?}");
+        assert_eq!(display_width(&pad(text, 8)), 8, "{script} pads to the cell");
+        assert_eq!(fit(text, cells), text, "{script} fits its own width");
+        table.push_row(vec![Cell::new(text), Cell::new("|")]);
+    }
+    let lines = Layout::new(80).render(&table);
+    let bar = |line: &str| display_width(&line[..line.find('|').expect("the marker column")]);
+    let header = lines[0]
+        .find("NEXT")
+        .map(|at| display_width(&lines[0][..at]));
+    for line in &lines[1..] {
+        assert_eq!(
+            Some(bar(line)),
+            header,
+            "the next column lines up after {line:?}"
+        );
+    }
+}

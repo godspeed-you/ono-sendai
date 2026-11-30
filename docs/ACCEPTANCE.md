@@ -3842,62 +3842,62 @@ Conventions this subsection relies on:
 
 #### 4.13.3 Terminal capabilities, controls and configuration (§4, §9.4–§9.6, §20, §28, §39.1, §43.4; #228)
 
-- [ ] **One terminal capability record, built once per session.** `TerminalCapabilities` in
+- [x] **One terminal capability record, built once per session.** `TerminalCapabilities` in
       `ono-render` holds colour depth, Unicode level, cursor addressing, region clearing, bracketed
       paste, focus events, hyperlinks, width and height, plus which of stdin, stdout and stderr are
       terminals; it is built from the session environment, and an unknown capability takes the
       safer value (ADR-1128, §20.1, §20.2, #228) —
-      crates/ono-render/tests/capabilities.rs::should_choose_the_safer_value_for_an_unknown_capability.
-- [ ] **Selection is deterministic over its inputs.** `TERM=dumb`, an empty `TERM`, no terminal,
+      `crates/ono-render/tests/capabilities.rs::should_choose_the_safer_value_for_an_unknown_capability`.
+- [x] **Selection is deterministic over its inputs.** `TERM=dumb`, an empty `TERM`, no terminal,
       `NO_COLOR`, `--plain` and `--color=always` each select the documented profile, and the same
       inputs always select the same one (§4.1, §4.7, #228) —
-      crates/ono-render/tests/capabilities.rs::should_select_the_same_profile_from_the_same_facts,
+      `crates/ono-render/tests/capabilities.rs::should_select_the_same_profile_from_the_same_facts`,
       case `504-capabilities-from-the-session-environment`.
-- [ ] **`TERM=dumb` is plain and line-oriented.** At `TERM=dumb` the shell, the prompt, the editor
+- [x] **`TERM=dumb` is plain and line-oriented.** At `TERM=dumb` the shell, the prompt, the editor
       and every view emit no colour and no cursor movement, whatever `render.*` says (§4.8, #228) —
-      crates/ono-cli/tests/presentation_pty.rs::should_emit_no_cursor_movement_at_a_dumb_terminal,
+      `crates/ono-cli/tests/presentation_pty.rs::should_emit_no_cursor_movement_at_a_dumb_terminal`,
       case `500-term-dumb-is-plain-and-still`.
-- [ ] **`NO_COLOR` removes colour and keeps the layout.** At a `NO_COLOR` terminal, output keeps
+- [x] **`NO_COLOR` removes colour and keeps the layout.** At a `NO_COLOR` terminal, output keeps
       the rich layout and ADR-0558's markers and has no SGR colour (ADR-1128, §29.1, #228) —
-      crates/ono-cli/tests/presentation_pty.rs::should_keep_the_layout_and_markers_without_colour,
+      `crates/ono-cli/tests/presentation_pty.rs::should_keep_the_layout_and_markers_without_colour`,
       case `501-no-color-keeps-the-layout`.
-- [ ] **The explicit controls exist.** `--plain`, `--no-color` and `--color=auto|always|never` (and
+- [x] **The explicit controls exist.** `--plain`, `--no-color` and `--color=auto|always|never` (and
       `--rich`, if offered) are in the usage text and the generated reference, set `render.tty` and
       `render.color` at the invocation layer, and no `--console` exists (§4.6, §39.1, ADR-1129,
-      #228) — crates/ono-cli/tests/invocation.rs::should_accept_the_presentation_flags,
+      #228) — `crates/ono-cli/tests/invocation.rs::should_accept_the_presentation_flags`,
       case `502-plain-and-color-flags`.
-- [ ] **The render settings are typed, inspectable and ordered.** `render.tty`, `render.color`,
+- [x] **The render settings are typed, inspectable and ordered.** `render.tty`, `render.color`,
       `render.unicode`, `render.density`, `render.progress`, `render.reduced_motion` and
       `completion.guidance` are in the settings catalogue and `config-setting.v1`; `get config`
       shows each one's layer, `NO_COLOR` as an environment-layer `render.color=never`; invocation
       outranks environment outranks configuration; no `console.*` key exists (§28.1, §28.2, §28.4,
-      ADR-1129, #228) — crates/ono-cli/tests/meta_config.rs::should_order_the_render_settings_invocation_environment_configuration,
+      ADR-1129, #228) — `crates/ono-cli/tests/meta_config.rs::should_order_the_render_settings_invocation_environment_configuration`,
       case `503-render-settings-and-their-precedence`.
-- [ ] **Configuration stays declarative.** A configuration file that sets every render key runs no
+- [x] **Configuration stays declarative.** A configuration file that sets every render key runs no
       command at startup, and a bad render value is reported and never stops the shell (§28.3,
-      #228) — crates/ono-cli/tests/meta_config.rs::should_start_with_a_bad_render_setting_and_say_so.
-- [ ] **No terminal check outside the capability layer.** Every site of ADR-1127 appendix part d
+      #228) — `crates/ono-cli/tests/meta_config.rs::should_start_with_a_bad_render_setting_and_say_so`.
+- [x] **No terminal check outside the capability layer.** Every site of ADR-1127 appendix part d
       reads the record or the profile; no `TERM`, `NO_COLOR`, `COLUMNS` or locale read and no
-      `Presentation::choose` call remains elsewhere in `crates/ono-cli/src` (§48.4 exit criterion,
-      #228) — xtask/tests/presentation_evidence.rs::should_find_no_terminal_check_outside_the_capability_layer.
-- [ ] **One grapheme and display-width implementation.** Every renderer, the editor caret and the
+      `Presentation::choose` call remains elsewhere in `crates/ono-cli/src/` (§48.4 exit criterion,
+      #228) — `xtask/tests/presentation_evidence.rs::should_find_no_terminal_check_outside_the_capability_layer`.
+- [x] **One grapheme and display-width implementation.** Every renderer, the editor caret and the
       diagnostic caret measure with one function; tests cover ASCII, accented Latin, CJK wide
       characters, combining marks, emoji and ambiguous-width text (§10.6, §20.3, §45.5, #228) —
-      crates/ono-render/tests/width.rs::should_measure_every_script_of_the_matrix_the_same_way_everywhere,
+      `crates/ono-render/tests/width.rs::should_measure_every_script_of_the_matrix_the_same_way_everywhere`,
       case `505-unicode-width-matrix`.
-- [ ] **Bracketed paste where the terminal has it.** A pasted multiline text is not executed line
+- [x] **Bracketed paste where the terminal has it.** A pasted multiline text is not executed line
       by line on its newlines; it is parsed and committed by the normal rules (§20.5, #228) —
-      crates/ono-cli/tests/presentation_pty.rs::should_not_submit_a_pasted_newline,
+      `crates/ono-cli/tests/presentation_pty.rs::should_not_submit_a_pasted_newline`,
       case `506-bracketed-paste-is-not-enter`.
-- [ ] **Hyperlinks only when detected and enabled.** An OSC 8 link appears only when the record
+- [x] **Hyperlinks only when detected and enabled.** An OSC 8 link appears only when the record
       says the terminal supports it and the setting allows it, and no navigation depends on one
-      (§20.4, §32.2, #228) — crates/ono-render/tests/capabilities.rs::should_emit_a_hyperlink_only_when_detected_and_enabled.
-- [ ] **Width tiers are centralised and deterministic.** The thresholds at which a rich feature
+      (§20.4, §32.2, #228) — `crates/ono-render/tests/capabilities.rs::should_emit_a_hyperlink_only_when_detected_and_enabled`.
+- [x] **Width tiers are centralised and deterministic.** The thresholds at which a rich feature
       compacts live in one place, are density defaults over ADR-0073 and ADR-0979, and never switch
-      a mode (§9.4, ADR-1129, #228) — crates/ono-render/tests/capabilities.rs::should_compact_at_the_documented_width_tiers.
-- [ ] **Children see an honest terminal.** A child process receives `TERM` and the related
+      a mode (§9.4, ADR-1129, #228) — `crates/ono-render/tests/capabilities.rs::should_compact_at_the_documented_width_tiers`.
+- [x] **Children see an honest terminal.** A child process receives `TERM` and the related
       variables as the terminal really is, and no capability the shell did not make available
-      (§43.4, #228) — crates/ono-cli/tests/presentation_pty.rs::should_pass_the_child_the_terminal_it_really_has.
+      (§43.4, #228) — `crates/ono-cli/tests/presentation_pty.rs::should_pass_the_child_the_terminal_it_really_has`.
 - [ ] **Capability detection is cheap and bounded.** Building the record makes at most one
       terminal query with a bounded wait, never at a dumb terminal or a redirected stdout, and the
       measured startup does not regress against the baseline (§30.5, #228) —

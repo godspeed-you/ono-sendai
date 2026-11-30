@@ -84,9 +84,9 @@ normalised model; §4.1 forbids a semantic execution-mode enum; D1 fixes the sha
 - `NO_COLOR`, `TERM=dumb`, `--plain` and the theme hold for every diagnostic, note and notice,
   and the session reporter is coloured at a capable terminal again.
 - A 16-colour terminal (`TERM=linux`, `TERM=xterm`) receives `3x`/`9x` colours, not `38;5;N`.
-- Tests: `crates/ono-render/tests/terminal_capabilities.rs` (selection for `TERM=dumb`, no TTY,
+- Tests: `crates/ono-render/tests/capabilities.rs` (selection for `TERM=dumb`, no TTY,
   `NO_COLOR`, forced plain, forced colour, determinism, width, depth, CPR, tiers),
-  `crates/ono-render/tests/presentation.rs` (depth), `crates/ono-cli/tests/terminal_presentation.rs`
+  `crates/ono-render/tests/presentation.rs` (depth), `crates/ono-cli/tests/presentation_pty.rs`
   (PTY: dumb terminal, redirected stdout, session diagnostics, notes under `NO_COLOR`/`--plain`).
 - v0.8's terminal lease extends the record (`#[non_exhaustive]`) instead of re-detecting.
 

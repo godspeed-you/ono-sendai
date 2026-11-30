@@ -26,10 +26,10 @@ it has not actually made available."
 
 ## Consequences
 
-- Tests: `crates/ono-cli/tests/terminal_presentation.rs`
-  `should_tell_a_child_only_the_terminal_it_really_has` (a child at a dumb terminal sees
+- Tests: `crates/ono-cli/tests/presentation_pty.rs`
+  `should_pass_the_child_the_terminal_it_really_has` (a child at a dumb terminal sees
   `TERM=dumb` and no `COLORTERM`, `COLUMNS` or `LINES`) and
-  `should_hold_a_pasted_newline_until_enter_and_release_paste_mode_before_running`.
+  `should_not_submit_a_pasted_newline`.
 
 ## Alternatives considered
 
