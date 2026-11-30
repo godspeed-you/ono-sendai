@@ -103,6 +103,7 @@ fields:
       boolean, and §62.1 is what happens when someone does.
   protection_level:
     type: enum
+    annotation: protection
     required: true
     values: [unprotected, compensatable, partially-protected, protected, transactional, unknown]
     doc: >-
@@ -121,6 +122,7 @@ fields:
       uncovered (§10.3, §2.13). Appendix A.5 requires this beside the class, always.
   risk:
     type: enum
+    annotation: risk
     required: true
     values: [low, moderate, high, critical, unknown]
     doc: >-
@@ -173,3 +175,4 @@ fields:
       overrides. Null for a draft.
 default_view:
   columns: [id, revision, state, protection_level, risk, intent]
+  view: change-plan

@@ -27,3 +27,4 @@ fields:
       §22.2 classes it as derived, so it is never substituted for `address`.
 default_view:
   columns: [address, port]
+  label: ["{path}", "{host}:{port}", "{address}:{port}", ":{port}", "{host}", "{address}"]

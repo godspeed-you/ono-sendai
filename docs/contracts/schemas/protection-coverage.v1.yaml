@@ -33,6 +33,7 @@ fields:
       `restore-semantic` suits state whose identity may legitimately change, such as worker PIDs.
   protection:
     type: enum
+    annotation: protection
     required: true
     values: [unprotected, compensatable, protected, transactional, unknown]
     doc: >-

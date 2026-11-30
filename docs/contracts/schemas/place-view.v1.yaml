@@ -108,3 +108,4 @@ fields:
     doc: When the view was made.
 default_view:
   columns: [label, type, hostname, generated_at]
+  view: place

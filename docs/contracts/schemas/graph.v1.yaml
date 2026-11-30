@@ -22,3 +22,4 @@ fields:
     doc: The relationships between the nodes.
 default_view:
   columns: [root, nodes, edges]
+  view: graph

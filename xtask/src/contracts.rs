@@ -477,6 +477,7 @@ fn collect_schemas(
                 });
             }
         }
+        check_presentation(document, &id, &fields, &location, problems);
         for column in default_view_columns(document) {
             if !fields.contains(&column) {
                 problems.push(Problem {
@@ -795,6 +796,70 @@ fn string_sequence(document: &Yaml, key: &str) -> Vec<String> {
         .into_iter()
         .filter_map(|item| item.as_str().map(str::to_owned))
         .collect()
+}
+
+/// The presentation keys of a schema contract, refused where they name what does not exist
+/// (v0.7 §6.3, ADR-1131, ADR-1157): a label template naming a field the schema lacks, a role for a
+/// value the field cannot hold or a role that is no theme token (ADR-1133), an annotation no
+/// earlier contract defines, and a view family nothing draws.
+fn check_presentation(
+    document: &Yaml,
+    id: &str,
+    fields: &BTreeSet<String>,
+    location: &str,
+    problems: &mut Vec<Problem>,
+) {
+    let mut refuse = |detail: String| {
+        problems.push(Problem {
+            location: location.to_owned(),
+            detail,
+        });
+    };
+    if let Some(view) = document.get("default_view") {
+        for template in string_sequence(view, "label") {
+            for name in ono_value::label_fields(&template) {
+                if !fields.contains(name) {
+                    refuse(format!(
+                        "the label `{template}` of `{id}` names `{name}`, which is not one of its \
+                         fields (v0.7 §6.3)"
+                    ));
+                }
+            }
+        }
+        if let Some(family) = string_at(view, "view")
+            && ono_render::ViewFamily::from_name(&family).is_none()
+        {
+            refuse(format!(
+                "`{id}` asks to be drawn as `{family}`, and no view family has that name"
+            ));
+        }
+    }
+    for (name, field) in mapping_entries(document, "fields") {
+        let values = string_sequence(field, "values");
+        for (value, token) in mapping_entries(field, "roles") {
+            if !values.is_empty() && !values.contains(&value) {
+                refuse(format!(
+                    "field `{name}` of `{id}` gives `{value}` a role, and `{value}` is not one of \
+                     its values"
+                ));
+            }
+            let token = token.as_str().unwrap_or_default();
+            if ono_render::Token::from_name(token).is_none() {
+                refuse(format!(
+                    "field `{name}` of `{id}` gives `{value}` the role `{token}`, which is not a \
+                     theme token (ADR-1133)"
+                ));
+            }
+        }
+        if let Some(annotation) = string_at(field, "annotation")
+            && annotation.parse::<ono_value::Annotation>().is_err()
+        {
+            refuse(format!(
+                "field `{name}` of `{id}` is annotated `{annotation}`, which no earlier contract \
+                 defines"
+            ));
+        }
+    }
 }
 
 fn default_view_columns(document: &Yaml) -> Vec<String> {

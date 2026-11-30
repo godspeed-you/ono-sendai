@@ -175,3 +175,4 @@ fields:
       is a just-before-change recovery point, and will not pretend it is.
 default_view:
   columns: [id, type, source_plan, state, consistency, expires_at]
+  view: recovery-asset

@@ -103,8 +103,8 @@ pub use raw::{from_bytes, to_bytes, to_bytes_of};
 pub use record::{FieldAccess, FieldStep, RecordBuilder, RecordValue};
 pub use regex_value::RegexValue;
 pub use schema::{
-    Compatibility, FieldDef, FieldType, Schema, SchemaBuilder, SchemaChange, SchemaChangeKind,
-    SchemaDiff, SchemaId, SchemaRegistry, Unit, classify_change,
+    Annotation, Compatibility, FieldDef, FieldType, Schema, SchemaBuilder, SchemaChange,
+    SchemaChangeKind, SchemaDiff, SchemaId, SchemaRegistry, Unit, classify_change, label_fields,
 };
 pub use size::{MAX_ESTIMATE_DEPTH, estimated_size};
 pub use text::{canonical_text, to_text};

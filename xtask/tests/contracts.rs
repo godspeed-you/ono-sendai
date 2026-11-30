@@ -188,6 +188,92 @@ fn should_reject_a_schema_whose_identity_names_a_field_it_does_not_have() {
     assert!(problems(&repo).iter().any(|p| p.contains("started")));
 }
 
+/// A process contract carrying presentation metadata, with `extra` spliced into it (ADR-1157).
+fn process_with_presentation(field_keys: &str, view_keys: &str) -> String {
+    format!(
+        "id: ono.process/1\nname: Process\nsummary: x\nidentity: [pid]\nfields:\n  pid:\n    \
+         type: int\n    required: true\n    doc: The pid.\n  state:\n    type: enum\n    \
+         values: [running, stopped]\n    doc: The state.\n{field_keys}default_view:\n  \
+         columns: [pid]\n{view_keys}"
+    )
+}
+
+#[test]
+fn should_accept_presentation_metadata_that_names_only_declared_fields() {
+    let repo = consistent();
+    repo.write(
+        "docs/contracts/schemas/process.v1.yaml",
+        process_with_presentation(
+            "    roles: {stopped: ui.warning}\n    annotation: uncertain\n",
+            "  label: [\"process/{pid}\"]\n  view: table\n",
+        ),
+    );
+    assert_eq!(problems(&repo), Vec::<String>::new());
+}
+
+#[test]
+fn should_refuse_presentation_metadata_naming_a_missing_field() {
+    // v0.7 §6.3: "CI SHOULD be able to detect presentation metadata that references nonexistent
+    // fields" — a label is presentation metadata, and `name` is not a field of this schema.
+    let repo = consistent();
+    repo.write(
+        "docs/contracts/schemas/process.v1.yaml",
+        process_with_presentation("", "  label: [\"process/{pid} {name}\"]\n"),
+    );
+    let found = problems(&repo);
+    assert!(
+        found
+            .iter()
+            .any(|p| p.contains("ono.process/1") && p.contains("`name`")),
+        "the schema and the missing field are named: {found:?}"
+    );
+}
+
+#[test]
+fn should_refuse_a_role_for_a_value_the_field_cannot_hold() {
+    let repo = consistent();
+    repo.write(
+        "docs/contracts/schemas/process.v1.yaml",
+        process_with_presentation("    roles: {zombie: ui.danger}\n", ""),
+    );
+    let found = problems(&repo);
+    assert!(found.iter().any(|p| p.contains("`zombie`")), "{found:?}");
+}
+
+#[test]
+fn should_refuse_a_role_that_is_not_a_theme_token() {
+    // ADR-1133: a semantic role is a `ui.*` token, and a theme can paint only the tokens it has.
+    let repo = consistent();
+    repo.write(
+        "docs/contracts/schemas/process.v1.yaml",
+        process_with_presentation("    roles: {stopped: red}\n", ""),
+    );
+    let found = problems(&repo);
+    assert!(found.iter().any(|p| p.contains("`red`")), "{found:?}");
+}
+
+#[test]
+fn should_refuse_an_annotation_no_earlier_contract_defines() {
+    let repo = consistent();
+    repo.write(
+        "docs/contracts/schemas/process.v1.yaml",
+        process_with_presentation("    annotation: sparkly\n", ""),
+    );
+    let found = problems(&repo);
+    assert!(found.iter().any(|p| p.contains("`sparkly`")), "{found:?}");
+}
+
+#[test]
+fn should_refuse_a_view_family_the_renderer_does_not_draw() {
+    let repo = consistent();
+    repo.write(
+        "docs/contracts/schemas/process.v1.yaml",
+        process_with_presentation("", "  view: hologram\n"),
+    );
+    let found = problems(&repo);
+    assert!(found.iter().any(|p| p.contains("`hologram`")), "{found:?}");
+}
+
 #[test]
 fn should_reject_a_schema_field_without_documentation() {
     // Spec §50 requires complete help for every advertised capability, and help is generated

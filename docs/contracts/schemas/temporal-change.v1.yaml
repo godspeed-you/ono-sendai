@@ -31,6 +31,7 @@ fields:
       §5.5, an unresolved subject where the source named something Ono could not reconcile.
   from_time:
     type: timestamp
+    annotation: historical
     required: true
     doc: The instant the comparison starts at — `--since` (§13.1).
   to_time:
@@ -61,3 +62,4 @@ fields:
     doc: Where the answer came from (v0.2 §25.2).
 default_view:
   columns: [kind, subject, from_time, to_time]
+  view: changes

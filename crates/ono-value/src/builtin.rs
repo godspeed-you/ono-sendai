@@ -135,6 +135,18 @@ fn parse_schema(contract: &str) -> Result<Schema, ErrorValue> {
         if let Some(doc) = text(definition, "doc") {
             field = field.with_doc(&doc);
         }
+        // The presentation keys of ADR-1157: the `ui.*` token each value plays, and the safety or
+        // uncertainty state the field carries.
+        if let Some(roles) = definition.get("roles").and_then(Yaml::as_mapping) {
+            for (value, token) in roles {
+                if let (Some(value), Some(token)) = (value.as_str(), token.as_str()) {
+                    field = field.with_role(value, token);
+                }
+            }
+        }
+        if let Some(annotation) = text(definition, "annotation") {
+            field = field.with_annotation(annotation.parse()?);
+        }
         builder = builder.field(field);
     }
 
@@ -152,6 +164,15 @@ fn parse_schema(contract: &str) -> Result<Schema, ErrorValue> {
         .unwrap_or_default();
     if !columns.is_empty() {
         builder = builder.default_view(columns.iter().map(String::as_str));
+    }
+    if let Some(view) = document.get("default_view") {
+        if let Some(family) = text(view, "view") {
+            builder = builder.preferred_view(&family);
+        }
+        let labels = list(view, "label");
+        if !labels.is_empty() {
+            builder = builder.label(labels.iter().map(String::as_str));
+        }
     }
 
     builder.build()

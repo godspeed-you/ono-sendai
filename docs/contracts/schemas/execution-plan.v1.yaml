@@ -79,4 +79,7 @@ fields:
       a word that is not a native command took (a user function, a shell builtin, a program on
       `PATH`, nothing), whether configuration mode would allow any of it, and for a `change-plan`
       the explanation of the sealed plan.
-# No `default_view`: a plan renders as the PIPELINE layout of spec §42.1, drawn from these fields.
+# No default columns: a plan renders as the PIPELINE layout of spec §42.1, drawn from these fields,
+# by the `execution-plan` view family (ADR-1157).
+default_view:
+  view: execution-plan

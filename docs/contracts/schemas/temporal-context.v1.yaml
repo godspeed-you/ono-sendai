@@ -47,3 +47,4 @@ fields:
       carries the meaning without colour (§45.2).
 default_view:
   columns: [mode, requested, resolved_at, marker]
+  view: temporal-hud

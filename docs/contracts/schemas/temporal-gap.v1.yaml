@@ -54,3 +54,4 @@ fields:
       the reason says everything.
 default_view:
   columns: [from, until, capability, reason, source]
+  view: gap

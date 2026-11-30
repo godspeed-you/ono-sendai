@@ -114,6 +114,75 @@ impl fmt::Display for Unit {
     }
 }
 
+/// The v0.4–v0.6 safety or uncertainty state a field carries (v0.7 §5.5, §6.5; ADR-1157).
+///
+/// The state itself is the field's value and comes from the earlier contracts — a v0.6 risk class,
+/// a protection level, a v0.6 confidence class, a v0.5 reconstruction, an inference. This says only
+/// *that* the field is such a state, so a renderer keeps it visible in whatever view family it
+/// draws: an annotation is never decoration a narrow table may drop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Annotation {
+    /// A v0.6 risk class.
+    Risk,
+    /// A v0.6 protection level or coverage.
+    Protection,
+    /// A proposed, not yet real, state — v0.6's confidence classes of a prospective effect.
+    Proposed,
+    /// A historical, reconstructed or past state (v0.5).
+    Historical,
+    /// An uncertain or inferred state.
+    Uncertain,
+}
+
+impl Annotation {
+    /// Every annotation kind, in the order the contracts list them.
+    pub const ALL: &'static [Annotation] = &[
+        Annotation::Risk,
+        Annotation::Protection,
+        Annotation::Proposed,
+        Annotation::Historical,
+        Annotation::Uncertain,
+    ];
+
+    /// The kind as a schema contract spells it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Annotation::Risk => "risk",
+            Annotation::Protection => "protection",
+            Annotation::Proposed => "proposed",
+            Annotation::Historical => "historical",
+            Annotation::Uncertain => "uncertain",
+        }
+    }
+}
+
+impl FromStr for Annotation {
+    type Err = ErrorValue;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|kind| kind.as_str() == text)
+            .ok_or_else(|| {
+                ErrorValue::new(
+                    ErrorCode::TypeMismatch,
+                    format!(
+                        "`{text}` is not an annotation; a field is annotated `risk`, \
+                         `protection`, `proposed`, `historical` or `uncertain`"
+                    ),
+                )
+            })
+    }
+}
+
+impl fmt::Display for Annotation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// The declared type of a record field.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FieldType {
@@ -279,6 +348,8 @@ pub struct FieldDef {
     nullable: bool,
     unit: Option<Unit>,
     doc: Option<Arc<str>>,
+    roles: Vec<(Arc<str>, Arc<str>)>,
+    annotation: Option<Annotation>,
 }
 
 impl FieldDef {
@@ -292,6 +363,8 @@ impl FieldDef {
             nullable: false,
             unit: None,
             doc: None,
+            roles: Vec::new(),
+            annotation: None,
         }
     }
 
@@ -358,6 +431,42 @@ impl FieldDef {
     pub fn doc(&self) -> Option<&str> {
         self.doc.as_deref()
     }
+
+    /// Says that a value of this field plays a semantic role — a `ui.*` theme token (ADR-1133,
+    /// ADR-1157). `ono.action-result/1`'s `failed` is `ui.danger`.
+    #[must_use]
+    pub fn with_role(mut self, value: &str, token: &str) -> Self {
+        self.roles.push((value.into(), token.into()));
+        self
+    }
+
+    /// Says that the field carries a v0.4–v0.6 safety or uncertainty state (ADR-1157).
+    #[must_use]
+    pub fn with_annotation(mut self, annotation: Annotation) -> Self {
+        self.annotation = Some(annotation);
+        self
+    }
+
+    /// The `ui.*` token a value spelled `value` plays, where the contract gives it one.
+    #[must_use]
+    pub fn role_of(&self, value: &str) -> Option<&str> {
+        self.roles
+            .iter()
+            .find(|(declared, _)| &**declared == value)
+            .map(|(_, token)| &**token)
+    }
+
+    /// Every value this field gives a role, with the token it plays, in contract order.
+    #[must_use]
+    pub fn roles(&self) -> &[(Arc<str>, Arc<str>)] {
+        &self.roles
+    }
+
+    /// The safety or uncertainty state the field carries, where it carries one.
+    #[must_use]
+    pub const fn annotation(&self) -> Option<Annotation> {
+        self.annotation
+    }
 }
 
 /// The contract of an object type (spec §10.3, §27.3).
@@ -373,6 +482,8 @@ pub struct Schema {
     /// [`Schema::identity_for`] can hand back a slice rather than build one per record.
     identity_extended: Arc<[Arc<str>]>,
     default_view: Arc<[Arc<str>]>,
+    preferred_view: Option<Arc<str>>,
+    labels: Arc<[Arc<str>]>,
     doc: Option<Arc<str>>,
 }
 
@@ -387,6 +498,8 @@ impl Schema {
             identity: Vec::new(),
             identity_fallback: Vec::new(),
             default_view: Vec::new(),
+            preferred_view: None,
+            labels: Vec::new(),
             doc: None,
         }
     }
@@ -403,6 +516,8 @@ impl Schema {
             identity_fallback: Arc::from(Vec::new()),
             identity_extended: Arc::from(Vec::new()),
             default_view: Arc::from(Vec::new()),
+            preferred_view: None,
+            labels: Arc::from(Vec::new()),
             doc: None,
         }
     }
@@ -489,6 +604,21 @@ impl Schema {
     #[must_use]
     pub fn default_view(&self) -> &[Arc<str>] {
         &self.default_view
+    }
+
+    /// The view family that draws an object of this type, where the contract names one
+    /// (`default_view.view`, ADR-1157). `None` lets the shape of the values decide.
+    #[must_use]
+    pub fn preferred_view(&self) -> Option<&str> {
+        self.preferred_view.as_deref()
+    }
+
+    /// The short forms a person reads for an object of this type (`default_view.label`, ADR-0226
+    /// as amended by ADR-1131): templates such as `process/{pid} {name}`, tried in order, the
+    /// first whose fields are all known winning.
+    #[must_use]
+    pub fn labels(&self) -> &[Arc<str>] {
+        &self.labels
     }
 
     /// Whether `name` is one of the default view's columns.
@@ -582,6 +712,8 @@ pub struct SchemaBuilder {
     identity: Vec<Arc<str>>,
     identity_fallback: Vec<Arc<str>>,
     default_view: Vec<Arc<str>>,
+    preferred_view: Option<Arc<str>>,
+    labels: Vec<Arc<str>>,
     doc: Option<Arc<str>>,
 }
 
@@ -615,6 +747,20 @@ impl SchemaBuilder {
         self
     }
 
+    /// Names the view family that draws an object of this type (ADR-1157).
+    #[must_use]
+    pub fn preferred_view(mut self, family: &str) -> Self {
+        self.preferred_view = Some(family.into());
+        self
+    }
+
+    /// Declares the short forms a person reads for an object of this type (ADR-1157).
+    #[must_use]
+    pub fn label<'a>(mut self, templates: impl IntoIterator<Item = &'a str>) -> Self {
+        self.labels = templates.into_iter().map(Arc::from).collect();
+        self
+    }
+
     /// Documents the schema.
     #[must_use]
     pub fn doc(mut self, doc: &str) -> Self {
@@ -638,17 +784,43 @@ impl SchemaBuilder {
                 ));
             }
         }
+        let labelled: Vec<Arc<str>> = self
+            .labels
+            .iter()
+            .flat_map(|template| label_fields(template))
+            .map(Arc::from)
+            .collect();
         for name in self
             .identity
             .iter()
             .chain(self.identity_fallback.iter())
             .chain(self.default_view.iter())
+            .chain(labelled.iter())
         {
             if !positions.contains_key(name) {
                 return Err(ErrorValue::new(
                     ErrorCode::TypeUnknownField,
                     format!("{} refers to `{name}` but does not declare it", self.id),
                 ));
+            }
+        }
+        // A role for a value the enum cannot hold is presentation metadata naming something that
+        // does not exist — the drift v0.7 §6.3 asks to be caught where the schema is built.
+        for field in &self.fields {
+            let FieldType::Enum(variants) = field.ty() else {
+                continue;
+            };
+            for (value, _) in field.roles() {
+                if !variants.iter().any(|variant| variant == value) {
+                    return Err(ErrorValue::new(
+                        ErrorCode::TypeUnknownField,
+                        format!(
+                            "{} gives `{value}` of `{}` a role, and `{value}` is not one of its values",
+                            self.id,
+                            field.name()
+                        ),
+                    ));
+                }
             }
         }
         let identity_extended: Arc<[Arc<str>]> = self
@@ -666,9 +838,29 @@ impl SchemaBuilder {
             identity_fallback: self.identity_fallback.into(),
             identity_extended,
             default_view: self.default_view.into(),
+            preferred_view: self.preferred_view,
+            labels: self.labels.into(),
             doc: self.doc,
         })
     }
+}
+
+/// The fields a label template names: `process/{pid} {name}` names `pid` and `name`.
+///
+/// A `{` without its `}` names nothing; the text around the names is literal.
+#[must_use]
+pub fn label_fields(template: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            break;
+        };
+        names.push(&after[..close]);
+        rest = &after[close + 1..];
+    }
+    names
 }
 
 /// Every schema the shell knows about, by id.

@@ -25,6 +25,7 @@ fields:
     doc: Whether the relationship runs from `from` to `to`, or holds symmetrically.
   confidence:
     type: enum
+    annotation: uncertain
     required: true
     values: [exact, inferred]
     doc: >-

@@ -64,3 +64,4 @@ fields:
     doc: The symlink target; null for every kind other than `symlink`.
 default_view:
   columns: [name, kind, size, modified, owner]
+  label: ["{path}"]

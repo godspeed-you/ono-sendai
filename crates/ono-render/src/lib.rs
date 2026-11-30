@@ -26,12 +26,14 @@
 
 #![forbid(unsafe_code)]
 
+mod family;
 mod presentation;
 mod table;
 mod theme;
 mod tree;
 mod value;
 
+pub use family::ViewFamily;
 pub use presentation::Presentation;
 pub use table::{Align, Cell, Column, Detail, Layout, Table};
 pub use theme::{Color, Style, Theme, Token, sanitise};

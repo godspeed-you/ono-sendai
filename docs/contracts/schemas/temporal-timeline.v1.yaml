@@ -83,3 +83,4 @@ fields:
     doc: Where the answer came from (v0.2 §25.2).
 default_view:
   columns: [place_label, from, until, truncated]
+  view: timeline

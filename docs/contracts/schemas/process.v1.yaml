@@ -117,3 +117,4 @@ extensions:
       terminal draws the forest (ADR-0948).
 default_view:
   columns: [pid, name, cpu, memory, user]
+  label: ["process/{pid} {name}", "{name}"]

@@ -41,3 +41,4 @@ fields:
       mount is private, which is a mount that propagates nothing — not an unknown (ADR-0236).
 default_view:
   columns: [target, source, filesystem, read_only]
+  label: ["{target}"]

@@ -72,3 +72,4 @@ fields:
     doc: Why traversal stopped early, where it did. Null when `complete` is true.
 default_view:
   columns: [plan_id, direct_targets, dependents, transitive, boundary_count]
+  view: impact
