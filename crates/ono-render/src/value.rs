@@ -14,8 +14,9 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ono_value::{FieldDef, FieldType, RecordValue, Schema, Unit, Value, canonical_text};
 
+use crate::sanitise;
 use crate::table::{Align, Cell, Column, Table};
-use crate::theme::{Token, sanitise};
+use crate::theme::Token;
 use crate::tree::TreeNode;
 
 /// How many levels of a hierarchy draw their own guide. A row deeper than this is drawn under

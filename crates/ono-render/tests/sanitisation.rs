@@ -1,0 +1,93 @@
+//! The one sanitisation boundary between value text and the terminal (v0.7 §32.1–§32.3,
+//! §2 invariant 20; ADR-1149).
+
+use ono_render::sanitise;
+
+/// Whether `text` carries anything that could drive or deceive a terminal.
+fn raw_control(text: &str) -> Option<char> {
+    text.chars().find(|character| {
+        character.is_control()
+            || matches!(character, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{061c}' | '\u{00ad}')
+    })
+}
+
+#[test]
+fn should_neutralise_csi_osc_and_bare_escape_sequences() {
+    for hostile in [
+        "\u{1b}[2J\u{1b}[H",
+        "\u{1b}]0;pwned\u{7}",
+        "\u{1b}]52;c;cm0gLXJmIH4=\u{7}",
+        "\u{1b}]8;;https://evil.example\u{1b}\\click\u{1b}]8;;\u{1b}\\",
+        "plain\u{1b}",
+        "\u{9b}31m",
+        "\u{9d}0;title\u{9c}",
+    ] {
+        let safe = sanitise(hostile);
+        assert_eq!(raw_control(&safe), None, "{hostile:?} became {safe:?}");
+        assert!(
+            safe.contains("\\u{"),
+            "the reader can see a control was there: {safe:?}"
+        );
+    }
+}
+
+#[test]
+fn should_make_every_c0_c1_and_del_visible() {
+    for code in (0u32..0x20).chain(0x7f..0xa0) {
+        let character = char::from_u32(code).expect("a scalar");
+        let safe = sanitise(&format!("a{character}b"));
+        assert_eq!(safe, format!("a\\u{{{code:x}}}b"));
+    }
+}
+
+#[test]
+fn should_make_bidi_overrides_and_isolates_visible() {
+    // Trojan Source: an override reorders what is drawn so a reader sees a different name.
+    for code in [
+        0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200e, 0x200f,
+        0x061c,
+    ] {
+        let character = char::from_u32(code).expect("a scalar");
+        let safe = sanitise(&format!("invoice{character}fdp.exe"));
+        assert_eq!(safe, format!("invoice\\u{{{code:x}}}fdp.exe"));
+    }
+}
+
+#[test]
+fn should_make_zero_width_and_invisible_format_characters_visible() {
+    for code in [0x200b, 0x200c, 0x2060, 0xfeff, 0x00ad, 0x2028, 0x2029] {
+        let character = char::from_u32(code).expect("a scalar");
+        assert_eq!(
+            sanitise(&format!("ng{character}inx")),
+            format!("ng\\u{{{code:x}}}inx")
+        );
+    }
+    assert_eq!(
+        sanitise("a\u{200d}b"),
+        "a\\u{200d}b",
+        "a joiner that joins nothing is shown"
+    );
+}
+
+#[test]
+fn should_keep_emoji_sequences_and_ordinary_text_as_they_are() {
+    for ordinary in [
+        "nginx",
+        "café",
+        "cafe\u{301}",
+        "日本語",
+        "👨\u{200d}👩\u{200d}👧",
+        "🏳\u{fe0f}\u{200d}🌈",
+        "🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+        "مرحبا",
+    ] {
+        assert_eq!(sanitise(ordinary), ordinary);
+    }
+}
+
+#[test]
+fn should_keep_the_original_text_recoverable_from_what_is_shown() {
+    // v0.7 §2 invariant 20: copyable and inspectable — the spelling names the code point.
+    let shown = sanitise("x\u{1b}[31my\u{202e}z");
+    assert_eq!(shown, "x\\u{1b}[31my\\u{202e}z");
+}

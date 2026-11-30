@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 mod presentation;
+mod sanitise;
 mod table;
 mod terminal;
 mod theme;
@@ -35,13 +36,14 @@ mod value;
 mod width;
 
 pub use presentation::Presentation;
+pub use sanitise::sanitise;
 pub use table::{Align, Cell, Column, Detail, Layout, Table};
 pub use terminal::{
     ASSUMED_HEIGHT, ASSUMED_WIDTH, ColorDepth, ColorPreference, Density, NARROWEST_USABLE_WIDTH,
     Preferences, Progress, ProgressPreference, Styling, TerminalCapabilities, TerminalFacts,
     TerminalProfile, TtyPreference, UnicodeLevel, UnicodePreference, WidthTier,
 };
-pub use theme::{Color, Style, Theme, Token, sanitise};
+pub use theme::{Color, Style, Theme, Token};
 pub use tree::{Confidence, TreeNode, natural_width};
 pub use value::{Renderer, View};
 pub use width::{

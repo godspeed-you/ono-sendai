@@ -398,7 +398,7 @@ impl Layout {
                     // terminal (spec §49).
                     let text =
                         ono_value::canonical_text(value).unwrap_or_else(|_| value.to_string());
-                    self.paint_full(&crate::theme::sanitise(&text), Token::Foreground, paint)
+                    self.paint_full(&crate::sanitise(&text), Token::Foreground, paint)
                 })
                 .collect(),
             View::Hex => {
