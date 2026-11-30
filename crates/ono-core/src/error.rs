@@ -453,6 +453,13 @@ error_codes! {
         "A transaction was requested from a provider that does not offer one.";
     TransactionCrossProviderNotAtomic => "Ono-Sendai-E1902", "transaction.cross_provider_not_atomic", Provider,
         "A change spanning several providers cannot be atomic.";
+
+    // --- result references, v0.7 §17.3 and §45.7 (ADR-1192): a reference that no longer answers
+    // fails explicitly, never as `null` and never by running anything again.
+    ResultExpired => "Ono-Sendai-E2001", "result.expired", Resolution,
+        "The result this reference names was retained once and has expired.";
+    ResultNotRetained => "Ono-Sendai-E2002", "result.not_retained", Resolution,
+        "No retained result answers to this reference.";
     // --- KUANG/11, spec §31.79: the K11 family of docs/contracts/kuang/errors.v1.yaml, folded into
     // the global model (ADR-0108). Numbering follows §31.79's families.
     KuangPackageInvalid => "Ono-Sendai-K11001", "package.invalid", Parse,
