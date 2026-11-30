@@ -178,17 +178,13 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [f1a-terminal-v070 | 2026-11-30] v0.7 issues #228 (terminal capability record, controls,
-  render configuration) and #229 (the one sanitisation boundary) — branch
-  `implementation-v070-terminal`. Files: `crates/ono-render/src/{presentation,theme}.rs` and a
-  capability module, `crates/ono-editor/src/terminal.rs`, `crates/ono-cli/src/{main,invocation,settings,report,repl}.rs`,
-  the `Presentation::choose` sites and the S1–S16 paths of ADR-1127's inventory, `fuzz/`,
-  cases 500–513, ADR-1141 … ADR-1155.
-- [f1b-descriptor-v070 | 2026-11-30] v0.7 issues #226 (presentation-descriptor resolution) and
-  #227 (host view tree and plain renderer) — branch `implementation-v070-descriptor`. Files:
-  `crates/ono-render/src/{value,table,tree}.rs` and descriptor/view-tree modules,
-  `crates/ono-cli/src/sink.rs`, `crates/ono-provider-api/src/label.rs`, the domain render crates,
-  `docs/contracts/schemas/*.yaml`, cases 514–519, ADR-1156 … ADR-1170.
+- [t1-history-v070 | 2026-11-30] v0.7 issue #233 (`HistoryEntry` and `ResultRef`: retained
+  results, expiry, summaries) — branch `implementation-v070-history`. Files: `crates/ono-history/`,
+  `crates/ono-command/src/expr.rs`, `crates/ono-cli/src/eval/`, `crates/ono-cli/src/repl.rs`
+  (history open/flush), `docs/contracts/errors.yaml`, `docs/contracts/schemas/history-entry.v1.yaml`,
+  cases 536–541, ADR-1191 … ADR-1200.
+- [perf-274-v070 | 2026-11-30] v0.7: acceptance case 274 (`timeline small`) over its 100 ms budget
+  after #226–#229 — investigation on branch `implementation-v070-render`.
 
 ## What is left, and why
 
