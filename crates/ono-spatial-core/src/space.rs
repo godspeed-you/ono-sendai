@@ -252,10 +252,7 @@ impl Geographies {
         })
     }
 
-    fn hold(
-        &mut self,
-        places: impl IntoIterator<Item = (crate::SpatialId, Option<SpatialScope>)>,
-    ) {
+    fn hold(&mut self, places: impl IntoIterator<Item = (crate::SpatialId, Option<SpatialScope>)>) {
         self.held = places.into_iter().collect();
     }
 }
