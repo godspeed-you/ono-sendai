@@ -1,0 +1,36 @@
+# Issue #229, audit render-path.md S7, v0.7 §32.1, §32.2: data read from an untrusted document —
+# its keys become table headers, its values cells — never produces an escape sequence: the table,
+# `format table` (the unpainted layout), the list, raw and tree views draw OSC, CSI, C1 and bidi
+# characters inert (ADR-1149, ADR-1150). The boundary is a presentation boundary only: `to json`
+# keeps the value, and `to text` writes the bytes a user asked for (ADR-1149 decision 5).
+case: no OSC or CSI from data in any view, and serialisers keep the original bytes
+timeout: 90
+run: |
+  unset NO_COLOR
+  printf '[{"label\\u001b]0;pwned\\u0007": "v\\u001b[2J\\u009b31m\\u202e", "name": "ok"}]' > /tmp/hostile.json
+  for view in "" "| format table" "| format list" "| format raw" "| view tree"; do
+    ono -c "from json $view" < /tmp/hostile.json > /tmp/view.out 2>&1
+    label=$(echo "inert${view:- default}" | tr -d '| ')
+    if grep -q $'\e\|\a\|\xc2\x9b\|\xe2\x80\xae' /tmp/view.out; then echo "FAILED $label"; cat -v /tmp/view.out | head -3
+    elif grep -qi 'label\\u{1b}' /tmp/view.out && grep -q '\\u{202e}' /tmp/view.out; then echo "PROVED $label"
+    else echo "FAILED visible-$label"; head -3 /tmp/view.out; fi
+  done
+  unset NO_COLOR
+  printf '[{"name": "a\\u001b[31mb\\u202ec"}]' > /tmp/value.json
+  ono -c 'from json | to json' < /tmp/value.json > /tmp/round.json
+  python3 -c 'import json,sys; v=json.load(open("/tmp/round.json")); sys.exit(0 if v[0]["name"]=="a\x1b[31mb‮c" else 1)' \
+    && echo "PROVED to-json-keeps-the-value" || { echo "FAILED to-json-keeps-the-value"; cat -v /tmp/round.json; }
+  ono -c 'from json | to text --field name' < /tmp/value.json > /tmp/raw.txt
+  grep -q $'a\e\[31mb' /tmp/raw.txt && echo "PROVED to-text-writes-the-bytes" || { echo "FAILED to-text-writes-the-bytes"; cat -v /tmp/raw.txt; }
+  ono -c 'from json' < /tmp/value.json > /tmp/table.out
+  grep -q $'\e' /tmp/table.out && echo "FAILED the-table-is-inert" || echo "PROVED the-table-is-inert"
+exit: 0
+stdout-contains: PROVED inertdefault
+stdout-contains: PROVED inertformattable
+stdout-contains: PROVED inertformatlist
+stdout-contains: PROVED inertformatraw
+stdout-contains: PROVED inertviewtree
+stdout-contains: PROVED to-json-keeps-the-value
+stdout-contains: PROVED to-text-writes-the-bytes
+stdout-contains: PROVED the-table-is-inert
+stdout-not-contains: FAILED

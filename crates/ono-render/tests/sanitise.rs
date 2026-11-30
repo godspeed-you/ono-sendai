@@ -91,3 +91,32 @@ fn should_keep_the_original_text_recoverable_from_what_is_shown() {
     let shown = sanitise("x\u{1b}[31my\u{202e}z");
     assert_eq!(shown, "x\\u{1b}[31my\\u{202e}z");
 }
+
+#[test]
+fn should_show_format_characters_rather_than_obey_them() {
+    // docs/ACCEPTANCE.md §4.13.4: bidi overrides and isolates, zero-width characters and the line
+    // and paragraph separators are shown as their spelling, so none of them can reorder, hide or
+    // break what a reader sees (v0.7 §32.1, ADR-1149).
+    for (code, name) in [
+        (0x202e, "right-to-left override"),
+        (0x2067, "right-to-left isolate"),
+        (0x200f, "right-to-left mark"),
+        (0x200b, "zero-width space"),
+        (0x2060, "word joiner"),
+        (0xfeff, "zero-width no-break space"),
+        (0x2028, "line separator"),
+        (0x2029, "paragraph separator"),
+    ] {
+        let character = char::from_u32(code).expect("a scalar");
+        let shown = sanitise(&format!("before{character}after"));
+        assert_eq!(
+            shown,
+            format!("before\\u{{{code:x}}}after"),
+            "the {name} is shown, not obeyed"
+        );
+        assert!(
+            !shown.contains(character),
+            "the {name} itself is gone: {shown:?}"
+        );
+    }
+}

@@ -3910,33 +3910,33 @@ Conventions this subsection relies on:
       appendix part e passes `ono_render::sanitise` or its successor, including errors, notices,
       diagnostics, prompts, overlays and pickers; the duplicate sanitisers are gone or call it
       (§32.1, #229) — xtask/tests/presentation_evidence.rs::should_find_no_render_path_around_the_sanitiser.
-- [ ] **Hostile values never reach the terminal raw.** Fixtures put CSI, OSC (OSC 52 and OSC 8
+- [x] **Hostile values never reach the terminal raw.** Fixtures put CSI, OSC (OSC 52 and OSC 8
       included), C0 and C1 controls and a bare ESC into filenames, process names, container labels
       and adapted fields; neither rich nor plain output ever contains them raw, and the result stays
       visible, copyable text (§32.1, §2 invariant 20, #229) —
-      crates/ono-cli/tests/presentation_security.rs::should_render_hostile_value_text_inert_in_every_profile,
-      case 508-hostile-filenames-stay-inert, case 509-hostile-process-and-label-text.
-- [ ] **Only the renderer emits OSC.** No value text produces an OSC sequence, and ordinary result
+      `crates/ono-cli/tests/presentation_security.rs::should_render_hostile_value_text_inert_in_every_profile`,
+      case `508-hostile-filenames-stay-inert`, case `509-hostile-process-and-label-text`.
+- [x] **Only the renderer emits OSC.** No value text produces an OSC sequence, and ordinary result
       rendering never emits a clipboard-setting sequence (§32.2, §32.3, #229) —
-      crates/ono-cli/tests/presentation_security.rs::should_emit_no_osc_that_the_renderer_did_not_write,
-      case 510-no-osc-from-data.
-- [ ] **Format characters are visible.** Bidi overrides, zero-width characters and line or
+      `crates/ono-cli/tests/presentation_security.rs::should_emit_no_osc_that_the_renderer_did_not_write`,
+      case `510-no-osc-from-data`.
+- [x] **Format characters are visible.** Bidi overrides, zero-width characters and line or
       paragraph separators in value text are shown as escapes, not obeyed (§32.1, #229) —
-      crates/ono-render/tests/sanitise.rs::should_show_format_characters_rather_than_obey_them,
-      case 513-bidi-and-zero-width-are-visible.
+      `crates/ono-render/tests/sanitise.rs::should_show_format_characters_rather_than_obey_them`,
+      case `513-bidi-and-zero-width-are-visible`.
 - [ ] **Remote, plugin and agent text is sanitised too.** Target names from a link, plugin ids,
       gate reasons, audit fields and error messages quoting peer or path text reach stderr and
       stdout sanitised (§32.1, ADR-1127 S9–S13, #229) —
       crates/ono-cli/tests/presentation_security.rs::should_sanitise_remote_and_plugin_names,
-      case 512-hostile-remote-and-plugin-names.
+      case `512-hostile-remote-and-plugin-names`.
 - [ ] **Rich never shows what plain redacts.** A field redacted in the plain projection of a value
       is redacted in every rich projection of the same value, and structured history applies the
       same or stronger secret handling than command history (§32.4, §32.5, ADR-1134, #229) —
       crates/ono-cli/tests/presentation_security.rs::should_redact_in_rich_what_plain_redacts,
-      case 511-redaction-holds-in-every-projection.
-- [ ] **A fuzz target holds the boundary.** A target feeds hostile control characters and widths
+      case `511-redaction-holds-in-every-projection`.
+- [x] **A fuzz target holds the boundary.** A target feeds hostile control characters and widths
       to the renderer and asserts inert, width-correct output; it runs in the scheduled fuzz tier
-      with a persisted corpus (§33.6, §48.9, #229) — fuzz/tests/corpus.rs::should_replay_the_render_sanitise_corpus.
+      with a persisted corpus (§33.6, §48.9, #229) — `fuzz/tests/corpus.rs::should_replay_the_render_sanitise_corpus`.
 
 #### 4.13.5 The rich TTY renderer (§9, §14, §15, §29, §44, §45.1–§45.2; #230)
 
@@ -4261,7 +4261,7 @@ Conventions this subsection relies on:
       case 544-plan-risk-and-partial-protection.
 - [ ] **§47 Security.** "embedded CSI/OSC/control chars, hostile labels/filenames": fixtures in
       every profile and the fuzz target (#229) — crates/ono-cli/tests/presentation_security.rs,
-      case 508-hostile-filenames-stay-inert.
+      case `508-hostile-filenames-stay-inert`.
 - [ ] **§47 Plugin regression.** "existing constrained KUANG/11 lens still host-rendered safely":
       the example lens in every profile and a hostile one (#237) —
       crates/ono-cli/tests/kuang_views.rs, case 553-plugin-lens-rich-plain-no-colour.
@@ -4356,7 +4356,7 @@ Conventions this subsection relies on:
 - [ ] **§46.5 Conventional history.** "conventional history navigation remains available" (#233)
       — case 540-history-recall-and-search.
 - [ ] **§46.6 No injection.** "terminal control injection from value text is prevented" (#229) —
-      case 508-hostile-filenames-stay-inert, case 509-hostile-process-and-label-text.
+      case `508-hostile-filenames-stay-inert`, case `509-hostile-process-and-label-text`.
 - [ ] **§46.6 No-colour and ASCII.** "no-color and ASCII-safe paths are usable" (#230) —
       case 521-rich-output-in-no-colour-and-ascii.
 - [ ] **§46.6 Not by symbol or colour alone.** "important meaning is not encoded solely by
@@ -4395,7 +4395,7 @@ Conventions this subsection relies on:
       lenses remain valid" (#230, #233, #236, #237) — case 524-selection-is-unchanged,
       case 536-result-reference-survives-the-next-command, case 553-plugin-lens-rich-plain-no-colour.
 - [ ] **§49 item 8.** "terminal differences degrade gracefully and safely" (#228, #229) —
-      case `504-capabilities-from-the-session-environment`, case 508-hostile-filenames-stay-inert.
+      case `504-capabilities-from-the-session-environment`, case `508-hostile-filenames-stay-inert`.
 - [ ] **§49 item 9.** "future Deck Mode can compose these existing contracts rather than forcing a
       semantic migration": the profile, the capability record, the host tree and `ResultRef` are
       library types with no dependency on `ono-cli` (#239) —

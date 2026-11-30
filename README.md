@@ -543,10 +543,10 @@ built.
 ```text
 crates=48
 workspace_members=50
-tests=8185
+tests=8186
 tests_that_can_skip=125
 expected_ci_skips=16
-acceptance_cases=343
+acceptance_cases=349
 adrs=782
 command_contract_files=16
 commands=227
