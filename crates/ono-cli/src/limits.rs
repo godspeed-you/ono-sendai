@@ -93,6 +93,8 @@ pub struct HistoryLimits {
     pub bytes_per_result: u64,
     /// How many bytes the whole history may hold before oldest-first eviction.
     pub bytes_total: u64,
+    /// How old a result may grow before it expires (v0.7 §31.1).
+    pub max_age: std::time::Duration,
 }
 
 impl HistoryLimits {
@@ -109,6 +111,10 @@ impl HistoryLimits {
             .unwrap_or(usize::MAX),
             bytes_per_result: magnitude(settings, "limits.history_bytes_per_result"),
             bytes_total: magnitude(settings, "limits.history_bytes_total"),
+            max_age: std::time::Duration::from_millis(magnitude(
+                settings,
+                "limits.history_result_age_ms",
+            )),
         }
     }
 }

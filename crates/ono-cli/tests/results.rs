@@ -135,3 +135,21 @@ fn should_never_rerun_a_command_to_answer_a_reference() {
         "§16.6: three reuses ran the producing command no further times"
     );
 }
+
+#[test]
+fn should_expire_a_result_older_than_its_configured_age() {
+    // v0.7 §31.1: retention considers age. Zero keeps nothing reusable, as every other zero
+    // among the retention limits does (ADR-1191).
+    let directory = scratch();
+    let script = format!(
+        "set config limits.history_result_age_ms = 0; {}; @-1 | to json",
+        producing(1)
+    );
+    let run = run_in(&directory, &script);
+    assert!(
+        run.stderr().contains("result.expired") && run.stderr().contains("history_result_age_ms"),
+        "a result past the age limit expired, and the error names the limit: {:?}",
+        run.stderr()
+    );
+    assert_eq!(runs(&directory), 1, "§17.3: nothing ran a second time");
+}

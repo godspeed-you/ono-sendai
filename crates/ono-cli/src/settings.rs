@@ -450,6 +450,16 @@ pub const CATALOGUE: &[SettingSpec] = &[
         }),
     },
     SettingSpec {
+        key: "limits.history_result_age_ms",
+        ty: SettingType::Int,
+        description: "How old a retained result may grow, in milliseconds, before `@-N` answers `result.expired` for it (v0.7 §31.1, ADR-1191). Zero keeps nothing reusable.",
+        default: DefaultValue::Int(86_400_000),
+        range: Some(Range {
+            min: 0,
+            max: 2_592_000_000,
+        }),
+    },
+    SettingSpec {
         key: "limits.completion_soft_ms",
         ty: SettingType::Int,
         description: "When completion stops waiting for a provider and answers with what it has, in milliseconds (v0.4.1 §36.2, Appendix A).",

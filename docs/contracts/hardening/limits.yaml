@@ -121,6 +121,18 @@ limits:
       How many bytes the whole result history may hold. Oldest entries are evicted until it fits
       — history is a cache, so it evicts rather than failing the user's command (§24.2).
 
+  - key: limits.history_result_age_ms
+    type: int
+    default: 86400000
+    min: 0
+    max: 2592000000
+    unit: milliseconds
+    enforced_by: ono-cli
+    spec: "v0.7 §31.1, ADR-1191"
+    doc: >-
+      How old a retained result may grow before `@-N` answers `result.expired` for it — age is
+      the third dimension v0.7 §31.1 adds beside count and size. Zero keeps nothing reusable.
+
   # --- completion budgets, §36.2 ---------------------------------------------------------------
   - key: limits.completion_soft_ms
     type: int

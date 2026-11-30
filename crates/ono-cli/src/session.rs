@@ -868,7 +868,7 @@ impl ResultHistoryState {
             items_per_result: limits.items_per_result,
             bytes_per_result: limits.bytes_per_result,
             bytes_total: limits.bytes_total,
-            max_age: ono_history::RetentionLimits::default().max_age,
+            max_age: limits.max_age,
         });
     }
 }
