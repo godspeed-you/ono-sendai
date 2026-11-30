@@ -9,7 +9,7 @@ use ono_core::Span;
 use ono_render::{Presentation, Theme, Token};
 
 use crate::buffer::LineBuffer;
-use crate::complete::{Completer, Completion, NoCompleter};
+use crate::complete::{Candidate, Completer, Completion, NoCompleter};
 use crate::frame::{Frame, RowDraft, candidate_lines, described_lines, display_cluster};
 use crate::highlight::{Highlighter, PlainHighlighter};
 use crate::key::KeyPress;
@@ -84,9 +84,10 @@ pub struct Editor {
     highlight: Vec<(Span, Token)>,
     navigation: Option<HistoryNav>,
     search: Option<SearchState>,
-    listing: Vec<String>,
-    /// The doc of each listed candidate, index for index; empty when none is documented.
-    listing_docs: Vec<Option<String>>,
+    /// The candidates listed below the line, each as the completion pipeline gave it.
+    listing: Vec<Candidate>,
+    /// Whether the listing is a discovery listing, shown by each candidate's display text.
+    listing_discovery: bool,
     /// Whether the listed candidates are a partial set (v0.4.1 §36.2).
     listing_incomplete: bool,
     completion_offered: bool,
@@ -108,7 +109,7 @@ impl Editor {
             navigation: None,
             search: None,
             listing: Vec::new(),
-            listing_docs: Vec::new(),
+            listing_discovery: false,
             listing_incomplete: false,
             completion_offered: false,
         }
@@ -117,7 +118,7 @@ impl Editor {
     /// Takes the candidate list off the screen.
     fn clear_listing(&mut self) {
         self.listing.clear();
-        self.listing_docs.clear();
+        self.listing_discovery = false;
         self.listing_incomplete = false;
     }
 
@@ -324,10 +325,20 @@ impl Editor {
             .into_iter()
             .map(|row| row.finish(theme, presentation))
             .collect();
-        let listed = if self.listing_docs.is_empty() {
-            candidate_lines(&self.listing, width)
+        let documented = !self.listing_discovery
+            && self
+                .listing
+                .iter()
+                .any(|candidate| candidate.doc().is_some());
+        let listed = if documented {
+            described_lines(&self.listing, width)
         } else {
-            described_lines(&self.listing, &self.listing_docs, width)
+            let shown: Vec<String> = self
+                .listing
+                .iter()
+                .map(|candidate| candidate.display().to_owned())
+                .collect();
+            candidate_lines(&shown, width)
         };
         for line in listed {
             lines.push(theme.paint(&line, Token::Foreground, presentation));
@@ -518,7 +529,7 @@ impl Editor {
         if let [only] = completion.candidates.as_slice()
             && !completion.incomplete
         {
-            let candidate = only.clone();
+            let candidate = only.text().to_owned();
             self.buffer.replace_range(start..end, &candidate);
             self.clear_listing();
             self.completion_offered = false;
@@ -528,13 +539,13 @@ impl Editor {
         // A discovery listing is shown as soon as it is offered: it is what the user asked for,
         // not a hint that more typing would resolve. The word is still extended as far as the
         // candidates agree, so Tab does both jobs at once.
-        if !completion.listing.is_empty() {
+        if completion.discovery {
             let prefix = completion.common_prefix().to_owned();
             if prefix.len() > end - start {
                 self.buffer.replace_range(start..end, &prefix);
             }
-            self.listing = completion.listing;
-            self.listing_docs.clear();
+            self.listing = completion.candidates;
+            self.listing_discovery = true;
             self.listing_incomplete = completion.incomplete;
             self.completion_offered = true;
             return Outcome::Continue;
@@ -542,7 +553,7 @@ impl Editor {
 
         if self.completion_offered {
             self.listing = completion.candidates;
-            self.listing_docs = completion.docs;
+            self.listing_discovery = false;
             // v0.4.1 §36.2's marker: the set is partial, and the listing says so on a line of
             // its own that is never a candidate (issue #178).
             self.listing_incomplete = completion.incomplete;

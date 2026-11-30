@@ -120,20 +120,22 @@ pub(crate) fn candidate_lines(candidates: &[String], width: usize) -> Vec<String
 /// character in it is shown as its escape, exactly as a candidate is. Where the names alone
 /// leave no room for a doc beside them, the docs are left out rather than squeezed.
 pub(crate) fn described_lines(
-    candidates: &[String],
-    docs: &[Option<String>],
+    candidates: &[crate::complete::Candidate],
     width: usize,
 ) -> Vec<String> {
-    let names: Vec<String> = candidates.iter().map(|name| visible(name)).collect();
+    let names: Vec<String> = candidates
+        .iter()
+        .map(|candidate| visible(candidate.display()))
+        .collect();
     let widest = names.iter().map(|name| cell_width(name)).max().unwrap_or(0);
     let room = widest + COLUMN_GAP < width;
     names
         .into_iter()
         .enumerate()
         .map(|(index, name)| {
-            let doc = docs
+            let doc = candidates
                 .get(index)
-                .and_then(Option::as_deref)
+                .and_then(crate::complete::Candidate::doc)
                 .map(|doc| doc.split_whitespace().collect::<Vec<_>>().join(" "))
                 .filter(|doc| room && !doc.is_empty());
             let line = match doc {

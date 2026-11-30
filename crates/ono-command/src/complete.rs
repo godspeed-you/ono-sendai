@@ -22,125 +22,10 @@ use crate::contract::{ArgumentMode, CommandContract, DeclaredType, ParameterSpec
 use crate::operators::{comparisons_for, operator_doc, operator_symbol, units_for};
 use crate::registry::CommandRegistry;
 
-/// What kind of thing a candidate is, so the editor can present it accordingly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CandidateKind {
-    /// A verb in command position.
-    Verb,
-    /// A target word after a verb.
-    Target,
-    /// A `--named` option.
-    Option,
-    /// A value for a selector or an option.
-    Value,
-    /// A field of the schema flowing into the stage (spec §15.1).
-    Field,
-    /// An operator or a connector inside an expression (v0.6.1 §13, §15).
-    Operator,
-    /// A user function the session defines — resolution step 2 (ADR-0011, issue #223).
-    Function,
-    /// An alias the session defines — resolution step 3 (ADR-0011, issue #223).
-    Alias,
-}
-
-impl CandidateKind {
-    /// The word `ono.completion/1` names the kind with (ADR-0945).
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            CandidateKind::Verb => "verb",
-            CandidateKind::Target => "target",
-            CandidateKind::Option => "option",
-            CandidateKind::Value => "value",
-            CandidateKind::Field => "field",
-            CandidateKind::Operator => "operator",
-            CandidateKind::Function => "function",
-            CandidateKind::Alias => "alias",
-        }
-    }
-}
-
-/// One completion candidate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Candidate {
-    text: String,
-    kind: CandidateKind,
-    doc: Option<String>,
-}
-
-impl Candidate {
-    /// A candidate of an explicit kind.
-    #[must_use]
-    pub fn new(text: impl Into<String>, kind: CandidateKind) -> Self {
-        Self {
-            text: text.into(),
-            kind,
-            doc: None,
-        }
-    }
-
-    /// A verb candidate.
-    #[must_use]
-    pub fn verb(text: impl Into<String>) -> Self {
-        Self::new(text, CandidateKind::Verb)
-    }
-
-    /// A target candidate.
-    #[must_use]
-    pub fn target(text: impl Into<String>) -> Self {
-        Self::new(text, CandidateKind::Target)
-    }
-
-    /// An option candidate, written as it would be typed.
-    #[must_use]
-    pub fn option(text: impl Into<String>) -> Self {
-        Self::new(text, CandidateKind::Option)
-    }
-
-    /// A value candidate.
-    #[must_use]
-    pub fn value(text: impl Into<String>) -> Self {
-        Self::new(text, CandidateKind::Value)
-    }
-
-    /// A field candidate.
-    #[must_use]
-    pub fn field(text: impl Into<String>) -> Self {
-        Self::new(text, CandidateKind::Field)
-    }
-
-    /// Attaches the one line the editor shows beside the candidate.
-    #[must_use]
-    pub fn with_doc(mut self, doc: impl Into<String>) -> Self {
-        self.doc = Some(doc.into());
-        self
-    }
-
-    /// The text that replaces the token being typed.
-    #[must_use]
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    /// What kind of thing it is.
-    #[must_use]
-    pub fn kind(&self) -> CandidateKind {
-        self.kind
-    }
-
-    /// The line shown beside it, where the registry documents one.
-    #[must_use]
-    pub fn doc(&self) -> Option<&str> {
-        self.doc.as_deref()
-    }
-
-    fn documented(self, doc: Option<&str>) -> Self {
-        match doc {
-            Some(doc) => self.with_doc(doc),
-            None => self,
-        }
-    }
-}
+/// The completion candidate of v0.6.1 §17 — one shape from the registries to the editor
+/// (v0.7 §12.3, ADR-1137, ADR-1201). It lives in `ono-core` so the line editor can carry it
+/// without depending on the parser (ADR-0005); this is its name in the completion pipeline.
+pub use ono_core::complete::{Candidate, CandidateKind};
 
 /// The stage the cursor is in: what has been typed so far, and what is being typed now.
 #[derive(Debug, Clone, Default)]
@@ -523,8 +408,8 @@ pub fn complete(
             .as_ref()
             .map(|watched| watched as &dyn ValueCompleter),
     );
-    candidates.sort_by(|left, right| left.text.cmp(&right.text));
-    candidates.dedup_by(|left, right| left.text == right.text);
+    candidates.sort_by(|left, right| left.text().cmp(right.text()));
+    candidates.dedup_by(|left, right| left.text() == right.text());
     if watched.is_some_and(|watched| !watched.whole.get()) {
         Completions::partial(candidates)
     } else {
@@ -586,7 +471,11 @@ fn gather(
             .verbs()
             .iter()
             .filter(|verb| verb.verb().starts_with(context.prefix()))
-            .map(|verb| Candidate::verb(verb.verb()).with_doc(verb.semantics()))
+            .map(|verb| {
+                Candidate::verb(verb.verb())
+                    .with_doc(verb.semantics())
+                    .with_source(format!("verb:{}", verb.id()))
+            })
             .collect();
     };
 
@@ -603,7 +492,10 @@ fn gather(
                 .iter()
                 .filter(|option| option.name().starts_with(rest))
                 .map(|option| {
-                    Candidate::option(format!("--{}", option.name())).with_doc(option.doc())
+                    Candidate::option(format!("--{}", option.name()))
+                        .with_doc(option.doc())
+                        .with_expected_type(option.declared_type().name())
+                        .with_source(format!("command:{}", command.id()))
                 })
                 .collect(),
         };
@@ -618,7 +510,16 @@ fn gather(
                 .filter(|target| target.starts_with(context.prefix()))
                 .map(|target| {
                     let doc = registry.target(target).map(|entry| entry.summary());
-                    Candidate::target(target).documented(doc)
+                    let candidate = Candidate::target(target).documented(doc);
+                    // What `verb target` reads and yields, where the registry declares the
+                    // command (v0.7 §12.3, §13.1): the types belong to the command, not the word.
+                    match registry.find(head, Some(target)) {
+                        Some(command) => candidate
+                            .with_expected_type(command.input().text())
+                            .with_result_type(command.output().text())
+                            .with_source(format!("command:{}", command.id())),
+                        None => candidate,
+                    }
                 })
                 .collect();
         }
@@ -708,7 +609,11 @@ fn selector_values(
         return closed
             .into_iter()
             .filter(|value| value.starts_with(prefix))
-            .map(|value| Candidate::value(value).with_doc(selector.doc()))
+            .map(|value| {
+                Candidate::value(value)
+                    .with_doc(selector.doc())
+                    .with_expected_type(selector.declared_type().name())
+            })
             .collect();
     }
     values.map_or_else(Vec::new, |hook| {
@@ -739,10 +644,12 @@ fn option_values(
     };
     offered
         .into_iter()
-        .map(|candidate| Candidate {
-            text: format!("--{name}={}", candidate.text),
-            kind: CandidateKind::Value,
-            doc: candidate.doc,
+        .map(|candidate| {
+            let text = format!("--{name}={}", candidate.text());
+            candidate
+                .with_text(text)
+                .with_kind(CandidateKind::Value)
+                .with_expected_type(option.declared_type().name())
         })
         .collect()
 }
@@ -1018,7 +925,18 @@ fn fields(schema: &Schema, prefix: &str) -> Vec<Candidate> {
         .fields()
         .iter()
         .filter(|field| field.name().starts_with(prefix))
-        .map(|field| Candidate::field(field.name()).documented(field.doc()))
+        .map(|field| {
+            // The field's declared type and unit, `?` where it may be unknown — v0.7 §38.4's
+            // `cpu  Quantity<Percent>` and `cwd  Path?`, in the registry's own words.
+            let nullable = if field.is_nullable() { "?" } else { "" };
+            let unit = field
+                .unit()
+                .map_or_else(String::new, |unit| format!("<{unit}>"));
+            Candidate::field(field.name())
+                .documented(field.doc())
+                .with_result_type(format!("{}{unit}{nullable}", field.ty().name()))
+                .with_source(format!("schema:{}", schema.id()))
+        })
         .collect()
 }
 

@@ -385,7 +385,7 @@ What the word under the cursor could become — the candidates, the span they re
 | `start` | `int` | — | required | Where the text a candidate replaces begins, a byte offset into `line`. |
 | `end` | `int` | — | required | Where it ends, a byte offset into `line` — the cursor. |
 | `complete` | `bool` | — | required | Whether the candidates are every candidate there is. False when a budget or a bound cut the set short (v0.4.1 §36.2, ADR-0944): asking again — a provider's answer is cached once it is in — may offer more. |
-| `candidates` | `list<map>` | — | required | One entry per candidate, in the order the prompt offers them: `text` (what replaces the span), `kind` — `verb`, `target`, `option`, `value`, `field`, `operator`, `function`, `alias`, `builtin`, `program`, `path`, `place` or `relation` — and `doc`, the one line the prompt shows beside it, or null. |
+| `candidates` | `list<map>` | — | required | One entry per candidate, in the order the prompt offers them: `text` (what replaces the span), `kind` — `verb`, `target`, `option`, `value`, `field`, `operator`, `function`, `alias`, `builtin`, `program`, `path`, `place` or `relation` — and `doc`, the one line the prompt shows beside it, or null. Four more keys appear only where they are known (v0.7 §12.3, ADR-1201): `display` (how the candidate is shown when that is not its text — a place with its state), `source` (the registry entry it came from — `verb:…`, `command:…`, `schema:…`), `expected_type` (what the position it fills expects — a command's input, an option's type) and `result_type` (what choosing it yields — a command's output, a field's type). A program, a path or a provider value no registry describes has none of them. |
 
 ## ConfigSetting — `ono.config-setting/1`
 

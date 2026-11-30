@@ -316,14 +316,32 @@ pub fn document(answer: &crate::repl::Answer, line: &str, cursor: usize) -> Stri
     use ono_value::{MapValue, Value};
 
     let offset = |at: usize| Value::Int(i128::try_from(at).unwrap_or(i128::MAX));
-    let candidates = Value::list(answer.candidates.iter().map(|offered| {
+    // Each candidate whole, as the completion pipeline gave it (ADR-1137): the three keys v0.6.1
+    // named, and — additively, only where they are known — its display, its source and the types
+    // its registry declares. A key nothing declares is absent, never invented (v0.7 §12.3, §13.4;
+    // ADR-1201).
+    let candidates = Value::list(answer.candidates.iter().map(|candidate| {
         let mut map = MapValue::default();
-        map.insert("text".into(), Value::string(&offered.text));
-        map.insert("kind".into(), Value::string(offered.kind));
+        map.insert("text".into(), Value::string(candidate.text()));
+        map.insert("kind".into(), Value::string(candidate.kind().as_str()));
         map.insert(
             "doc".into(),
-            offered.doc.as_deref().map_or(Value::Null, Value::string),
+            candidate.doc().map_or(Value::Null, Value::string),
         );
+        let known = [
+            (
+                "display",
+                candidate.has_display().then(|| candidate.display()),
+            ),
+            ("source", candidate.source()),
+            ("expected_type", candidate.expected_type()),
+            ("result_type", candidate.result_type()),
+        ];
+        for (key, value) in known {
+            if let Some(value) = value {
+                map.insert(key.into(), Value::string(value));
+            }
+        }
         Value::Map(Arc::new(map))
     }));
     let fields = [

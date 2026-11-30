@@ -7,6 +7,7 @@
 use std::io::Write;
 use std::path::Path;
 
+use ono_command::{Candidate, CandidateKind};
 use ono_core::{ExitStatus, Span};
 use ono_editor::{Completer, Completion, Editor, Highlighter, Outcome};
 use ono_history::{History, Outcome as HistoryOutcome, Policy};
@@ -75,26 +76,19 @@ pub struct ShellCompleter {
     definitions: Option<crate::session::SharedDefinitions>,
 }
 
-/// One candidate as the shell offers it: the text, what kind of thing it is, and its doc.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Offered {
-    /// What replaces the span.
-    pub text: String,
-    /// The kind, in `ono.completion/1`'s words (ADR-0945).
-    pub kind: &'static str,
-    /// The one line shown beside it, where it has one.
-    pub doc: Option<String>,
-}
-
 /// What the shell's completer answers for one line and cursor — what Tab shows, as data.
+///
+/// Each candidate is the completion pipeline's own `ono_command::Candidate`, carried to the editor
+/// and to `ono --complete` unchanged (v0.6.1 §17, ADR-1137): its kind, its doc and the types the
+/// registry declares for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
     /// The bytes of the line the candidates replace.
     pub span: Span,
     /// The candidates, in the order they are offered.
-    pub candidates: Vec<Offered>,
-    /// The discovery listing shown at once, where the candidates are a neighbourhood (§9.4).
-    pub listing: Vec<String>,
+    pub candidates: Vec<Candidate>,
+    /// Whether the candidates are a neighbourhood shown at once, each by its display line (§9.4).
+    pub discovery: bool,
     /// Whether the candidates are every candidate there is (v0.4.1 §36.2, ADR-0944).
     pub complete: bool,
 }
@@ -221,7 +215,7 @@ impl ShellCompleter {
 
         // Each candidate with its kind and the doc the registry gives it, which the editor shows
         // beside it and never inserts (issue #136).
-        let mut candidates: Vec<Offered> = Vec::new();
+        let mut candidates: Vec<Candidate> = Vec::new();
         // Whether a path can stand here is a property of the position, decided with everything
         // else the registry knows about it — not a fallback for an empty answer (issue #133).
         let mut paths = true;
@@ -250,22 +244,10 @@ impl ShellCompleter {
             };
             let completions = ono_command::complete(registry, &context, values);
             incomplete = !completions.is_complete();
-            for candidate in completions {
-                candidates.push(Offered {
-                    text: candidate.text().to_owned(),
-                    kind: candidate.kind().as_str(),
-                    doc: candidate.doc().map(str::to_owned),
-                });
-            }
+            candidates.extend(completions);
         }
 
-        let undocumented = |kind: &'static str| {
-            move |text: String| Offered {
-                text,
-                kind,
-                doc: None,
-            }
-        };
+        let undocumented = |kind: CandidateKind| move |text: String| Candidate::new(text, kind);
         if is_head {
             // Steps 2 and 3 of the resolution order are the session's own names, and a function
             // stands at any stage position (ADR-0011, ADR-0951, issue #223).
@@ -276,10 +258,9 @@ impl ShellCompleter {
                     definitions
                         .iter()
                         .filter(|defined| defined.name.starts_with(prefix))
-                        .map(|defined| Offered {
-                            text: defined.name.clone(),
-                            kind: defined.kind.as_str(),
-                            doc: Some(defined.doc.clone()),
+                        .map(|defined| {
+                            Candidate::new(defined.name.clone(), defined.kind)
+                                .with_doc(defined.doc.clone())
                         }),
                 );
             }
@@ -287,14 +268,15 @@ impl ShellCompleter {
                 self.commands
                     .iter()
                     .filter(|name| name.starts_with(prefix))
-                    .map(|name| Offered {
-                        text: name.clone(),
-                        kind: if resolve::BUILTINS.contains(&name.as_str()) {
-                            "builtin"
+                    .map(|name| {
+                        // A program on `PATH` is offered by name and kind only: nothing in the
+                        // registries describes its arguments or its output (v0.7 §13.4).
+                        let kind = if resolve::BUILTINS.contains(&name.as_str()) {
+                            CandidateKind::Builtin
                         } else {
-                            "program"
-                        },
-                        doc: None,
+                            CandidateKind::Program
+                        };
+                        Candidate::new(name.clone(), kind)
                     }),
             );
         } else if prefix.starts_with('-') {
@@ -304,25 +286,25 @@ impl ShellCompleter {
                 self.declared_flags(line, start)
                     .into_iter()
                     .filter(|flag| flag.starts_with(prefix))
-                    .map(undocumented("option")),
+                    .map(undocumented(CandidateKind::Option)),
             );
         } else if paths {
             // An option is the registry's business; a path is the filesystem's.
             candidates.extend(
                 path_candidates(prefix)
                     .into_iter()
-                    .map(undocumented("path")),
+                    .map(undocumented(CandidateKind::Path)),
             );
         }
 
         // One candidate per text, keeping a doc wherever one of its sources had it.
-        candidates.sort_by(|left, right| left.text.cmp(&right.text));
+        candidates.sort_by(|left, right| left.text().cmp(right.text()));
         candidates.dedup_by(|later, kept| {
-            if later.text != kept.text {
+            if later.text() != kept.text() {
                 return false;
             }
-            if kept.doc.is_none() {
-                kept.doc = later.doc.take();
+            if kept.doc().is_none() {
+                *kept = kept.clone().documented(later.doc());
             }
             true
         });
@@ -332,36 +314,29 @@ impl ShellCompleter {
             return Answer {
                 span,
                 candidates,
-                listing: Vec::new(),
+                discovery: false,
                 complete: !incomplete,
             };
         }
 
         // §9.4: "prioritize services visible in the current neighborhood and then offer broader
         // matches" — in that order, and shown, because the point is to teach the neighbourhood.
+        // Each neighbour is shown by its line — the name and the count or state §9.4 allows.
         let kind = neighbourhood_kind(line, start);
-        let mut listing: Vec<String> = neighbourhood
-            .iter()
-            .map(|offer| offer.line.clone())
-            .collect();
-        let mut merged: Vec<Offered> = neighbourhood
+        let mut merged: Vec<Candidate> = neighbourhood
             .into_iter()
-            .map(|offer| Offered {
-                text: offer.insert,
-                kind,
-                doc: None,
-            })
+            .map(|offer| Candidate::new(offer.insert, kind).with_display(offer.line))
             .collect();
         for candidate in candidates {
-            if !merged.iter().any(|kept| kept.text == candidate.text) {
-                listing.push(format!("  {}", candidate.text));
-                merged.push(candidate);
+            if !merged.iter().any(|kept| kept.text() == candidate.text()) {
+                let line = format!("  {}", candidate.text());
+                merged.push(candidate.with_display(line));
             }
         }
         Answer {
             span,
             candidates: merged,
-            listing,
+            discovery: true,
             complete: !incomplete,
         }
     }
@@ -370,31 +345,24 @@ impl ShellCompleter {
 impl Completer for ShellCompleter {
     fn complete(&self, line: &str, cursor: usize) -> Completion {
         let answer = self.answer(line, cursor);
-        let incomplete = !answer.complete;
-        let (texts, docs): (Vec<String>, Vec<Option<String>>) = answer
-            .candidates
-            .into_iter()
-            .map(|offered| (offered.text, offered.doc))
-            .unzip();
-        if answer.listing.is_empty() {
-            return Completion::new(answer.span, texts)
-                .documented(docs)
-                .incomplete(incomplete);
+        let completion =
+            Completion::of(answer.span, answer.candidates).incomplete(!answer.complete);
+        if answer.discovery {
+            completion.discovered()
+        } else {
+            completion
         }
-        Completion::new(answer.span, texts)
-            .shown(answer.listing)
-            .incomplete(incomplete)
     }
 }
 
 /// What the spatial verb before the cursor offers: places, or the relations of `follow`.
-fn neighbourhood_kind(line: &str, start: usize) -> &'static str {
+fn neighbourhood_kind(line: &str, start: usize) -> CandidateKind {
     let stage = &line[..start];
     let stage = &stage[stage.rfind(['|', ';', '&']).map_or(0, |at| at + 1)..];
     if stage.trim() == "follow" {
-        "relation"
+        CandidateKind::Relation
     } else {
-        "place"
+        CandidateKind::Place
     }
 }
 
@@ -1347,7 +1315,7 @@ mod tests {
         // knows a verb has targets at all.
         let completion = completer().complete("get pro", 7);
         assert!(
-            completion.candidates.contains(&"process".to_owned()),
+            completion.texts().contains(&"process"),
             "got {:?}",
             completion.candidates
         );
@@ -1363,7 +1331,7 @@ mod tests {
     fn should_offer_a_verb_at_the_start_of_a_stage() {
         let completion = completer().complete("ge", 2);
         assert!(
-            completion.candidates.contains(&"get".to_owned()),
+            completion.texts().contains(&"get"),
             "got {:?}",
             completion.candidates
         );
@@ -1373,7 +1341,7 @@ mod tests {
     fn should_offer_a_verb_after_a_pipe_because_a_new_stage_starts_there() {
         let completion = completer().complete("get process | whe", 17);
         assert!(
-            completion.candidates.contains(&"where".to_owned()),
+            completion.texts().contains(&"where"),
             "got {:?}",
             completion.candidates
         );
@@ -1386,7 +1354,7 @@ mod tests {
             completion
                 .candidates
                 .iter()
-                .any(|candidate| candidate.contains("tree")),
+                .any(|candidate| candidate.text().contains("tree")),
             "got {:?}",
             completion.candidates
         );
@@ -1422,7 +1390,7 @@ mod tests {
             completion
                 .candidates
                 .iter()
-                .all(|candidate| !candidate.contains('/')),
+                .all(|candidate| !candidate.text().contains('/')),
             "got {:?}",
             completion.candidates
         );
@@ -1435,13 +1403,12 @@ mod tests {
         // tests run in the crate's directory, so `Cargo.toml` and `src/` are always there to leak.
         let completion = completer().complete("get ", 4);
         assert!(
-            completion.candidates.contains(&"process".to_owned()),
+            completion.texts().contains(&"process"),
             "got {:?}",
             completion.candidates
         );
         assert!(
-            !completion.candidates.contains(&"Cargo.toml".to_owned())
-                && !completion.candidates.contains(&"src/".to_owned()),
+            !completion.texts().contains(&"Cargo.toml") && !completion.texts().contains(&"src/"),
             "a target position is not a path, got {:?}",
             completion.candidates
         );
@@ -1453,13 +1420,12 @@ mod tests {
         let line = "get process | where ";
         let completion = completer().complete(line, line.len());
         assert!(
-            completion.candidates.contains(&"pid".to_owned()),
+            completion.texts().contains(&"pid"),
             "got {:?}",
             completion.candidates
         );
         assert!(
-            !completion.candidates.contains(&"Cargo.toml".to_owned())
-                && !completion.candidates.contains(&"src/".to_owned()),
+            !completion.texts().contains(&"Cargo.toml") && !completion.texts().contains(&"src/"),
             "a field position is not a path, got {:?}",
             completion.candidates
         );
@@ -1473,8 +1439,8 @@ mod tests {
         for line in ["get process | where cpu ", "get process | where cpu > "] {
             let completion = completer().complete(line, line.len());
             assert!(
-                !completion.candidates.contains(&"Cargo.toml".to_owned())
-                    && !completion.candidates.contains(&"src/".to_owned()),
+                !completion.texts().contains(&"Cargo.toml")
+                    && !completion.texts().contains(&"src/"),
                 "`{line}` is not a path position, got {:?}",
                 completion.candidates
             );
@@ -1486,7 +1452,7 @@ mod tests {
         let line = "get process | where cpu ";
         let completion = completer().complete(line, line.len());
         assert!(
-            completion.candidates.contains(&">=".to_owned()),
+            completion.texts().contains(&">="),
             "issue #134: after a field its comparisons, got {:?}",
             completion.candidates
         );
@@ -1498,7 +1464,7 @@ mod tests {
         let line = "get filesystem | where size>5G";
         let completion = completer().complete(line, line.len());
         assert!(
-            completion.candidates.contains(&"5GiB".to_owned()),
+            completion.texts().contains(&"5GiB"),
             "got {:?}",
             completion.candidates
         );
@@ -1513,12 +1479,9 @@ mod tests {
         let pid = completion
             .candidates
             .iter()
-            .position(|candidate| candidate == "pid")
+            .find(|candidate| candidate.text() == "pid")
             .expect("`pid` is offered");
-        assert_eq!(
-            completion.docs.get(pid).cloned().flatten().as_deref(),
-            Some("The process id.")
-        );
+        assert_eq!(pid.doc(), Some("The process id."));
     }
 
     #[test]
@@ -1526,7 +1489,7 @@ mod tests {
         // `get file` takes a path; the registry declares no word for it, so the disk answers.
         let completion = completer().complete("get file sr", 11);
         assert!(
-            completion.candidates.contains(&"src/".to_owned()),
+            completion.texts().contains(&"src/"),
             "got {:?}",
             completion.candidates
         );

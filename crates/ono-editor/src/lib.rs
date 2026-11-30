@@ -46,7 +46,7 @@ mod prompt;
 mod terminal;
 
 pub use buffer::{KillRing, LineBuffer};
-pub use complete::{Completer, Completion, NoCompleter};
+pub use complete::{Candidate, CandidateKind, Completer, Completion, NoCompleter};
 pub use editor::{Editor, Outcome};
 pub use frame::Frame;
 pub use highlight::{Highlighter, PlainHighlighter};
