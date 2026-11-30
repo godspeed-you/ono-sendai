@@ -1789,3 +1789,713 @@ fn should_find_no_terminal_check_outside_the_capability_layer() {
         found.join("\n")
     );
 }
+
+// --- #229: one sanitisation boundary on every path to a terminal -----------------------------------
+
+/// The macros that write a line to standard output or standard error. Each invocation is held to
+/// the statement rule: whatever it interpolates passes `ono_render::sanitise`, or is one of the
+/// shell's own words [`OWN_WORDS`] lists.
+const WRITER_MACROS: [&str; 5] = [
+    "diagnostic!(",
+    "println!(",
+    "eprintln!(",
+    "print!(",
+    "eprint!(",
+];
+
+/// How a function lays hands on the process's own streams. Each function that does is held to
+/// the function rule: it is listed in [`TERMINAL_WRITERS`], with what keeps value text inert in
+/// what it writes.
+const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
+
+/// Every function of a shipped crate that writes to standard output or standard error, and the
+/// call in its body through which value text reaches the stream — or, where the boundary is empty,
+/// why no value text does (ADR-1150, ADR-1155). A function missing here, or one that stops making
+/// its call, is a render path around the sanitiser.
+const TERMINAL_WRITERS: [(&str, &str, &str); 30] = [
+    // The structured diagnostics, notes and notices of the shell (ADR-0015 T1).
+    ("crates/ono-cli/src/report.rs", "note", "sanitise("),
+    ("crates/ono-cli/src/report.rs", "error", "sanitise("),
+    ("crates/ono-cli/src/report.rs", "notice", "sanitise("),
+    ("crates/ono-cli/src/report.rs", "diagnostic", "sanitise("),
+    (
+        "crates/ono-cli/src/eval/native/external.rs",
+        "report_fallback",
+        "sanitise(",
+    ),
+    (
+        "crates/ono-cli/src/kuang_permissions.rs",
+        "read_answer",
+        "sanitise(",
+    ),
+    // Ordinary output: lines of the host view tree, whose cells sanitise as they are built
+    // (ADR-1150 S6–S8, ADR-1158).
+    ("crates/ono-cli/src/sink.rs", "write", "self.render("),
+    ("crates/ono-cli/src/sink.rs", "write_text", "Node::text("),
+    (
+        "crates/ono-cli/src/live.rs",
+        "repaint",
+        "render_view_styled(",
+    ),
+    (
+        "crates/ono-cli/src/context_jobs.rs",
+        "repaint",
+        "render_view_styled(",
+    ),
+    (
+        "crates/ono-cli/src/view.rs",
+        "browse",
+        "render_view_styled(",
+    ),
+    // The picker composes its frame in one sanitising function, `picker_screen` (ADR-1150 S3).
+    (
+        "crates/ono-cli/src/spatial/interactive.rs",
+        "pick",
+        "draw_picker(",
+    ),
+    // The editor's frames show typed text grapheme by grapheme through the boundary
+    // (`ono_editor::frame::display_cluster`), and the prompt sanitises its segments.
+    (
+        "crates/ono-cli/src/repl.rs",
+        "run",
+        "ono_editor::Renderer::new(",
+    ),
+    (
+        "crates/ono-cli/src/repl.rs",
+        "read_plain_line",
+        "prompt.render(",
+    ),
+    // The product's name, version and platform: the shell's own words.
+    ("crates/ono-cli/src/repl.rs", "print_identity_line", ""),
+    // Whether a stream is a terminal is asked here; nothing is written.
+    ("crates/ono-cli/src/terminal.rs", "facts", ""),
+    // The diagnostic macro itself; every call site is held to the statement rule.
+    ("crates/ono-core/src/diagnostic.rs", "diagnostic", ""),
+    // An invocation flag's one answer (`--version`, `--complete` words), read by a script.
+    ("crates/ono-cli/src/main.rs", "write_answer", ""),
+    // `ono --agent` speaks its protocol on standard output; no person reads it.
+    ("crates/ono-cli/src/main.rs", "main", ""),
+    // A plugin process speaks the KUANG/11 protocol to its host on standard output.
+    ("crates/ono-kuang-sdk/src/plugin.rs", "run", ""),
+    // The bytes a serialiser or a program produced are an explicit byte boundary (v0.7 §19.1,
+    // §27; ADR-1150 S16): `to json`, `to text`, an adapter's raw fallback, a job's bytes.
+    ("crates/ono-cli/src/eval/native/result.rs", "open", ""),
+    (
+        "crates/ono-cli/src/eval/native/result.rs",
+        "write_result",
+        "",
+    ),
+    ("crates/ono-cli/src/eval/native/mod.rs", "run_from", ""),
+    ("crates/ono-cli/src/context_jobs.rs", "show", ""),
+    // A program's own standard error, relayed as the program wrote it to its own terminal.
+    (
+        "crates/ono-cli/src/eval/pipeline.rs",
+        "relay_filtered_stderr",
+        "",
+    ),
+    // The remote audit record is a log line for a collector, not a render (ADR-1150 S13; SEC-6
+    // on the board).
+    ("crates/ono-remote/src/audit.rs", "record", ""),
+    // The terminal's own modes and the alternate screen: control sequences the renderer
+    // generates, and frames the view renderers composed, which sanitise every line they accept
+    // (ADR-1150 S1, S2).
+    ("crates/ono-editor/src/terminal.rs", "enable", ""),
+    ("crates/ono-editor/src/terminal.rs", "drop", ""),
+    ("crates/ono-editor/src/terminal.rs", "enter", ""),
+    ("crates/ono-editor/src/terminal.rs", "paint", ""),
+];
+
+/// Expressions a writer statement interpolates without the boundary because they can only hold
+/// the shell's own words: a constant, a count, a status, an enum's fixed spelling, a duration, a
+/// fingerprint (ADR-1155). Keyed by file, because `name` in one file is not `name` in another.
+const OWN_WORDS: [(&str, &str); 43] = [
+    // The listening agent's startup summary: its own name, the bound address, key fingerprints,
+    // counts and the limits it enforces.
+    ("crates/ono-cli/src/main.rs", "name"),
+    ("crates/ono-cli/src/main.rs", "bound"),
+    ("crates/ono-cli/src/main.rs", "identity.fingerprint()"),
+    ("crates/ono-cli/src/main.rs", "link.fingerprint()"),
+    ("crates/ono-cli/src/main.rs", "authorized"),
+    ("crates/ono-cli/src/main.rs", "limits.max_connections()"),
+    (
+        "crates/ono-cli/src/main.rs",
+        "limits.max_connections_per_client()",
+    ),
+    (
+        "crates/ono-cli/src/main.rs",
+        "limits.max_pending_handshakes()",
+    ),
+    (
+        "crates/ono-cli/src/main.rs",
+        "limits.max_uncredited_frames()",
+    ),
+    ("crates/ono-cli/src/main.rs", "limits.write_deadline()"),
+    ("crates/ono-cli/src/main.rs", "limits.handshake_timeout()"),
+    ("crates/ono-cli/src/main.rs", "problems.len()"),
+    (
+        "crates/ono-cli/src/main.rs",
+        "ono_cli::agent_links::MAX_HELD_LINKS",
+    ),
+    ("crates/ono-cli/src/main.rs", "declared.len()"),
+    // The reporter paints with the theme what already passed the boundary, or what the error
+    // contract and the refusal census spell (`explained` sanitises each value it shows).
+    ("crates/ono-cli/src/report.rs", "label"),
+    ("crates/ono-cli/src/report.rs", "code"),
+    ("crates/ono-cli/src/report.rs", "rest"),
+    ("crates/ono-cli/src/report.rs", "key"),
+    ("crates/ono-cli/src/report.rs", "value"),
+    ("crates/ono-cli/src/report.rs", "hint"),
+    ("crates/ono-cli/src/report.rs", "body"),
+    ("crates/ono-cli/src/report.rs", "line_number"),
+    ("crates/ono-cli/src/report.rs", "column"),
+    (
+        "crates/ono-cli/src/report.rs",
+        "marker( &shown, column.saturating_sub(shift), diagnostic.span().len() )",
+    ),
+    // A plan's short id and its risk class.
+    ("crates/ono-cli/src/change/gates.rs", "plan.id().short()"),
+    (
+        "crates/ono-cli/src/change/gates.rs",
+        "plan.risk().classify().as_str()",
+    ),
+    // Job numbers, a job's `[%n] pid` and an exit status.
+    ("crates/ono-cli/src/context_jobs.rs", "number"),
+    ("crates/ono-cli/src/eval/native/drive.rs", "number"),
+    ("crates/ono-cli/src/eval/pipeline.rs", "id"),
+    ("crates/ono-cli/src/session.rs", "job.number"),
+    ("crates/ono-cli/src/session.rs", "status.code()"),
+    // A reached link's confidence and basis are enums' spellings.
+    (
+        "crates/ono-cli/src/spatial/commands.rs",
+        "confidence.as_str()",
+    ),
+    (
+        "crates/ono-cli/src/spatial/commands.rs",
+        "reached.basis.as_str()",
+    ),
+    // A search bound and the sentence about the population beyond it are numbers and words.
+    ("crates/ono-cli/src/spatial/find.rs", "bound"),
+    ("crates/ono-cli/src/spatial/find.rs", "beyond"),
+    // How many places a trail lost, and the words that agree with the count.
+    ("crates/ono-cli/src/spatial/movement.rs", "skipped.len()"),
+    ("crates/ono-cli/src/spatial/movement.rs", "places"),
+    ("crates/ono-cli/src/spatial/movement.rs", "exist"),
+    // A loaded package's state is an enum's spelling, and its command list is built from ids
+    // that each passed the boundary.
+    ("crates/ono-cli/src/plugins.rs", "loaded.state().as_str()"),
+    ("crates/ono-cli/src/plugins.rs", "contributed"),
+    // A far side's words pass the boundary inside `far_words`.
+    (
+        "crates/ono-cli/src/agent_links.rs",
+        "far_words(refusal.message())",
+    ),
+    // The lines the change renderer composed, every field read through its sanitising accessor.
+    ("crates/ono-cli/src/change/lifecycle.rs", "line"),
+    ("crates/ono-cli/src/change/recovery.rs", "line"),
+];
+
+/// The product's own names, which every file may interpolate.
+const PRODUCT_WORDS: [&str; 3] = [
+    "ono_core::SHORT_NAME",
+    "ono_core::PRODUCT_NAME",
+    "ono_core::VERSION",
+];
+
+/// Where a character predicate a sanitiser is built from may appear outside the one boundary,
+/// and why it is not a second sanitiser (ADR-1149 decision 4).
+const CONTROL_PREDICATES: [(&str, &str); 2] = [
+    // The protocol strips control characters from text it stores and bounds; where that text is
+    // shown it passes `sanitise` on the way out (ADR-1149 decision 4, #237).
+    (
+        "crates/ono-kuang-protocol/src/permission.rs",
+        "c.is_control()",
+    ),
+    // A key's character is classified as input, not shown.
+    ("crates/ono-editor/src/key.rs", "!character.is_control()"),
+];
+
+/// The shipped Rust sources under `root`: every crate's `src/`, without the test support crate
+/// and the separate programs under `src/bin/`, as `(relative path, text)`.
+fn shipped_sources(root: &Path) -> Vec<(String, String)> {
+    let mut sources = Vec::new();
+    for file in rust_sources(&root.join("crates")) {
+        let relative = file
+            .strip_prefix(root)
+            .expect("under the root")
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !relative.contains("/src/")
+            || relative.contains("/src/bin/")
+            || relative.starts_with("crates/ono-testkit/")
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).expect("a readable source file");
+        sources.push((relative, text));
+    }
+    sources
+}
+
+/// `text`'s lines with comments and `#[cfg(test)]` modules blanked, so line numbers still hold.
+fn live_lines(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut live = Vec::with_capacity(lines.len());
+    let mut closing: Option<String> = None;
+    for (at, line) in lines.iter().enumerate() {
+        if let Some(end) = &closing {
+            if *line == end.as_str() {
+                closing = None;
+            }
+            live.push(String::new());
+            continue;
+        }
+        if line.trim() == "#[cfg(test)]" {
+            let module = lines[at + 1..]
+                .iter()
+                .take(12)
+                .find(|next| !next.trim_start().starts_with('#') && !next.trim().is_empty());
+            let module = module.filter(|next| {
+                let code = next.trim_start();
+                (code.starts_with("mod ") || code.starts_with("pub mod ")) && code.ends_with('{')
+            });
+            if let Some(module) = module {
+                let indent = &module[..module.len() - module.trim_start().len()];
+                closing = Some(format!("{indent}}}"));
+            }
+        }
+        let code = line.trim_start();
+        live.push(if code.starts_with("//") {
+            String::new()
+        } else {
+            (*line).to_owned()
+        });
+    }
+    live
+}
+
+/// The name of the function or macro whose body holds line `at`, and the line it starts on.
+///
+/// rustfmt indents a body deeper than the line that declares it, so the declaration is the
+/// nearest line above at a shallower indentation that names an `fn` or a `macro_rules!`; a
+/// multi-line signature's closing line sits at the declaration's own depth.
+fn enclosing_item(lines: &[String], at: usize) -> Option<(String, usize)> {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let mut floor = indent(&lines[at]).checked_sub(1)?;
+    for index in (0..at).rev() {
+        let line = &lines[index];
+        let code = line.trim_start();
+        if code.is_empty() || indent(line) > floor {
+            continue;
+        }
+        let named = ["fn ", "macro_rules! "].iter().find_map(|keyword| {
+            let start = code.find(keyword)?;
+            let declares = code[..start].split_whitespace().all(|word| {
+                [
+                    "pub",
+                    "pub(crate)",
+                    "pub(super)",
+                    "async",
+                    "const",
+                    "unsafe",
+                ]
+                .contains(&word)
+            });
+            declares.then(|| {
+                code[start + keyword.len()..]
+                    .chars()
+                    .take_while(|character| character.is_alphanumeric() || *character == '_')
+                    .collect::<String>()
+            })
+        });
+        if let Some(name) = named.filter(|name| !name.is_empty()) {
+            return Some((name, index));
+        }
+        floor = indent(line);
+    }
+    None
+}
+
+/// The text of the item that starts on line `start`, to the brace that closes it.
+fn item_body(lines: &[String], start: usize) -> String {
+    let first = &lines[start];
+    let indent = &first[..first.len() - first.trim_start().len()];
+    let closing = format!("{indent}}}");
+    let mut body = String::new();
+    for line in &lines[start..] {
+        body.push_str(line);
+        body.push('\n');
+        if line.as_str() == closing || (line.as_str() == first.as_str() && line.ends_with('}')) {
+            break;
+        }
+    }
+    body
+}
+
+/// The arguments of the macro invocation whose opening parenthesis is at byte `open` of `text`.
+fn macro_arguments(text: &str, open: usize) -> &str {
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut at = open;
+    let mut in_string = false;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if in_string {
+            if byte == b'\\' {
+                at += 2;
+                continue;
+            }
+            if byte == b'"' {
+                in_string = false;
+            }
+        } else if byte == b'"' {
+            in_string = true;
+        } else if byte == b'\''
+            && at + 2 < bytes.len()
+            && (bytes[at + 2] == b'\'' || bytes[at + 1] == b'\\')
+        {
+            at = text[at + 2..]
+                .find('\'')
+                .map_or(bytes.len(), |end| at + 2 + end + 1);
+            continue;
+        } else if matches!(byte, b'(' | b'[' | b'{') {
+            depth += 1;
+        } else if matches!(byte, b')' | b']' | b'}') {
+            depth -= 1;
+            if depth == 0 {
+                return &text[open + 1..at];
+            }
+        }
+        at += 1;
+    }
+    &text[open + 1..]
+}
+
+/// `arguments` split at the commas that separate them, each trimmed and with its whitespace
+/// folded.
+fn split_arguments(arguments: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut characters = arguments.chars();
+    while let Some(character) = characters.next() {
+        if in_string {
+            current.push(character);
+            if character == '\\' {
+                if let Some(next) = characters.next() {
+                    current.push(next);
+                }
+            } else if character == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match character {
+            '"' => in_string = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(std::mem::take(&mut current));
+                continue;
+            }
+            _ => {}
+        }
+        current.push(character);
+    }
+    parts.push(current);
+    parts
+        .into_iter()
+        .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// The names a format string captures inline — `{host}`, `{name:>8}` — that are not positional.
+fn captured_names(format: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let text = format.replace("{{", "").replace("}}", "");
+    let mut rest = text.as_str();
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            break;
+        };
+        let name = after[..close].split(':').next().unwrap_or("").trim();
+        if !name.is_empty() && !name.chars().all(|character| character.is_ascii_digit()) {
+            names.push(name.to_owned());
+        }
+        rest = &after[close + 1..];
+    }
+    names
+}
+
+/// Whether `expression` is a call of the sanitisation boundary.
+fn passes_the_boundary(expression: &str) -> bool {
+    [
+        "ono_render::sanitise(",
+        "sanitise(",
+        "&ono_render::sanitise(",
+        "&sanitise(",
+    ]
+    .iter()
+    .any(|call| expression.starts_with(call))
+}
+
+/// One writer statement held to the statement rule: what `values` and the format's captured
+/// names interpolate passes the boundary, or is one of the shell's own words in `relative`.
+fn check_statement(
+    relative: &str,
+    line: usize,
+    writer: &str,
+    format: &str,
+    values: &[String],
+    found: &mut Vec<String>,
+    words_seen: &mut std::collections::BTreeSet<(String, String)>,
+) {
+    if !format.starts_with('"') {
+        found.push(format!(
+            "{relative}:{line}: `{writer}` writes a format it did not spell out"
+        ));
+        return;
+    }
+    let captured = captured_names(format);
+    let interpolated = captured
+        .iter()
+        .chain(values.iter().filter(|value| !passes_the_boundary(value)));
+    for expression in interpolated {
+        if PRODUCT_WORDS.contains(&expression.as_str()) {
+            continue;
+        }
+        let own = OWN_WORDS
+            .iter()
+            .any(|(file, word)| *file == relative && word == expression);
+        if own {
+            words_seen.insert((relative.to_owned(), expression.clone()));
+        } else {
+            found.push(format!(
+                "{relative}:{line}: `{writer}` interpolates `{expression}` without \
+                 `ono_render::sanitise`"
+            ));
+        }
+    }
+}
+
+/// The invocations of `writer` in `text`, as the byte offset each starts at and its arguments.
+fn invocations(text: &str, writer: &str) -> Vec<(usize, Vec<String>)> {
+    text.match_indices(writer)
+        .filter(|(offset, _)| {
+            !text[..*offset]
+                .chars()
+                .next_back()
+                .is_some_and(|character| character.is_alphanumeric() || character == '_')
+        })
+        .map(|(offset, _)| {
+            (
+                offset,
+                split_arguments(macro_arguments(text, offset + writer.len() - 1)),
+            )
+        })
+        .collect()
+}
+
+/// Every render path from a shipped crate to standard output or standard error that goes around
+/// the sanitisation boundary, and every register entry that no longer names one (ADR-1155).
+fn render_paths_around_the_sanitiser(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut writers_seen = std::collections::BTreeSet::new();
+    let mut words_seen = std::collections::BTreeSet::new();
+    let mut predicates_seen = std::collections::BTreeSet::new();
+    for (relative, text) in shipped_sources(root) {
+        let lines = live_lines(&text);
+        let live = lines.join("\n");
+        let line_of = |text: &str, offset: usize| text[..offset].matches('\n').count();
+
+        // The statement rule, for every line-writing macro.
+        for writer in WRITER_MACROS {
+            for (offset, arguments) in invocations(&live, writer) {
+                let Some((format, values)) = arguments.split_first() else {
+                    continue;
+                };
+                check_statement(
+                    &relative,
+                    line_of(&live, offset) + 1,
+                    writer,
+                    format,
+                    values,
+                    &mut found,
+                    &mut words_seen,
+                );
+            }
+        }
+
+        // The function rule.
+        let mut checked = std::collections::BTreeSet::new();
+        for (index, line) in lines.iter().enumerate() {
+            if !STREAM_HANDLES.iter().any(|handle| line.contains(handle)) {
+                continue;
+            }
+            let Some((item, start)) = enclosing_item(&lines, index) else {
+                found.push(format!(
+                    "{relative}:{}: writes to a standard stream outside any function",
+                    index + 1
+                ));
+                continue;
+            };
+            let entry = TERMINAL_WRITERS
+                .iter()
+                .find(|(file, name, _)| *file == relative && *name == item);
+            let Some((_, _, boundary)) = entry else {
+                found.push(format!(
+                    "{relative}:{}: `{item}` writes to standard output or standard error and is \
+                     not a registered terminal writer",
+                    index + 1
+                ));
+                continue;
+            };
+            writers_seen.insert((relative.clone(), item.clone()));
+            if !checked.insert(start) || boundary.is_empty() {
+                continue;
+            }
+            let body = item_body(&lines, start);
+            if !body.contains(boundary) {
+                found.push(format!(
+                    "{relative}: `{item}` writes to a terminal and no longer calls `{boundary}`"
+                ));
+            }
+            // A writer whose boundary is the sanitiser holds every line it writes to the
+            // statement rule, the stream argument aside.
+            if *boundary == "sanitise(" {
+                for writer in ["writeln!(", "write!("] {
+                    for (offset, arguments) in invocations(&body, writer) {
+                        if let Some((format, values)) =
+                            arguments.get(1..).and_then(<[String]>::split_first)
+                        {
+                            check_statement(
+                                &relative,
+                                start + line_of(&body, offset) + 1,
+                                writer,
+                                format,
+                                values,
+                                &mut found,
+                                &mut words_seen,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // No second sanitiser.
+        if relative != "crates/ono-render/src/sanitise.rs" {
+            for (index, line) in lines.iter().enumerate() {
+                if !line.contains("is_control()") && !line.contains("is_ascii_control()") {
+                    continue;
+                }
+                let allowed = CONTROL_PREDICATES
+                    .iter()
+                    .find(|(file, code)| *file == relative && line.contains(code));
+                match allowed {
+                    Some(entry) => {
+                        predicates_seen.insert(*entry);
+                    }
+                    None => found.push(format!(
+                        "{relative}:{}: a second sanitiser — a control character is judged \
+                         outside `ono_render::sanitise`: {}",
+                        index + 1,
+                        line.trim()
+                    )),
+                }
+            }
+        }
+    }
+    for (file, item, _) in TERMINAL_WRITERS {
+        if !writers_seen.contains(&(file.to_owned(), item.to_owned())) {
+            found.push(format!(
+                "TERMINAL_WRITERS names {file} `{item}`, which writes to no standard stream"
+            ));
+        }
+    }
+    for (file, word) in OWN_WORDS {
+        if !words_seen.contains(&(file.to_owned(), word.to_owned())) {
+            found.push(format!(
+                "OWN_WORDS names `{word}` in {file}, which no writer interpolates"
+            ));
+        }
+    }
+    for entry in CONTROL_PREDICATES {
+        if !predicates_seen.contains(&entry) {
+            found.push(format!(
+                "CONTROL_PREDICATES names `{}` in {}, which is not there",
+                entry.1, entry.0
+            ));
+        }
+    }
+    found
+}
+
+#[test]
+fn should_find_no_render_path_around_the_sanitiser() {
+    // v0.7 §32.1: untrusted values rendered in a terminal MUST be sanitised; ADR-1150 routes
+    // every path of ADR-1127 part e through the one boundary, and this holds the tree to it.
+    let found = render_paths_around_the_sanitiser(&repo());
+    assert!(
+        found.is_empty(),
+        "v0.7 §32.1, ADR-1150, ADR-1155: every path from a value to the terminal passes \
+         `ono_render::sanitise`:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn should_report_a_render_path_around_the_sanitiser_in_a_mutated_copy() {
+    // The rule bites: a copy of the real tree with three bypasses written into it reports each.
+    let root = repo();
+    let tree = scratch();
+    for (relative, text) in shipped_sources(&root) {
+        tree.write(&relative, text);
+    }
+    let read = |relative: &str| std::fs::read_to_string(root.join(relative)).expect("readable");
+
+    // A registered writer that stops calling the boundary.
+    let report = read("crates/ono-cli/src/report.rs");
+    let unsanitised = report.replacen(
+        "ono_render::sanitise(error.message())",
+        "error.message()",
+        1,
+    );
+    assert_ne!(unsanitised, report, "the mutation changed nothing");
+    tree.write("crates/ono-cli/src/report.rs", unsanitised);
+
+    // A new function that prints a name straight to standard error, and a diagnostic that
+    // interpolates one.
+    let context = read("crates/ono-cli/src/context.rs");
+    tree.write(
+        "crates/ono-cli/src/context.rs",
+        format!(
+            "{context}\nfn shout(name: &str) {{\n    use std::io::Write as _;\n    let _ = \
+             writeln!(std::io::stderr(), \"{{name}}\");\n}}\n\nfn murmur(name: &str) {{\n    \
+             ono_core::diagnostic!(\"ono: left {{}}\", name);\n}}\n"
+        ),
+    );
+
+    // A second sanitiser, built from the predicate the boundary is built from.
+    let sink = read("crates/ono-cli/src/sink.rs");
+    tree.write(
+        "crates/ono-cli/src/sink.rs",
+        format!(
+            "{sink}\nfn scrub(text: &str) -> String {{\n    text.chars().filter(|c| \
+             !c.is_control()).collect()\n}}\n"
+        ),
+    );
+
+    let found = render_paths_around_the_sanitiser(tree.path()).join("\n");
+    assert_reports(&found, "crates/ono-cli/src/report.rs:");
+    assert_reports(&found, "interpolates `error.message()` without");
+    assert_reports(
+        &found,
+        "`shout` writes to standard output or standard error",
+    );
+    assert_reports(&found, "interpolates `name` without `ono_render::sanitise`");
+    assert_reports(&found, "crates/ono-cli/src/sink.rs");
+    assert_reports(&found, "a second sanitiser");
+}

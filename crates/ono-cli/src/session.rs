@@ -1616,14 +1616,14 @@ impl Session {
                     "ono: job %{} ended with status {} and was not collected: {}",
                     job.number,
                     status.code(),
-                    job.command
+                    ono_render::sanitise(&job.command)
                 );
             } else {
                 ono_core::diagnostic!(
                     "ono: job %{} ended with status {}: {} — `fg %{}` shows why",
                     job.number,
                     status.code(),
-                    job.command,
+                    ono_render::sanitise(&job.command),
                     job.number
                 );
             }

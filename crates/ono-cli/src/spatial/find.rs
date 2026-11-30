@@ -645,8 +645,9 @@ fn state_the_bound(target: &str, bound: usize, population: Option<u64>) {
             .to_owned(),
     };
     ono_core::diagnostic!(
-        "{}: find place read `{target}` as far as its search bound of {bound} objects; {beyond}",
-        ono_core::SHORT_NAME
+        "{}: find place read `{}` as far as its search bound of {bound} objects; {beyond}",
+        ono_core::SHORT_NAME,
+        ono_render::sanitise(target)
     );
 }
 

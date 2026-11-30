@@ -297,3 +297,57 @@ fn should_keep_the_exit_status_when_rendering_degrades() {
         }
     }
 }
+
+#[test]
+fn should_start_no_program_to_measure_a_terminal_when_none_is_attached() {
+    // v0.7 §30.5: "Capability detection must be cheap and bounded." Without a controlling
+    // terminal — a container, a service, `setsid` — asking for the window size used to fall back
+    // to running `tput cols` and `tput lines`, at every read of the profile: a dozen programs for
+    // one `ono -c` statement, and a shell that runs programs nobody asked it to (ADR-1153).
+    let home = scratch();
+    let marker = home.path().join("tput-ran");
+    let tools = home.path().join("tools");
+    std::fs::create_dir_all(&tools).expect("a tools directory");
+    let tput = tools.join("tput");
+    std::fs::write(
+        &tput,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\necho 80\n",
+            marker.display()
+        ),
+    )
+    .expect("a stand-in tput");
+    let mut permissions = std::fs::metadata(&tput)
+        .expect("the stand-in")
+        .permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(&tput, permissions).expect("an executable stand-in");
+
+    let output = std::process::Command::new("setsid")
+        .arg("-w")
+        .arg(ono_testkit::ono_binary())
+        .args(["--no-config", "-c", "get process | take 1 | count"])
+        .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
+        .env("HOME", home.path())
+        .env("TERM", "xterm-256color")
+        .env_remove("COLUMNS")
+        .env_remove("LINES")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("setsid runs the shell without a controlling terminal");
+    assert!(
+        output.status.success(),
+        "the statement ran: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).lines().last(),
+        Some("1"),
+        "the statement answered"
+    );
+    let ran = std::fs::read_to_string(&marker).unwrap_or_default();
+    assert!(
+        ran.is_empty(),
+        "measuring a terminal that is not there started programs: {ran:?}"
+    );
+}

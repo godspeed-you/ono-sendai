@@ -351,3 +351,98 @@ fn should_keep_the_layout_and_markers_without_colour() {
     });
     assert!(!painted, "no SGR colour reached the terminal: {seen:?}");
 }
+
+/// The cursor-position question (`ESC [ 6 n`) a prompt may put to the terminal.
+const CURSOR_QUESTION: &str = "\u{1b}[6n";
+
+#[test]
+fn should_ask_the_terminal_at_most_once_with_a_bounded_wait() {
+    // v0.7 §30.5: "Capability detection must be cheap and bounded." The one question the shell
+    // puts to a terminal is where its cursor stands (issue #132); a terminal that never answers
+    // costs the session one bounded wait, not one per prompt (ADR-1141). The first prompt asks
+    // nothing, because everything on the screen before it is the shell's own (ADR-0861).
+    let dir = scratch();
+    let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "xterm-256color")]);
+    let mut seen = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    assert!(
+        !seen.contains(CURSOR_QUESTION),
+        "the first prompt asked the terminal where its cursor is: {seen:?}"
+    );
+    // Four prompts after the first, at a terminal that answers none of the questions. Each
+    // command's output must arrive inside a bound: a wait that never ended, or one paid at every
+    // prompt, would miss it.
+    for word in ["first", "second", "third", "fourth"] {
+        let started = Instant::now();
+        shell
+            .write_all(format!("echo answer-{word}\r").as_bytes())
+            .expect("input");
+        let needle = format!("answer-{word}\r\n");
+        let answer = support::read_until(&mut shell, &needle, Duration::from_secs(15));
+        assert!(
+            answer.contains(&needle),
+            "the session stalled at a terminal that does not answer: {answer:?}"
+        );
+        let prompt = support::read_until(&mut shell, "> ", Duration::from_secs(15));
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "one prompt cost {:?} at a terminal that does not answer",
+            started.elapsed()
+        );
+        seen.push_str(&answer);
+        seen.push_str(&prompt);
+    }
+    shell.write_all(b"exit\r").expect("input");
+    seen.push_str(&everything(&mut shell));
+    let asked = seen.matches(CURSOR_QUESTION).count();
+    assert!(
+        asked <= 1,
+        "a terminal that never answered was asked {asked} times: {seen:?}"
+    );
+
+    // A dumb terminal, and a redirected standard output, are never asked at all (§4.8).
+    let mut dumb = at_a_terminal(dir.path(), &[], &[("TERM", "dumb")]);
+    let mut seen = support::read_until(&mut dumb, "> ", Duration::from_secs(10));
+    dumb.write_all(b"echo one\necho two\nexit\n")
+        .expect("input");
+    seen.push_str(&everything(&mut dumb));
+    assert!(
+        !seen.contains(CURSOR_QUESTION),
+        "a dumb terminal was asked where its cursor is: {seen:?}"
+    );
+    let file = dir.path().join("redirected");
+    let command = Command::new("/bin/sh")
+        .args([
+            "-c",
+            &format!(
+                "exec '{}' > '{}'",
+                ono_testkit::ono_binary().display(),
+                file.display()
+            ),
+        ])
+        .env("HOME", dir.path().display().to_string())
+        .env(
+            "ONO_CONFIG_DIR",
+            dir.path().join("ono").display().to_string(),
+        )
+        .env(
+            "XDG_STATE_HOME",
+            dir.path().join("state").display().to_string(),
+        )
+        .env("LANG", "C.UTF-8")
+        .env("TERM", "xterm-256color")
+        .env_remove("NO_COLOR");
+    let mut redirected = Executor::detached()
+        .run_pty(&command, WindowSize::new(30, 100))
+        .map(|session| ono_testkit::Guarded::new(session, PtySession::pid))
+        .expect("a pseudo-terminal");
+    let _ = support::read_until(&mut redirected, "> ", Duration::from_secs(10));
+    redirected
+        .write_all(b"echo one\necho two\nexit\n")
+        .expect("input");
+    let terminal = everything(&mut redirected);
+    let written = std::fs::read_to_string(&file).unwrap_or_default();
+    assert!(
+        !terminal.contains(CURSOR_QUESTION) && !written.contains(CURSOR_QUESTION),
+        "a session whose output is redirected asked the terminal: {terminal:?} / {written:?}"
+    );
+}

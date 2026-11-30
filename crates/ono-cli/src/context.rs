@@ -728,8 +728,9 @@ pub fn establish(
             // stderr because it changes what the link can do, and a script reading stdout must
             // still read only the data it asked for (spec §12.5).
             ono_core::diagnostic!(
-                "{}: {host} has no `ono --agent`; falling back to agentless mode (spec §21.3)",
-                ono_core::SHORT_NAME
+                "{}: {} has no `ono --agent`; falling back to agentless mode (spec §21.3)",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(host)
             );
             connect_agentless(session, host, transport)
         }

@@ -1,0 +1,83 @@
+# Issue #228, v0.7 §30.5: "Rich TTY initialization SHOULD not materially regress shell startup
+# time. Capability detection must be cheap and bounded." (ADR-1141, ADR-1154)
+#
+# The capability record is built once, from the standard streams and the session's environment:
+# no question is put to the terminal while it is built. The one question the shell ever asks a
+# terminal is where its cursor stands, before a prompt that follows a command's output (issue
+# #132); a terminal that never answers costs one bounded wait a session, not one per prompt, and
+# the first prompt asks nothing.
+#
+# What is measured: the median whole-process cost of `ono --no-config -c true` with standard output
+# redirected and at a real terminal, each against §34's 50 ms cold-start target that case 060
+# holds redirected — so the record built from a terminal costs the startup nothing that case would
+# notice — and an interactive session at a terminal that answers nothing.
+case: capability detection is cheap and bounded, and startup at a terminal keeps its budget
+timeout: 240
+run: |
+  export TERM=xterm-256color
+  unset NO_COLOR COLUMNS LINES
+  median() { sort -n | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }'; }
+  verdict() {
+    local label="$1" figure="$2" limit="$3"
+    echo "$label: ${figure}ms (target ${limit}ms, median of 21 runs)"
+    if [ "$figure" -le "$limit" ]; then echo "$label: within budget"; else echo "$label: OVER BUDGET"; fi
+  }
+
+  # Redirected: the record is built from three streams none of which is a terminal.
+  ono --no-config -c true >/dev/null 2>&1
+  for _ in $(seq 21); do
+    start=$(date +%s%N); ono --no-config -c true >/dev/null 2>&1; end=$(date +%s%N)
+    echo $(( (end - start) / 1000000 ))
+  done > /tmp/redirected.ms
+  verdict startup-redirected "$(median < /tmp/redirected.ms)" 50
+
+  # At a terminal: the same run under script(1), each timed inside the terminal session, so the
+  # record is built from a real terminal that says it is capable.
+  cat > /tmp/at-terminal.sh <<'EOF'
+  ono --no-config -c true
+  for _ in $(seq 21); do
+    start=$(date +%s%N); ono --no-config -c true; end=$(date +%s%N)
+    echo "ms $(( (end - start) / 1000000 ))" >> /tmp/terminal.ms
+  done
+  EOF
+  : > /tmp/terminal.ms
+  script -qfec 'sh /tmp/at-terminal.sh' /tmp/startup.typescript > /dev/null 2>&1
+  verdict startup-at-a-terminal "$(sed -n 's/^ms //p' /tmp/terminal.ms | median)" 50
+  if grep -q $'\e\[6n' /tmp/startup.typescript; then
+    echo "FAILED a-one-shot-run-asks-the-terminal-nothing"
+  else
+    echo "PROVED a-one-shot-run-asks-the-terminal-nothing"
+  fi
+
+  # An interactive session at a terminal that never answers: four commands after the first
+  # prompt, each followed by a prompt that may ask, and nobody on the far side to reply.
+  started=$(date +%s)
+  ( sleep 3; for word in first second third fourth; do printf 'echo answer-%s\r' "$word"; sleep 1; done
+    printf 'exit\r' ) | script -qfc ono /tmp/session.typescript > /dev/null 2>&1
+  took=$(( $(date +%s) - started ))
+  answers=$(tr -d '\r' < /tmp/session.typescript | grep -c '^answer-')
+  asked=$(grep -o $'\e\[6n' /tmp/session.typescript | wc -l)
+  echo "session: ${answers} answers, ${asked} cursor questions, ${took}s"
+  [ "$answers" -ge 4 ] && echo "PROVED every-command-ran" || echo "FAILED every-command-ran"
+  [ "$asked" -le 1 ] && echo "PROVED asked-at-most-once" || echo "FAILED asked-at-most-once"
+  # Seven seconds of typing, one bounded wait of two, and slack for a loaded host.
+  [ "$took" -le 14 ] && echo "PROVED the-wait-is-bounded" || echo "FAILED the-wait-is-bounded"
+
+  # A dumb terminal is never asked at all (§4.8).
+  ( sleep 3; printf 'echo one\n'; sleep 1; printf 'echo two\n'; sleep 1; printf 'exit\n' ) \
+    | TERM=dumb script -qfc ono /tmp/dumb.typescript > /dev/null 2>&1
+  if grep -q $'\e\[6n' /tmp/dumb.typescript; then
+    echo "FAILED a-dumb-terminal-is-never-asked"
+  else
+    echo "PROVED a-dumb-terminal-is-never-asked"
+  fi
+exit: 0
+stdout-contains: startup-redirected: within budget
+stdout-contains: startup-at-a-terminal: within budget
+stdout-contains: PROVED a-one-shot-run-asks-the-terminal-nothing
+stdout-contains: PROVED every-command-ran
+stdout-contains: PROVED asked-at-most-once
+stdout-contains: PROVED the-wait-is-bounded
+stdout-contains: PROVED a-dumb-terminal-is-never-asked
+stdout-not-contains: OVER BUDGET
+stdout-not-contains: FAILED

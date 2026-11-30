@@ -154,15 +154,15 @@ async fn keep(
                 ono_core::diagnostic!(
                     "{}: held link `{}` connected to {}",
                     ono_core::SHORT_NAME,
-                    held.declared.name,
-                    held.declared.address
+                    ono_render::sanitise(&held.declared.name),
+                    ono_render::sanitise(&held.declared.address)
                 );
                 link.protocol().closed().await;
                 ono_core::diagnostic!(
                     "{}: held link `{}` to {} went down",
                     ono_core::SHORT_NAME,
-                    held.declared.name,
-                    held.declared.address
+                    ono_render::sanitise(&held.declared.name),
+                    ono_render::sanitise(&held.declared.address)
                 );
                 let mut state = lock(&held.state);
                 state.link = None;
@@ -172,8 +172,8 @@ async fn keep(
                 ono_core::diagnostic!(
                     "{}: the held link `{}` to {} could not be made: {}",
                     ono_core::SHORT_NAME,
-                    held.declared.name,
-                    held.declared.address,
+                    ono_render::sanitise(&held.declared.name),
+                    ono_render::sanitise(&held.declared.address),
                     far_words(refusal.message())
                 );
                 mark_down(&held);

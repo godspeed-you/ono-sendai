@@ -150,11 +150,17 @@ pub fn terminal_size() -> io::Result<(usize, usize)> {
 /// The terminal's size in columns and rows, without recording it as the size a view was drawn
 /// at — the question the capability layer asks, which must not acknowledge a resize a view has
 /// not acted on yet (issue #6).
+///
+/// The kernel is asked, and nothing else: `None` where no terminal answers. crossterm's `size`
+/// falls back to running `tput cols` and `tput lines` when there is no controlling terminal, and
+/// the capability layer reads the size at every profile it derives — a dozen programs started
+/// for one statement in a container or under `setsid`, where there is no window to measure at all
+/// (v0.7 §30.5, ADR-1153).
 #[must_use]
 pub fn window_size() -> Option<(usize, usize)> {
-    size()
+    crossterm::terminal::window_size()
         .ok()
-        .map(|(columns, rows)| (columns as usize, rows as usize))
+        .map(|size| (size.columns as usize, size.rows as usize))
 }
 
 /// What the terminal reported: a key, or a new window size.
