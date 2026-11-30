@@ -205,3 +205,38 @@ fn should_stay_inside_the_terminal_at_every_supported_width() {
         }
     }
 }
+
+#[test]
+fn should_mark_every_line_it_cuts_and_stay_inside_the_width() {
+    // v0.7 §15.3: a truncated value MUST NOT be visually indistinguishable from the full value.
+    // The temporal renderers cut at the edge without a marker (audit render-path.md §9).
+    let long = "service/a-unit-whose-name-is-far-longer-than-the-terminal-is-wide.service";
+    let records = vec![
+        change("added", long, "service", Vec::new()),
+        change(
+            "changed",
+            long,
+            "service",
+            vec![field_change(
+                "description_with_a_long_field_name",
+                Value::string(&"x".repeat(80)),
+                Value::string(&"y".repeat(80)),
+                "observed",
+            )],
+        ),
+    ];
+    let width = 40;
+    let lines = changes(&records, width, &RenderOptions::default());
+    let mut cut = 0;
+    for line in &lines {
+        assert!(
+            ono_render::display_width(line) <= width,
+            "drawn past the edge: {line:?}"
+        );
+        if line.contains("a-unit-whose") || line.contains("xxxx") || line.contains("yyyy") {
+            assert!(line.ends_with("..."), "cut without a mark: {line:?}");
+            cut += 1;
+        }
+    }
+    assert!(cut >= 2, "the long values were drawn: {lines:?}");
+}

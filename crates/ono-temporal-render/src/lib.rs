@@ -285,33 +285,15 @@ pub(crate) fn abbreviate_source(source: &str) -> String {
     tail.split('-').next().unwrap_or(tail).to_owned()
 }
 
-/// A line clipped to the terminal, with trailing padding dropped.
+/// A line clipped to the terminal with the one visible marker where it was cut (v0.7 §15.3,
+/// ADR-1143), trailing padding dropped.
 pub(crate) fn fit(line: &str, width: usize) -> String {
-    if line.chars().count() <= width {
-        return line.trim_end().to_owned();
-    }
-    line.chars()
-        .take(width)
-        .collect::<String>()
-        .trim_end()
-        .to_owned()
+    ono_render::truncate(line.trim_end(), width)
 }
 
-/// Text padded to a column, or shortened to it with an ellipsis when it overflows.
+/// Text occupying exactly a column: padded, or shortened with the one visible marker.
 pub(crate) fn pad(text: &str, width: usize) -> String {
-    let count = text.chars().count();
-    if count == width {
-        return text.to_owned();
-    }
-    if count > width {
-        if width <= 1 {
-            return text.chars().take(width).collect();
-        }
-        let mut shortened: String = text.chars().take(width - 1).collect();
-        shortened.push('…');
-        return shortened;
-    }
-    format!("{text}{}", " ".repeat(width - count))
+    ono_render::fit(text, width)
 }
 
 /// The width the subject column gets at this terminal width (v0.4 §39.3).
