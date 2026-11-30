@@ -191,3 +191,29 @@ fn should_sanitise_control_characters_even_when_no_colour_is_applied() {
     assert!(!painted.contains('\u{1b}'), "got {painted:?}");
     assert!(painted.contains('a') && painted.contains('b'));
 }
+
+#[test]
+fn should_paint_with_the_sixteen_ansi_colours_when_the_terminal_has_no_more() {
+    // v0.7 §20.1: colour depth is a capability. A 256-colour index sent to a 16-colour terminal
+    // (`TERM=linux`, `TERM=xterm`) is drawn as whatever the terminal makes of it.
+    let theme = Theme::default().with_depth(ono_render::ColorDepth::Ansi16);
+    for token in Token::ALL {
+        let painted = theme.paint("x", *token, Presentation::Terminal);
+        assert!(
+            !painted.contains("38;5;"),
+            "{} asked a 16-colour terminal for a 256-colour index: {painted:?}",
+            token.name()
+        );
+    }
+    let danger = theme.paint("x", Token::Danger, Presentation::Terminal);
+    assert!(
+        danger.starts_with("\u{1b}[") && danger.ends_with("\u{1b}[0m"),
+        "danger is still coloured: {danger:?}"
+    );
+}
+
+#[test]
+fn should_paint_nothing_when_the_depth_is_none_whatever_the_destination() {
+    let theme = Theme::default().with_depth(ono_render::ColorDepth::None);
+    assert_eq!(theme.paint("x", Token::Danger, Presentation::Terminal), "x");
+}

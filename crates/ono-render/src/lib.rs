@@ -28,12 +28,22 @@
 
 mod presentation;
 mod table;
+mod terminal;
 mod theme;
 mod tree;
 mod value;
+mod width;
 
 pub use presentation::Presentation;
 pub use table::{Align, Cell, Column, Detail, Layout, Table};
+pub use terminal::{
+    ASSUMED_HEIGHT, ASSUMED_WIDTH, ColorDepth, ColorPreference, Density, NARROWEST_USABLE_WIDTH,
+    Preferences, Progress, ProgressPreference, Styling, TerminalCapabilities, TerminalFacts,
+    TerminalProfile, TtyPreference, UnicodeLevel, UnicodePreference, WidthTier,
+};
 pub use theme::{Color, Style, Theme, Token, sanitise};
 pub use tree::{Confidence, TreeNode, natural_width};
 pub use value::{Renderer, View};
+pub use width::{
+    TRUNCATION_MARKER, display_width, fit, grapheme_width, graphemes, pad, truncate, truncate_start,
+};

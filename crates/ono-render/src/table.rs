@@ -1,18 +1,11 @@
 //! Table and stacked-record layout for a terminal of a known width.
 
-use unicode_width::UnicodeWidthChar;
-use unicode_width::UnicodeWidthStr;
+use crate::display_width;
 
 use crate::theme::{Theme, Token};
 use ono_value::Value;
 
 use crate::{Presentation, Renderer, View};
-
-/// The marker that tells a reader a value was shortened.
-///
-/// Spec §13.3 requires truncation to be visible and favours ASCII-safe output, so the marker is
-/// three full stops rather than a single-character ellipsis.
-const TRUNCATION_MARKER: &str = "...";
 
 /// Cells between two columns.
 const COLUMN_GAP: usize = 2;
@@ -124,7 +117,7 @@ impl Cell {
     /// The cell's width in terminal cells.
     #[must_use]
     pub fn width(&self) -> usize {
-        self.text.width()
+        display_width(&self.text)
     }
 }
 
@@ -528,7 +521,7 @@ impl Layout {
                     .map(Cell::width)
                     .max()
                     .unwrap_or(0);
-                column.header.width().max(widest_value)
+                display_width(&column.header).max(widest_value)
             })
             .collect();
 
@@ -593,7 +586,7 @@ impl Layout {
             let cell = row.get(index);
             let text = cell.map_or("", Cell::text);
             let shortened = shorten(text, *width);
-            let padding = width.saturating_sub(shortened.width());
+            let padding = width.saturating_sub(display_width(&shortened));
             let token = cell.map_or(Token::Foreground, Cell::token);
             let shortened = self.colour_full(&shortened, token, paint);
             let align = table
@@ -626,7 +619,7 @@ impl Layout {
         let label_width = table
             .columns
             .iter()
-            .map(|column| column.header.width())
+            .map(|column| display_width(&column.header))
             .max()
             .unwrap_or(0)
             .min(self.width.saturating_sub(2));
@@ -638,7 +631,7 @@ impl Layout {
             }
             for (column, cell) in table.columns.iter().zip(row) {
                 let label = shorten(&column.header.to_lowercase(), label_width);
-                let padding = label_width.saturating_sub(label.width());
+                let padding = label_width.saturating_sub(display_width(&label));
                 let available = self.width.saturating_sub(label_width + 1);
                 let value = shorten(cell.text(), available);
                 let label = self.colour_full(&label, Token::TableKey, paint);
@@ -725,32 +718,7 @@ fn hex_dump(bytes: &[u8]) -> Vec<String> {
 /// Never splits a character, and never returns something wider than asked for — a line that
 /// escapes the terminal wraps and destroys the alignment of everything below it.
 pub(crate) fn shorten(text: &str, width: usize) -> String {
-    if text.width() <= width {
-        return text.to_owned();
-    }
-    if width <= TRUNCATION_MARKER.len() {
-        return take_cells(text, width);
-    }
-    let kept = take_cells(text, width - TRUNCATION_MARKER.len());
-    format!("{kept}{TRUNCATION_MARKER}")
-}
-
-/// The longest prefix of `text` that fits in `width` terminal cells.
-///
-/// A wide character that would straddle the limit is dropped rather than half-printed, so the
-/// result is always at most `width` cells and always valid UTF-8.
-fn take_cells(text: &str, width: usize) -> String {
-    let mut used = 0;
-    let mut kept = String::new();
-    for character in text.chars() {
-        let cells = character.width().unwrap_or(0);
-        if used + cells > width {
-            break;
-        }
-        used += cells;
-        kept.push(character);
-    }
-    kept
+    crate::truncate(text, width)
 }
 
 #[cfg(test)]
@@ -767,16 +735,16 @@ mod tests {
     fn should_never_exceed_the_requested_width_when_shortening_wide_characters() {
         for width in 0..12 {
             assert!(
-                shorten("日本語のプロセス", width).width() <= width,
+                display_width(&shorten("日本語のプロセス", width)) <= width,
                 "width {width}"
             );
         }
     }
 
     #[test]
-    fn should_drop_a_character_that_would_straddle_the_limit_when_taking_cells() {
-        // A wide character in a one-cell budget cannot be half-printed.
-        assert_eq!(take_cells("日", 1), "");
-        assert_eq!(take_cells("日", 2), "日");
+    fn should_drop_a_character_that_would_straddle_the_limit_when_shortening() {
+        // A wide character in a one-cell budget cannot be half-printed; the marker stays.
+        assert_eq!(shorten("日本語", 4), "...");
+        assert_eq!(shorten("日本語", 5), "日...");
     }
 }

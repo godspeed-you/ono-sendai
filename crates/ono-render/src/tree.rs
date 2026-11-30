@@ -4,8 +4,6 @@
 //! record. It is deliberately ASCII, because spec §22.4 asks for a renderer that "should produce
 //! useful output everywhere" — over a serial console, in a CI log, through `less`.
 
-use unicode_width::UnicodeWidthStr;
-
 use crate::Token;
 use crate::table::shorten;
 
@@ -226,7 +224,7 @@ fn count_descendants(node: &TreeNode) -> usize {
 pub fn natural_width(root: &TreeNode) -> usize {
     render(root, usize::MAX, None)
         .iter()
-        .map(|line| line.width())
+        .map(|line| crate::display_width(line))
         .max()
         .unwrap_or(0)
 }
