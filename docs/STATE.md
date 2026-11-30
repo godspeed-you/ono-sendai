@@ -23,7 +23,7 @@ git switch --detach phase-a   # the tree exactly as that phase left it
 ```
 
 Tags so far: `phase-a` … `phase-j` (H, I and J share `63a23ece`); the releases after them are tagged
-by version, `v0.2.0` … `v0.6.5`.
+by version, `v0.2.0` … `v0.6.6`.
 
 **Push after every commit.** AGENTS.md §12.1 leaves `main` alone until the user asks for it, and
 §12.2 asks that `implementation` be pushed freely so work is not lost; the branch and its phase
@@ -35,21 +35,21 @@ git push origin implementation && git push origin --tags
 ```
 
 **The workspace declares `0.6.6`.** `v0.6.6`, Remote and Change Stabilization over `v0.6.5`, is
-**implemented on `implementation`**, every one of its 22 milestone issues met. Four are met in a
+**tagged, published (2026-11-30) and on `main`**, every one of its 22 milestone issues met. Four are met in a
 form an ADR records: #181 with the handshake deadline ADR-1057 states as a spec deviation (a peer
 that has not completed TLS is closed without an Ono code), #291 as `set package <name> --latest`
 (ADR-1084, a spec deviation), its contract example running in the conformance suite against a fake
 package database (ADR-1126), #309 without the real two-host fixture the issue names (ADR-1098), and #219 (c), which
 ADR-0942 had already delivered and this release pins with a test. Its note, with the traceability
 of all 22 issues, is `docs/releases/v0.6.6.md`, and its run record
-`docs/runs/v0.6.6-2026-11-24.md`. Thirteen of the issues are closed in the tracker; #140, #144,
-#219, #291, #292, #300, #308, #309 and #310 wait for their closing comments, which the run's token
-cannot write. `scripts/release-check.sh` printed `the shell is
+`docs/runs/v0.6.6-2026-11-24.md`. All 22 issues are closed in the tracker with their evidence — by the user, from
+comments the run prepared, because the run's token cannot write issues — and the milestone is
+closed. `scripts/release-check.sh` printed `the shell is
 release-ready` on `94591452` (2026-11-30 03:13 UTC: the gate with 8,197 tests passed and none
 failed, all 332 acceptance cases, the packages installed in Debian bookworm, Debian trixie and
 Fedora, two byte-for-byte identical builds, the checksum manifest), and CI is green on that commit
-(run 46345721141, 23 jobs). `v0.6.6` is **not tagged, not published and not on
-`main`**; promoting it is the user's decision (AGENTS.md §12.1).
+(run 46345721141, 23 jobs). `v0.6.6` is **tagged, published (2026-11-30) and on `main`**
+(`9f1ec7cc`; release run 46358544442), promoted on the user's instruction (AGENTS.md §12.1).
 
 `v0.6.5`, KUANG/11 Ecosystem Stabilization, is **tagged, published (2026-11-11) and on `main`**
 (`4bfbd890`; release run 43067684227), its milestone closed with all 13 issues met. `v0.6.4`, System
@@ -94,8 +94,8 @@ them, the cross-release architecture specification
 as immutable (ADR-1035).
 
 **Build order for what remains: v0.7, v0.8, v0.9 and v0.10.**
-v0.4.1, v0.5, v0.6, v0.6.1, v0.6.2, v0.6.3, v0.6.4 and v0.6.5 are implemented and released
-(`v0.4.1` … `v0.6.5`); v0.6.6 is implemented and release-qualified on `implementation`, not tagged. The three
+v0.4.1, v0.5, v0.6, v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5 and v0.6.6 are implemented and released
+(`v0.4.1` … `v0.6.6`). The three
 stabilization tranches are complete, each a GitHub milestone that is its authoritative inventory,
 as v0.6.2's and v0.6.3's were (ADR-0862, ADR-0929): `v0.6.4` — System and Spatial Model
 Stabilization (providers, adapters and process execution; spatial navigation and the map),
@@ -180,7 +180,7 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 **v0.7 — Presentation Consolidation & Rich TTY — is the next tranche** (above). It has no
 `docs/ACCEPTANCE.md` checklist yet, and writing one is its first task; its tracker milestone is
 `v0.7.0`. `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
-met, and waits for its release qualification and its tag. The known problems are in the tracker,
+met, and released. The known problems are in the tracker,
 and most of them by release milestone (`v0.7.0` … `v0.10.0`). What v0.6.6 found outside its issues
 is under *Found, not yet filed* → *Found during the v0.6.6 run*, and what it states as limits —
 #309 without a two-host proof, §32.3's whole-process budgets missed on the run's host, the
