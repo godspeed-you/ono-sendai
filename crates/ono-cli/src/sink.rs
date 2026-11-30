@@ -207,8 +207,8 @@ impl Sink {
         ) {
             return layout.render_nodes_styled(&nodes, theme, presentation);
         }
-        let view = descriptor.view().builtin().unwrap_or(View::Table);
-        layout.render_view_styled(&Renderer::new(), values, view, theme, presentation)
+        // The descriptor compiled above is the one the renderer draws by (v0.7 §46.1).
+        layout.render_described_styled(&Renderer::new(), values, &descriptor, theme, presentation)
     }
 
     /// The nodes a domain view family draws `values` as, or `None` where the family is a

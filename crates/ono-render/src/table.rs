@@ -6,7 +6,7 @@ use crate::theme::{Theme, Token};
 use ono_value::Value;
 
 use crate::view_tree::{self, Node};
-use crate::{Presentation, Renderer, View};
+use crate::{Presentation, PresentationDescriptor, Renderer, Request, View, ViewFamily};
 
 /// Cells between two columns.
 const COLUMN_GAP: usize = 2;
@@ -285,7 +285,46 @@ impl Layout {
     /// Lays `values` out in one of the built-in views of spec §13.6.
     #[must_use]
     pub fn render_view(&self, renderer: &Renderer, values: &[Value], view: View) -> Vec<String> {
-        self.view_lines(renderer, values, view, None)
+        self.view_lines(renderer, values, &Self::described(values, view), None)
+    }
+
+    /// Lays `values` out as `descriptor` — compiled once, by whoever knows the request — says,
+    /// unpainted (v0.7 §5.5, ADR-1156).
+    #[must_use]
+    pub fn render_described(
+        &self,
+        renderer: &Renderer,
+        values: &[Value],
+        descriptor: &PresentationDescriptor,
+    ) -> Vec<String> {
+        self.view_lines(renderer, values, descriptor, None)
+    }
+
+    /// Lays `values` out as `descriptor` says and paints them: the sink's one resolution path,
+    /// so the renderer never compiles a second descriptor of its own (v0.7 §46.1).
+    #[must_use]
+    pub fn render_described_styled(
+        &self,
+        renderer: &Renderer,
+        values: &[Value],
+        descriptor: &PresentationDescriptor,
+        theme: &Theme,
+        presentation: Presentation,
+    ) -> Vec<String> {
+        self.view_lines(
+            renderer,
+            values,
+            descriptor,
+            Some(Paint {
+                theme,
+                presentation,
+            }),
+        )
+    }
+
+    /// The descriptor of a request for nothing but `view`.
+    fn described(values: &[Value], view: View) -> PresentationDescriptor {
+        PresentationDescriptor::compile(values, &Request::new().view(ViewFamily::from(view)))
     }
 
     /// Lays `values` out in one of the built-in views and paints them.
@@ -301,7 +340,7 @@ impl Layout {
         self.view_lines(
             renderer,
             values,
-            view,
+            &Self::described(values, view),
             Some(Paint {
                 theme,
                 presentation,
@@ -354,7 +393,7 @@ impl Layout {
         &self,
         renderer: &Renderer,
         values: &[Value],
-        view: View,
+        descriptor: &PresentationDescriptor,
         paint: Option<Paint<'_>>,
     ) -> Vec<String> {
         // A hierarchy is drawn as one for a person reading it; a pipe, a file and a script get
@@ -366,7 +405,7 @@ impl Layout {
                 Presentation::Terminal | Presentation::Plain
             )
         });
-        let nodes = renderer.view_nodes(values, view, person);
+        let nodes = renderer.view_nodes(values, descriptor, person);
         self.nodes_with(&nodes, paint)
     }
 

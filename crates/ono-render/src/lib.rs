@@ -47,8 +47,8 @@ pub const NULL_TEXT: &str = "null";
 pub const UNKNOWN_TEXT: &str = "unknown";
 
 pub use descriptor::{
-    FieldPresentation, Importance, PresentationDescriptor, Request, Tier, Truncation, WidthPolicy,
-    annotation_token,
+    FieldPresentation, Importance, PresentationDescriptor, Request, Shape, Tier, Truncation,
+    WidthPolicy, annotation_token,
 };
 pub use family::ViewFamily;
 pub use presentation::Presentation;
