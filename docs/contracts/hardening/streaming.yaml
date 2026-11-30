@@ -262,14 +262,6 @@ captures:
       Spec §12.3: objects reach a child process only through an explicit representation, and a
       representation is a document. The collection is the document, and it is consumed at once.
 
-  - file: crates/ono-cli/src/eval/native/bind.rs
-    site: stage_scope
-    class: history_cache
-    holds: The retained results `@-1` and `@N` name, made visible to a stage's expressions.
-    why: >-
-      These are the session's history, not this pipeline's data. §24.1's byte ceiling bounds what
-      may be retained at all, so what is copied here is already bounded (ADR-0458).
-
   - file: crates/ono-cli/src/eval/materialize.rs
     site: capture_pipeline
     class: semantic_materialization
