@@ -1,0 +1,42 @@
+# v0.7 §8, §14.1–§14.4, §33.2, §47 "Results" (ADR-1158, ADR-1160): plain text is a product surface.
+# A scalar, a record, a list, an empty result, a huge result and a mostly-unknown result each read
+# cleanly through a pipe: aligned columns at the stated width, a record per value where the width
+# cannot hold a table, nothing at all for nothing, and every value of a huge result.
+case: the plain renderer reads well for every shape a result comes in
+timeout: 90
+env: NO_COLOR=1
+run: |
+  echo "== a scalar =="
+  ono -c 'let n = 42; $n'
+  echo "== a record, at a known width =="
+  COLUMNS=100 ono -c 'get user 0 | select uid name'
+  echo "== the same record, too narrow for a table =="
+  COLUMNS=20 ono -c 'get user 0 | select uid name home shell' > /tmp/516-narrow.txt
+  if grep -qE '^uid +0$' /tmp/516-narrow.txt && grep -qE '^name +root$' /tmp/516-narrow.txt; then
+    echo "PROVED record-per-item-when-narrow"
+  else
+    echo "FAILED record-per-item-when-narrow"; cat /tmp/516-narrow.txt
+  fi
+  echo "== a list =="
+  ono -c 'get user 0 | select uid name | format list'
+  echo "== nothing =="
+  out=$(ono -c 'get process | where pid < 0'; echo "status=$?")
+  [ "$out" = "status=0" ] && echo "PROVED empty-is-empty"
+  echo "== a huge result =="
+  printf '[%s]' "$(seq -s, 5000)" > /tmp/516-huge.json
+  rows=$(ono -c 'from json' < /tmp/516-huge.json | wc -l)
+  [ "$rows" -eq 5001 ] && echo "PROVED huge-is-whole: a header and 5000 values" || echo "FAILED huge: $rows lines"
+  echo "== a mostly unknown result =="
+  ono -c 'let x = [{a: null, b: 0, c: "", d: false}, {a: null, b: null, c: null, d: null}]; $x'
+exit: 0
+stdout-contains: VALUE
+stdout-contains: 42
+stdout-contains: UID  NAME
+stdout-contains: PROVED record-per-item-when-narrow
+stdout-contains: uid  0
+stdout-contains: name root
+stdout-contains: PROVED empty-is-empty
+stdout-contains: PROVED huge-is-whole
+stdout-contains: null  0           false
+stdout-contains: null  null  null  null
+stdout-not-contains: FAILED

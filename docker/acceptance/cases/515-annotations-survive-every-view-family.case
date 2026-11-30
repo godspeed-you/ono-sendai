@@ -1,0 +1,47 @@
+# v0.7 §5.5, §6.5 (ADR-1156, ADR-1157): v0.4–v0.6 safety and uncertainty state survives whatever
+# view family draws it. A change plan's `risk` and `protection_level` and a proposed effect's
+# `confidence` are annotated in their contracts, and each stays visible in the table, the record
+# per value and the tree.
+case: risk, protection and proposed state survive the table, list and tree families
+timeout: 90
+env: NO_COLOR=1
+run: |
+  mkdir -p "$HOME/etc-515"
+  printf 'listen 80;\n' > "$HOME/etc-515/site.conf"
+  printf 'listen 443;\n' > "$HOME/etc-515/site.conf.new"
+  plan="let p = (plan copy file $HOME/etc-515/site.conf.new $HOME/etc-515/site.conf --overwrite)"
+
+  ono -c "$plan; \$p | format table" > /tmp/515-table.txt 2>&1
+  if head -1 /tmp/515-table.txt | grep -q RISK && head -1 /tmp/515-table.txt | grep -q PROTECTION_LEVEL; then
+    echo "PROVED table-keeps-risk-and-protection"
+  else
+    echo "FAILED table"; cat /tmp/515-table.txt
+  fi
+
+  ono -c "$plan; \$p | format list" > /tmp/515-list.txt 2>&1
+  if grep -qE '^risk +[a-z]+' /tmp/515-list.txt && grep -qE '^protection_level +[a-z-]+' /tmp/515-list.txt; then
+    echo "PROVED list-keeps-risk-and-protection"
+  else
+    echo "FAILED list"; cat /tmp/515-list.txt
+  fi
+
+  ono -c "$plan; \$p | view tree" > /tmp/515-tree.txt 2>&1
+  if grep -qE -- '-- risk: [a-z]+' /tmp/515-tree.txt && grep -qE -- '-- protection_level: [a-z-]+' /tmp/515-tree.txt; then
+    echo "PROVED tree-keeps-risk-and-protection"
+  else
+    echo "FAILED tree"; head -20 /tmp/515-tree.txt
+  fi
+
+  ono -c "$plan; \$p.effects | format table" > /tmp/515-effects.txt 2>&1
+  ono -c "$plan; \$p.effects | format list" > /tmp/515-effects-list.txt 2>&1
+  if head -1 /tmp/515-effects.txt | grep -q CONFIDENCE && grep -qE '^confidence +(guaranteed|expected|possible|unknown)' /tmp/515-effects-list.txt; then
+    echo "PROVED proposed-confidence-in-table-and-list"
+  else
+    echo "FAILED proposed"; cat /tmp/515-effects.txt /tmp/515-effects-list.txt
+  fi
+exit: 0
+stdout-contains: PROVED table-keeps-risk-and-protection
+stdout-contains: PROVED list-keeps-risk-and-protection
+stdout-contains: PROVED tree-keeps-risk-and-protection
+stdout-contains: PROVED proposed-confidence-in-table-and-list
+stdout-not-contains: FAILED

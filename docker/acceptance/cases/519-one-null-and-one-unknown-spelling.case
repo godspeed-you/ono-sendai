@@ -1,0 +1,33 @@
+# v0.7 §14.3, §2 invariant 11 (ADR-1160): a null value reads `null` in every view family, apart from
+# 0, the empty string and false; a state that could not be established reads `unknown`, the one
+# documented marker, which v0.6's classes share — never `null`, never a blank.
+case: a null reads null and an unknown state reads unknown, in every family
+timeout: 90
+env: NO_COLOR=1
+run: |
+  data='let x = [{a: null, b: 0, c: "", d: false}]; $x'
+  ono -c "$data" > /tmp/519-table.txt
+  ono -c "$data | format list" > /tmp/519-list.txt
+  ono -c "$data | view tree" > /tmp/519-tree.txt
+  ono -c "$data | to json" > /tmp/519-json.txt
+  grep -qE '^null +0 +false$' /tmp/519-table.txt && echo "PROVED table: null 0 (empty) false"
+  grep -qx 'a null' /tmp/519-list.txt && grep -qx 'b 0' /tmp/519-list.txt && grep -qx 'd false' /tmp/519-list.txt && echo "PROVED list"
+  grep -q -- '-- a: null' /tmp/519-tree.txt && grep -q -- '-- b: 0' /tmp/519-tree.txt && echo "PROVED tree"
+  grep -qx '\[{"a":null,"b":0,"c":"","d":false}\]' /tmp/519-json.txt && echo "PROVED json keeps null"
+
+  # A change plan whose risk could not be classified says `unknown`, the one marker for that.
+  mkdir -p "$HOME/etc-519"
+  printf 'a\n' > "$HOME/etc-519/x.conf"; printf 'b\n' > "$HOME/etc-519/x.conf.new"
+  ono -c "let p = (plan copy file $HOME/etc-519/x.conf.new $HOME/etc-519/x.conf --overwrite); \$p | format list" > /tmp/519-plan.txt 2>&1
+  if grep -qE '^risk +(low|moderate|high|critical|unknown)$' /tmp/519-plan.txt && ! grep -qE '^risk +(null)?$' /tmp/519-plan.txt; then
+    echo "PROVED a state is a word, never a null or a blank"
+  else
+    echo "FAILED plan"; cat /tmp/519-plan.txt
+  fi
+exit: 0
+stdout-contains: PROVED table: null 0 (empty) false
+stdout-contains: PROVED list
+stdout-contains: PROVED tree
+stdout-contains: PROVED json keeps null
+stdout-contains: PROVED a state is a word, never a null or a blank
+stdout-not-contains: FAILED
