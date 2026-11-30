@@ -353,6 +353,82 @@ fn should_treat_a_terminal_without_term_as_unknown() {
     );
 }
 
+/// What `ono -c 'watch process'` showed at a terminal in its first seconds, whether it was still
+/// running then, and the status Ctrl-C ended it with.
+fn watched(arguments: &[&str], environment: &[(&str, &str)]) -> (String, bool, Option<u8>) {
+    let dir = scratch();
+    let mut all = arguments.to_vec();
+    all.extend(["-c", "watch process"]);
+    let mut shell = at_a_terminal(dir.path(), &all, environment);
+    let mut seen = support::read_until(&mut shell, "PID", Duration::from_secs(20));
+    // Past the first frame, so a stream refused or ended early has had time to say so.
+    std::thread::sleep(Duration::from_millis(1500));
+    let mut buffer = [0u8; 65536];
+    while let Ok(Some(count)) = shell.read_timeout(&mut buffer, Duration::from_millis(200)) {
+        if count == 0 {
+            break;
+        }
+        seen.push_str(&String::from_utf8_lossy(&buffer[..count]));
+    }
+    let running = matches!(shell.try_wait(), Ok(None));
+    shell.write_all(b"\x03").expect("Ctrl-C");
+    seen.push_str(&everything(&mut shell));
+    let status = shell
+        .wait_timeout(Duration::from_secs(10))
+        .ok()
+        .flatten()
+        .map(|status| status.code());
+    (seen, running, status)
+}
+
+#[test]
+fn should_keep_a_live_stream_running_at_a_terminal_whatever_the_profile() {
+    // F1-ARC B1: `--plain`, `TERM=dumb` and an unnamed terminal turned `watch process` at a real
+    // terminal into `stream.unbounded_operation` and exit 1 (v0.7 §2 invariants 3/4, §43.2, §46.3).
+    // The stream runs; only the drawing differs: frames appended, never redrawn (ADR-1166).
+    for (arguments, environment) in [
+        (&["--plain"][..], &[("TERM", "xterm-256color")][..]),
+        (&[][..], &[("TERM", "dumb")][..]),
+        (&[][..], &[][..]),
+    ] {
+        let (seen, running, _) = watched(arguments, environment);
+        assert!(
+            seen.contains("PID"),
+            "{arguments:?} {environment:?}: the stream's rows are shown: {seen:?}"
+        );
+        assert!(
+            !seen.contains("unbounded_operation"),
+            "{arguments:?} {environment:?}: a live stream at a terminal was refused: {seen:?}"
+        );
+        assert!(
+            running,
+            "{arguments:?} {environment:?}: the stream runs until it is interrupted: {seen:?}"
+        );
+        assert_eq!(
+            cursor_control(&seen),
+            None,
+            "{arguments:?} {environment:?}: appended, never redrawn: {seen:?}"
+        );
+    }
+}
+
+#[test]
+fn should_end_a_live_stream_with_the_same_status_whatever_the_profile() {
+    // v0.7 §43.2: presentation never overwrites the semantic exit code (ADR-1166).
+    let (_, _, rich) = watched(&[], &[("TERM", "xterm-256color")]);
+    assert!(rich.is_some(), "Ctrl-C ends the rich live view");
+    for (arguments, environment) in [
+        (&["--plain"][..], &[("TERM", "xterm-256color")][..]),
+        (&[][..], &[("TERM", "dumb")][..]),
+    ] {
+        let (seen, _, status) = watched(arguments, environment);
+        assert_eq!(
+            status, rich,
+            "{arguments:?} {environment:?}: the status a profile leaves: {seen:?}"
+        );
+    }
+}
+
 #[test]
 fn should_not_submit_a_pasted_newline() {
     // v0.7 §20.5: pasted multiline text follows the normal commit rules — a pasted newline must

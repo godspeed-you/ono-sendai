@@ -672,6 +672,60 @@ fn should_open_a_picker_and_make_the_choice_current_when_a_selector_is_ambiguous
 }
 
 #[test]
+fn should_ask_by_number_when_a_selector_is_ambiguous_at_a_plain_terminal() {
+    // F1-ARC B1: under `render.tty = plain` the picker was not opened and the ambiguous selector
+    // was refused — a presentation setting changed the command's outcome (v0.7 §2 invariants 3/4,
+    // §43.2). The same question is asked, by number, without repainting (ADR-1166).
+    let (home, work) = workspace();
+    let name = format!("onoplain{}", std::process::id());
+    let (_children, first, second) = twins(&home, &name);
+
+    let mut session = Session::start_with(
+        WindowSize::new(30, 100),
+        home.path(),
+        &work,
+        &[("ONO_RENDER_TTY", "plain".to_owned())],
+    );
+    assert!(
+        session.wait_for("> ", STARTUP),
+        "the shell must reach a prompt; saw:\n{}",
+        plain(session.seen())
+    );
+    session.prompt("PN0");
+
+    session.line(&format!("enter {name}"));
+    assert!(
+        session.wait_until(BUDGET, |seen| after(seen, "\r\nPN0\r\n")
+            .contains("choose 1-2")),
+        "an ambiguous selector at a plain terminal asks by number; saw:\n{}",
+        plain(&after(session.seen(), "\r\nPN0\r\n"))
+    );
+    let listed = plain(&after(session.seen(), "\r\nPN0\r\n"));
+    assert!(
+        !listed.contains("ambiguous_selector"),
+        "the question is asked, not refused; saw:\n{listed}"
+    );
+    assert!(
+        number_at(&listed, &first).is_some() && number_at(&listed, &second).is_some(),
+        "every candidate is listed ({first}, {second}); saw:\n{listed}"
+    );
+    let chosen = if number_at(&listed, &second) > number_at(&listed, &first) {
+        second.clone()
+    } else {
+        first.clone()
+    };
+    session.line("2");
+    let body = plain(&session.output_of("PN2", "look --json"));
+    assert_eq!(
+        place_pid(&body).as_deref(),
+        Some(chosen.as_str()),
+        "the second listed candidate ({chosen}) is the place that was entered; saw:\n{body}"
+    );
+
+    session.line("exit");
+}
+
+#[test]
 fn should_restore_the_shell_screen_when_the_full_screen_map_closes() {
     // §52.1 requires the full-screen map on supported interactive terminals, §23.3 gives Esc as
     // "close map view, preserving current place", and §49.8 insists the shell is not a dashboard:

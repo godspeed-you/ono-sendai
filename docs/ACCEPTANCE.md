@@ -4313,8 +4313,13 @@ Conventions this subsection relies on:
       concepts rather than a second public tree." (#227) —
       `crates/ono-render/tests/view_tree.rs::should_render_every_contract_component_and_every_host_form`.
 - [x] **§46.1 Renderer-independent semantics.** "Native command/provider semantics remain
-      renderer-independent." (#226, #227) —
-      `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.
+      renderer-independent." No profile changes what a command does or its status: a live
+      stream at a terminal runs under every profile and ends with the same status, and an
+      ambiguous selector is asked about under every profile (ADR-1166, #226, #227) —
+      `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_keep_a_live_stream_running_at_a_terminal_whatever_the_profile`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_end_a_live_stream_with_the_same_status_whatever_the_profile`,
+      `crates/ono-cli/tests/spatial_interactive.rs::should_ask_by_number_when_a_selector_is_ambiguous_at_a_plain_terminal`.
 - [x] **§46.1 Serialisation apart.** "Machine serialization remains value-based and separate from
       human presentation." (#227) —
       `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.

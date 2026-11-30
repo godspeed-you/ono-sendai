@@ -422,9 +422,10 @@ pub(super) fn run_native_segment(
             && !block_shows_itself
             && streamed.is_none()
         {
-            // A live stream at a terminal renders in place (spec §18.3); anywhere else the
-            // representation must be chosen, because an endless unserialised stream into a pipe
-            // or file is a table that never learns its widths. At the end of a background job's
+            // A live stream at a terminal renders in place (spec §18.3), or appends its frames
+            // where the profile forbids repainting (ADR-1166); anywhere else the representation
+            // must be chosen, because an endless unserialised stream into a pipe or file is a
+            // table that never learns its widths. At the end of a background job's
             // own line it is the job's: folded into the table `fg` repaints, and the rest kept as
             // it arrives under the job's capture ceiling (ADR-0958).
             let job_model = session
@@ -437,7 +438,7 @@ pub(super) fn run_native_segment(
                     serialised: final_contract.is_some_and(produces_bytes),
                 });
                 draining = Some(stream);
-            } else if capturing || !crate::terminal::profile().cursor_movement() {
+            } else if capturing || !crate::terminal::capabilities().facts().stdout_is_tty {
                 return Err(Flow::Failed(
                     ErrorValue::new(
                         ErrorCode::StreamUnboundedOperation,
@@ -448,9 +449,18 @@ pub(super) fn run_native_segment(
                          to jsonl` — or bound it with `take` (spec §18.3, ADR-0954)",
                     ),
                 ));
-            } else {
+            } else if crate::terminal::profile().cursor_movement() {
                 let (width, height) = live_geometry();
                 showing = Some(Box::pin(crate::live::show(stream, width, height, &theme))
+                    as std::pin::Pin<
+                        Box<dyn std::future::Future<Output = Vec<ErrorValue>>>,
+                    >);
+            } else {
+                // A terminal whose output may not be repainted — `--plain`, `TERM=dumb`, an
+                // unnamed terminal — still watches: the frames are appended rather than redrawn,
+                // and the stream runs exactly as long (v0.7 §2 invariants 3/4, §43.2; ADR-1166).
+                let (width, _) = live_geometry();
+                showing = Some(Box::pin(crate::live::append(stream, width, &theme))
                     as std::pin::Pin<
                         Box<dyn std::future::Future<Output = Vec<ErrorValue>>>,
                     >);

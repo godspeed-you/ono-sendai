@@ -2,7 +2,8 @@
 //!
 //! Only a terminal gets this. The values are exactly the events a pipe would receive — the live
 //! table is a presentation over them (ADR-0024), and nothing about the pipeline changes because
-//! somebody is watching.
+//! somebody is watching. A terminal whose output may not be repainted gets the same frames
+//! appended rather than redrawn (ADR-1166).
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -68,6 +69,120 @@ pub async fn show(
         repaint(&layout, &renderer, theme, &rows, painted);
     }
     failures
+}
+
+/// Drains `stream` at a terminal whose output may not be repainted (`--plain`, `TERM=dumb`, an
+/// unnamed terminal): the same frames as [`show`], appended below one another instead of drawn
+/// over each other (v0.7 §4.8, §5.6; ADR-1166).
+///
+/// A frame holds what changed since the one before: the rows added or changed, as a plain table
+/// with its header, and a line `removed <identity>` for each row that left. The frame rule is
+/// [`show`]'s — at most one per interval, none when nothing changed — and a value without an
+/// identity, a journal line, is a row of the frame it arrived in. No cursor movement, no region
+/// clear; the scrollback is the stream's history.
+pub async fn append(stream: ValueStream, width: usize, theme: &Theme) -> Vec<ErrorValue> {
+    let mut stream = stream;
+    // The state each object was last shown in, so an event repeating it is not a change.
+    let mut shown: BTreeMap<String, Value> = BTreeMap::new();
+    let mut frame = Frame::default();
+    let mut failures = Vec::new();
+    let renderer = Renderer::new();
+    let layout = Layout::new(width);
+
+    let mut next_frame = tokio::time::Instant::now() + FRAME;
+    loop {
+        let event = tokio::select! {
+            event = stream.recv() => event,
+            () = tokio::time::sleep_until(next_frame) => {
+                frame.write(&layout, &renderer, theme);
+                next_frame = tokio::time::Instant::now() + FRAME;
+                continue;
+            }
+        };
+        let Some(event) = event else {
+            break;
+        };
+        match event {
+            StreamEvent::Value(value) => frame.absorb(&mut shown, value),
+            StreamEvent::Failure(error) => failures.push(error),
+        }
+    }
+    frame.write(&layout, &renderer, theme);
+    failures
+}
+
+/// What changed since the last appended frame.
+#[derive(Default)]
+struct Frame {
+    /// Added or changed rows, by object identity; a value without one gets a key of its own.
+    rows: BTreeMap<String, Value>,
+    /// The identities of rows that left, in the order they left.
+    removed: Vec<String>,
+    /// How many values without an identity arrived, which keys each one apart.
+    unkeyed: usize,
+}
+
+impl Frame {
+    fn absorb(&mut self, shown: &mut BTreeMap<String, Value>, value: Value) {
+        let Ok(record) = value.as_record() else {
+            return;
+        };
+        let carried = record
+            .schema()
+            .fields()
+            .iter()
+            .filter_map(|field| record.get(field.name()))
+            .find(|inner| inner.as_record().is_ok())
+            .cloned();
+        let Some(object) = carried else {
+            // A plain record — a journal entry — is a row of this frame, never compared.
+            self.unkeyed += 1;
+            self.rows
+                .insert(format!("~{:020}", self.unkeyed), value.clone());
+            return;
+        };
+        let key = object
+            .as_record()
+            .map(|inner| inner.identity().to_string())
+            .unwrap_or_default();
+        let kind = record
+            .get("kind")
+            .and_then(|kind| kind.as_str().ok())
+            .unwrap_or("snapshot");
+        if kind == "removed" {
+            if shown.remove(&key).is_some() {
+                self.rows.remove(&key);
+                self.removed.push(key);
+            }
+        } else if shown.get(&key) != Some(&object) {
+            shown.insert(key.clone(), object.clone());
+            self.rows.insert(key, object);
+        }
+    }
+
+    /// Writes the frame below the last one and empties it; nothing when nothing changed.
+    fn write(&mut self, layout: &Layout, renderer: &Renderer, theme: &Theme) {
+        if self.rows.is_empty() && self.removed.is_empty() {
+            return;
+        }
+        let values: Vec<Value> = std::mem::take(&mut self.rows).into_values().collect();
+        let mut out = std::io::stdout().lock();
+        if !values.is_empty() {
+            for line in layout.render_view_styled(
+                renderer,
+                &values,
+                View::Table,
+                theme,
+                crate::terminal::profile().stdout(),
+            ) {
+                let _ = writeln!(out, "{line}");
+            }
+        }
+        for identity in std::mem::take(&mut self.removed) {
+            let _ = writeln!(out, "removed {}", ono_render::sanitise(&identity));
+        }
+        let _ = out.flush();
+    }
 }
 
 /// Absorbs one value into the table model: an event as [`apply`] does, and a plain record —
