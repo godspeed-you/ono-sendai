@@ -14,6 +14,7 @@ stdin: |
   get process | where pid == 1 | inspect
   leave
   exit
+env: TERM=xterm
 run: |
   echo "== the link table and the round trip =="
   ono -c 'link host testbox --transport local; get link'

@@ -14,6 +14,7 @@ stdin: |
   jobs
   get process | count &
   exit
+env: TERM=xterm
 run: |
   echo "== piped mode: ordinary events through a serializer (spec 18.3) =="
   ono -c 'watch process --every 100ms | take 2 | select kind source | to json'

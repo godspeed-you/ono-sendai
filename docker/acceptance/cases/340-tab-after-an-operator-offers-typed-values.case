@@ -11,6 +11,7 @@ stdin: |
   get socket | where state == 		listen | count
   get filesystem | where read_only == fa	 | count
   exit
+env: TERM=xterm
 run: |
   ono
 exit: 0

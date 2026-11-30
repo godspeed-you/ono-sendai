@@ -27,6 +27,7 @@ stdin: |
   echo "status was $?"
   cd /tmp/work/notes && pwd
   exit 0
+env: TERM=xterm
 run: |
   ono
 exit: 0

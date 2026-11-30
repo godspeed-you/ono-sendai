@@ -12,6 +12,7 @@ stdin: |
   get process | where cpu 		> 0 | count
   get process | where cpu > 		0 | count
   exit
+env: TERM=xterm
 run: |
   ono
 exit: 0

@@ -25,6 +25,7 @@ stdin: |
   inspect limits | where key == "limits.completion_hard_ms" | select key value | to json
   get user ro	 | count
   exit
+env: TERM=xterm
 run: |
   ono
 exit: 0

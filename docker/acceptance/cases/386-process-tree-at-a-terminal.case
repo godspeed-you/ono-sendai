@@ -12,6 +12,7 @@ env: NO_COLOR=1
 stdin: |
   get process --tree
   exit 0
+env: TERM=xterm
 run: |
   ono
 exit: 0

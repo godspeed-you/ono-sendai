@@ -11,6 +11,7 @@ stdin: |
   cd /etc
   pwd
   exit 3
+env: TERM=xterm
 run: |
   ono
 exit: 3

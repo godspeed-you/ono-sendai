@@ -16,6 +16,7 @@
 case: a live map shows a connection appear and disappear, and shows nothing when nothing happens
 timeout: 240
 env: NO_COLOR=1
+env: TERM=xterm
 run: |
   prove() {
     local id="$1" what="$2" check="$3" out

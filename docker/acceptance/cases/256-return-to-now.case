@@ -8,6 +8,7 @@ columns: 100
 lines: 30
 timeout: 180
 env: NO_COLOR=1
+env: TERM=xterm
 run: |
   prove() {
     local id="$1" what="$2" check="$3" out

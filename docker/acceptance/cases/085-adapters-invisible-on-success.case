@@ -6,6 +6,7 @@ pty: true
 env: NO_COLOR=1
 columns: 140
 lines: 40
+env: TERM=xterm
 run: |
   echo "== ps aux | where … renders a Process table =="
   ono -c 'ps aux | where pid == 1 | select pid user name' | grep -c 'NAME'

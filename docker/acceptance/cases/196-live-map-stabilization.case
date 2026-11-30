@@ -16,6 +16,7 @@
 case: a live map answers at once, says when it is waiting, and ends on Ctrl-C
 timeout: 600
 env: NO_COLOR=1
+env: TERM=xterm
 run: |
   prove() {
     local id="$1" what="$2" check="$3" out

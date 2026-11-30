@@ -14,6 +14,7 @@ stdin: |
   enter process 1
   leave
   exit
+env: TERM=xterm
 run: |
   # A checkout as far as the prompt is concerned: the branch is read from HEAD, never by forking
   # `git`, so this needs no git binary and costs the prompt one small read (ADR-0250).

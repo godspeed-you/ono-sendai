@@ -543,7 +543,9 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
         let profile = crate::terminal::profile();
         let theme = crate::terminal::theme();
         let presentation = profile.stdout();
-        let line_oriented = !profile.cursor_movement();
+        // The editor drives the line wherever the terminal can be driven: `--plain` changes the
+        // formatting, not the editor (v0.7 §4.4, §16.4; ADR-1165).
+        let line_oriented = !profile.line_editing();
         let prompt = prompt_of(session);
         let read = if line_oriented {
             read_plain_line(&prompt, &theme, presentation)
@@ -606,18 +608,20 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
 /// Reads one statement as the terminal's own line discipline delivers it: the prompt as plain
 /// text, then lines until the statement is complete (ADR-1144).
 ///
-/// This is the editor of a terminal that cannot be driven — `TERM=dumb`, `--plain`, a redirected
-/// standard output — so it writes nothing but the prompt's characters: no cursor movement, no
-/// region clear, no query. The prompt goes to standard output where that is the terminal, and to
-/// standard error where standard output is a file, so a redirected session's file holds the
-/// answers and nothing typed at it. `None` at the end of input.
+/// This is the editor of a terminal that cannot be driven — `TERM=dumb`, an unnamed terminal, a
+/// redirected standard output (ADR-1165) — so it writes nothing but the prompt's characters: no
+/// cursor movement, no region clear, no query. The prompt goes to standard output where that is
+/// the terminal, and to standard error where standard output is a file, so a redirected session's
+/// file holds the answers and nothing typed at it. `None` at the end of input.
+///
+/// Ctrl-C abandons the statement being read, a `..` continuation included, as it does in the
+/// editor (v0.7 §46.3): the line discipline discards only the physical line, so the statement
+/// gathered so far is dropped here and the answer is an empty line, which prompts afresh.
 fn read_plain_line(
     prompt: &ono_editor::Prompt,
     theme: &Theme,
     presentation: Presentation,
 ) -> Option<String> {
-    use std::io::BufRead as _;
-
     let to_stdout = crate::terminal::capabilities().facts().stdout_is_tty;
     let say = |text: &str| {
         if to_stdout {
@@ -630,17 +634,22 @@ fn read_plain_line(
             let _ = out.flush();
         }
     };
+    // An interrupt noted before this prompt was written belongs to what ran before it.
+    let _ = ono_process::take_interrupt();
     say(&prompt.render(theme, presentation));
     let mut statement = String::new();
     let mut input = std::io::stdin().lock();
     loop {
-        let mut line = String::new();
-        match input.read_line(&mut line) {
-            Ok(0) | Err(_) => {
+        let line = match read_terminal_line(&mut input) {
+            TerminalLine::Line(line) => line,
+            TerminalLine::Interrupted => {
+                say("\n");
+                return Some(String::new());
+            }
+            TerminalLine::End => {
                 return (!statement.is_empty()).then_some(statement);
             }
-            Ok(_) => {}
-        }
+        };
         let line = line.strip_suffix('\n').unwrap_or(&line);
         let line = line.strip_suffix('\r').unwrap_or(line);
         statement.push_str(line);
@@ -649,6 +658,53 @@ fn read_plain_line(
         }
         statement.push('\n');
         say(".. ");
+    }
+}
+
+/// What one read from a terminal's line discipline gave.
+pub(crate) enum TerminalLine {
+    /// A line, its newline included where it had one.
+    Line(String),
+    /// Ctrl-C was typed while the line was being read.
+    Interrupted,
+    /// The end of input, or a terminal that can no longer be read.
+    End,
+}
+
+/// Reads one line through the terminal's own line discipline, telling a Ctrl-C from the other
+/// signals that interrupt a read: the shell's `SIGINT` disposition has no `SA_RESTART`, so the
+/// read returns, and the note `take_interrupt` reads says which it was (ADR-1165).
+pub(crate) fn read_terminal_line(input: &mut std::io::StdinLock<'_>) -> TerminalLine {
+    use std::io::BufRead as _;
+
+    let mut bytes = Vec::new();
+    loop {
+        let available = match input.fill_buf() {
+            Ok(available) => available,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                if ono_process::take_interrupt() {
+                    return TerminalLine::Interrupted;
+                }
+                continue;
+            }
+            Err(_) => return TerminalLine::End,
+        };
+        if available.is_empty() {
+            return if bytes.is_empty() {
+                TerminalLine::End
+            } else {
+                TerminalLine::Line(String::from_utf8_lossy(&bytes).into_owned())
+            };
+        }
+        let (taken, ended) = match available.iter().position(|byte| *byte == b'\n') {
+            Some(at) => (at + 1, true),
+            None => (available.len(), false),
+        };
+        bytes.extend_from_slice(&available[..taken]);
+        input.consume(taken);
+        if ended {
+            return TerminalLine::Line(String::from_utf8_lossy(&bytes).into_owned());
+        }
     }
 }
 

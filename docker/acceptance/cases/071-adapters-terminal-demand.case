@@ -4,6 +4,7 @@
 case: at the terminal the last external stage is asked for interactive rendering
 pty: true
 env: NO_COLOR=1
+env: TERM=xterm
 run: |
   ono -c 'explain ps aux | grep x'
 exit: 0

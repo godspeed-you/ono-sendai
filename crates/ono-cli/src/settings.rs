@@ -228,14 +228,14 @@ pub const CATALOGUE: &[SettingSpec] = &[
     SettingSpec {
         key: "render.tty",
         ty: SettingType::String,
-        description: "How rich terminal output is (v0.7 §4.6, §28.2): `auto` is rich where the terminal can and plain where it cannot, `rich` is rich at any terminal (`--rich`), `plain` is line-oriented with no colour and no cursor movement (`--plain`).",
+        description: "How rich terminal output is (v0.7 §4.6, §28.2): `auto` is rich where the terminal can and plain where it cannot, `rich` is rich wherever the terminal can be driven (`--rich`; a dumb terminal still wins), `plain` is conservative formatting with no colour and no output repainted in place, the line editor kept (`--plain`; ADR-1165).",
         default: DefaultValue::Str("auto"),
         range: None,
     },
     SettingSpec {
         key: "render.color",
         ty: SettingType::String,
-        description: "Whether human output is coloured (v0.7 §4.6, §28.2): `auto` where a person reads a capable terminal, `always` even into a pipe (`--color=always`), `never` (`--no-color`, `--color=never`, or `NO_COLOR` in the environment).",
+        description: "Whether human output is coloured (v0.7 §4.6, §28.2): `auto` where a person reads a capable terminal, `always` even into a pipe but never at a dumb terminal (`--color=always`), `never` (`--no-color`, `--color=never`, or `NO_COLOR` in the environment).",
         default: DefaultValue::Str("auto"),
         range: None,
     },

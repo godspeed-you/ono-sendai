@@ -17,6 +17,7 @@
 case: a user who knows no names can orient on an unfamiliar host
 timeout: 120
 env: NO_COLOR=1
+env: TERM=xterm
 run: |
   prove() {
     local id="$1" what="$2" check="$3" out

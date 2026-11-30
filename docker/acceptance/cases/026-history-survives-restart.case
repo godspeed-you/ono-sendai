@@ -8,6 +8,7 @@ timeout: 60
 stdin: |
   echo first-session
   exit 0
+env: TERM=xterm
 run: |
   export HOME=/home/case
   ono

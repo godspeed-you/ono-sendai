@@ -31,6 +31,7 @@
 case: the performance budgets of section 34 hold on the fixtures of section 43.3
 timeout: 900
 env: NO_COLOR=1
+env: TERM=xterm
 run: |
   # Unlike the other cases, this one prints what the check *measured* whether it passed or
   # failed: `docs/ACCEPTANCE.md` §4.7.5 requires the figure on every run, so that a regression

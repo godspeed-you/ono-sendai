@@ -9,6 +9,7 @@ timeout: 60
 stdin: |
   get process | where 		pi	 > 0 | count
   exit
+env: TERM=xterm
 run: |
   ono
 exit: 0

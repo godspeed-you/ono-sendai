@@ -1,6 +1,6 @@
 # ADR-1144: A terminal that cannot be driven gets a line-oriented session
 
-- Status: accepted
+- Status: superseded by ADR-1165 and ADR-1166 (in part: `--plain` and `render.tty = rich` in decisions 1 and 2; the refused live stream and the unopened picker of decision 4)
 - Date: 2026-11-30
 - Spec refs: v0.7 §2 invariant 9, §4.3, §4.4, §4.8, §10.4, §18.5, §29.5; v0.2 §4.6
 - Issues: #228

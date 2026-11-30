@@ -7,6 +7,7 @@
 case: a display preview is never mistaken for take, and a pipe or a file gets every value
 timeout: 90
 env: NO_COLOR=1
+env: TERM=xterm
 run: |
   at_a_terminal() {
     script -q -e -c "stty cols 120 rows 40; ono --no-config -c '$1'" /tmp/transcript-518 >/dev/null 2>&1 || true

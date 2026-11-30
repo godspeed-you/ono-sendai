@@ -3849,16 +3849,23 @@ Conventions this subsection relies on:
       `ono-render` holds colour depth, Unicode level, cursor addressing, region clearing, bracketed
       paste, focus events, hyperlinks, width and height, plus which of stdin, stdout and stderr are
       terminals; it is built from the session environment, and an unknown capability takes the
-      safer value (ADR-1128, §20.1, §20.2, #228) —
-      `crates/ono-render/tests/capabilities.rs::should_choose_the_safer_value_for_an_unknown_capability`.
+      safer value — a terminal nobody named (no `TERM`) included (ADR-1128, ADR-1165, §20.1,
+      §20.2, #228) —
+      `crates/ono-render/tests/capabilities.rs::should_choose_the_safer_value_for_an_unknown_capability`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_treat_a_terminal_without_term_as_unknown`.
 - [x] **Selection is deterministic over its inputs.** `TERM=dumb`, an empty `TERM`, no terminal,
       `NO_COLOR`, `--plain` and `--color=always` each select the documented profile, and the same
       inputs always select the same one (§4.1, §4.7, #228) —
       `crates/ono-render/tests/capabilities.rs::should_select_the_same_profile_from_the_same_facts`,
       case `504-capabilities-from-the-session-environment`.
 - [x] **`TERM=dumb` is plain and line-oriented.** At `TERM=dumb` the shell, the prompt, the editor
-      and every view emit no colour and no cursor movement, whatever `render.*` says (§4.8, #228) —
+      and every view emit no colour and no cursor movement, whatever `render.*` says — `--rich` and
+      `--color=always` included — and Ctrl-C still abandons a continued statement (§4.8, §46.3,
+      ADR-1165, #228) —
       `crates/ono-cli/tests/presentation_pty.rs::should_emit_no_cursor_movement_at_a_dumb_terminal`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_emit_no_colour_or_cursor_movement_at_a_dumb_terminal_whatever_is_forced`,
+      `crates/ono-render/tests/capabilities.rs::should_let_a_dumb_terminal_win_over_every_override`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_abandon_a_continued_statement_on_ctrl_c_at_a_dumb_terminal`,
       case `500-term-dumb-is-plain-and-still`.
 - [x] **`NO_COLOR` removes colour and keeps the layout.** At a `NO_COLOR` terminal, output keeps
       the rich layout and ADR-0558's markers and has no SGR colour (ADR-1128, §29.1, #228) —
