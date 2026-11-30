@@ -738,8 +738,13 @@ arrive differently.
   where the hello got a second full figure. A peer that completed TLS and sent no hello in time
   receives `Ono-Sendai-E1502 remote.handshake_timeout` with `timeout_ms`, and is let go within one
   more deadline; one that has not completed TLS is closed at the deadline. A key the store does not
-  list is refused with E1202 right after TLS, holding only a pending-handshake slot; an unreadable
-  store is refused the same way. An opening the agent cannot read is refused as
+  list is refused with E1202 as soon as TLS completes, without waiting for its hello, and gives its
+  pending-handshake slot back once the refusal is written; an unreadable store is refused the same
+  way. A client that sends its hello right after TLS, as `ono` does, reads the refusal as before;
+  one that waits finds the refusal already there, followed by the end of the stream. A peer that
+  never completes TLS still holds a pending slot for the deadline, as in v0.6.5
+  (`limits.remote_pending_handshakes` and `limits.remote_handshake_timeout_ms` are the levers).
+  An opening the agent cannot read is refused as
   `Ono-Sendai-E0602 remote.protocol_mismatch` (ADR-1058). New audit lines:
   `connection.limit_denied` with `remote.handshake_timeout`, `connection.unknown_client_refused`,
   `connection.protocol_mismatch`, `connection.disconnected` for an opening lost to the connection;
@@ -752,18 +757,34 @@ arrive differently.
   its store or shown its bad line; the agent's own diagnostic still is. A refusal's sentence is
   kept to 1 KiB at the client.
 - **A connection that leaves 1,024 answers unread is ended, and a stalled write ends the
-  connection** (ADR-1115). Answers no credit governs — a probe's, a stream refusal's two frames —
+  session** (ADR-1115). Answers no credit governs — a probe's, a stream refusal's two frames —
   may wait at most 1,024 at once; the next ends the connection with E0602 and a
-  `connection.limit_denied` audit line. A write that makes no progress for 30 s ends the
-  connection; after a session ends, its queue gets at most the handshake timeout. An agent-held
-  link that stalls re-dials.
+  `connection.limit_denied` audit line. A stream now keeps its slot until its last frame has left
+  the agent's queue, so a client that opens many short streams — queries for an unknown target,
+  denied requests — and leaves their answers unread meets the same end; a client that reads what
+  it asks for is unaffected. A write that makes no progress for 30 s — the transport accepting
+  nothing for that long, however long a large frame takes in total — ends the session with
+  `remote.unreachable` (audited `connection.limit_denied`, or `connection.disconnected` for a
+  failed write) and releases its slot; at the client the link fails and every open stream with it,
+  where v0.6.5 waited for ever. After a session ends by itself, its queue gets at most the
+  handshake timeout. An agent-held link that stalls re-dials.
+- **A revoked client's socket closes at once** (ADR-1115). When `remove client-key`
+  revokes a connected client, the agent drops what it had queued for that client and closes the
+  socket within the revocation sweep's second, whether or not the client reads; nothing queued
+  reaches it afterwards.
+- **The listening agent's startup summary has two more lines** (ADR-1115):
+  `maximum unread answers per connection 1024` and `write deadline 30s`, after
+  `maximum pending handshakes` and before `handshake timeout`, which stays the last line. Anything
+  that parses the summary by position sees them there. Neither is a configuration key;
+  `docs/contracts/hardening/limits.yaml` lists them under `fixed_bounds`.
 - **Both trust stores are written `0600` under a lock** (#195, ADR-1041). `trusted_hosts` and
   `authorized_clients` are replaced by one writer under a lock on the configuration directory; a
   leftover `<store>.tmp`, or a link planted at that name, is removed, never followed. A store that
   cannot be read refuses the update and is left as it was. A lock another process holds for more
-  than 3 s refuses the update with `Ono-Sendai-E0305 io.busy` naming the directory, and nothing is
-  written. `remove host-key` of a host that is not pinned no longer rewrites the file. The
-  directory's own mode is unchanged.
+  than 3 s refuses the update with `Ono-Sendai-E0305 io.busy` — "the authorization store in the
+  directory <dir> could not be written" or "the trust store in the directory <dir> cannot be
+  updated" — and nothing is written. `remove host-key` of a host that is not pinned no longer
+  rewrites the file. The directory's own mode is unchanged.
 - **`set client-key --allow` repeats** (#194, ADR-1043): `--allow process.signal --allow
   service.manage` grants both, where only one was kept. `--allow "a,b"` keeps its meaning through
   the 0.6 line, the two forms mix, and `--allow ""` still clears the list.
@@ -791,8 +812,15 @@ arrive differently.
   ADR-1097, ADR-1098). `--depth 2` asks each connected agent link for its link table (at most 32
   peers, 5 s each) and draws the far links as `inferred` edges; `--depth 0` and `--depth 3` are
   refused (`type.mismatch`). `--connections` reads each far side's socket and address tables and
-  draws `connection.reaches_host` edges, a new relation; a connection place gains a `hosts` exit
-  whose detail names `map links --connections`. `ono.spatial-map/1` gains `federation` and
+  draws `connection.reaches_host` edges, a new relation; a connection place gains a `hosts` exit,
+  "available on request: `follow hosts --resolve` reads it across the links". `follow host
+  --resolve` from a connection on this host correlates that one connection as
+  `map links --connections` would and moves to the linked host's root, saying the confidence and
+  evidence on the diagnostic stream; otherwise it refuses with `spatial.ambiguous_selector`
+  (naming the candidate links), `spatial.no_relation`, `spatial.permission_denied` or
+  `spatial.remote_unavailable`. Without `--resolve`, `follow host` refuses and names it. A shell
+  keeps up to 2,048 hosts it knows only from a far agent's report, never forgetting the one it
+  stands on or one a pin lies in. `ono.spatial-map/1` gains `federation` and
   `correlations`. `ono --agent --listen <addr> --link <name>=<host:port>` (repeatable, at most 64,
   TCP only) holds links to next hops this agent's trust store pins and whose agents authorize it;
   `--link` without `--listen`, or one name given twice, is a usage error, and nothing is dialled
@@ -828,7 +856,10 @@ arrive differently.
 - **A Rust consumer of the libraries** sees: `EventAnchors::instant_of` returning
   `Result<Option<Timestamp>, ErrorValue>` (ADR-1065); `ono_protocol::write_store` removed and
   `update_store` new (ADR-1041); `Reject::refusing`, `Reject::to_error`, `handshake_timeout_refusal`,
-  `refuse_by` and `ServerConfig::with_handshake_deadline` new (ADR-1056, ADR-1057);
+  `refuse_by`, `refuse_at_once`, `Lingering`, `ServerConfig::with_handshake_deadline` and
+  `ono_remote::MAX_LINGERING_REFUSALS` new (ADR-1056, ADR-1057); `Limits::max_uncredited_frames`
+  and `Limits::write_deadline`, with the clamping setters `with_max_uncredited_frames` and
+  `with_write_deadline`, new (ADR-1115);
   `Link::probe`, `Link::open_streams` and the weak `Prober` handle new (ADR-1095, ADR-1099);
   `LedgerRead::count_events`, with a default (ADR-1067); and `ono_recorder::StartOutcome` without
   its status (ADR-1068).
