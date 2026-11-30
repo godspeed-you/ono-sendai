@@ -8,8 +8,8 @@
 //!   datasets are separate snapshot boundaries, and a snapshot of one protects none of the
 //!   others. [`layout::Layout::dataset_of_path`] resolves through the kernel's mount table and
 //!   `zfs list`'s own mount metadata, never through the shape of a path (Appendix B.8), and
-//!   [`render::BoundaryReport`] prints §13.4's `NOT PROTECTED BY` block from what is actually
-//!   there.
+//!   [`boundary::BoundaryReport`] states §13.4's `NOT PROTECTED BY` facts from what is actually
+//!   there; the renderer draws them.
 //! - **One point in time is not one recursive flag (§13.3).** Several datasets protected at one
 //!   logical point are named, each of them, in one atomic `zfs snapshot`, so nothing outside the
 //!   assets is snapshotted; Appendix D.1 wants one concrete reference per dataset, so
@@ -32,6 +32,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod boundary;
 pub mod checklist;
 mod floor;
 pub mod layout;
@@ -39,8 +40,8 @@ pub mod naming;
 pub mod parse;
 mod process;
 mod provider;
-pub mod render;
 
+pub use boundary::BoundaryReport;
 pub use checklist::{FactEvidence, SafetyChecklist, ZfsFact};
 pub use floor::FreeSpaceFloor;
 pub use layout::{
@@ -52,4 +53,3 @@ pub use provider::{
     CLONE_MOUNT_ROOT, CP, GUID_FINGERPRINT, LS, MOUNTINFO, PROVIDER_ID, RootDatasetCase,
     VALIDATED_VERSIONS, ZFS, ZPOOL, ZfsProvider,
 };
-pub use render::{BoundaryReport, render_asset};

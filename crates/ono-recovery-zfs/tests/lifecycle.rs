@@ -10,10 +10,10 @@
 mod support;
 
 use ono_change_core::{
-    ProtectionMode, RecoveryAsset, RecoveryAssetType, RecoveryExclusion, RecoveryGoal,
-    RecoveryProvider, RecoveryScope, RestoreMethod, ToolOutput,
+    ProtectionMode, RecoveryAsset, RecoveryAssetType, RecoveryGoal, RecoveryProvider,
+    RecoveryScope, RestoreMethod, ToolOutput,
 };
-use ono_recovery_zfs::{ZFS, ZPOOL, render_asset};
+use ono_recovery_zfs::{ZFS, ZPOOL};
 use ono_value::ByteSize;
 
 use support::{
@@ -160,32 +160,6 @@ fn should_keep_the_default_retention_section_thirty_seven_names() {
         asset().retention().window(),
         ono_change_core::DEFAULT_RETENTION,
         "§37.1: twenty-four hours after successful verification"
-    );
-}
-
-#[test]
-fn should_render_the_recovery_asset_block_section_thirteen_eight_prints() {
-    let rendered = render_asset(
-        &asset()
-            .restored_by(RestoreMethod::SelectiveFileRestore)
-            .excluding(RecoveryExclusion::new("tank/home", "separate dataset"))
-            .excluding(RecoveryExclusion::new(
-                "process state",
-                "runtime, not persistence",
-            )),
-    );
-    assert!(rendered.contains("RECOVERY ASSET"));
-    assert!(rendered.contains("type          ZFS snapshot"));
-    assert!(rendered.contains("dataset       rpool/ROOT/debian"));
-    assert!(rendered.contains("consistency   "));
-    assert!(rendered.contains("restore       selective-file-restore"));
-    assert!(
-        rendered.contains("retained      24h after verification"),
-        "§13.8: the retention is part of what the operator is shown, got:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("excluded\n  tank/home     separate dataset"),
-        "§13.8 and §10.3: what it does not protect is stated where the protection is stated"
     );
 }
 

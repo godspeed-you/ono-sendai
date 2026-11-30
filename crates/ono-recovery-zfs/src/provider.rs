@@ -840,8 +840,8 @@ impl ZfsProvider {
         &self,
         path: &str,
         snapshot_part: &str,
-    ) -> Result<Option<crate::render::BoundaryReport>, ErrorValue> {
-        Ok(crate::render::BoundaryReport::of(
+    ) -> Result<Option<crate::boundary::BoundaryReport>, ErrorValue> {
+        Ok(crate::boundary::BoundaryReport::of(
             &self.survey()?,
             path,
             snapshot_part,
