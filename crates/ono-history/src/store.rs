@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 use crate::cursor::Cursor;
-use crate::entry::{Entry, Outcome};
+use crate::entry::{HistoryEntry, Outcome};
 use crate::id::IdSource;
 use crate::policy::Policy;
 
@@ -53,7 +53,7 @@ impl std::error::Error for HistoryError {
 pub struct History {
     path: PathBuf,
     policy: Policy,
-    entries: Vec<Entry>,
+    entries: Vec<HistoryEntry>,
     ids: IdSource,
     /// How many entries the file already holds, so an ordinary flush appends one line.
     persisted: usize,
@@ -99,7 +99,7 @@ impl History {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    if let Ok(entry) = serde_json::from_str::<Entry>(&line) {
+                    if let Ok(entry) = serde_json::from_str::<HistoryEntry>(&line) {
                         entries.push(entry);
                     }
                 }
@@ -133,13 +133,13 @@ impl History {
             return None;
         }
         let text = self.policy.redact(command);
-        let previous = self.entries.last().map(Entry::command_text);
+        let previous = self.entries.last().map(HistoryEntry::command_text);
         if self.policy.collapses(previous, &text) {
             return None;
         }
 
         let id = self.ids.next_id();
-        self.entries.push(Entry::new(
+        self.entries.push(HistoryEntry::new(
             id.clone(),
             self.ids.session().to_owned(),
             text,
@@ -164,7 +164,7 @@ impl History {
         duration: Option<std::time::Duration>,
     ) -> String {
         let id = self.ids.next_id();
-        self.entries.push(Entry::attributed(
+        self.entries.push(HistoryEntry::attributed(
             id.clone(),
             self.ids.session().to_owned(),
             package,
@@ -233,7 +233,7 @@ impl History {
 
     /// Everything remembered, oldest first.
     #[must_use]
-    pub fn entries(&self) -> &[Entry] {
+    pub fn entries(&self) -> &[HistoryEntry] {
         &self.entries
     }
 
@@ -299,7 +299,7 @@ fn private_directory(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)
 }
 
-fn write_entry(file: &mut File, entry: &Entry) -> std::io::Result<()> {
+fn write_entry(file: &mut File, entry: &HistoryEntry) -> std::io::Result<()> {
     let line = serde_json::to_string(entry)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     file.write_all(line.as_bytes())?;

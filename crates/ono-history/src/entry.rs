@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// with the context stack in phase E; the fields that phase A can honestly fill are filled now,
 /// and nothing is fabricated (spec §35.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Entry {
+pub struct HistoryEntry {
     id: String,
     at: Timestamp,
     command: String,
@@ -41,7 +41,7 @@ pub struct Entry {
     package: Option<String>,
 }
 
-impl Entry {
+impl HistoryEntry {
     pub(crate) fn new(
         id: String,
         session: String,

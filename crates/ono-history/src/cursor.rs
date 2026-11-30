@@ -1,6 +1,6 @@
 //! Walking through what was run.
 
-use crate::entry::Entry;
+use crate::entry::HistoryEntry;
 
 /// Which way a recall moves through history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,13 +18,13 @@ pub enum Direction {
 /// oldest command is a recall nobody asked for.
 #[derive(Debug, Clone)]
 pub struct Cursor<'history> {
-    entries: &'history [Entry],
+    entries: &'history [HistoryEntry],
     position: usize,
     prefix: String,
 }
 
 impl<'history> Cursor<'history> {
-    pub(crate) fn new(entries: &'history [Entry]) -> Self {
+    pub(crate) fn new(entries: &'history [HistoryEntry]) -> Self {
         Self {
             entries,
             position: entries.len(),
@@ -52,7 +52,7 @@ impl<'history> Cursor<'history> {
                     index -= 1;
                     if self.matches(index) {
                         self.position = index;
-                        return self.entries.get(index).map(Entry::command_text);
+                        return self.entries.get(index).map(HistoryEntry::command_text);
                     }
                 }
                 None
@@ -62,7 +62,7 @@ impl<'history> Cursor<'history> {
                 while index < self.entries.len() {
                     if self.matches(index) {
                         self.position = index;
-                        return self.entries.get(index).map(Entry::command_text);
+                        return self.entries.get(index).map(HistoryEntry::command_text);
                     }
                     index += 1;
                 }
@@ -74,7 +74,7 @@ impl<'history> Cursor<'history> {
 
     /// The entry the cursor is on, if it is on one rather than on the live line.
     #[must_use]
-    pub fn current(&self) -> Option<&'history Entry> {
+    pub fn current(&self) -> Option<&'history HistoryEntry> {
         self.entries.get(self.position)
     }
 
