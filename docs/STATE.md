@@ -178,13 +178,11 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [t1-history-v070 | 2026-11-30] v0.7 issue #233 (`HistoryEntry` and `ResultRef`: retained
-  results, expiry, summaries) — branch `implementation-v070-history`. Files: `crates/ono-history/`,
-  `crates/ono-command/src/expr.rs`, `crates/ono-cli/src/eval/`, `crates/ono-cli/src/repl.rs`
-  (history open/flush), `docs/contracts/errors.yaml`, `docs/contracts/schemas/history-entry.v1.yaml`,
-  cases 536–541, ADR-1191 … ADR-1200.
-- [perf-274-v070 | 2026-11-30] v0.7: acceptance case 274 (`timeline small`) over its 100 ms budget
-  after #226–#229 — investigation on branch `implementation-v070-render`.
+- [f1-fix-v070 | 2026-11-30] v0.7: remediation of the independent reviews of the foundation
+  (#226–#229; reviews F1-ARC and F1-SEC) — branch `implementation-v070-fix1`. Files: across
+  `crates/ono-render/`, `crates/ono-cli/src/` (foreground, report, sink, repl, shutdown,
+  spatial/commands, kuang_permissions), `crates/ono-editor/`, `fuzz/`, `docs/ACCEPTANCE.md` §4.13,
+  ADR-1163 … ADR-1170.
 
 ## What is left, and why
 
