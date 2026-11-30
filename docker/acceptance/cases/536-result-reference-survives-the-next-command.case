@@ -1,0 +1,47 @@
+# v0.7 §17.1, §17.2, §17.5, §38.1, §49 item 7 (ADR-1132, ADR-1191, ADR-1196): a retained result
+# keeps its reference when the next command runs, `@-N` reuses it without running anything again,
+# and an interactive terminal ends a retained result of records with a dim footer naming it —
+# `1 User value  result N (@-1)` — that a pipe, a file and `ono -c` never get.
+#
+# The interactive half runs through `script(1)`, which gives `ono` a terminal of its own, as case
+# 209 does.
+case: a result reference survives the next command, and the footer names it only at a terminal
+timeout: 120
+env: TERM=xterm
+env: NO_COLOR=1
+run: |
+  cd "$(mktemp -d)"
+  # Reuse without re-execution: the producing pipeline logs every run.
+  ono -c "exec:sh -c 'echo ran >> runs.log; echo [1,2,3]' | from json; get user 0; @-2 | count | to json" > reuse.txt 2>&1
+  if [ "$(tail -1 reuse.txt)" = "[3]" ] && [ "$(wc -l < runs.log)" -eq 1 ]; then
+    echo "PROVED @-2 reuses the earlier result after the next one, and nothing ran again"
+  else
+    echo "FAILED reuse"; cat reuse.txt; cat runs.log
+  fi
+
+  # Redirected and `-c`: no footer.
+  ono -c 'get user 0' > redirected.txt 2>&1
+  ono -c 'get user 0' 2>&1 | cat > piped.txt
+  if grep -q '(@-1)' redirected.txt piped.txt; then
+    echo "FAILED a footer reached a file or a pipe"; cat redirected.txt piped.txt
+  else
+    echo "PROVED no footer in a file, a pipe or -c"
+  fi
+
+  # Interactive: the footer, after the rows.
+  export XDG_STATE_HOME="$PWD/state"
+  {
+    sleep 2
+    printf 'get user 0\n'; sleep 2
+    printf 'exit\n';       sleep 1
+  } | script --quiet --return --command 'stty rows 30 cols 120 2>/dev/null; ono' /dev/null > terminal.txt 2>&1
+  if grep -aqE '1 User value +result [0-9]+ \(@-1\)' terminal.txt; then
+    echo "PROVED the footer names the result at a terminal"
+  else
+    echo "FAILED no footer at the terminal"; cat -v terminal.txt | tail -12
+  fi
+exit: 0
+stdout-contains: PROVED @-2 reuses the earlier result
+stdout-contains: PROVED no footer in a file, a pipe or -c
+stdout-contains: PROVED the footer names the result at a terminal
+stdout-not-contains: FAILED

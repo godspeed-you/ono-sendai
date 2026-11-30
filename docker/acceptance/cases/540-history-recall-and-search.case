@@ -1,0 +1,36 @@
+# v0.7 §16.4, §46.5, §47 "Interaction" (ADR-1197): conventional history works at a plain terminal
+# without any TUI. A second session recalls with Up (past the first session's `exit`, which is
+# history too) and finds with Ctrl-R what the first one ran:
+# persistent history, previous recall and reverse search, through `script(1)` as case 209 does.
+case: Up recalls and Ctrl-R searches what an earlier session ran
+timeout: 150
+env: TERM=xterm
+env: NO_COLOR=1
+run: |
+  cd "$(mktemp -d)"
+  export XDG_STATE_HOME="$PWD/state"
+  session() { script --quiet --return --command 'stty rows 30 cols 100 2>/dev/null; ono' /dev/null; }
+  {
+    sleep 2
+    printf 'echo alpha-one\n'; sleep 1
+    printf 'echo beta-two\n';  sleep 1
+    printf 'exit\n';           sleep 1
+  } | session > first.txt 2>&1
+  {
+    sleep 2
+    printf '\033[A';   sleep 1
+    printf '\033[A';   sleep 1
+    printf '\n';       sleep 1
+    printf '\022';     sleep 1
+    printf 'alph';     sleep 1
+    printf '\n';       sleep 1
+    printf 'exit\n';   sleep 1
+  } | session > second.txt 2>&1
+  seen=$(cat -v second.txt)
+  [[ "$seen" == *"> echo beta-two"* ]] && echo "PROVED Up recalled the previous session's commands"
+  [[ "$seen" == *"reverse-i-search"*"echo alpha-one"* ]] && echo "PROVED Ctrl-R found the older command"
+  [ "$(grep -c '^alpha-one' <(tr -d '\r' < second.txt))" -ge 1 ] && echo "PROVED the found command ran"
+exit: 0
+stdout-contains: PROVED Up recalled the previous session's commands
+stdout-contains: PROVED Ctrl-R found the older command
+stdout-contains: PROVED the found command ran

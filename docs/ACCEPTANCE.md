@@ -4062,43 +4062,43 @@ Conventions this subsection relies on:
 - [ ] **`HistoryEntry` is the history record.** `ono_history::Entry` is named `HistoryEntry`, keeps
       its persisted spellings, and gains only additive, versioned fields; `ono.history-entry/1`
       describes it (§3.9, §16.1, §16.2, ADR-1132, #233) —
-      crates/ono-history/tests/history.rs::should_read_every_earlier_history_line_into_a_history_entry.
+      `crates/ono-history/tests/history.rs::should_read_every_earlier_history_line_into_a_history_entry`.
 - [ ] **A `ResultRef` names one result for good.** A retained result has a stable reference that
       reports which result it is, its schema identity, whether it is still materialised, whether it
       has expired and its retention restriction; `@-N` resolves to one (§17.1, §17.2, ADR-1132,
-      #233) — crates/ono-history/tests/results.rs::should_report_what_a_result_reference_refers_to,
-      case 536-result-reference-survives-the-next-command.
+      #233) — `crates/ono-history/tests/results.rs::should_report_what_a_result_reference_refers_to`,
+      case `536-result-reference-survives-the-next-command`.
 - [ ] **An expired reference fails explicitly.** An evicted, expired or never-retained reference
       fails with its own error, never `null`, never `resolve.target_not_found`, and calls no
-      provider (§17.3, §45.7, #233) — crates/ono-cli/tests/results.rs::should_fail_an_expired_reference_without_running_anything,
-      case 537-expired-reference-fails-explicitly.
+      provider (§17.3, §45.7, #233) — `crates/ono-cli/tests/results.rs::should_fail_an_expired_reference_without_running_anything`,
+      case `537-expired-reference-fails-explicitly`.
 - [ ] **Eviction never reuses an identity.** A property test over retention limits shows no
       reference ever names different data after eviction (§31.2, #233) —
-      crates/ono-history/tests/results.rs::should_never_reuse_a_reference_for_other_data.
+      `crates/ono-history/tests/results.rs::should_never_reuse_a_reference_for_other_data`.
 - [ ] **Sensitive values can stay out of retention.** Under the configured history policy, a
       sensitive value is excluded from reusable retention and its reference says so (§17.4, §31.1,
-      ADR-1134, #233) — crates/ono-cli/tests/results.rs::should_keep_a_sensitive_value_out_of_retention,
-      case 538-sensitive-result-is-not-retained.
+      ADR-1134, #233) — `crates/ono-cli/tests/results.rs::should_keep_a_sensitive_value_out_of_retention`,
+      case `538-sensitive-result-is-not-retained`.
 - [ ] **Full results are not persisted by default.** Nothing of a result payload, an adapted
       output, a candidate list, an escape sequence or a prompt frame reaches the history file
       unless a policy says so (§16.5, §42.2, §46.5, #233) —
-      crates/ono-cli/tests/results.rs::should_persist_no_result_payload_by_default.
+      `crates/ono-cli/tests/results.rs::should_persist_no_result_payload_by_default`.
 - [ ] **History survives corruption and failure.** A corrupt optional history entry does not stop
       the shell and is reported; a history file that cannot be opened or flushed warns, and is fatal
       only where policy asks (§42.3, §45.6, #233) —
-      crates/ono-cli/tests/history.rs::should_start_and_warn_with_a_corrupt_history_entry,
-      case 539-corrupt-history-entry-warns.
+      `crates/ono-cli/tests/history.rs::should_start_and_warn_with_a_corrupt_history_entry`,
+      case `539-corrupt-history-entry-warns`.
 - [ ] **The history format is versioned and migrates.** A history file of the previous format is
       read and migrated forward (§42.3, #233) —
-      crates/ono-history/tests/history.rs::should_migrate_an_unversioned_history_file,
-      case 541-history-format-migrates.
+      `crates/ono-history/tests/history.rs::should_migrate_an_unversioned_history_file`,
+      case `541-history-format-migrates`.
 - [ ] **Conventional history stays.** Up/Down recall, reverse search and persistent history work
       without any TUI, with one recall implementation (§16.4, §46.5, #233) —
-      crates/ono-cli/tests/history_pty.rs::should_recall_and_search_history_at_a_plain_terminal,
-      case 540-history-recall-and-search.
+      `crates/ono-cli/tests/history_pty.rs::should_recall_and_search_history_at_a_plain_terminal`,
+      case `540-history-recall-and-search`.
 - [ ] **Re-execution is explicit.** Nothing replays a cached mutation or treats a stale result as
       current; re-running a history entry is an ordinary new command (§16.6, #233) —
-      crates/ono-cli/tests/results.rs::should_never_rerun_a_command_to_answer_a_reference.
+      `crates/ono-cli/tests/results.rs::should_never_rerun_a_command_to_answer_a_reference`.
 
 #### 4.13.9 Diagnostics (§26, §10.6; #234)
 
@@ -4244,8 +4244,8 @@ Conventions this subsection relies on:
       goldens for each shape (#227, #230) — crates/ono-render/tests/plain_golden.rs,
       case `516-plain-results-matrix`.
 - [ ] **§47 History.** "`HistoryEntry`, `ResultRef`, expiry, sensitive exclusion": each with its
-      own test (#233) — crates/ono-cli/tests/results.rs,
-      case 537-expired-reference-fails-explicitly, case 538-sensitive-result-is-not-retained.
+      own test (#233) — `crates/ono-cli/tests/results.rs`,
+      case `537-expired-reference-fails-explicitly`, case `538-sensitive-result-is-not-retained`.
 - [ ] **§47 Live regression.** "`watch`, cancellation, in-place TTY update, redirect behavior": the
       existing suites unchanged plus the redirected-`watch` test (#236) —
       `crates/ono-cli/tests/watch.rs`, case 549-watch-redirected-has-no-cursor-codes.
@@ -4255,7 +4255,7 @@ Conventions this subsection relies on:
 - [ ] **§47 Interaction.** "completion, inherited selection, cancel, resize, paste, history search":
       one PTY test each (#228, #230, #232, #233) — crates/ono-cli/tests/guidance_pty.rs,
       case 506-bracketed-paste-is-not-enter, case 523-resize-keeps-scrollback,
-      case 540-history-recall-and-search.
+      case `540-history-recall-and-search`.
 - [ ] **§47 Safety.** "risk, partial protection, unknown effect, recovery asset": goldens from
       semantic fixtures (#235) — crates/ono-change-render/tests/presentation.rs,
       case 544-plan-risk-and-partial-protection.
@@ -4346,15 +4346,15 @@ Conventions this subsection relies on:
       #235) — crates/ono-change-render/tests/presentation.rs::should_read_the_same_without_colour,
       case 521-rich-output-in-no-colour-and-ascii.
 - [ ] **§46.5 HistoryEntry.** "implementation uses/evolves `HistoryEntry`, not `SessionEntry`"
-      (#233) — crates/ono-history/tests/history.rs::should_read_every_earlier_history_line_into_a_history_entry.
+      (#233) — `crates/ono-history/tests/history.rs::should_read_every_earlier_history_line_into_a_history_entry`.
 - [ ] **§46.5 ResultRef.** "implementation uses `ResultRef`, not a new reference type" (#233) —
-      crates/ono-history/tests/results.rs::should_report_what_a_result_reference_refers_to.
+      `crates/ono-history/tests/results.rs::should_report_what_a_result_reference_refers_to`.
 - [ ] **§46.5 No silent persistence.** "full result persistence is not silently enabled" (#233) —
-      crates/ono-cli/tests/results.rs::should_persist_no_result_payload_by_default.
+      `crates/ono-cli/tests/results.rs::should_persist_no_result_payload_by_default`.
 - [ ] **§46.5 Explicit expiry.** "expired result refs fail explicitly" (#233) —
-      case 537-expired-reference-fails-explicitly.
+      case `537-expired-reference-fails-explicitly`.
 - [ ] **§46.5 Conventional history.** "conventional history navigation remains available" (#233)
-      — case 540-history-recall-and-search.
+      — case `540-history-recall-and-search`.
 - [ ] **§46.6 No injection.** "terminal control injection from value text is prevented" (#229) —
       case 508-hostile-filenames-stay-inert, case 509-hostile-process-and-label-text.
 - [ ] **§46.6 No-colour and ASCII.** "no-color and ASCII-safe paths are usable" (#230) —
@@ -4393,7 +4393,7 @@ Conventions this subsection relies on:
       case 544-plan-risk-and-partial-protection.
 - [ ] **§49 item 7.** "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11
       lenses remain valid" (#230, #233, #236, #237) — case 524-selection-is-unchanged,
-      case 536-result-reference-survives-the-next-command, case 553-plugin-lens-rich-plain-no-colour.
+      case `536-result-reference-survives-the-next-command`, case 553-plugin-lens-rich-plain-no-colour.
 - [ ] **§49 item 8.** "terminal differences degrade gracefully and safely" (#228, #229) —
       case 504-capabilities-from-the-session-environment, case 508-hostile-filenames-stay-inert.
 - [ ] **§49 item 9.** "future Deck Mode can compose these existing contracts rather than forcing a
