@@ -3762,15 +3762,15 @@ Conventions this subsection relies on:
       names every open box of this subsection by its title, so `spec-check`'s release-notes rule
       passes while the tranche is built (ADR-1138, #225) — `xtask/tests/scan.rs`,
       `cargo run -p xtask -- spec-check`.
-- [ ] **No second presentation registry.** No hand-maintained table maps schema ids to renderers,
+- [x] **No second presentation registry.** No hand-maintained table maps schema ids to renderers,
       labels or tokens outside the schema contract: the schema-id switch of
       `crates/ono-cli/src/sink.rs` and `ono_provider_api::label::declared_label` are gone or read
       their answer from `docs/contracts/schemas/` (ADR-1131, §5.4, #226) —
-      xtask/tests/presentation_evidence.rs::should_find_no_presentation_table_outside_the_schema_contract.
-- [ ] **Presentation metadata that names a missing field fails the gate.** A schema fixture whose
+      `xtask/tests/presentation_evidence.rs::should_find_no_presentation_table_outside_the_schema_contract`.
+- [x] **Presentation metadata that names a missing field fails the gate.** A schema fixture whose
       `default_view` or presentation key names a field the schema does not declare is refused by
       `spec-check` with the schema and the field named (§6.3, #226) —
-      xtask/tests/contracts.rs::should_refuse_presentation_metadata_naming_a_missing_field.
+      `xtask/tests/contracts.rs::should_refuse_presentation_metadata_naming_a_missing_field`.
 - [ ] **No synonym, no second mode, no second tree.** No type, module or setting named
       `SessionEntry`, `ResultReference`, `CompletionCandidate`, `ContextSummary`, `RenderModel`,
       `ConsoleMode`, `Live<…>`, `Observable<…>`, `console.*` or `--console` exists in `crates/`,
@@ -3780,50 +3780,50 @@ Conventions this subsection relies on:
 
 #### 4.13.2 Presentation resolution, the view tree and the plain renderer (§5–§8, §14.1–§14.4, §15, §27; #226 #227)
 
-- [ ] **The same inputs give the same descriptor.** For a fixed value, schema, user projection and
+- [x] **The same inputs give the same descriptor.** For a fixed value, schema, user projection and
       profile, the compiled `PresentationDescriptor` is identical across runs, and each precedence
       tier — user projection, command hint, schema metadata, shape fallback — wins over every tier
-      below it (§5.5, §5.7, #226) — crates/ono-render/tests/descriptor.rs::should_compile_the_same_descriptor_from_the_same_inputs,
-      crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it.
-- [ ] **The descriptor answers presentation questions only.** It carries identity fields, summary
+      below it (§5.5, §5.7, #226) — `crates/ono-render/tests/descriptor.rs::should_compile_the_same_descriptor_from_the_same_inputs`,
+      `crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it`.
+- [x] **The descriptor answers presentation questions only.** It carries identity fields, summary
       fields, field order, importance, width and truncation policy, unit style and a density hint,
       and no domain verdict; its identity hints never replace `ObjectRef`, `ValueRef` or spatial
       identity, and a serialised descriptor, if one exists, is versioned (§6.1, §6.2, §6.4, §6.7,
-      #226) — crates/ono-render/tests/descriptor.rs::should_keep_object_identity_when_the_descriptor_drops_columns.
-- [ ] **User projection wins.** After `select pid, name`, rendered output holds exactly the selected
+      #226) — `crates/ono-render/tests/descriptor.rs::should_keep_object_identity_when_the_descriptor_drops_columns`.
+- [x] **User projection wins.** After `select pid, name`, rendered output holds exactly the selected
       fields; a result count or type label appears apart from the columns and never as one (§6.6,
-      #226) — crates/ono-cli/tests/presentation.rs::should_render_only_the_selected_fields_after_select,
+      #226) — `crates/ono-cli/tests/presentation.rs::should_render_only_the_selected_fields_after_select`,
       case `514-select-wins-over-the-default-view`.
-- [ ] **Annotations survive every view family.** A fixture carrying risk, proposed and historical
+- [x] **Annotations survive every view family.** A fixture carrying risk, proposed and historical
       state keeps each annotation under the table, record and list families (§5.5, §6.5, #226) —
-      crates/ono-render/tests/descriptor.rs::should_keep_risk_proposed_and_historical_annotations_in_every_family,
+      `crates/ono-render/tests/descriptor.rs::should_keep_risk_proposed_and_historical_annotations_in_every_family`,
       case `515-annotations-survive-every-view-family`.
-- [ ] **No native provider carries its own table-layout policy.** Every ad hoc layout site of
+- [x] **No native provider carries its own table-layout policy.** Every ad hoc layout site of
       ADR-1127 appendix part c is migrated onto the descriptor and the host view tree, or
       legitimised by the ADR of the increment that keeps it (§48.2 exit criterion, #226) —
-      xtask/tests/presentation_evidence.rs::should_find_no_ad_hoc_column_layout_outside_the_renderer.
+      `xtask/tests/presentation_evidence.rs::should_find_no_ad_hoc_column_layout_outside_the_renderer`.
 - [ ] **One host view tree.** `ono-render`'s host node enum carries the fourteen KUANG/11 component
       names plus host-only `List`, `Notice` and `Progress`; ordinary results and plugin lenses
       render through it, and the KUANG/11 JSON is parsed into it rather than interpreted beside it
       (ADR-1130, §7.1–§7.3, #227) — crates/ono-render/tests/view_tree.rs::should_render_every_contract_component_and_every_host_form,
       crates/ono-cli/tests/kuang_views.rs::should_parse_a_package_tree_into_the_host_tree.
-- [ ] **A table is a projection, a tree is semantic.** Table rows reference the underlying values,
+- [x] **A table is a projection, a tree is semantic.** Table rows reference the underlying values,
       so drill-down acts on the value rather than on the cells; tree indentation appears only where
-      the value has a hierarchy (§7.5, §7.7, #227) — crates/ono-render/tests/view_tree.rs::should_keep_the_value_behind_each_table_row,
-      crates/ono-render/tests/view_tree.rs::should_not_indent_a_value_without_hierarchy.
-- [ ] **The plain renderer is a product surface.** Golden tests cover a scalar, a record, a list,
+      the value has a hierarchy (§7.5, §7.7, #227) — `crates/ono-render/tests/view_tree.rs::should_keep_the_value_behind_each_table_row`,
+      `crates/ono-render/tests/view_tree.rs::should_not_indent_a_value_without_hierarchy`.
+- [x] **The plain renderer is a product surface.** Golden tests cover a scalar, a record, a list,
       an empty result, a huge list and a null/unknown-heavy result in plain output, with readable
       alignment at a known width and a record per item when the width is unknown or too small
-      (§8, §33.2, §47 Results, #227) — crates/ono-render/tests/plain_golden.rs,
+      (§8, §33.2, §47 Results, #227) — `crates/ono-render/tests/plain_golden.rs`,
       case `516-plain-results-matrix`.
-- [ ] **Redirected and `-c` output is ANSI-clean.** Output written to a pipe, a file or by
+- [x] **Redirected and `-c` output is ANSI-clean.** Output written to a pipe, a file or by
       `ono -c` holds no SGR, CSI, OSC or cursor bytes, asserted in CI over every view family
-      (§8.3, §27.3, §33.5, #227) — crates/ono-cli/tests/presentation.rs::should_write_no_escape_bytes_to_a_redirect,
+      (§8.3, §27.3, §33.5, #227) — `crates/ono-cli/tests/presentation.rs::should_write_no_escape_bytes_to_a_redirect`,
       case `517-redirected-output-is-ansi-clean`.
-- [ ] **A preview is never mistaken for `take`.** A result cut by `render.table.max_rows` ends with
+- [x] **A preview is never mistaken for `take`.** A result cut by `render.table.max_rows` ends with
       a note saying the omission is display-only and how many values exist, on stderr or not at all
       for redirected output; `take 50` produces no such note (§15.5, §15.6, ADR-1129, #227) —
-      crates/ono-cli/tests/presentation.rs::should_tell_a_display_preview_from_take,
+      `crates/ono-cli/tests/presentation.rs::should_tell_a_display_preview_from_take`,
       case `518-preview-is-not-take`.
 - [ ] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
       `false`; a semantic unknown has one documented marker; every renderer and lens uses the two
@@ -3832,13 +3832,13 @@ Conventions this subsection relies on:
 - [ ] **Quantities keep their units.** Byte sizes, durations and percentages render unit-aware in
       plain and rich output, and the typed value underneath is unchanged (§14.4, #227) —
       crates/ono-render/tests/plain_golden.rs::should_render_quantities_with_their_units.
-- [ ] **Machine serialisation ignores presentation.** `to json`, `to yaml`, `to csv` and `to jsonl`
+- [x] **Machine serialisation ignores presentation.** `to json`, `to yaml`, `to csv` and `to jsonl`
       produce byte-identical output with any profile, width, theme or `render.*` setting, and the
       serializer contract tests pass unchanged (§27.1, §27.2, #227) —
-      crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile.
-- [ ] **Presentation never changes an exit status.** A command whose rendering degrades or fails
+      `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.
+- [x] **Presentation never changes an exit status.** A command whose rendering degrades or fails
       exits with the status its execution produced (§43.2, #227) —
-      crates/ono-cli/tests/presentation.rs::should_keep_the_exit_status_when_rendering_degrades.
+      `crates/ono-cli/tests/presentation.rs::should_keep_the_exit_status_when_rendering_degrades`.
 
 #### 4.13.3 Terminal capabilities, controls and configuration (§4, §9.4–§9.6, §20, §28, §39.1, §43.4; #228)
 
@@ -4225,9 +4225,9 @@ Conventions this subsection relies on:
       with the dumb terminal free of colour and cursor movement (#228, #230) —
       crates/ono-cli/tests/presentation_pty.rs, case 500-term-dumb-is-plain-and-still,
       case 520-rich-table-at-every-width.
-- [ ] **§47 Non-human sink.** "redirect, script/`-c`, typed pipeline, explicit serializer": each
+- [x] **§47 Non-human sink.** "redirect, script/`-c`, typed pipeline, explicit serializer": each
       ANSI-clean, value-based and independent of the profile (#227) —
-      crates/ono-cli/tests/presentation.rs, case `517-redirected-output-is-ansi-clean`.
+      `crates/ono-cli/tests/presentation.rs`, case `517-redirected-output-is-ansi-clean`.
 - [ ] **§47 Width.** "40, 59, 60, 79, 80, 120, 200 columns": rich goldens at each width (#230) —
       crates/ono-render/tests/rich_golden.rs, case 520-rich-table-at-every-width.
 - [ ] **§47 Height.** "10, 24, 50+ rows": transient regions bounded at each height (#230, #232) —
@@ -4293,18 +4293,18 @@ Conventions this subsection relies on:
 - [ ] **§46.1 No new synonym.** "No new synonym has replaced `Value`, `Stream<T>`, `HistoryEntry`,
       `ResultRef` or `ValueRef`." (#225, #239) —
       xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§46.1 One resolution path.** "Existing schema `default_view`/renderer hints/presentation
+- [x] **§46.1 One resolution path.** "Existing schema `default_view`/renderer hints/presentation
       profiles feed one deterministic resolution path." (#226) —
-      crates/ono-render/tests/descriptor.rs::should_compile_the_same_descriptor_from_the_same_inputs.
-- [ ] **§46.1 One host tree.** "Ordinary human output uses the existing host-owned view/render
+      `crates/ono-render/tests/descriptor.rs::should_compile_the_same_descriptor_from_the_same_inputs`.
+- [x] **§46.1 One host tree.** "Ordinary human output uses the existing host-owned view/render
       concepts rather than a second public tree." (#227) —
-      crates/ono-render/tests/view_tree.rs::should_render_every_contract_component_and_every_host_form.
-- [ ] **§46.1 Renderer-independent semantics.** "Native command/provider semantics remain
+      `crates/ono-render/tests/view_tree.rs::should_render_every_contract_component_and_every_host_form`.
+- [x] **§46.1 Renderer-independent semantics.** "Native command/provider semantics remain
       renderer-independent." (#226, #227) —
-      crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile.
-- [ ] **§46.1 Serialisation apart.** "Machine serialization remains value-based and separate from
+      `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.
+- [x] **§46.1 Serialisation apart.** "Machine serialization remains value-based and separate from
       human presentation." (#227) —
-      crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile.
+      `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.
 - [ ] **§46.2 Better without a mode.** "A capable TTY receives materially better adaptive human
       output without entering a different semantic mode." (#230) —
       crates/ono-render/tests/rich_golden.rs::should_render_the_same_values_richer_at_a_capable_terminal.
@@ -4318,7 +4318,7 @@ Conventions this subsection relies on:
       case 523-resize-keeps-scrollback.
 - [ ] **§46.2 Selection.** "Existing v0.2 interactive selection behavior remains semantically
       unchanged." (#230) — `crates/ono-cli/tests/view.rs`, case 524-selection-is-unchanged.
-- [ ] **§46.3 Redirect is clean.** "redirected `ono -c` output is ANSI-clean by default" (#227) —
+- [x] **§46.3 Redirect is clean.** "redirected `ono -c` output is ANSI-clean by default" (#227) —
       case `517-redirected-output-is-ansi-clean`.
 - [ ] **§46.3 Terminal ownership.** "external interactive editors/TUIs retain expected terminal
       ownership" (#236) — case 548-editor-and-pager-get-the-terminal.
@@ -4381,8 +4381,8 @@ Conventions this subsection relies on:
 - [ ] **§49 item 2.** "no parallel `SessionEntry`, `ResultReference`, semantic UI-mode enum or
       second view ontology was introduced" (#239) —
       xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§49 item 3.** "schema defaults/render hints/profiles resolve deterministically" (#226) —
-      crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it.
+- [x] **§49 item 3.** "schema defaults/render hints/profiles resolve deterministically" (#226) —
+      `crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it`.
 - [ ] **§49 item 4.** "rich TTY behavior is progressive enhancement of the normal shell" (#230) —
       case 522-renderer-failure-falls-back-to-plain.
 - [ ] **§49 item 5.** "plain, scripted, redirected and external-command behavior remain excellent":
@@ -4416,9 +4416,9 @@ Conventions this subsection relies on:
 - [ ] **§50 Second tree.** Rejected: "a new public render/widget tree beside the v0.2 constrained
       view tree" (#227, #237) —
       xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged.
-- [ ] **§50 Duplicated registries.** Rejected: "duplicated schema/command registries for
+- [x] **§50 Duplicated registries.** Rejected: "duplicated schema/command registries for
       presentation" (#226) —
-      xtask/tests/presentation_evidence.rs::should_find_no_presentation_table_outside_the_schema_contract.
+      `xtask/tests/presentation_evidence.rs::should_find_no_presentation_table_outside_the_schema_contract`.
 - [ ] **§50 Output types by capability.** Rejected: "changing command output types depending on
       terminal capabilities" (#228) —
       crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile.

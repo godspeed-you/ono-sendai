@@ -544,11 +544,11 @@ built.
 ```text
 crates=48
 workspace_members=50
-tests=8112
+tests=8159
 tests_that_can_skip=125
 expected_ci_skips=16
-acceptance_cases=336
-adrs=772
+acceptance_cases=342
+adrs=778
 command_contract_files=16
 commands=227
 stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5591976
