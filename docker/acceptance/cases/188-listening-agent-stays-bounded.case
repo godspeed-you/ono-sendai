@@ -25,7 +25,8 @@ run: |
   ono --agent --listen 127.0.0.1:7736 2> "$HOME/agent.log" &
   AGENT=$!
   for _ in $(seq 1 100); do grep -q 'handshake timeout' "$HOME/agent.log" && break; sleep 0.2; done
-  sed -n 's/^ono: //p' "$HOME/agent.log" | head -9
+  # The summary ends with the handshake timeout, however many ceilings it prints before it.
+  sed -n 's/^ono: //p' "$HOME/agent.log" | sed '/handshake timeout/q'
 
   echo "== the ceilings a user reads are the ceilings the agent enforces (section 12.4) =="
   ono -c 'inspect limits | where key == "limits.remote_connections" | select key value | to json'
@@ -61,6 +62,8 @@ stdout-contains: no client is authorized yet
 stdout-contains: maximum connections 8
 stdout-contains: maximum connections per client 2
 stdout-contains: maximum pending handshakes 1
+stdout-contains: maximum unread answers per connection 1024
+stdout-contains: write deadline 30s
 stdout-contains: handshake timeout 500ms
 stdout-contains: [{"key":"limits.remote_connections","value":8}]
 stdout-contains: the peer over the pending-handshake ceiling was closed at once
