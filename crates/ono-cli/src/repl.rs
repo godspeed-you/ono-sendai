@@ -887,7 +887,10 @@ fn prompt_of(session: &mut Session) -> ono_editor::Prompt {
     // survive monochrome, so it is a word — the colour is decoration over a meaning the
     // characters already have, exactly as the `root` segment above works.
     if let Some((clock, marker)) = crate::temporal::marker_segments() {
-        prompt = prompt.segment(format!(" {clock}"), Token::Dim);
+        // A coordinate nothing vouches for any more may have no clock to show (ADR-1136).
+        if !clock.is_empty() {
+            prompt = prompt.segment(format!(" {clock}"), Token::Dim);
+        }
         prompt = prompt.segment(format!(" {marker}"), Token::PromptRoot);
     }
 

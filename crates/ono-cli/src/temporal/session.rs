@@ -143,9 +143,11 @@ impl TemporalState {
         }
         let shared = Arc::new(context);
         self.context = Arc::clone(&shared);
-        if let Ok(mut held) = published().write() {
-            *held = shared;
-        }
+        // Published whatever became of the lock: a reader that recovers a poisoned one must find
+        // the coordinate the session now stands at, not the one before (ADR-1136 decision 5).
+        *published()
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = shared;
     }
 
     /// The temporal trail, oldest first (§12.4).
@@ -397,15 +399,37 @@ fn carry_over(from: &Ledger, into: &Ledger, since: Timestamp) -> Result<(), ono_
 
 /// Where in time this process is standing, without taking the lock (§4.1).
 ///
-/// A poisoned lock answers the present, because the present is the state in which every v0.2–v0.4
-/// behaviour is the one that runs: degrading towards "no historical claim" is the only safe
-/// direction for a coordinate to fail in.
+/// A poisoned lock still holds the coordinate last committed — it is replaced whole, so no panic
+/// can leave half of one — and that is what is answered: never a present nobody committed, which
+/// for the prompt is the dangerous answer (v0.7 §11.3, ADR-1136 decision 5).
 #[must_use]
 pub fn coordinate() -> Arc<TemporalContext> {
-    published()
-        .read()
-        .map(|held| Arc::clone(&held))
-        .unwrap_or_else(|_| Arc::new(TemporalContext::Present))
+    published_coordinate().context
+}
+
+/// The committed coordinate as a reader that must not wait sees it, and whether the lock it is
+/// published under was poisoned — which the prompt shows as uncertainty (ADR-1136 decision 5).
+#[must_use]
+pub fn published_coordinate() -> Published {
+    match published().read() {
+        Ok(held) => Published {
+            context: Arc::clone(&held),
+            poisoned: false,
+        },
+        Err(poisoned) => Published {
+            context: Arc::clone(&poisoned.into_inner()),
+            poisoned: true,
+        },
+    }
+}
+
+/// What a reader of the published coordinate found.
+#[derive(Debug, Clone)]
+pub struct Published {
+    /// The coordinate last committed.
+    pub context: Arc<TemporalContext>,
+    /// Whether a holder of the lock panicked, so nothing vouches for the coordinate any more.
+    pub poisoned: bool,
 }
 
 /// The ledger behind the current coordinate, without taking the lock.
@@ -602,6 +626,105 @@ mod tests {
             applied.as_deref(),
             Some("Asia/Kolkata"),
             "the configuration that arrived while the state was held is the one in force"
+        );
+    }
+
+    /// A historical coordinate three seconds back whose one capability composes to `completeness`.
+    fn historical(completeness: ono_temporal_core::TemporalCompleteness) -> TemporalContext {
+        let now = Timestamp::now();
+        let past = now - jiff::SignedDuration::from_secs(3);
+        let interval = ono_temporal_core::TemporalCoverage {
+            scope: ono_spatial_core::SpatialScope::host(
+                "fixture",
+                ono_spatial_core::BootIdentity::unknown_boot("fixture"),
+            ),
+            capability: Arc::from("process.existence"),
+            from: past - jiff::SignedDuration::from_secs(60),
+            until: now,
+            completeness,
+            sampling_interval: None,
+            source: ono_temporal_core::EvidenceSource::recorder(),
+            permission: ono_spatial_core::PermissionState::Available,
+        };
+        TemporalContext::Historical {
+            requested: ono_temporal_core::TimeSelector::parse("-3s").expect("a selector"),
+            requested_text: Arc::from("-3s"),
+            resolved_at: past,
+            coverage: ono_temporal_core::CoverageSummary::compose(
+                &[interval],
+                ono_temporal_core::TimeRange::between(past, now),
+            ),
+            anchor_event: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_past_uncertain_apart_from_past_on_the_prompt() {
+        // v0.7 §11.3: "v0.7 MUST NOT collapse `[PAST?]` into `[PAST]`". The word is v0.5's own,
+        // read from the composed coverage: complete is `[PAST]`, anything less is `[PAST?]`.
+        let _turn = TURN.lock().await;
+        let mut shown = Vec::new();
+        for completeness in [
+            ono_temporal_core::TemporalCompleteness::Complete,
+            ono_temporal_core::TemporalCompleteness::Partial,
+        ] {
+            temporal_session()
+                .await
+                .commit(historical(completeness), "-3s", Timestamp::now());
+            shown.push(crate::temporal::marker_segments().map(|(_, marker)| marker));
+        }
+        temporal_session()
+            .await
+            .commit(TemporalContext::Present, "now", Timestamp::now());
+        assert_eq!(
+            shown,
+            [Some("[PAST]".to_owned()), Some("[PAST?]".to_owned())]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_read_a_poisoned_coordinate_as_uncertain_never_as_the_present() {
+        // ADR-1136 decision 5: a lock whose holder panicked vouches for nothing, and the prompt
+        // fails toward visible uncertainty — `[PAST?]` — never toward "present", and never toward
+        // a `[PAST]` whose coverage nobody can stand behind any more. Commands still read the
+        // coordinate last committed rather than a present nobody committed.
+        let _turn = TURN.lock().await;
+        temporal_session().await.commit(
+            historical(ono_temporal_core::TemporalCompleteness::Complete),
+            "-3s",
+            Timestamp::now(),
+        );
+        let holder = std::thread::spawn(|| {
+            let _held = published().write();
+            panic!("a holder of the published coordinate fails");
+        })
+        .join();
+        assert!(
+            holder.is_err() && published().is_poisoned(),
+            "the lock is poisoned"
+        );
+
+        let shown = crate::temporal::marker_segments();
+        let standing = coordinate();
+        // A commit after the failure still moves what the prompt reads.
+        temporal_session()
+            .await
+            .commit(TemporalContext::Present, "now", Timestamp::now());
+        let after = coordinate();
+        published().clear_poison();
+
+        assert_eq!(
+            shown.map(|(_, marker)| marker).as_deref(),
+            Some("[PAST?]"),
+            "a poisoned historical coordinate reads as uncertain"
+        );
+        assert!(
+            standing.is_historical(),
+            "the coordinate last committed is what a command reads, never an invented present"
+        );
+        assert!(
+            !after.is_historical(),
+            "a commit through a poisoned lock is still published"
         );
     }
 }

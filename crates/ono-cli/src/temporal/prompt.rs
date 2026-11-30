@@ -18,13 +18,26 @@ use jiff::tz::TimeZone;
 /// The two prompt segments historical context adds: the clock and the marker (§4.6).
 ///
 /// `None` in the present, which is every v0.2–v0.4 session and the default of every new one.
+///
+/// A poisoned lock is shown as uncertainty — `[PAST?]`, with the clock where the recovered
+/// coordinate has one — and never as the present: the coordinate can no longer be vouched for,
+/// and a prompt that says "present" over a session standing in the past is the error v0.7 §11.1
+/// exists to prevent (ADR-1136 decision 5).
 #[must_use]
 pub fn temporal_segments() -> Option<(String, String)> {
-    let context = super::session::coordinate();
+    let published = super::session::published_coordinate();
+    let context = &published.context;
+    if published.poisoned {
+        let clock = context.instant().map(clock_of).unwrap_or_default();
+        return Some((clock, UNCERTAIN.to_owned()));
+    }
     let instant = context.instant()?;
     let marker = context.prompt_marker()?;
     Some((clock_of(instant), marker.to_owned()))
 }
+
+/// v0.5 §4.6's word for a historical context whose coverage is not known to be complete.
+const UNCERTAIN: &str = "[PAST?]";
 
 /// The same two segments, read without ever waiting for the temporal lock.
 ///
