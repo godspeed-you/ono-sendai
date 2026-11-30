@@ -12,7 +12,6 @@ authors.workspace = true
 ono-value.workspace = true
 ono-render.workspace = true
 jiff.workspace = true
-unicode-width.workspace = true
 
 [dev-dependencies]
 ono-testkit.workspace = true

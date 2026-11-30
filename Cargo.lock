@@ -1710,7 +1710,6 @@ dependencies = [
  "ono-render",
  "ono-testkit",
  "ono-value",
- "unicode-width",
 ]
 
 [[package]]
