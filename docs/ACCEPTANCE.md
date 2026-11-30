@@ -3898,11 +3898,12 @@ Conventions this subsection relies on:
 - [x] **Children see an honest terminal.** A child process receives `TERM` and the related
       variables as the terminal really is, and no capability the shell did not make available
       (§43.4, #228) — `crates/ono-cli/tests/presentation_pty.rs::should_pass_the_child_the_terminal_it_really_has`.
-- [ ] **Capability detection is cheap and bounded.** Building the record makes at most one
+- [x] **Capability detection is cheap and bounded.** Building the record makes at most one
       terminal query with a bounded wait, never at a dumb terminal or a redirected stdout, and the
-      measured startup does not regress against the baseline (§30.5, #228) —
-      crates/ono-cli/tests/presentation_pty.rs::should_ask_the_terminal_at_most_once_with_a_bounded_wait,
-      case 507-startup-is-not-slower.
+      measured startup does not regress against the baseline (§30.5, ADR-1153, ADR-1154, #228) —
+      `crates/ono-cli/tests/presentation_pty.rs::should_ask_the_terminal_at_most_once_with_a_bounded_wait`,
+      `crates/ono-cli/tests/presentation.rs::should_start_no_program_to_measure_a_terminal_when_none_is_attached`,
+      case `507-startup-is-not-slower`.
 
 #### 4.13.4 Sanitisation and security (§32, §20.4; #229)
 
@@ -4283,7 +4284,7 @@ Conventions this subsection relies on:
       crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview.
 - [ ] **Rich initialisation does not slow startup.** `shell.cold_start` with the capability record
       and the rich profile does not regress against the baseline (§30.5, #228, #239) —
-      `cargo run -p xtask -- perf`, case 507-startup-is-not-slower.
+      `cargo run -p xtask -- perf`, case `507-startup-is-not-slower`.
 - [ ] **The v0.7 baseline is recorded.** The new benchmarks are in the regression baseline and
       the tranche's snapshot `docs/baselines/v0.7.0.json` freezes them (#239) —
       `xtask/tests/perf.rs`.
@@ -4371,8 +4372,8 @@ Conventions this subsection relies on:
 - [ ] **§46.7 Large results.** "large human results obey preview/width policies without excessive
       allocation" (#227, #230) —
       crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview.
-- [ ] **§46.7 Startup.** "rich TTY initialization does not materially regress startup" (#228) —
-      case 507-startup-is-not-slower.
+- [x] **§46.7 Startup.** "rich TTY initialization does not materially regress startup" (#228) —
+      case `507-startup-is-not-slower`.
 
 #### 4.13.17 Definition of done (§49), anti-requirements (§50), release criteria and delivery
 
