@@ -503,12 +503,16 @@ impl TerminalProfile {
         // it: a stderr that is not a terminal never gets progress, `on` included — a transient
         // line is a terminal surface, and a log is not one (v0.7 §18.3, §18.5; ADR-1186). It is
         // redrawn in place only where that terminal may be driven richly and motion is wanted.
-        let live = rich_at(facts.stderr_is_tty) && !preferences.reduced_motion;
+        // A script — `ono -c`, `ono script.ono` — is not a person at a prompt: it gets no cursor
+        // motion (§4.3), so no line redrawn in place, and no progress unless it asks for the
+        // static lines (ADR-1247).
+        let live = rich_at(facts.stderr_is_tty) && !preferences.reduced_motion && facts.interactive;
         let progress = match preferences.progress {
             _ if !facts.stderr_is_tty => Progress::Off,
             ProgressPreference::Off => Progress::Off,
             ProgressPreference::On if live => Progress::Live,
             ProgressPreference::On => Progress::Static,
+            ProgressPreference::Auto if !facts.interactive => Progress::Off,
             ProgressPreference::Auto if !rich_at(facts.stderr_is_tty) => Progress::Off,
             ProgressPreference::Auto if live => Progress::Live,
             ProgressPreference::Auto => Progress::Static,
