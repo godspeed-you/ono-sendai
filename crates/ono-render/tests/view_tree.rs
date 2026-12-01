@@ -361,3 +361,44 @@ fn should_lay_a_view_out_as_one_screen() {
         "a paragraph is wrapped, not cut"
     );
 }
+
+#[test]
+fn should_measure_a_records_labels_after_making_them_inert() {
+    // v0.7 §32.1, ADR-1149: a record's labels are keys from the data — a map's, a package's —
+    // and were measured before the sanitiser had made their escapes visible, so the padding and
+    // the room left for the value were computed for a label narrower than the one drawn and the
+    // line ran past the width.
+    let hostile = "\u{1b}[31mkey\u{1b}]0;title\u{7}";
+    let width = 40;
+    let node = Node::KeyValue(vec![
+        (hostile.to_owned(), Cell::new("x".repeat(80))),
+        ("id".to_owned(), Cell::new("7")),
+    ]);
+    for lines in [
+        Layout::new(width).render_nodes(std::slice::from_ref(&node)),
+        Layout::new(width).render_nodes_styled(
+            std::slice::from_ref(&node),
+            &ono_render::Theme::default(),
+            ono_render::Presentation::Plain,
+        ),
+    ] {
+        for line in &lines {
+            assert!(
+                ono_render::display_width(line) <= width,
+                "{line:?} is wider than {width}"
+            );
+            assert!(!line.chars().any(char::is_control), "{line:?}");
+        }
+        let values: Vec<usize> = lines
+            .iter()
+            .map(|line| {
+                let value = line.trim_start_matches(|c| c != ' ').trim_start();
+                ono_render::display_width(line) - ono_render::display_width(value)
+            })
+            .collect();
+        assert_eq!(
+            values[0], values[1],
+            "the values start in one column: {lines:?}"
+        );
+    }
+}

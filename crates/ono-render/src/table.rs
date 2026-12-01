@@ -904,15 +904,22 @@ impl Layout {
     /// One record as labelled lines, the labels padded to the widest (spec §13.2's stacked
     /// record, v0.7 §7.6).
     fn key_values(&self, pairs: &[(String, Cell)], paint: Option<Paint<'_>>) -> Vec<String> {
-        let label_width = pairs
+        // A label is a key from the data — a map's, a package's — so it is made inert before it
+        // is measured, or its escapes would be laid out at the width of nothing (ADR-1149).
+        let labels: Vec<String> = pairs
             .iter()
-            .map(|(label, _)| display_width(label))
+            .map(|(label, _)| crate::sanitise(label))
+            .collect();
+        let label_width = labels
+            .iter()
+            .map(|label| display_width(label))
             .max()
             .unwrap_or(0)
             .min(self.width.saturating_sub(2));
-        pairs
+        labels
             .iter()
-            .map(|(label, cell)| {
+            .zip(pairs)
+            .map(|(label, (_, cell))| {
                 let label = shorten(label, label_width);
                 let padding = label_width.saturating_sub(display_width(&label));
                 let available = self.width.saturating_sub(label_width + 1);
