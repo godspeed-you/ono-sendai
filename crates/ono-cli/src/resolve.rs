@@ -76,7 +76,7 @@ pub fn builtin_for(name: &str, first_argument: Option<&str>) -> Option<&'static 
         .find(|candidate| **candidate == name)
         .copied()?;
     let shell_owned = match builtin {
-        "set" => matches!(first_argument, Some("env" | "config")),
+        "set" => matches!(first_argument, Some("env" | "config" | "terminal")),
         "remove" => first_argument == Some("env"),
         _ => true,
     };

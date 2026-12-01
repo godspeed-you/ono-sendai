@@ -298,11 +298,16 @@ gh issue list --label class-c    # the large ones, a tranche each
 The F1-ARC and F1-SEC findings fixed there are in the commits and ADR-1163 … ADR-1170; what they
 did not close:
 
-- **`fg` of a live job at a terminal whose output may not be repainted shows nothing until the
-  job ends.** ADR-1166 appends a foreground stream's frames; `context_jobs::attach` still only
-  repaints where the cursor may move. Exit: the same appended frames, with a PTY test (#236).
-- **Four settings are reserved, not wired** (ADR-1170): `render.density` (#230/#232),
-  `render.progress` (#236), `render.reduced_motion` (#230/#236), `completion.guidance` (#232).
+- **`set env`'s contract promises a value the builtin never gives.** `docs/contracts/commands/identity.yaml`
+  declares `ono.env.set` with `output: ono.action-result/1`; the builtin answers no value and
+  refuses to be a pipeline stage (`set env X 1 | to json` → `type.mismatch … cannot be a pipeline
+  stage`). Found by #236 while registering `set terminal sane` (`output: "null"`, ADR-1190). Exit:
+  the contract says `"null"`, or the builtin answers the action result, with a contract test.
+- **A note after a program's unterminated output starts on the program's line.** An opaque action
+  whose program writes `CHILD-OUT` without a newline is followed by `CHILD-OUTnote: PREPARE …`
+  (`apply`'s Appendix E.4 summary, `change/lifecycle.rs::report_progress`); issue #132 moved the
+  prompt to a fresh line in this case, the reporter's notes were not. Found by #236's progress
+  tests. Exit: the notes start on a fresh line where the cursor is not in the first column.
 - **The sanitiser's shown form is not injective** (F1-SEC N1): a literal `\u{1b}` reads like an
   escaped ESC. Escaping `\` waits until a cell is sanitised once (F1-ARC N1, three to four passes
   today, each allocating); ADR-1169 says why. Exit: sanitise once at `Cell`, then escape the

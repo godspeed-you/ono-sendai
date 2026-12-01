@@ -93,6 +93,7 @@ pub mod plugins;
 #[cfg(not(feature = "kuang"))]
 #[path = "absent/plugins.rs"]
 pub mod plugins;
+pub mod progress;
 pub mod providers;
 #[cfg(feature = "remote")]
 pub mod remote;

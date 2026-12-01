@@ -91,4 +91,4 @@ pub use signals::{
     Signal, die_of, install_child_watch, install_shell_signals, install_termination_watch,
     take_child_transition, take_interrupt, terminating, termination_signals,
 };
-pub use terminal::{Terminal, WindowSize, restore_if_foreground};
+pub use terminal::{Terminal, WindowSize, restore_if_foreground, take_handover};

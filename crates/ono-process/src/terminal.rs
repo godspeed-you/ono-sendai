@@ -181,7 +181,9 @@ impl Terminal {
         without_terminal_stops(|| {
             tcsetpgrp(tty, Pid::from_raw(group))
                 .map_err(|errno| system("handing the terminal to the foreground job", errno))
-        })
+        })?;
+        HANDED_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
     }
 
     /// Takes the terminal back and restores the attributes remembered before handing it over.
@@ -202,6 +204,19 @@ impl Terminal {
             Ok(())
         })
     }
+}
+
+/// Whether a program has been the terminal's foreground group since [`take_handover`] last
+/// answered.
+static HANDED_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the terminal was handed to a program since this was last asked, and forgets it.
+///
+/// A program that had the terminal may have left modes behind that termios does not hold — the
+/// cursor hidden, mouse reporting on — and only the shell, which draws the next prompt, can put
+/// them back (v0.7 §41.3, §45.8; ADR-1189).
+pub fn take_handover() -> bool {
+    HANDED_OVER.swap(false, std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Runs `body` with the signals a terminal sends to a background process group blocked.

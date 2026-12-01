@@ -210,6 +210,32 @@ commands:
       - set config limits.history_bytes_total = 64MiB
       - set config safety.confirm.bulk_threshold = 100
 
+  # --- the terminal, v0.7 §45.8 and ADR-1190 --------------------------------------------------
+  - id: ono.terminal.set
+    verb: set
+    target: terminal
+    summary: Put the terminal back into the modes the shell knows after a program left it corrupted.
+    stability: stable                     # v0.7 §45.8: "a documented recovery command"
+    argument_mode: words
+    input: "null"
+    output: "null"
+    provider_capability: terminal.set
+    note: >-
+      The shell already puts back the attributes and the safe modes after every program that had
+      the terminal (ADR-1189); this restores the rest: the attributes the shell started with, and,
+      at a terminal that can be driven, the main screen, a visible cursor, normal cursor keys and
+      keypad, mouse and focus reporting off, bracketed paste off until the next line is read,
+      autowrap on and attributes reset. At a dumb terminal, or where nothing is a terminal, it writes
+      no byte. `reset(1)` keeps working: Ono adds no `reset` verb that would hide it (ADR-1190).
+    selectors:
+      - {name: state, type: string, doc: "`sane`, the one state the shell can put back."}
+    options: []
+    privilege: none
+    streaming: false
+    phase: H                              # v0.7 §48 phase H (#236)
+    examples:
+      - set terminal sane
+
   # --- runtime limits, v0.4.1 §54.3 ---------------------------------------------------------
   - id: ono.limits.inspect
     verb: inspect

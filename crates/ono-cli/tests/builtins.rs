@@ -471,3 +471,28 @@ fn should_keep_the_transform_when_objects_reach_a_head_of_the_same_name() {
     run.assert_success();
     assert_eq!(run.stdout().trim(), "[{\"pid\":1}]", "{:?}", run.output());
 }
+
+#[test]
+fn should_restore_the_terminal_silently_where_there_is_no_terminal() {
+    // v0.7 §45.8 (ADR-1190): `set terminal sane` is the documented recovery command. Where
+    // nothing is a terminal it has nothing to put back and writes no byte (§2 invariant 9).
+    let run = Shell::new()
+        .env("TERM", "xterm-256color")
+        .args(["-c", "set terminal sane; echo \"status-$?\""])
+        .run();
+    run.assert_success();
+    assert_eq!(run.stdout(), "status-0\n", "no byte but the echo");
+    assert_eq!(run.stderr(), "", "nothing to say");
+}
+
+#[test]
+fn should_refuse_a_terminal_state_other_than_sane() {
+    // ADR-1190 decision 1: `sane` is the one state the shell can put back.
+    let run = Shell::new().args(["-c", "set terminal raw"]).run();
+    assert!(!run.status().is_success(), "refused");
+    assert!(
+        run.stderr().contains("type.mismatch") && run.stderr().contains("`sane`"),
+        "the refusal names the word it takes: {}",
+        run.stderr()
+    );
+}

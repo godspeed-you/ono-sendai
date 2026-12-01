@@ -418,6 +418,11 @@ impl CommandImpl for ResumePlan {
             };
             let observe = |contract: &_| super::world::observe(&handle, &providers, contract);
             let clock = Timestamp::now;
+            // A resumed apply counts its steps as a fresh one does (v0.7 §18.3, ADR-1186).
+            let progress_line = crate::progress::ProgressLine::start();
+            let progress = |phase, done, total| {
+                progress_line.report(super::lifecycle::progress_label(phase), done, total);
+            };
             let mut request = ono_change_executor::ApplyRequest::new(
                 &plan,
                 state.store(),
@@ -431,8 +436,10 @@ impl CommandImpl for ResumePlan {
             )
             .with_authority(super::session::authority())
             .stamping_with(&clock)
+            .reporting_progress(&progress)
             .resuming();
             let applied = ono_change_executor::apply(&mut request);
+            drop(progress_line);
             for (id, status) in applied.statuses() {
                 let action = plan.actions().iter().find(|action| action.id() == id);
                 let mut identity = MapValue::new();

@@ -1,0 +1,60 @@
+# Issue #236, v0.7 §7.9, §18.3, §18.5, §29.3, §38.7, §46.6 (ADR-1186): `apply` shows the counts its
+# executor keeps — `Applying  0/1  00:00.0` — as a transient line at a real terminal, redrawn in
+# place and erased before the result; never a percentage; once per step as plain lines under
+# reduced motion; nothing at all in a pipe or with `render.progress = off`.
+case: apply shows counted progress at a terminal, statically under reduced motion, never in a pipe
+timeout: 150
+run: |
+  prove() {
+    local id="$1" what="$2" check="$3" out
+    if out=$(eval "$check" 2>&1); then
+      printf 'PROVED %s: %s\n' "$id" "$what"
+    else
+      printf 'FAILED %s: %s\n' "$id" "$what"
+      printf '%s\n' "$out" | head -6 | sed 's/^/        /'
+    fi
+  }
+  plan_id() { sed -n 's/^\[{"id":"\([0-9a-f]\{16\}\)".*/\1/p' "$1" | head -1; }
+  fresh_plan() {
+    printf 'target %s\n' "$RANDOM" > "$HOME/p/target"
+    ono -c "plan copy file $HOME/p/source $HOME/p/target --overwrite | to json" > /tmp/plan.json 2>&1
+    plan_id /tmp/plan.json | cut -c1-8
+  }
+  at_terminal() { script -qfc "ono -c 'apply $1'" "$2" > /dev/null 2>&1; tr -d '\r' < "$2" > "$2.lines"; }
+  mkdir -p "$HOME/p" && printf 'source\n' > "$HOME/p/source"
+  export NO_COLOR=1
+
+  echo '== a terminal that can be driven =='
+  id=$(fresh_plan)
+  TERM=xterm-256color at_terminal "$id" /tmp/live.typescript
+  prove p1 "the line counts the step with the time since the apply began (§38.7)" \
+    "grep -aq \$'\rApplying  0/1  00:0' /tmp/live.typescript"
+  prove p2 "no percentage is drawn (§18.3)" "! grep -aq '%' /tmp/live.typescript"
+  prove p3 "the line is erased before the result is reported (§18.3)" \
+    "grep -aq \$'\r\e\\[Knote: PREPARE' /tmp/live.typescript"
+
+  echo '== reduced motion =='
+  id=$(fresh_plan)
+  TERM=xterm-256color ONO_RENDER_REDUCED_MOTION=true at_terminal "$id" /tmp/static.typescript
+  prove p4 "each step is a plain line of its own, without a clock (§29.3)" \
+    "grep -qx 'Applying  0/1' /tmp/static.typescript.lines && grep -qx 'Applying  1/1' /tmp/static.typescript.lines"
+  prove p5 "nothing is redrawn or erased (§29.3)" "! grep -aq \$'\e\\[K' /tmp/static.typescript"
+
+  echo '== switched off, and a pipe =='
+  id=$(fresh_plan)
+  TERM=xterm-256color ONO_RENDER_PROGRESS=off at_terminal "$id" /tmp/off.typescript
+  prove p6 "render.progress = off shows none (§28.2)" \
+    "grep -q 'PREPARE' /tmp/off.typescript.lines && ! grep -q 'Applying  ' /tmp/off.typescript.lines"
+  id=$(fresh_plan)
+  TERM=xterm-256color ONO_RENDER_PROGRESS=on ono -c "apply $id" > /tmp/pipe.out 2>&1
+  prove p7 "a pipe gets no progress even when it is asked for (§18.5)" \
+    "grep -q 'PREPARE' /tmp/pipe.out && ! grep -q 'Applying  ' /tmp/pipe.out && ! grep -aq \$'\e' /tmp/pipe.out"
+exit: 0
+stdout-contains: PROVED p1
+stdout-contains: PROVED p2
+stdout-contains: PROVED p3
+stdout-contains: PROVED p4
+stdout-contains: PROVED p5
+stdout-contains: PROVED p6
+stdout-contains: PROVED p7
+stdout-not-contains: FAILED

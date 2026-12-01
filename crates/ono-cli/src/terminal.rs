@@ -221,3 +221,36 @@ pub fn cursor_position_unanswered() {
         held.capabilities.cursor_position_unanswered();
     }
 }
+
+/// Puts back, before the next prompt, the terminal modes a program that had the terminal may have
+/// left behind and that are safe to reset whatever it did (v0.7 §41.3, §45.8; ADR-1189) — only at
+/// a terminal the line editor drives: a dumb one gets no control sequence (§4.8), and a redirected
+/// standard output none at all.
+pub fn restore_after_child() {
+    if !profile().line_editing() {
+        return;
+    }
+    write_modes(ono_editor::modes_after_child());
+}
+
+/// `set terminal sane` (v0.7 §45.8; ADR-1190): the attributes the shell started with, where it is
+/// the terminal's foreground group, and — at a terminal the line editor drives — every mode switch
+/// of [`restore_after_child`] plus the main screen, bracketed paste off (the editor switches it on
+/// again for the next line), autowrap on and attributes reset. A dumb terminal, or a session with
+/// no terminal, gets no byte.
+pub fn sane() {
+    crate::shutdown::restore_startup_attributes();
+    if !profile().line_editing() {
+        return;
+    }
+    write_modes(ono_editor::modes_after_child());
+    write_modes(ono_editor::modes_to_recover());
+}
+
+/// Writes fixed mode switches to standard output, where the line editor writes its own.
+fn write_modes(switches: &str) {
+    use std::io::Write as _;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(switches.as_bytes());
+    let _ = out.flush();
+}

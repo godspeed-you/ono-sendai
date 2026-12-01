@@ -6,8 +6,6 @@
 //! deterministically instead — §31.55's own fallback, and §17.4's law that nothing interactive
 //! hides in a pipeline.
 
-use std::io::Write;
-
 use ono_core::{ErrorCode, ExitStatus};
 use ono_editor::{KeyCode, RawMode, read_key};
 use ono_render::{Layout, Presentation, Renderer, Token, View};
@@ -40,7 +38,7 @@ pub fn run(session: &mut Session, name: &str, values: Vec<Value>) -> Eval<ExitSt
     // moved; anywhere else — redirection, `TERM=dumb`, `--plain` — the view falls back to the
     // plain rendering of the same values (§31.55, v0.7 §4.8, ADR-1141).
     let profile = crate::terminal::profile();
-    if !profile.cursor_movement() {
+    let Some(region) = crate::live::Region::at(&profile) else {
         let sink = crate::sink::Sink::for_stdout().with_theme(session.theme());
         let sink = if tree {
             sink.with_view(View::Tree)
@@ -50,9 +48,10 @@ pub fn run(session: &mut Session, name: &str, values: Vec<Value>) -> Eval<ExitSt
         sink.write(&values);
         crate::report::retention_notice(session.retain(&values));
         return Ok(ExitStatus::SUCCESS);
-    }
+    };
 
-    let selected = browse(&values, tree, profile.stdout()).map_err(|error| {
+    // The browser reads keys, so the terminal is raw while it draws.
+    let selected = browse(&values, tree, profile.stdout(), region.raw()).map_err(|error| {
         Flow::Failed(ErrorValue::new(
             ErrorCode::IoPermissionDenied,
             format!("the terminal refused the view: {error}"),
@@ -60,12 +59,27 @@ pub fn run(session: &mut Session, name: &str, values: Vec<Value>) -> Eval<ExitSt
     })?;
 
     // Leaving the view keeps what was picked: bare `@` now names it (§6.4, ADR-0033), and the
-    // rows join the retained results exactly as if they had been printed.
-    if let Some(value) = selected {
-        session.select(value);
-    }
+    // rows join the retained results exactly as if they had been printed. Ctrl-C picks nothing
+    // and answers as an interrupt does (§43.3).
+    let status = match selected {
+        Left::Picked(value) => {
+            if let Some(value) = value {
+                session.select(value);
+            }
+            ExitStatus::SUCCESS
+        }
+        Left::Interrupted => ExitStatus::from_signal(2),
+    };
     crate::report::retention_notice(session.retain(&values));
-    Ok(ExitStatus::SUCCESS)
+    Ok(status)
+}
+
+/// How a person left the browser.
+enum Left {
+    /// With `q` or Esc, keeping the row under the cursor, if there is one.
+    Picked(Option<Value>),
+    /// With Ctrl-C, picking nothing.
+    Interrupted,
 }
 
 /// The interactive loop: a cursor, a pane, and three keys' worth of contract.
@@ -73,7 +87,8 @@ fn browse(
     values: &[Value],
     tree: bool,
     presentation: Presentation,
-) -> std::io::Result<Option<Value>> {
+    mut region: crate::live::Region,
+) -> std::io::Result<Left> {
     let theme = crate::terminal::theme();
     let renderer = Renderer::new();
     let (width, height) = crate::eval::native::live_geometry();
@@ -85,7 +100,6 @@ fn browse(
     let mut cursor = 0usize;
     let mut offset = 0usize;
     let mut pane = false;
-    let mut painted = 0usize;
 
     let outcome = loop {
         // The frame: a viewport of rows, the cursor marked, the pane below when open.
@@ -134,16 +148,10 @@ fn browse(
             presentation,
         ));
 
-        if painted > 0 {
-            write!(out, "\x1b[{painted}A\x1b[0J")?;
-        }
-        for line in &lines {
-            writeln!(out, "{line}")?;
-        }
-        out.flush()?;
-        painted = lines.len();
+        region.draw(&mut out, &lines)?;
 
-        match read_key()?.code() {
+        let press = read_key()?;
+        match press.code() {
             KeyCode::Up => {
                 cursor = cursor.saturating_sub(1);
                 if cursor < offset {
@@ -157,8 +165,9 @@ fn browse(
                 }
             }
             KeyCode::Enter => pane = !pane,
-            KeyCode::Char('q') | KeyCode::Esc => break values.get(cursor).cloned(),
-            KeyCode::Char('c') if false => break None,
+            // Raw mode turns Ctrl-C into a key rather than a signal, so the view answers it.
+            KeyCode::Char('c') if press.modifiers().has_ctrl() => break Left::Interrupted,
+            KeyCode::Char('q') | KeyCode::Esc => break Left::Picked(values.get(cursor).cloned()),
             _ => {}
         }
     };

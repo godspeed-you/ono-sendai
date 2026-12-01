@@ -550,6 +550,17 @@ pub struct PrepareRequest<'a> {
     cleanup_report: Option<CleanupReport>,
     quiesce_report: Option<QuiesceReport>,
     failure_point: Option<FailurePoint>,
+    progress: Option<Steps<'a>>,
+}
+
+/// The callback a caller hands [`ApplyRequest::reporting_progress`], kept beside the request.
+#[derive(Clone, Copy)]
+struct Steps<'a>(&'a dyn Fn(PlanState, usize, usize));
+
+impl std::fmt::Debug for Steps<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Steps")
+    }
 }
 
 impl<'a> PrepareRequest<'a> {
@@ -574,6 +585,28 @@ impl<'a> PrepareRequest<'a> {
             cleanup_report: None,
             quiesce_report: None,
             failure_point: None,
+            progress: None,
+        }
+    }
+
+    /// Tells `progress` how far preparation is as it goes: the phase (`preparing`), how many
+    /// protection actions have finished and how many there are (v0.7 §7.9, §18.3; ADR-1186).
+    ///
+    /// The counts are the loop preparation runs anyway; nothing is estimated and nothing changes
+    /// about what preparation does.
+    #[must_use]
+    pub const fn reporting_progress(
+        mut self,
+        progress: &'a dyn Fn(PlanState, usize, usize),
+    ) -> Self {
+        self.progress = Some(Steps(progress));
+        self
+    }
+
+    /// Tells the progress callback, if there is one, where a phase stands.
+    fn report(&self, phase: PlanState, done: usize, total: usize) {
+        if let Some(Steps(progress)) = self.progress {
+            progress(phase, done, total);
         }
     }
 
@@ -740,7 +773,10 @@ pub fn prepare(request: &mut PrepareRequest<'_>) -> Result<Prepared, ErrorValue>
     // ADR-0825: the domains this preparation tried to protect, and the ones it did.
     let mut attempted: Vec<ono_change_core::EffectDomain> = Vec::new();
     let mut protected: Vec<ono_change_core::EffectDomain> = Vec::new();
-    for action in request.protection {
+    let protection = request.protection;
+    let steps = protection.len();
+    for (done, action) in protection.iter().enumerate() {
+        request.report(PlanState::Preparing, done, steps);
         attempted.push(action.candidate().domain());
         let required = requires_protection(request.plan, action);
         if !request.authority.has_recovery(RecoveryCapability::Prepare) {
@@ -799,6 +835,10 @@ pub fn prepare(request: &mut PrepareRequest<'_>) -> Result<Prepared, ErrorValue>
                 request.shortfall.push(shortfall_of(action, None, refusal));
             }
         }
+    }
+
+    if failure.is_none() {
+        request.report(PlanState::Preparing, steps, steps);
     }
 
     // ADR-0825 and §2.3: the operator approved the matrix the plan was sealed with. A domain it
@@ -1132,6 +1172,22 @@ impl<'a> ApplyRequest<'a> {
     #[must_use]
     pub fn with_authority(mut self, authority: Authority) -> Self {
         self.prepare.authority = authority;
+        self
+    }
+
+    /// Tells `progress` how far the apply is as it goes: the phase — `preparing` per protection
+    /// action, `applying` per mutating action, `verifying` per verification contract — how many
+    /// of that phase's steps have finished, and how many there are (v0.7 §7.9, §18.3; ADR-1186).
+    ///
+    /// These are the counts of the loops the apply runs anyway, reported before each step and
+    /// once a phase's last step has finished. Nothing is estimated, no percentage exists, and the
+    /// outcome is the same with or without a callback.
+    #[must_use]
+    pub const fn reporting_progress(
+        mut self,
+        progress: &'a dyn Fn(PlanState, usize, usize),
+    ) -> Self {
+        self.prepare.progress = Some(Steps(progress));
         self
     }
 
@@ -1987,6 +2043,8 @@ fn mutate(
         .filter(|action| action.role().mutates_target())
         .collect();
     let recovery = plan.kind() == PlanKind::Recovery;
+    // How many mutating actions this run has started, for the progress callback (ADR-1186).
+    let started_count = Cell::new(0usize);
 
     let record = |action: &PlanAction, status: ActionStatus, detail: Option<&str>| {
         // §4.7: "every action result MUST be recorded independently", and §41.2 reads those
@@ -2063,6 +2121,10 @@ fn mutate(
                     entry.1 = ActionStatus::Running;
                 }
                 executed.set(true);
+                request
+                    .prepare
+                    .report(PlanState::Applying, started_count.get(), mutating.len());
+                started_count.set(started_count.get() + 1);
                 let outcome = (request.execute)(action);
                 let settled = outcome.status();
                 record(action, settled, outcome.error().map(ErrorValue::message));
@@ -2247,11 +2309,30 @@ fn mutate(
     }
 
     // 7. §4.8: verification starts after mutation completes.
+    if started_count.get() > 0 {
+        request
+            .prepare
+            .report(PlanState::Applying, started_count.get(), mutating.len());
+    }
+    let contracts = plan.verification().contracts().len();
+    let checked = Cell::new(0usize);
+    let observe_reporting = |contract: &VerificationContract| {
+        request
+            .prepare
+            .report(PlanState::Verifying, checked.get(), contracts);
+        checked.set(checked.get() + 1);
+        (request.observe)(contract)
+    };
     let verification = verify(&VerifyRequest {
         plan,
         now,
-        observe: request.observe,
+        observe: &observe_reporting,
     });
+    if checked.get() > 0 {
+        request
+            .prepare
+            .report(PlanState::Verifying, checked.get(), contracts);
+    }
     outcome.verification = verification.results.clone();
     outcome.state = verification.state_for(recovery);
     outcome.failure_point = verification.failure_point;

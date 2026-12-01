@@ -1256,7 +1256,7 @@ Browse the stream interactively — a cursor over the rows, a pane over one obje
 |---|---|---|
 | `name` | `string` | `table` or `tree`. A KUANG/11 package may register more (spec §31.53). |
 
-**Note.** Selection never changes pipeline data (spec §13.5); leaving the view keeps the selected row as the `@` reference (spec §6.4, ADR-0033), so the next command can act on what was picked. Where output is not a terminal the view falls back to the plain rendering of the same values (spec §31.55), deterministically.
+**Note.** Selection never changes pipeline data (spec §13.5); leaving the view with `q` or Esc keeps the selected row as the `@` reference (spec §6.4, ADR-0033), so the next command can act on what was picked, and leaving it with Ctrl-C picks nothing and answers 130, as an interrupt does (v0.7 §43.3). Where output is not a terminal the view falls back to the plain rendering of the same values (spec §31.55), deterministically.
 
 **Examples**
 
@@ -3416,6 +3416,36 @@ set config prompt.path = "smart"
 set config render.table.max_rows = 200
 set config limits.history_bytes_total = 64MiB
 set config safety.confirm.bulk_threshold = 100
+```
+
+### `set terminal`
+
+Put the terminal back into the modes the shell knows after a program left it corrupted.
+
+| | |
+|---|---|
+| id | `ono.terminal.set` |
+| stability | stable |
+| phase | H |
+| input | `null` |
+| output | `null` |
+| provider capability | `terminal.set` |
+| privilege | none |
+| arguments | parsed in words mode (ADR-0009) |
+| streaming | no |
+
+**Selectors**
+
+| name | type | meaning |
+|---|---|---|
+| `state` | `string` | `sane`, the one state the shell can put back. |
+
+**Note.** The shell already puts back the attributes and the safe modes after every program that had the terminal (ADR-1189); this restores the rest: the attributes the shell started with, and, at a terminal that can be driven, the main screen, a visible cursor, normal cursor keys and keypad, mouse and focus reporting off, bracketed paste off until the next line is read, autowrap on and attributes reset. At a dumb terminal, or where nothing is a terminal, it writes no byte. `reset(1)` keeps working: Ono adds no `reset` verb that would hide it (ADR-1190).
+
+**Examples**
+
+```text
+set terminal sane
 ```
 
 ### `inspect limits`

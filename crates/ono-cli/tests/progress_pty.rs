@@ -1,0 +1,272 @@
+//! The transient progress of `apply` at a real terminal (v0.7 §7.9, §18.3, §18.5, §29.3, §38.7;
+//! ADR-1186): drawn from the counts the apply keeps, never a percentage, redrawn in place only
+//! where the terminal may be driven, written once per step under reduced motion, absent from a
+//! pipe, and gone before the result is shown.
+//!
+//! Every assertion reads what the terminal received — the bytes, or the screen they make — never
+//! how the line was produced (AGENTS.md §11).
+
+// `apply` belongs to the change tier, which the core build leaves out (ADR-0910).
+#![cfg(feature = "change")]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test states its preconditions directly (AGENTS.md section 16)"
+)]
+
+#[path = "change_support/mod.rs"]
+mod change_support;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use change_support::{build_disk_home, ono_at, ono_with};
+use ono_process::{Command, Executor, PtySession, WindowSize};
+
+/// The plan id `plan … | to json` answered with.
+fn plan_id(run: &ono_testkit::Run) -> String {
+    let json: serde_json::Value = serde_json::from_str(run.stdout()).expect("the plan as JSON");
+    json[0]["id"].as_str().expect("an id").to_owned()
+}
+
+/// A sealed plan that overwrites one file under `home`, protected by a copy of it first.
+fn protected_copy(home: &Path) -> String {
+    let source = home.join("source");
+    let target = home.join("target");
+    std::fs::write(&source, "source\n").expect("the source is written");
+    std::fs::write(&target, "target\n").expect("the target is written");
+    let planned = ono_at(
+        home,
+        &format!(
+            "plan copy file {} {} --overwrite | to json",
+            source.display(),
+            target.display()
+        ),
+    );
+    planned.assert_success();
+    plan_id(&planned)
+}
+
+/// `ono -c script` at a pseudo-terminal of exactly the environment given, and everything the
+/// terminal received until it left.
+fn at_a_terminal(home: &Path, script: &str, environment: &[(&str, &str)]) -> String {
+    let root = home.display().to_string();
+    let mut command = Command::new(ono_testkit::ono_binary())
+        .args(["-c", script])
+        .env("HOME", root.clone())
+        .env("XDG_CONFIG_HOME", format!("{root}/config"))
+        .env("XDG_DATA_HOME", format!("{root}/data"))
+        .env("XDG_STATE_HOME", format!("{root}/state"))
+        .env("LANG", "C.UTF-8")
+        .env("NO_COLOR", "1")
+        .env_remove("COLUMNS")
+        .env_remove("LINES")
+        .env_remove("COLORTERM")
+        .env_remove("ONO_RENDER_PROGRESS")
+        .env_remove("ONO_RENDER_REDUCED_MOTION")
+        .current_dir(home);
+    for (name, value) in environment {
+        command = command.env(name, value);
+    }
+    let mut session = Executor::detached()
+        .run_pty(&command, WindowSize::new(30, 100))
+        .map(|session| ono_testkit::Guarded::new(session, PtySession::pid))
+        .expect("a pseudo-terminal");
+    let deadline = Instant::now() + ono_testkit::under_load(Duration::from_secs(60));
+    let mut seen = String::new();
+    let mut buffer = [0u8; 4096];
+    while Instant::now() < deadline {
+        match session.read_timeout(&mut buffer, Duration::from_millis(200)) {
+            Ok(Some(0)) | Err(_) => break,
+            Ok(Some(count)) => seen.push_str(&String::from_utf8_lossy(&buffer[..count])),
+            Ok(None) => {}
+        }
+    }
+    seen
+}
+
+/// Whether `text` holds a control sequence that moves the cursor or erases — anything but colour.
+fn cursor_control(text: &str) -> bool {
+    text.match_indices('\u{1b}').any(|(at, _)| {
+        let tail = &text[at + 1..];
+        let Some(csi) = tail.strip_prefix('[') else {
+            return true;
+        };
+        let end = csi.find(|c: char| !c.is_ascii_digit() && c != ';' && c != '?');
+        !end.is_some_and(|end| csi[end..].starts_with('m'))
+    }) || text.contains('\r') && text.replace("\r\n", "\n").contains('\r')
+}
+
+const RICH: &[(&str, &str)] = &[("TERM", "xterm-256color")];
+
+#[test]
+fn should_draw_apply_progress_in_place_and_take_it_away_before_the_result() {
+    // §38.7: `apply @plan` "may transiently show `Preparing protection  2/3  00:01.8` and then
+    // commit the final stable result to scrollback". §18.3: subordinate to the result.
+    let home = build_disk_home("progress-pty");
+    let id = protected_copy(home.path());
+    let seen = at_a_terminal(home.path(), &format!("apply {}", &id[..8]), RICH);
+
+    for phase in [
+        "Preparing protection  0/1",
+        "Applying  0/1",
+        "Verifying  0/1",
+    ] {
+        assert!(
+            seen.contains(&format!("\r{phase}  00:0")),
+            "the line counts `{phase}` with the time beside it, redrawn from the first column: \
+             {seen:?}"
+        );
+    }
+    assert!(!seen.contains('%'), "§18.3: no percentage: {seen:?}");
+    let cleared = seen.rfind("\r\u{1b}[K").expect("the line is erased");
+    let last_drawn = seen.rfind("Verifying").expect("the line was drawn");
+    let result = seen.find("PREPARE").expect("the result is reported");
+    assert!(
+        last_drawn < cleared && cleared < result,
+        "the line is erased after it was last drawn and before the result starts: {seen:?}"
+    );
+    let mut screen = ono_testkit::Screen::new(30, 100);
+    screen.feed(&seen);
+    assert!(
+        !screen.text().contains("Applying  "),
+        "nothing of the transient line stays on the screen:\n{}",
+        screen.text()
+    );
+}
+
+#[test]
+fn should_write_progress_once_per_step_without_redrawing_under_reduced_motion() {
+    // §29.3: "Spinners MAY be used for progress but MUST have a reduced-motion or static
+    // alternative." §46.6: "reduced-motion/static progress is possible".
+    let home = build_disk_home("progress-pty");
+    let id = protected_copy(home.path());
+    let seen = at_a_terminal(
+        home.path(),
+        &format!("apply {}", &id[..8]),
+        &[
+            ("TERM", "xterm-256color"),
+            ("ONO_RENDER_REDUCED_MOTION", "true"),
+        ],
+    );
+    let lines: Vec<&str> = seen.split("\r\n").collect();
+    for phase in [
+        "Preparing protection  0/1",
+        "Preparing protection  1/1",
+        "Applying  0/1",
+        "Applying  1/1",
+    ] {
+        assert!(
+            lines.contains(&phase),
+            "`{phase}` is a line of its own, without a running clock: {seen:?}"
+        );
+    }
+    let progress = &seen[..seen.find("PREPARE").expect("the result is reported")];
+    assert!(
+        !cursor_control(progress),
+        "nothing is redrawn or erased under reduced motion: {progress:?}"
+    );
+}
+
+#[test]
+fn should_show_no_progress_when_it_is_switched_off() {
+    // §28.2 `render.progress = off`.
+    let home = build_disk_home("progress-pty");
+    let id = protected_copy(home.path());
+    let seen = at_a_terminal(
+        home.path(),
+        &format!("apply {}", &id[..8]),
+        &[("TERM", "xterm-256color"), ("ONO_RENDER_PROGRESS", "off")],
+    );
+    assert!(seen.contains("PREPARE"), "the apply ran: {seen:?}");
+    assert!(
+        !seen.contains("Applying  ") && !seen.contains("Preparing protection"),
+        "no progress line: {seen:?}"
+    );
+}
+
+#[test]
+fn should_never_redraw_progress_at_a_dumb_terminal() {
+    // §4.8: a dumb terminal gets no cursor movement — no progress by default, and the static
+    // lines when progress is asked for.
+    let home = build_disk_home("progress-pty");
+    for (asked, shown) in [("auto", false), ("on", true)] {
+        let id = protected_copy(home.path());
+        let seen = at_a_terminal(
+            home.path(),
+            &format!("apply {}", &id[..8]),
+            &[("TERM", "dumb"), ("ONO_RENDER_PROGRESS", asked)],
+        );
+        assert!(seen.contains("PREPARE"), "the apply ran: {seen:?}");
+        assert_eq!(
+            seen.split("\r\n").any(|line| line == "Applying  0/1"),
+            shown,
+            "`render.progress = {asked}` at a dumb terminal: {seen:?}"
+        );
+        assert!(
+            !cursor_control(&seen),
+            "`{asked}`: no cursor movement or erase at a dumb terminal: {seen:?}"
+        );
+    }
+}
+
+#[test]
+fn should_write_no_progress_into_a_pipe_whatever_is_asked() {
+    // §18.5: "Cursor-rewriting progress/live presentation MUST NOT leak into redirected files."
+    // Progress is a terminal surface, so `ono -c` with its streams redirected gets none of it.
+    let home = build_disk_home("progress-pty");
+    for asked in ["auto", "on"] {
+        let id = protected_copy(home.path());
+        let run = ono_with(
+            home.path(),
+            "ONO_RENDER_PROGRESS",
+            asked,
+            &format!("apply {}", &id[..8]),
+        );
+        run.assert_success();
+        let both = format!("{}{}", run.stdout(), run.stderr());
+        assert!(
+            !both.contains("Applying  ") && !both.contains("Preparing protection"),
+            "`{asked}`: no progress in redirected output: {both:?}"
+        );
+        assert!(!both.contains('\u{1b}'), "`{asked}`: no escape: {both:?}");
+    }
+}
+
+#[test]
+fn should_take_the_progress_line_away_before_a_program_gets_the_terminal() {
+    // §19.4: "Rich TTY transient surfaces MUST be suspended before terminal control is handed to
+    // such a program". An opaque action runs a program on the terminal the apply has; the line
+    // is erased first and not drawn over what the program wrote.
+    let home = build_disk_home("progress-pty");
+    let planned = ono_with(
+        home.path(),
+        "ONO_CHANGE_ALLOW_OPAQUE_ACTIONS",
+        "true",
+        "plan --opaque /bin/sh -c 'sleep 0.5; printf CHILD-WROTE' | to json",
+    );
+    planned.assert_success();
+    let id = plan_id(&planned);
+    let seen = at_a_terminal(
+        home.path(),
+        &format!("apply {}", &id[..8]),
+        &[
+            ("TERM", "xterm-256color"),
+            ("ONO_CHANGE_ALLOW_OPAQUE_ACTIONS", "true"),
+        ],
+    );
+    let child = seen.find("CHILD-WROTE").expect("the program ran");
+    assert!(
+        seen[..child].contains("Applying  0/1"),
+        "the line was up before the program started: {seen:?}"
+    );
+    assert!(
+        seen[..child].ends_with("\r\u{1b}[K"),
+        "the line was erased just before the program wrote: {seen:?}"
+    );
+    assert!(
+        !seen[child..].contains("\u{1b}[K") && !seen[child..].contains("Applying"),
+        "nothing is drawn over what the program wrote: {seen:?}"
+    );
+}

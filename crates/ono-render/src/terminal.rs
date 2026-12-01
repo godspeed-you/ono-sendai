@@ -329,13 +329,14 @@ pub enum Density {
     Normal,
 }
 
-/// `render.progress`: whether progress of a running operation may be shown.
+/// `render.progress`: whether progress of a running operation may be shown, always at a
+/// standard error that is a terminal and nowhere else (ADR-1186).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProgressPreference {
-    /// Where the terminal can show it in place.
+    /// Where the terminal can show it in place, or statically under reduced motion.
     #[default]
     Auto,
-    /// Always — statically where it cannot update in place.
+    /// At every terminal — statically where it cannot update in place.
     On,
     /// Never.
     Off,
@@ -498,13 +499,19 @@ impl TerminalProfile {
         // `render.tty` says: plain is conservative formatting, not a lesser editor (v0.7 §4.4,
         // §16.4, §46.3; ADR-1165).
         let line_editing = facts.stdin_is_tty && facts.stdout_is_tty && !capabilities.is_dumb();
+        // Progress is written to standard error, beside the diagnostics, so that terminal decides
+        // it: a stderr that is not a terminal never gets progress, `on` included — a transient
+        // line is a terminal surface, and a log is not one (v0.7 §18.3, §18.5; ADR-1186). It is
+        // redrawn in place only where that terminal may be driven richly and motion is wanted.
+        let live = rich_at(facts.stderr_is_tty) && !preferences.reduced_motion;
         let progress = match preferences.progress {
+            _ if !facts.stderr_is_tty => Progress::Off,
             ProgressPreference::Off => Progress::Off,
-            ProgressPreference::On if cursor && !preferences.reduced_motion => Progress::Live,
+            ProgressPreference::On if live => Progress::Live,
             ProgressPreference::On => Progress::Static,
-            ProgressPreference::Auto if !cursor => Progress::Off,
-            ProgressPreference::Auto if preferences.reduced_motion => Progress::Static,
-            ProgressPreference::Auto => Progress::Live,
+            ProgressPreference::Auto if !rich_at(facts.stderr_is_tty) => Progress::Off,
+            ProgressPreference::Auto if live => Progress::Live,
+            ProgressPreference::Auto => Progress::Static,
         };
         Self {
             styling: if rich { Styling::Rich } else { Styling::Plain },

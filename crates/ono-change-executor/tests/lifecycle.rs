@@ -790,3 +790,71 @@ fn should_refuse_a_plan_whose_content_no_longer_matches_its_seal() {
         "and none of its actions ran"
     );
 }
+
+// ---- v0.7 §7.9, §18.3: the progress the executor already knows ------------------------------
+
+#[test]
+fn should_report_each_phase_as_counted_steps_without_changing_the_outcome() {
+    // ADR-1186: the apply tells a progress callback the phase, the steps that phase has finished
+    // and how many it has — the loops it runs anyway. Nothing is estimated, and the outcome is
+    // the one an apply without a callback reaches.
+    let now = instant(1_000);
+    let (_directory, store) = store();
+    let plan = stored(&PlanSpec::default(), &store, now);
+    let providers = registry(FakeRecoveryProvider::healthy());
+    let protection = vec![protection(&plan, common::PROVIDER, "tank/data", now)];
+    let drift = no_drift();
+    let script = Script::healthy();
+    let execute = script.execute();
+    let observe = observing(VerificationStatus::Passed);
+    let seen = std::cell::RefCell::new(Vec::new());
+    let progress = |phase: PlanState, done: usize, total: usize| {
+        seen.borrow_mut().push((phase, done, total));
+    };
+    let mut request = ApplyRequest::new(
+        &plan,
+        &store,
+        "session-a",
+        now,
+        &protection,
+        &providers,
+        &drift,
+        &execute,
+        &observe,
+    )
+    .reporting_progress(&progress);
+
+    let outcome = apply(&mut request);
+
+    assert_eq!(outcome.state(), PlanState::Verified, "the run is unchanged");
+    let seen = seen.into_inner();
+    assert_eq!(
+        seen.first(),
+        Some(&(PlanState::Preparing, 0, 1)),
+        "preparation starts with none of its one protection action done: {seen:?}"
+    );
+    assert!(
+        seen.contains(&(PlanState::Preparing, 1, 1)),
+        "and ends with it done: {seen:?}"
+    );
+    assert!(
+        seen.contains(&(PlanState::Applying, 0, 1)) && seen.contains(&(PlanState::Applying, 1, 1)),
+        "the one mutating action is reported before it starts and after it finished: {seen:?}"
+    );
+    let contracts = plan.verification().contracts().len();
+    assert!(
+        contracts == 0 || seen.contains(&(PlanState::Verifying, 0, contracts)),
+        "verification counts the plan's contracts: {seen:?}"
+    );
+    assert!(
+        seen.iter().all(|(_, done, total)| done <= total),
+        "a step count never passes its total: {seen:?}"
+    );
+    let phases: Vec<PlanState> = seen.iter().map(|(phase, _, _)| *phase).collect();
+    let mut ordered = phases.clone();
+    ordered.dedup();
+    assert!(
+        ordered.windows(2).all(|pair| pair[0] != pair[1]) && ordered.len() <= 3,
+        "each phase is reported in one run, in lifecycle order: {phases:?}"
+    );
+}

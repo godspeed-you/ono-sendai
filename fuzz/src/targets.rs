@@ -989,6 +989,7 @@ fn text_nodes(text: &str) -> Vec<ono_render::Node> {
             label: text.to_owned(),
             done: 1,
             total: Some(3),
+            elapsed: Some(std::time::Duration::from_millis(1_800)),
         },
         Node::LogStream(vec![Cell::new(text)]),
         Node::StatusLine(Cell::new(text)),

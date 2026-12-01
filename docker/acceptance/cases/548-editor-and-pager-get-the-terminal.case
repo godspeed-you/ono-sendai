@@ -1,0 +1,54 @@
+# Issue #236, v0.7 §19.4, §33.4, §41.3, §46.3 (ADR-1189): an editor-like program and the pager `less`
+# get the terminal the way any shell hands it over — cooked, with the shell's bracketed paste off and
+# nothing transient of the prompt left on the screen — and the shell's terminal is as it was when
+# each returns.
+case: an editor-like program and less get a cooked terminal and give it back as it was
+timeout: 120
+run: |
+  prove() {
+    local id="$1" what="$2" check="$3" out
+    if out=$(eval "$check" 2>&1); then
+      printf 'PROVED %s: %s\n' "$id" "$what"
+    else
+      printf 'FAILED %s: %s\n' "$id" "$what"
+      printf '%s\n' "$out" | head -6 | sed 's/^/        /'
+    fi
+  }
+  mkdir -p work && cd work
+  seq 1 200 | sed 's/^/page line /' > pages
+  cat > editor.sh <<'SCRIPT'
+  stty -a > found.txt
+  saved=$(stty -g)
+  printf '\033[?1049h\033[?25l\033[?1h\033=EDITOR-SCREEN'
+  stty raw -echo
+  dd bs=1 count=1 > /dev/null 2>&1
+  stty "$saved"
+  printf '\033[?1l\033>\033[?25h\033[?1049l'
+  SCRIPT
+  export TERM=xterm-256color NO_COLOR=1 LESS= PAGER=less
+  ( sleep 5; printf 'stty -g > before.txt\r'; sleep 1
+    printf 'sh editor.sh\r'; sleep 2; cp /tmp/h.typescript /tmp/editing.typescript
+    printf 'q'; sleep 1
+    printf 'stty -g > after-editor.txt\r'; sleep 1
+    printf 'less pages\r'; sleep 2; cp /tmp/h.typescript /tmp/paging.typescript
+    printf 'q'; sleep 1
+    printf 'stty -g > after-pager.txt\r'; sleep 1
+    printf 'exit\r'; sleep 1 ) | script -qfc ono /tmp/h.typescript > /dev/null 2>&1
+  prove h1 "the editor-like program drew on its own screen" "grep -aq EDITOR-SCREEN /tmp/editing.typescript"
+  prove h2 "it found the terminal cooked, with echo on (§41.3)" \
+    "grep -q ' icanon' found.txt && grep -q ' echo ' found.txt"
+  prove h3 "the shell's paste mode was off before the program drew (§19.4)" \
+    "sed -n '/sh editor.sh/,\$p' /tmp/editing.typescript | tr -d '\n' | grep -aq \$'\e\\[?2004l.*\e\\[?1049h'"
+  prove h4 "the terminal is as it was after the editor (§33.4)" "cmp before.txt after-editor.txt"
+  prove h5 "less had the terminal and showed the file" "grep -aq 'page line 1' /tmp/paging.typescript"
+  prove h6 "the terminal is as it was after the pager (§33.4)" "cmp before.txt after-pager.txt"
+  prove h7 "the shell went on after both" "test -s after-pager.txt"
+exit: 0
+stdout-contains: PROVED h1
+stdout-contains: PROVED h2
+stdout-contains: PROVED h3
+stdout-contains: PROVED h4
+stdout-contains: PROVED h5
+stdout-contains: PROVED h6
+stdout-contains: PROVED h7
+stdout-not-contains: FAILED
