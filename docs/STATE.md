@@ -294,6 +294,17 @@ gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
 
+**Found by the `plugin_concurrency` hang investigation (2026-12-01, `implementation-v070-rich`).**
+
+- **Every `get plugin` hashes every installed package's whole artifact.** `plugin_record`
+  (`crates/ono-cli/src/kuang_host.rs`) fills `integrity` with `integrity_of` →
+  `content_digest`, so one `get plugin` over the 19 MB debug example plugin costs about two
+  CPU-seconds in a debug build (unoptimised `sha2`), and a script polling `get plugin` samples
+  once per hash. That made the test fixed in 55f70cd7 hang; the cost in a release build, and with
+  many or large packages, is unmeasured. Exit: a measurement of `get plugin` over a large package
+  in a release build, and the digest kept per artifact (or `sha2` optimised in the dev profile, as
+  ADR-0927 does for Cranelift) if it shows.
+
 **Left open by the review remediation of #226–#229 (2026-12-01, `implementation-v070-fix1`).**
 The F1-ARC and F1-SEC findings fixed there are in the commits and ADR-1163 … ADR-1170; what they
 did not close:
