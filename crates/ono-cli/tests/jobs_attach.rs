@@ -605,6 +605,11 @@ fn should_show_every_value_of_a_running_native_job_once_when_it_is_foregrounded_
 
 /// Sends Ctrl-C until `done` holds, reading what the terminal says meanwhile.
 ///
+/// The caller starts only once the line running `fg` has answered — `foregrounding-0` came back.
+/// Its echo is no such proof: a line typed before the shell is back at its prompt is held, and
+/// echoed, by the terminal's own line discipline, and a Ctrl-C arriving then discards it with the
+/// rest of the input queue, so `fg` never runs and every later Ctrl-C only clears the prompt.
+///
 /// A Ctrl-C reaches `fg` only once the line running it has begun — one typed a moment earlier
 /// belongs to nothing and is dropped by the line as it starts (ADR-0782). The test cannot see
 /// that moment, so it repeats the keystroke until the outcome it waits for has happened; a Ctrl-C
@@ -654,9 +659,9 @@ fn should_end_a_foregrounded_native_job_with_ctrl_c_and_show_what_it_had() {
         std::thread::sleep(Duration::from_millis(20));
     }
     shell
-        .write_all(b"fg %1\n")
+        .write_all(b"echo \"foregrounding-$?\"; fg %1\n")
         .expect("the terminal accepts input");
-    let mut seen = read_until(&mut shell, "fg %1", Duration::from_secs(20));
+    let mut seen = read_until(&mut shell, "foregrounding-0", Duration::from_secs(20));
     let shown = interrupt_until(&mut shell, &mut seen, |seen: &str| {
         seen.split_once("fg %1")
             .is_some_and(|(_, after)| after.contains("value-before"))
@@ -786,9 +791,9 @@ fn should_return_the_jobs_own_status_when_it_ends_on_the_ctrl_c_with_one_of_its_
         std::thread::sleep(Duration::from_millis(20));
     }
     shell
-        .write_all(b"fg %1\n")
+        .write_all(b"echo \"foregrounding-$?\"; fg %1\n")
         .expect("the terminal accepts input");
-    let mut seen = read_until(&mut shell, "fg %1", Duration::from_secs(20));
+    let mut seen = read_until(&mut shell, "foregrounding-0", Duration::from_secs(20));
     let ended = interrupt_until(&mut shell, &mut seen, |_: &str| exited.exists());
     assert!(ended, "the program answered Ctrl-C; saw:\n{seen}");
     shell
