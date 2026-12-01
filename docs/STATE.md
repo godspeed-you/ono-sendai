@@ -298,11 +298,6 @@ gh issue list --label class-c    # the large ones, a tranche each
 
 **Found by #234 and #235 (2026-12-01, `implementation-v070-semantic`).**
 
-- **`Layout::render_error` is a second error renderer with no production caller.**
-  `crates/ono-render/src/table.rs` (`render_error`, `Detail::Terse`/`Full`) draws an `ErrorValue`
-  as `ErrorValue::render_terse`/`render_full` do, and only tests call it; every reported error goes
-  through `Reporter::error_lines` (ADR-1236). Exit: removed with its tests, or made the one path
-  `inspect @error` draws through, with a test.
 - **Two timestamp formatters remain.** `ono_render::Renderer::timestamp` formats in the system
   zone; `ono-temporal-render` formats at a fixed UTC offset the sink computes once at "now"
   (`sink.rs::temporal_options`), which is wrong across a DST change inside one window (ADR-1127

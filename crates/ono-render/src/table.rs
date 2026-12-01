@@ -571,47 +571,6 @@ impl Layout {
         )
     }
 
-    /// Renders a structured error for a human (spec §16.2).
-    ///
-    /// [`Detail::Terse`] is what a failing command prints: the message, what it was about and
-    /// what to do. [`Detail::Full`] is what `inspect @error` shows: the stable code of spec §43,
-    /// the metadata and the whole causal chain.
-    #[must_use]
-    pub fn render_error(
-        &self,
-        error: &ono_value::ErrorValue,
-        detail: Detail,
-        theme: &Theme,
-        presentation: Presentation,
-    ) -> Vec<String> {
-        // The error's own lines, never its joined text split again: a newline a message, target
-        // or help quoted from a value stays inside its line, shown as an escape (v0.7 §32.1,
-        // ADR-1149 decision 3).
-        let lines = match detail {
-            Detail::Terse => error.terse_lines(),
-            Detail::Full => error.full_lines(),
-        };
-        lines
-            .iter()
-            .map(|line| {
-                let token = if line.starts_with(' ') || line.contains("caused by") {
-                    Token::Dim
-                } else if detail == Detail::Full && line.contains(error.code().code()) {
-                    Token::ErrorCode
-                } else if line == error.help().unwrap_or_default() {
-                    Token::ErrorHint
-                } else {
-                    Token::ErrorCode
-                };
-                theme.paint(
-                    &shorten(&crate::sanitise(line), self.width),
-                    token,
-                    presentation,
-                )
-            })
-            .collect()
-    }
-
     fn view_lines(
         &self,
         renderer: &Renderer,
@@ -1553,15 +1512,6 @@ impl Layout {
         }
         lines
     }
-}
-
-/// How much of a level of detail an error is rendered at (spec §16.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Detail {
-    /// The message, its target and its help line — what a failing command prints.
-    Terse,
-    /// Code, kind, metadata and the whole causal chain — what `inspect @error` shows.
-    Full,
 }
 
 /// The theme and destination a layout paints with, when it paints at all.
