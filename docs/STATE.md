@@ -183,10 +183,6 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   `implementation-v070-interaction`. Files: `crates/ono-editor/`, `crates/ono-cli/src/{repl,complete}.rs`,
   `crates/ono-command/src/complete.rs`, `crates/ono-cli/src/spatial/complete.rs`,
   `crates/ono-cli/src/temporal/session.rs`, cases 526–535, ADR-1199 … ADR-1210.
-- [l-live-v070 | 2026-12-01] v0.7 issue #236 (progress, jobs, live views and external programs) —
-  branch `implementation-v070-live`. Files: `crates/ono-cli/src/{progress,live,context_jobs,view,
-  builtin,resolve,terminal,shutdown}.rs`, the prompt's job segment in `repl.rs`, the progress callback
-  of `crates/ono-change-executor`, `ono_process::Terminal`, cases 548–552, ADR-1186 … ADR-1190.
 - [r-rich-v070 | 2026-12-01] v0.7 issues #230 (rich TTY renderer), #234 (diagnostics), #235
   (semantic state in results), #237 (KUANG/11 lenses) — branch `implementation-v070-rich`. Files:
   `crates/ono-render/`, `crates/ono-cli/src/{sink,report,kuang_views}.rs`, the domain render crates,
@@ -306,6 +302,16 @@ did not close:
   decision 4 kept it as an explicit v0.4 request; v0.7 §4.8 is a MUST and ADR-1165 lets a dumb
   terminal win over every `render.*` override, not this one. Exit: the map's own mode refused or
   ignored at a dumb terminal, with a PTY test that sees no `ESC[?1049h`.
+- **`set env`'s contract promises a value the builtin never gives.** `docs/contracts/commands/identity.yaml`
+  declares `ono.env.set` with `output: ono.action-result/1`; the builtin answers no value and
+  refuses to be a pipeline stage (`set env X 1 | to json` → `type.mismatch … cannot be a pipeline
+  stage`). Found by #236 while registering `set terminal sane` (`output: "null"`, ADR-1190). Exit:
+  the contract says `"null"`, or the builtin answers the action result, with a contract test.
+- **A note after a program's unterminated output starts on the program's line.** An opaque action
+  whose program writes `CHILD-OUT` without a newline is followed by `CHILD-OUTnote: PREPARE …`
+  (`apply`'s Appendix E.4 summary, `change/lifecycle.rs::report_progress`); issue #132 moved the
+  prompt to a fresh line in this case, the reporter's notes were not. Found by #236's progress
+  tests. Exit: the notes start on a fresh line where the cursor is not in the first column.
 - **Settings reserved, not wired** (ADR-1170): `render.density` (#230/#232),
   `completion.guidance` (#232). `render.progress` and `render.reduced_motion` are read by the
   progress line since ADR-1186.
