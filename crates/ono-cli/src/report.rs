@@ -241,12 +241,15 @@ impl Reporter {
 /// several lines is several `say!`s.
 ///
 /// For dialogue that carries no styling of its own; a styled line goes through a [`Reporter`].
+/// Only the package dialogues speak this way, so the core build, which has none, leaves it out.
+#[cfg(feature = "kuang")]
 macro_rules! say {
     ($($argument:tt)*) => {{
         let text = format!($($argument)*);
         ono_core::diagnostic!("{}", ono_render::sanitise(&text));
     }};
 }
+#[cfg(feature = "kuang")]
 pub(crate) use say;
 
 /// How many of a refusal's listed candidates reach the terminal.

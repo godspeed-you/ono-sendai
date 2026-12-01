@@ -306,10 +306,6 @@ gh issue list --label class-c    # the large ones, a tranche each
   writes a refusal's census metadata as `key: value` lines and an error's `help`/`target` fields
   with the same shape (ADR-1236); no census key uses either name today. Exit: `spec-check` refuses
   those two names in `refusals.yaml` `explains`.
-- **The core build warns about an unused `say!` macro.** `cargo clippy -p ono-cli
-  --no-default-features --features core -- -D warnings` fails on `crates/ono-cli/src/report.rs`
-  `say` (pre-existing; the gate lints `--all-features` only). Exit: the macro gated with the
-  features that use it.
 
 **Found by the `plugin_concurrency` hang investigation (2026-12-01, `implementation-v070-rich`).**
 
