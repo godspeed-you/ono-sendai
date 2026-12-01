@@ -192,6 +192,12 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   branch `implementation-v070-introspect`. Files: `crates/ono-core/src/trace.rs`,
   `crates/ono-cli/src/{presentation,introspection,sink,terminal}.rs`, `crates/ono-render/src/table.rs`
   (`Layout::budget`), cases 555–556, ADR-1266 … ADR-1271. Delivered on the branch; it awaits the merge.
+- [p-proof-v070 | 2026-12-01] v0.7 issue #239, the verification half: the §47 matrix rows still
+  open, tmux/screen/SSH (§46.3), hostile input across remote/plugin/agent text, and the §49/§50
+  scans — branch `implementation-v070-proof`. Files: `xtask/tests/{presentation_evidence,architecture}.rs`,
+  `crates/ono-cli/tests/{multiplexer_pty,presentation_pty,presentation,presentation_security}.rs`,
+  `crates/ono-testkit/src/screen.rs`, `crates/ono-cli/src/live.rs`, `docker/Dockerfile`, cases
+  557–558, ADR-1276 … ADR-1290.
 
 ## What is left, and why
 
