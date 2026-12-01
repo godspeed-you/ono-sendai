@@ -1314,58 +1314,33 @@ impl Layout {
         rich: Rich,
         paint: Option<Paint<'_>>,
     ) -> Vec<String> {
-        let alarmed = with_alarms_protected(table, rows);
-        let table = alarmed.as_ref().unwrap_or(table);
-        let keys: Vec<bool> = (0..table.columns.len())
-            .map(|index| is_key(table, index))
-            .collect();
         if rows.len() == 1 && omitted == 0 && table.columns.len() > 1 {
             let pairs: Vec<(String, Cell, bool)> = table
                 .columns
                 .iter()
-                .zip(&keys)
-                .map(|(column, key)| (column.label().to_owned(), *key))
+                .enumerate()
+                .map(|(index, column)| (column.label().to_owned(), is_key(table, index)))
                 .zip(rows[0].iter().cloned())
                 .map(|((label, key), cell)| (label, cell, key))
                 .collect();
             return self.rich_record(&pairs, paint);
         }
-        let kept = self.kept_columns(table, rows, rich);
-        let projected = Table {
-            columns: kept
-                .iter()
-                .map(|index| table.columns[*index].clone())
-                .collect(),
-            rows: Vec::new(),
-            withheld: 0,
-        };
-        let projected_keys: Vec<bool> = kept.iter().map(|index| keys[*index]).collect();
-        let projected_rows: Vec<Vec<Cell>> = rows
-            .iter()
-            .map(|row| {
-                kept.iter()
-                    .map(|index| row.get(*index).cloned().unwrap_or_else(|| Cell::new("")))
-                    .collect()
-            })
-            .collect();
-        let fitted = self
-            .rich_widths(&projected, &projected_rows, &projected_keys)
-            .and_then(|widths| {
-                let shown = cut_keys(&projected_rows, &widths, &projected_keys);
-                (!draws_two_rows_alike(&projected_rows, &shown, &widths)).then_some((widths, shown))
-            });
-        let mut lines = match fitted {
-            Some((widths, shown)) => self.render_table(&projected, &shown, &widths, paint),
+        let projection = self.rich_projection(table, rows, rich);
+        let table = &projection.table;
+        let kept = &projection.budget.kept;
+        let mut lines = match &projection.fitted {
+            Some((widths, shown)) => self.render_table(&projection.projected, shown, widths, paint),
             None => {
                 let mut lines = Vec::new();
-                for row in &projected_rows {
+                for row in &projection.rows {
                     if !lines.is_empty() {
                         lines.push(String::new());
                     }
-                    let pairs: Vec<(String, Cell, bool)> = projected
+                    let pairs: Vec<(String, Cell, bool)> = projection
+                        .projected
                         .columns
                         .iter()
-                        .zip(&projected_keys)
+                        .zip(&projection.keys)
                         .zip(row.iter().cloned())
                         .map(|((column, key), cell)| (column.label().to_owned(), cell, *key))
                         .collect();
@@ -1434,9 +1409,56 @@ impl Layout {
         lines
     }
 
-    /// The indices of the columns a rich table keeps, in their own order.
-    fn kept_columns(&self, table: &Table, rows: &[Vec<Cell>], rich: Rich) -> Vec<usize> {
-        self.column_budget(table, rows, rich).kept
+    /// The rich projection of more than one row: the columns kept and why the others went, with
+    /// every column holding an alarm protected (ADR-1253), and the widths and cut cells of the
+    /// table drawn — or `None` there, where the records stack because no table fits or a cut
+    /// would draw two different rows alike (ADR-1246). [`render_rich`](Self::render_rich) draws
+    /// it and [`budget`](Self::budget) reports it, so the two cannot disagree.
+    fn rich_projection(&self, table: &Table, rows: &[Vec<Cell>], rich: Rich) -> RichProjection {
+        let table = with_alarms_protected(table, rows).unwrap_or_else(|| Table {
+            columns: table.columns.clone(),
+            rows: Vec::new(),
+            withheld: 0,
+        });
+        let budget = self.column_budget(&table, rows, rich);
+        let projected = Table {
+            columns: budget
+                .kept
+                .iter()
+                .map(|index| table.columns[*index].clone())
+                .collect(),
+            rows: Vec::new(),
+            withheld: 0,
+        };
+        let keys: Vec<bool> = budget
+            .kept
+            .iter()
+            .map(|index| is_key(&table, *index))
+            .collect();
+        let projected_rows: Vec<Vec<Cell>> = rows
+            .iter()
+            .map(|row| {
+                budget
+                    .kept
+                    .iter()
+                    .map(|index| row.get(*index).cloned().unwrap_or_else(|| Cell::new("")))
+                    .collect()
+            })
+            .collect();
+        let fitted = self
+            .rich_widths(&projected, &projected_rows, &keys)
+            .and_then(|widths| {
+                let shown = cut_keys(&projected_rows, &widths, &keys);
+                (!draws_two_rows_alike(&projected_rows, &shown, &widths)).then_some((widths, shown))
+            });
+        RichProjection {
+            table,
+            budget,
+            projected,
+            keys,
+            rows: projected_rows,
+            fitted,
+        }
     }
 
     /// The columns a rich table keeps, in their own order, and why each of the others went: the
@@ -1853,6 +1875,22 @@ struct ColumnBudget {
     for_width: Vec<usize>,
 }
 
+/// What the rich projection of more than one row decided (ADR-1246, ADR-1253).
+struct RichProjection {
+    /// The table's columns, those holding an alarm protected.
+    table: Table,
+    /// The columns kept and why the others went, by index into `table`.
+    budget: ColumnBudget,
+    /// The kept columns.
+    projected: Table,
+    /// Whether each kept column tells the object apart.
+    keys: Vec<bool>,
+    /// The rows, kept columns only, uncut.
+    rows: Vec<Vec<Cell>>,
+    /// The widths and the rows as a table draws them, or `None` where the records stack.
+    fitted: Option<(Vec<usize>, Vec<Vec<Cell>>)>,
+}
+
 impl Layout {
     /// What this layout decides when it draws `values` as `descriptor` says at `presentation`
     /// (v0.7 §5.8, §9.4, §14.2, §15.2–§15.4; ADR-1267): the arrangement, the columns kept, those
@@ -1901,7 +1939,8 @@ impl Layout {
             .max_rows
             .unwrap_or(table.rows.len())
             .min(table.rows.len());
-        let omitted = table.rows.len() - shown;
+        // A display preview builds only the rows it shows and counts the rest (ADR-1241).
+        let omitted = table.rows.len() + table.withheld - shown;
         let marked = marked_rows(&table.rows[..shown], paint);
         let rows = marked.as_deref().unwrap_or(&table.rows[..shown]);
         let natural = |columns: &[usize], index: usize| {
@@ -1931,31 +1970,10 @@ impl Layout {
         if rows.len() == 1 && omitted == 0 && table.columns.len() > 1 {
             return WidthBudget::of(Arrangement::Record, names(&every));
         }
-        let decided = self.column_budget(table, rows, rich);
-        let projected = Table::new(
-            decided
-                .kept
-                .iter()
-                .map(|index| table.columns[*index].clone())
-                .collect(),
-        );
-        let projected_rows: Vec<Vec<Cell>> = rows
-            .iter()
-            .map(|row| {
-                decided
-                    .kept
-                    .iter()
-                    .map(|index| row.get(*index).cloned().unwrap_or_else(|| Cell::new("")))
-                    .collect()
-            })
-            .collect();
-        let keys: Vec<bool> = decided
-            .kept
-            .iter()
-            .map(|index| is_key(table, *index))
-            .collect();
-        let mut budget = match self.rich_widths(&projected, &projected_rows, &keys) {
-            Some(widths) => {
+        let projection = self.rich_projection(table, rows, rich);
+        let decided = &projection.budget;
+        let mut budget = match &projection.fitted {
+            Some((widths, _)) => {
                 let cut: Vec<usize> = (0..widths.len())
                     .filter(|index| widths[*index] < natural(&decided.kept, *index))
                     .map(|index| decided.kept[index])

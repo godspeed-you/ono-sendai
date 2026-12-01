@@ -261,3 +261,132 @@ fn should_keep_every_column_of_the_plain_projection_and_name_what_it_cuts() {
     assert_eq!(budget.cut(), words(&["target"]), "{budget:?}");
     assert_eq!(Arrangement::Lines.name(), "lines");
 }
+
+/// Every line the same layout draws.
+fn drawing(layout: &Layout, values: &[Value]) -> Vec<String> {
+    layout.render_described_styled(
+        &Renderer::in_zone(TimeZone::UTC),
+        values,
+        &PresentationDescriptor::compile(values, &Request::new()),
+        &Theme::default(),
+        Presentation::Plain,
+    )
+}
+
+/// A step whose `status` says, by its role, that it failed (ADR-1253).
+fn checked_step(id: i128, target: &str, status: &str) -> Value {
+    let schema = Arc::new(
+        Schema::builder(SchemaId::new("ono.test.checked-step", 1), "CheckedStep")
+            .field(FieldDef::new("id", FieldType::Int).required())
+            .field(FieldDef::new("action", FieldType::String).required())
+            .field(FieldDef::new("target", FieldType::Path).required())
+            .field(FieldDef::new("owner", FieldType::String).nullable())
+            .field(
+                FieldDef::new("risk", FieldType::enumeration(&["LOW", "HIGH"]))
+                    .with_annotation(Annotation::Risk),
+            )
+            .field(
+                FieldDef::new("status", FieldType::enumeration(&["ok", "failed"]))
+                    .with_role("ok", "ui.success")
+                    .with_role("failed", "ui.danger"),
+            )
+            .identity(["id"])
+            .default_view(["id", "action", "target", "owner", "status"])
+            .label(["{action} {target}"])
+            .build()
+            .expect("a valid schema"),
+    );
+    let builder = RecordValue::builder(
+        Arc::clone(&schema),
+        Provenance::local("test", schema.id().clone()),
+    )
+    .set("id", Value::Int(id))
+    .expect("id")
+    .set("action", Value::string("restart"))
+    .expect("action")
+    .set(
+        "target",
+        Value::Path(std::path::PathBuf::from(target).into()),
+    )
+    .expect("target")
+    .set("owner", Value::string("operations"))
+    .expect("owner")
+    .set("risk", Value::string("LOW"))
+    .expect("risk")
+    .set("status", Value::string(status))
+    .expect("status");
+    Value::Record(Arc::new(builder.build()))
+}
+
+#[test]
+fn should_report_a_table_where_a_display_preview_draws_one_row_of_many() {
+    // §15.5, ADR-1241: under a display preview the table holds the rows it shows and counts the
+    // rest. One row shown of three is still a table with a preview line — not §14.2's compact
+    // record of one object — and the report says what is drawn.
+    let values = tasks();
+    let layout = rich(120).max_rows(1);
+    let lines = drawing(&layout, &values);
+    assert!(
+        lines.iter().any(|line| line.starts_with("showing 1 of 3")),
+        "the drawing is a preview of a table: {lines:?}"
+    );
+    let budget = budget(&layout, &values, &[]);
+    assert_eq!(budget.arrangement(), Arrangement::Table, "{budget:?}");
+    assert_eq!(budget.kept(), drawn(&layout, &values, &[]), "{budget:?}");
+}
+
+#[test]
+fn should_keep_a_column_holding_a_failure_in_the_report_as_in_the_drawing() {
+    // ADR-1253: a column a shown row of which holds a failure ranks with safety state — never
+    // dropped, never cut. The report keeps it where the drawing does.
+    let values = vec![
+        checked_step(1, "/etc/nginx/nginx.conf", "ok"),
+        checked_step(
+            2,
+            "/var/lib/postgresql/16/main/postgresql.auto.conf",
+            "failed",
+        ),
+        checked_step(3, "/srv/www", "ok"),
+    ];
+    for width in [40, 59, 60, 79, 80] {
+        let budget = budget(&rich(width), &values, &[]);
+        let headers = drawn(&rich(width), &values, &[]);
+        assert!(
+            headers.iter().any(|header| header == "status"),
+            "{width}: the drawing keeps the failed status: {headers:?}"
+        );
+        assert_eq!(budget.kept(), headers, "{width}: {budget:?}");
+        assert!(
+            !budget.cut().iter().any(|cut| cut == "status"),
+            "{width}: a failure is never cut: {budget:?}"
+        );
+    }
+}
+
+#[test]
+fn should_report_stacked_where_a_cut_would_draw_two_rows_alike() {
+    // §15.3, ADR-1246: where cutting would draw two different rows as the same line, the records
+    // stack. The report says so rather than naming a table nobody sees.
+    let values = vec![
+        step(
+            1,
+            "/var/lib/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/x.conf",
+            "LOW",
+            "PROTECTED",
+        ),
+        step(
+            1,
+            "/var/lib/aaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaa/x.conf",
+            "LOW",
+            "PROTECTED",
+        ),
+    ];
+    let layout = rich(80);
+    let lines = drawing(&layout, &values);
+    let budget = budget(&layout, &values, &[]);
+    assert!(
+        !lines[0].starts_with("ID "),
+        "the drawing stacks the two records: {lines:?}"
+    );
+    assert_eq!(budget.arrangement(), Arrangement::Stacked, "{budget:?}");
+}
