@@ -390,8 +390,9 @@ pub fn node(tree: &Json) -> Node {
                 .and_then(Json::as_array)
                 .map(|tabs| tabs.iter().collect())
                 .unwrap_or_default();
-            let active = index(tree, "selected")
-                .or_else(|| index(tree, "active"))
+            // `active`, as the host read it before (ADR-1174 decision 2); `selected` is not a
+            // field of Tabs (R-REV item 11).
+            let active = index(tree, "active")
                 .unwrap_or(0)
                 .min(tabs.len().saturating_sub(1));
             Node::Tabs {

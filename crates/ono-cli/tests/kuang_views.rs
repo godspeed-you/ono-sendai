@@ -457,3 +457,22 @@ fn should_parse_a_package_tree_into_the_host_tree() {
     assert_eq!(parsed, ono_render::CONTRACT_COMPONENTS);
     assert!(trees.iter().all(|tree| !node(tree).is_host_only()));
 }
+
+#[test]
+fn should_open_the_tab_a_package_names_active() {
+    // ADR-1174 decision 2: the host reads `Tabs.active`, as v0.6.6 did. R-REV item 11: a
+    // `selected` beside it was read first. A package's `selected` is not a field of Tabs.
+    let tabs = json!({
+        "component": "Tabs",
+        "active": 1,
+        "selected": 0,
+        "tabs": [
+            {"title": "one", "body": {"component": "Text", "text": "first body"}},
+            {"title": "two", "body": {"component": "Text", "text": "second body"}},
+        ],
+    });
+    let ono_render::Node::Tabs { active, .. } = node(&tabs) else {
+        panic!("tabs");
+    };
+    assert_eq!(active, 1, "the active tab is the one `active` names");
+}
