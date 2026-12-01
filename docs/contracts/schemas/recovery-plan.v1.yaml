@@ -117,6 +117,7 @@ fields:
       remaining assets and the exact partial state are preserved (Appendix F).
   risk:
     type: enum
+    roles: {moderate: ui.risk, high: ui.risk, critical: ui.risk, unknown: ui.unknown}
     annotation: risk
     required: true
     values: [low, moderate, high, critical, unknown]

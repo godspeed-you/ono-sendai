@@ -26,11 +26,21 @@ use ono_value::{ByteSize, MapValue, RecordValue, Value};
 pub(crate) trait Fields {
     /// The value stored under `name`, where there is one.
     fn field(&self, name: &str) -> Option<&Value>;
+
+    /// The schema the fields are declared by, where they are a record's; an anonymous map has
+    /// none, and so no contract to read a role from.
+    fn schema(&self) -> Option<&std::sync::Arc<ono_value::Schema>> {
+        None
+    }
 }
 
 impl Fields for RecordValue {
     fn field(&self, name: &str) -> Option<&Value> {
         self.get(name)
+    }
+
+    fn schema(&self) -> Option<&std::sync::Arc<ono_value::Schema>> {
+        Some(RecordValue::schema(self))
     }
 }
 
@@ -56,6 +66,32 @@ impl Fields for Item {
             Item::Map(map) => map.get(name),
         }
     }
+
+    fn schema(&self) -> Option<&std::sync::Arc<ono_value::Schema>> {
+        match self {
+            Item::Record(record) => Some(record.schema()),
+            Item::Map(_) => None,
+        }
+    }
+}
+
+/// The role `value` of `field` plays, as the contract of `source`'s schema declares it under
+/// `roles` (ADR-1157 decision 4, ADR-1133): keyed by (contract, field, value), never by the bare
+/// word, and read from the schema the record carries or the built-in contract of its id.
+///
+/// A field the contract gives no role, a value it does not list and an anonymous map all play
+/// none — ordinary text, which is what keeps routine output quiet (v0.7 §44.2).
+pub(crate) fn role(source: &dyn Fields, field: &str, value: &str) -> ono_render::Token {
+    source
+        .schema()
+        .map(ono_value::presentation_of)
+        .and_then(|schema| {
+            schema
+                .field(field)
+                .and_then(|declared| declared.role_of(value))
+                .and_then(ono_render::Token::from_name)
+        })
+        .unwrap_or(ono_render::Token::Foreground)
 }
 
 /// A text field, with its control characters neutralised (v0.2 §49, ADR-0015 T1).

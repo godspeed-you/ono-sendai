@@ -21,12 +21,13 @@
 //! [`recovery_asset_block`] states it on its own line rather than leaving the reader to infer it
 //! from the word "snapshot".
 
+use ono_render::{Cell, Token};
 use ono_value::RecordValue;
 
 use crate::symbols::{Charset, Symbol};
 use crate::{
-    Item, compact_duration, counted, display_width, duration_seconds, fit, flag, heading, items,
-    join_fitted, labelled, nested, strings, text,
+    Item, cells, compact_duration, counted, display_width, duration_seconds, fit, fit_cell, flag,
+    items, join_fitted, labelled, nested, role, strings, text, texts,
 };
 
 /// The heading every exclusion list carries, so a reader can find it by eye (Appendix E.8).
@@ -55,29 +56,36 @@ pub fn protection_block(
     width: usize,
     charset: Charset,
 ) -> Vec<String> {
-    let mut lines = vec![fit(
-        &format!("  {}", level_line(plan, charset, true)),
-        width,
-    )];
+    texts(protection_cells(plan, assets, width, charset))
+}
+
+/// [`protection_block`], with the role each level, mark and asset fact plays (ADR-1238).
+pub(crate) fn protection_cells(
+    plan: &RecordValue,
+    assets: &[RecordValue],
+    width: usize,
+    charset: Charset,
+) -> Vec<Cell> {
+    let mut lines = vec![level_cell(level_line(plan, charset, true), width)];
     for asset in assets {
-        lines.push(String::new());
-        lines.push(fit(&format!("  {}", asset_title(asset)), width));
+        lines.push(Cell::new(""));
+        lines.push(Cell::new(fit(&format!("  {}", asset_title(asset)), width)));
         for line in asset_facts(asset, charset) {
-            lines.push(fit(&format!("  {line}"), width));
+            lines.push(fit_cell(line.prefixed("  "), width));
         }
     }
     let rows = items(plan, "protection");
     if !rows.is_empty() {
-        lines.push(String::new());
+        lines.push(Cell::new(""));
         // §10.3's matrix has one row per mutation domain and says what each one reached, which
         // is `UNPROTECTED` as often as anything else. Heading it `covered` labelled a column of
         // `UNPROTECTED` rows as coverage — §2.5's overstatement, written by the renderer rather
         // than by the engine.
-        lines.push("  by domain".to_owned());
+        lines.push(Cell::new("  by domain"));
         lines.extend(matrix_rows(&rows, 4, width, charset));
-        lines.extend(not_protected_by(&rows, 2, width));
+        lines.extend(cells(not_protected_by(&rows, 2, width)));
     }
-    lines.push(String::new());
+    lines.push(Cell::new(""));
     lines.extend(exclusion_rows(plan, 2, width, charset));
     lines
 }
@@ -88,22 +96,19 @@ pub fn protection_block(
 /// the exclusions, because a matrix without them is the summary §10.3 forbids.
 #[must_use]
 pub fn coverage_matrix(plan: &RecordValue, width: usize, charset: Charset) -> Vec<String> {
-    let mut lines = vec![fit(
-        &format!("  {}", level_line(plan, charset, true)),
-        width,
-    )];
-    lines.push(String::new());
-    lines.push("coverage".to_owned());
+    let mut lines = vec![level_cell(level_line(plan, charset, true), width)];
+    lines.push(Cell::new(""));
+    lines.push(Cell::new("coverage"));
     let rows = items(plan, "protection");
     if rows.is_empty() {
-        lines.push(fit("  no domain was analysed", width));
+        lines.push(Cell::new(fit("  no domain was analysed", width)));
     } else {
         lines.extend(matrix_rows(&rows, 2, width, charset));
-        lines.extend(not_protected_by(&rows, 0, width));
+        lines.extend(cells(not_protected_by(&rows, 0, width)));
     }
-    lines.push(String::new());
+    lines.push(Cell::new(""));
     lines.extend(exclusion_rows(plan, 0, width, charset));
-    lines
+    texts(lines)
 }
 
 /// §13.4's `NOT PROTECTED BY`: the enclosing objects whose snapshot would not reach a row's domain.
@@ -141,19 +146,29 @@ fn not_protected_by(rows: &[Item], indent: usize, width: usize) -> Vec<String> {
 /// rule: an asset with no `validation` is shown in the state it is actually in.
 #[must_use]
 pub fn recovery_asset_block(asset: &RecordValue, width: usize, charset: Charset) -> Vec<String> {
-    let mut lines = vec![fit(&asset_title(asset).to_uppercase(), width)];
+    texts(recovery_asset_cells(asset, width, charset))
+}
+
+/// [`recovery_asset_block`], with the role each fact plays (v0.7 §23.5, ADR-1238).
+#[must_use]
+pub fn recovery_asset_cells(asset: &RecordValue, width: usize, charset: Charset) -> Vec<Cell> {
+    let mut lines = vec![Cell::new(fit(&asset_title(asset).to_uppercase(), width))];
     for line in asset_facts(asset, charset) {
-        lines.push(fit(&line, width));
+        lines.push(fit_cell(line, width));
     }
-    heading(&mut lines, "excluded");
+    lines.push(Cell::new(""));
+    lines.push(Cell::new("excluded"));
     let exclusions = items(asset, "exclusions");
     if exclusions.is_empty() {
-        lines.push(fit("  no exclusion was recorded for this asset", width));
+        lines.push(Cell::new(fit(
+            "  no exclusion was recorded for this asset",
+            width,
+        )));
     }
     for exclusion in &exclusions {
         let subject = text(exclusion, "subject").unwrap_or_else(|| "unnamed".to_owned());
         let reason = text(exclusion, "reason").unwrap_or_default();
-        lines.push(fit(&labelled(&subject, &reason, LABEL), width));
+        lines.push(Cell::new(fit(&labelled(&subject, &reason, LABEL), width)));
     }
     lines
 }
@@ -183,7 +198,13 @@ pub(crate) fn coverage_summary(
     );
     let head = crate::column_pair(
         "protection",
-        &format!("{}  {counts}", level_line(plan, charset, false)),
+        &format!(
+            "{}  {counts}",
+            level_line(plan, charset, false)
+                .into_iter()
+                .map(|(text, _)| text)
+                .collect::<String>()
+        ),
         label,
     );
     let exclusions: Vec<String> = items(plan, "coverage_exclusions")
@@ -207,21 +228,40 @@ pub(crate) fn coverage_summary(
     ]
 }
 
-/// `PROTECTED <->` — the word §10.2 spells and the mark §20.3 gives it, read off the record.
+/// A level line of the block, indented, the level word playing its role.
+fn level_cell(segments: Vec<(String, Token)>, width: usize) -> Cell {
+    let mut line = vec![("  ".to_owned(), Token::Foreground)];
+    line.extend(segments);
+    fit_cell(Cell::styled(line), width)
+}
+
+/// `PROTECTED <->` — the word §10.2 spells and the mark §20.3 gives it, read off the record, the
+/// word playing the role its contract gives it (v0.7 §14.6, §23.5; ADR-1238).
 ///
 /// Private, and it stays private: this is the badge Appendix E.8 forbids, and the only callers
 /// are the functions above, each of which emits the exclusions in the same breath.
-fn level_line(plan: &RecordValue, charset: Charset, consistency: bool) -> String {
-    let level = text(plan, "protection_level").unwrap_or_else(|| "unknown".to_owned());
+///
+/// A plan that carries no `protection_level` shows no level: it says so in words, and no mark or
+/// consistency is drawn beside a level nobody stated (v0.7 §1.5, ADR-1238).
+fn level_line(plan: &RecordValue, charset: Charset, consistency: bool) -> Vec<(String, Token)> {
+    let Some(level) = text(plan, "protection_level") else {
+        return vec![(
+            "no protection level was recorded".to_owned(),
+            Token::Foreground,
+        )];
+    };
     let mark = Symbol::for_protection(&level).glyph(charset);
-    let mut line = format!("{} {mark}", level_word(&level));
+    let mut tail = format!(" {mark}");
     // The weakest consistency any covering row claims. §11.3's classes are not interchangeable and
     // Appendix D.7 forbids inventing cross-mechanism atomicity, so the weakest is the only honest
     // one to print beside a plan-level word.
     if consistency && let Some(class) = weakest_consistency(plan) {
-        line.push_str(&format!("  {class}"));
+        tail.push_str(&format!("  {class}"));
     }
-    line
+    vec![
+        (level_word(&level), role(plan, "protection_level", &level)),
+        (tail, Token::Foreground),
+    ]
 }
 
 /// §10.2 spells the plan-level words in upper case with underscores; the wire uses hyphens.
@@ -247,7 +287,7 @@ fn weakest_consistency(plan: &RecordValue) -> Option<String> {
 }
 
 /// One line per domain: what it needs, what covers it, and the mark that says which (§10.3).
-fn matrix_rows(rows: &[Item], indent: usize, width: usize, charset: Charset) -> Vec<String> {
+fn matrix_rows(rows: &[Item], indent: usize, width: usize, charset: Charset) -> Vec<Cell> {
     let pad = " ".repeat(indent);
     // Every column is as wide as its widest word plus a gap, rather than a number chosen against
     // the words that existed when it was written. `no-recovery-required` is twenty columns and
@@ -264,36 +304,47 @@ fn matrix_rows(rows: &[Item], indent: usize, width: usize, charset: Charset) -> 
     };
     let domain_column = column("domain", 20);
     let objective_column = column("objective", 16);
-    let protection_column = rows
-        .iter()
-        .filter_map(|row| text(row, "protection"))
-        .map(|value| display_width(&value))
-        .max()
-        .unwrap_or(0)
-        .max(13)
-        + 2;
+    let protection_column = column("protection", 13);
     rows.iter()
         .map(|row| {
             let domain = text(row, "domain").unwrap_or_else(|| "unknown".to_owned());
             let objective = text(row, "objective").unwrap_or_else(|| "unknown".to_owned());
-            let protection = text(row, "protection").unwrap_or_else(|| "unknown".to_owned());
+            let protection = text(row, "protection");
             // §2.4: an unmet requirement is marked as risk rather than left to the reader to
             // notice that one word in a column of similar words is the wrong one.
-            let mark = if flag(row, "required") && !flag(row, "satisfied") {
+            let unmet = flag(row, "required") && !flag(row, "satisfied");
+            let mark = if unmet {
                 Symbol::Risk
             } else {
-                Symbol::for_protection(&protection)
+                Symbol::for_protection(protection.as_deref().unwrap_or("unknown"))
             };
-            let mut line = format!(
-                "{pad}{domain:<domain_column$}{objective:<objective_column$}\
-                 {:<protection_column$}{}",
-                protection.to_uppercase(),
-                mark.glyph(charset),
-            );
+            let word = protection
+                .as_deref()
+                .map_or_else(|| "not recorded".to_owned(), str::to_uppercase);
+            let token = protection
+                .as_deref()
+                .map_or(Token::Foreground, |level| role(row, "protection", level));
+            let gap = " ".repeat(protection_column.saturating_sub(display_width(&word)));
+            let mut segments = vec![
+                (
+                    format!("{pad}{domain:<domain_column$}{objective:<objective_column$}"),
+                    Token::Foreground,
+                ),
+                (word, token),
+                (gap, Token::Foreground),
+                (
+                    mark.glyph(charset).to_owned(),
+                    if unmet {
+                        Token::Risk
+                    } else {
+                        Token::Foreground
+                    },
+                ),
+            ];
             if flag(row, "declared_irrelevant") {
-                line.push_str("  policy: irrelevant");
+                segments.push(("  policy: irrelevant".to_owned(), Token::Foreground));
             }
-            fit(&line, width)
+            fit_cell(Cell::styled(segments), width)
         })
         .collect()
 }
@@ -304,40 +355,45 @@ fn matrix_rows(rows: &[Item], indent: usize, width: usize, charset: Charset) -> 
 /// travel beside the class. An empty list is rendered as the sentence that it is empty: §10.5's
 /// rule that an unknown is never an empty string applies to a whole block as much as to a cell,
 /// and silence here would be read as a promise.
-fn exclusion_rows(
-    plan: &RecordValue,
-    indent: usize,
-    width: usize,
-    charset: Charset,
-) -> Vec<String> {
+fn exclusion_rows(plan: &RecordValue, indent: usize, width: usize, charset: Charset) -> Vec<Cell> {
     let pad = " ".repeat(indent);
-    let mut lines = vec![format!("{pad}{NOT_COVERED}")];
+    let mut lines = vec![Cell::new(format!("{pad}{NOT_COVERED}"))];
     let exclusions = items(plan, "coverage_exclusions");
     if exclusions.is_empty() {
-        lines.push(fit(
+        lines.push(Cell::new(fit(
             &format!("{pad}  no exclusion was recorded for this plan"),
             width,
-        ));
+        )));
         return lines;
     }
     for exclusion in &exclusions {
-        lines.push(fit(&exclusion_line(exclusion, &pad, charset), width));
+        lines.push(fit_cell(exclusion_line(exclusion, &pad, charset), width));
     }
     lines
 }
 
-/// `! active TCP sessions - a live session cannot be re-established` (§2.13, §20.3).
-fn exclusion_line(exclusion: &Item, pad: &str, charset: Charset) -> String {
-    let mark = if flag(exclusion, "irreversible") {
-        format!("{} ", Symbol::Risk.glyph(charset))
+/// `! active TCP sessions - a live session cannot be re-established` (§2.13, §20.3), the mark
+/// playing the risk role it stands for.
+fn exclusion_line(exclusion: &Item, pad: &str, charset: Charset) -> Cell {
+    let irreversible = flag(exclusion, "irreversible");
+    let mark = if irreversible {
+        Symbol::Risk.glyph(charset)
     } else {
-        String::new()
+        ""
     };
     let subject = text(exclusion, "subject").unwrap_or_else(|| "unnamed".to_owned());
-    match text(exclusion, "reason") {
-        Some(reason) => format!("{pad}  {mark}{subject} - {reason}"),
-        None => format!("{pad}  {mark}{subject}"),
+    let mut rest = match text(exclusion, "reason") {
+        Some(reason) => format!("{subject} - {reason}"),
+        None => subject,
+    };
+    if irreversible {
+        rest.insert(0, ' ');
     }
+    Cell::styled([
+        (format!("{pad}  "), Token::Foreground),
+        (mark.to_owned(), Token::Risk),
+        (rest, Token::Foreground),
+    ])
 }
 
 /// `proposed recovery asset` before it exists, `recovery asset` once it does (§2.1, §11.1).
@@ -350,7 +406,7 @@ fn asset_title(asset: &RecordValue) -> String {
 }
 
 /// The facts §13.8 prints about one asset, indented two under its title.
-fn asset_facts(asset: &RecordValue, charset: Charset) -> Vec<String> {
+fn asset_facts(asset: &RecordValue, charset: Charset) -> Vec<Cell> {
     let scope = nested(asset, "scope");
     let domain = scope
         .as_ref()
@@ -397,27 +453,69 @@ fn asset_facts(asset: &RecordValue, charset: Charset) -> Vec<String> {
     if let Some(covers) = covers.filter(|covers| !covers.is_empty()) {
         facts.push(labelled("covers", &covers.join(", "), LABEL));
     }
+    let mut facts = cells(facts);
     // §11.5 and §14.7: a local snapshot is a recovery point and not a backup, and the difference
     // is a fact the record carries rather than a caveat somebody remembered to add.
     if flag(asset, "shares_failure_domain") {
-        facts.push(labelled(
-            "",
-            &format!(
-                "{} shares the failure domain of what it protects",
-                Symbol::Risk.glyph(charset)
+        facts.push(Cell::styled([
+            (format!("  {}", " ".repeat(LABEL)), Token::Foreground),
+            (Symbol::Risk.glyph(charset).to_owned(), Token::Risk),
+            (
+                " shares the failure domain of what it protects".to_owned(),
+                Token::Foreground,
             ),
-            LABEL,
-        ));
+        ]));
     }
-    if nested(asset, "validation").is_none() {
-        facts.push(labelled(
+    match nested(asset, "validation") {
+        None => facts.push(crate::labelled_cell(
             "",
             &format!(
                 "{} no validation has confirmed it",
                 Symbol::Unknown.glyph(charset)
             ),
+            Token::Unknown,
             LABEL,
-        ));
+        )),
+        Some(validation) => facts.push(validated(&validation)),
     }
     facts
+}
+
+/// `validated     5 of 5 checks passed` — §11.4's checks, counted off the asset's own `validation`
+/// record, so a validated asset is compactly visible as one (v0.7 §23.5, ADR-1238).
+///
+/// The checks are the record's boolean fields, whatever they are called; a check that failed
+/// makes the line a warning, and the count says how many. Nothing is said about a check the record
+/// does not carry.
+fn validated(validation: &Item) -> Cell {
+    let checks: Vec<bool> = match validation {
+        Item::Map(map) => map
+            .iter()
+            .filter_map(|(_, value)| match value {
+                ono_value::Value::Bool(passed) => Some(*passed),
+                _ => None,
+            })
+            .collect(),
+        Item::Record(record) => record
+            .schema()
+            .fields()
+            .iter()
+            .filter_map(|field| match record.get(field.name()) {
+                Some(ono_value::Value::Bool(passed)) => Some(*passed),
+                _ => None,
+            })
+            .collect(),
+    };
+    let passed = checks.iter().filter(|passed| **passed).count();
+    let token = if passed == checks.len() {
+        Token::Success
+    } else {
+        Token::Warning
+    };
+    crate::labelled_cell(
+        "validated",
+        &format!("{passed} of {} checks passed", checks.len()),
+        token,
+        LABEL,
+    )
 }

@@ -175,22 +175,28 @@ pub fn impact_block(graph: &RecordValue, width: usize, charset: Charset) -> Vec<
 ///
 /// The `direct` row names objects because `ono.change-plan/1` carries `targets`; the rest are
 /// §9.5's counts, because the plan carries the summary and `impact <plan>` carries the graph.
-pub(crate) fn impact_rows(plan: &RecordValue, width: usize, charset: Charset) -> Vec<String> {
+pub(crate) fn impact_cells(
+    plan: &RecordValue,
+    width: usize,
+    charset: Charset,
+) -> Vec<ono_render::Cell> {
     let label = 14;
     let mut lines = Vec::new();
     let Some(summary) = crate::nested(plan, "impact_summary") else {
-        return vec![fit(
-            &labelled(
+        return vec![crate::fit_cell(
+            crate::labelled_cell(
                 "unknown",
                 &format!(
                     "{} the impact graph was not analysed",
                     Symbol::Unknown.glyph(charset)
                 ),
+                ono_render::Token::Unknown,
                 label,
             ),
             width,
         )];
     };
+    let mut lines_of = |line: String| lines.push(ono_render::Cell::new(line));
 
     let targets: Vec<String> = items(plan, "targets")
         .iter()
@@ -198,7 +204,7 @@ pub(crate) fn impact_rows(plan: &RecordValue, width: usize, charset: Charset) ->
         .collect();
     if targets.is_empty() {
         if let Some(direct) = count(&summary, "direct_targets").filter(|number| *number > 0) {
-            lines.push(fit(
+            lines_of(fit(
                 &labelled(
                     "direct",
                     &counted(direct, "direct target", "direct targets"),
@@ -209,7 +215,7 @@ pub(crate) fn impact_rows(plan: &RecordValue, width: usize, charset: Charset) ->
         }
     } else {
         let joined = join_fitted(&targets, width.saturating_sub(label + 2));
-        lines.push(fit(&labelled("direct", &joined, label), width));
+        lines_of(fit(&labelled("direct", &joined, label), width));
     }
 
     let related = phrase(
@@ -217,7 +223,7 @@ pub(crate) fn impact_rows(plan: &RecordValue, width: usize, charset: Charset) ->
         &[("dependents", "direct dependent", "direct dependents")],
     );
     if !related.is_empty() {
-        lines.push(fit(&labelled("related", &related, label), width));
+        lines_of(fit(&labelled("related", &related, label), width));
     }
     let possible = phrase(
         &summary,
@@ -231,7 +237,7 @@ pub(crate) fn impact_rows(plan: &RecordValue, width: usize, charset: Charset) ->
         ],
     );
     if !possible.is_empty() {
-        lines.push(fit(&labelled("possible", &possible, label), width));
+        lines_of(fit(&labelled("possible", &possible, label), width));
     }
 
     // §9.6: a boundary is named by what lies beyond it. It is not called external, because an
@@ -254,13 +260,21 @@ pub(crate) fn impact_rows(plan: &RecordValue, width: usize, charset: Charset) ->
         ));
     }
     let mark = Symbol::Unknown.glyph(charset);
-    let joined = if unknown.is_empty() {
-        "nothing was recorded as unknown".to_owned()
+    // The row says unknown in words either way; it plays the unknown role only where something
+    // is unknown (v0.7 §2 invariant 11, ADR-1238).
+    let (joined, token) = if unknown.is_empty() {
+        (
+            "nothing was recorded as unknown".to_owned(),
+            ono_render::Token::Foreground,
+        )
     } else {
-        join_fitted(&unknown, width.saturating_sub(label + 4))
+        (
+            join_fitted(&unknown, width.saturating_sub(label + 4)),
+            ono_render::Token::Unknown,
+        )
     };
-    lines.push(fit(
-        &labelled("unknown", &format!("{mark} {joined}"), label),
+    lines.push(crate::fit_cell(
+        crate::labelled_cell("unknown", &format!("{mark} {joined}"), token, label),
         width,
     ));
     lines
