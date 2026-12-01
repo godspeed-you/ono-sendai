@@ -307,9 +307,6 @@ did not close:
   escaped ESC. Escaping `\` waits until a cell is sanitised once (F1-ARC N1, three to four passes
   today, each allocating); ADR-1169 says why. Exit: sanitise once at `Cell`, then escape the
   backslash before `u{`.
-- **The session theme is cloned on every profile read** (F1-ARC S1/N1 perf; `terminal::current`,
-  per keystroke in `repl.rs`). Exit: an `Arc<Theme>` in the published state, with the
-  `xtask perf` keystroke figures before and after.
 - **`format table` lays out at a fixed 80 columns** (`REDIRECTED_WIDTH`, `ono-command`), not at a
   stated `COLUMNS` as ADR-0979 says every view does — a width question, not the preview bound
   ADR-1163 fixed. Exit: an ADR on whether a rendering value may depend on `COLUMNS`.
