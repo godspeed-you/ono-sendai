@@ -94,6 +94,8 @@ pub struct FieldPresentation {
     unit: Option<Unit>,
     roles: Vec<(String, Token)>,
     annotation: Option<Annotation>,
+    rank: usize,
+    labelled: bool,
 }
 
 impl FieldPresentation {
@@ -102,6 +104,8 @@ impl FieldPresentation {
             name: name.to_owned(),
             header: name.to_uppercase(),
             importance: Importance::Detail,
+            rank: usize::MAX,
+            labelled: false,
             align: Align::Left,
             width: WidthPolicy::Natural,
             truncation: Truncation::Marked,
@@ -127,6 +131,29 @@ impl FieldPresentation {
     #[must_use]
     pub fn importance(&self) -> Importance {
         self.importance
+    }
+
+    /// Where it stands when a narrow layout chooses which shown fields to keep: `0` is kept
+    /// longest (v0.7 §15.2, ADR-1171). Identity first, then safety and uncertainty state, then the
+    /// user's focus, then what the schema's labels name, then the rest in their shown order; a
+    /// field that is not shown ranks after every shown one.
+    #[must_use]
+    pub fn rank(&self) -> usize {
+        self.rank
+    }
+
+    /// Whether the schema's labels name it (`default_view.label`): it is how a person recognises
+    /// the object, so a layout cuts it for width rather than dropping it (ADR-1171).
+    #[must_use]
+    pub fn is_labelled(&self) -> bool {
+        self.labelled
+    }
+
+    /// Whether a narrow layout may never drop it: it identifies the object or carries safety or
+    /// uncertainty state (v0.7 §2 invariant 13, ADR-1171).
+    #[must_use]
+    pub fn is_protected(&self) -> bool {
+        self.importance == Importance::Primary || self.annotation.is_some()
     }
 
     /// How its values sit in a column: magnitudes end at the same column.
@@ -176,6 +203,7 @@ pub struct Request {
     columns: Option<Vec<String>>,
     hint: Option<ViewFamily>,
     density: Density,
+    focus: Vec<String>,
 }
 
 impl Request {
@@ -203,6 +231,22 @@ impl Request {
     #[must_use]
     pub fn hint(mut self, family: ViewFamily) -> Self {
         self.hint = Some(family);
+        self
+    }
+
+    /// The fields the user's own pipeline put in focus — the keys the values were last sorted
+    /// by (v0.7 §44.2 "user-requested focus", §38.2; ADR-1171). A narrow layout keeps them
+    /// after identity and safety state.
+    #[must_use]
+    pub fn focus<'a>(mut self, fields: impl IntoIterator<Item = &'a str>) -> Self {
+        self.focus = fields.into_iter().map(str::to_owned).collect();
+        self
+    }
+
+    /// How dense the presentation is to be (`render.density`, v0.7 §6.2 `density_hint`).
+    #[must_use]
+    pub fn density(mut self, density: Density) -> Self {
+        self.density = density;
         self
     }
 
@@ -272,7 +316,7 @@ impl PresentationDescriptor {
                 }
             }
         }
-        descriptor.rank();
+        descriptor.rank(&request.focus, schema.as_ref());
         descriptor
     }
 
@@ -379,8 +423,9 @@ impl PresentationDescriptor {
         }
     }
 
-    /// Identity first, then what is shown, then the rest (§6.2 importance).
-    fn rank(&mut self) {
+    /// Identity first, then what is shown, then the rest (§6.2 importance); and within the shown
+    /// fields the order a narrow layout keeps them in (§15.2, ADR-1171).
+    fn rank(&mut self, focus: &[String], schema: Option<&Arc<Schema>>) {
         for field in &mut self.fields {
             field.importance = if self.identity_fields.contains(&field.name) {
                 Importance::Primary
@@ -389,6 +434,51 @@ impl PresentationDescriptor {
             } else {
                 Importance::Detail
             };
+        }
+        // What the schema's own labels name is what a person recognises the object by
+        // (`default_view.label`, ADR-1157): `process/{pid} {name}` puts `name` beside the pid.
+        let labelled: Vec<String> = schema
+            .map(ono_value::presentation_of)
+            .map(|contract| {
+                contract
+                    .labels()
+                    .iter()
+                    .flat_map(|template| {
+                        ono_value::label_fields(template)
+                            .into_iter()
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let shown = &self.summary_fields;
+        let mut order: Vec<String> = Vec::new();
+        let candidates = shown
+            .iter()
+            .filter(|name| self.identity_fields.contains(name))
+            .chain(shown.iter().filter(|name| {
+                self.field(name)
+                    .is_some_and(FieldPresentation::is_protected)
+            }))
+            .chain(
+                focus
+                    .iter()
+                    .chain(labelled.iter())
+                    .filter(|name| shown.contains(name)),
+            )
+            .chain(shown.iter());
+        for name in candidates {
+            if !order.contains(name) {
+                order.push(name.clone());
+            }
+        }
+        for field in &mut self.fields {
+            field.labelled = labelled.contains(&field.name);
+            field.rank = order
+                .iter()
+                .position(|name| *name == field.name)
+                .unwrap_or(usize::MAX);
         }
     }
 

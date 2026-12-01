@@ -1,0 +1,811 @@
+//! Golden rich TTY output (v0.7 §9, §14, §15, §29, §33.2, §38.1, §38.2, §44, §47; ADR-1171).
+//!
+//! The rich projection is the capable terminal's view of the same values the plain renderer draws:
+//! the same descriptor, the same nodes, the same values behind every row. What changes is how the
+//! width is spent — the width tier's field set, columns dropped by the descriptor's ranks before a
+//! cell is cut, identity and safety state never dropped, one object as a compact record — and the
+//! glyphs it may use. These are presentation snapshots, never a data contract (spec §35.5): the
+//! time zone is fixed, nothing reads the clock, and the terminal is a capability record built
+//! from stated facts. Style roles are normalised to their `ui.*` names where a snapshot shows them.
+
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed precondition in a test should abort the test loudly"
+)]
+
+use std::sync::Arc;
+
+use jiff::tz::TimeZone;
+use ono_render::{
+    Color, ColorDepth, Density, Layout, Node, Preferences, Presentation, PresentationDescriptor,
+    Renderer, Request, Style, TerminalCapabilities, TerminalFacts, TerminalProfile, Theme, Token,
+    TreeNode, display_width,
+};
+use ono_value::{
+    Annotation, ByteSize, FieldDef, FieldType, Provenance, RecordValue, Schema, SchemaId, Unit,
+    Value,
+};
+
+mod support;
+use support::strip;
+
+/// The process of v0.7 §38.1: identity `pid` and `started`, labelled by `name`, shown as
+/// `pid name cpu memory`.
+fn process_schema() -> Arc<Schema> {
+    Arc::new(
+        Schema::builder(SchemaId::new("ono.test.process", 1), "Process")
+            .field(FieldDef::new("pid", FieldType::Int).required())
+            .field(FieldDef::new("started", FieldType::Timestamp).nullable())
+            .field(FieldDef::new("name", FieldType::String).required())
+            .field(
+                FieldDef::new("cpu", FieldType::Float)
+                    .nullable()
+                    .with_unit(Unit::Percent),
+            )
+            .field(FieldDef::new("memory", FieldType::ByteSize).nullable())
+            .identity(["pid", "started"])
+            .default_view(["pid", "name", "cpu", "memory"])
+            .label(["process/{pid} {name}", "{name}"])
+            .build()
+            .expect("a valid schema"),
+    )
+}
+
+fn process(pid: i128, name: &str, cpu: f64, memory: u128) -> Value {
+    let schema = process_schema();
+    let builder = RecordValue::builder(
+        Arc::clone(&schema),
+        Provenance::local("test", schema.id().clone()),
+    )
+    .set("pid", Value::Int(pid))
+    .expect("pid")
+    .set("name", Value::string(name))
+    .expect("name")
+    .set("cpu", Value::Float(cpu))
+    .expect("cpu")
+    .set("memory", Value::ByteSize(ByteSize::from_bytes(memory)))
+    .expect("memory");
+    Value::Record(Arc::new(builder.build()))
+}
+
+/// The three processes of §38.1.
+fn section_38() -> Vec<Value> {
+    vec![
+        process(3647, "claude-desktop", 18.1, 3_446_711_746),
+        process(2_573_964, "rustc", 82.0, 855_113_728),
+        process(1_719_281, "postgres", 4.2, 682_938_368),
+    ]
+}
+
+/// A change with a risk and a protection state the layout must never drop (§2 invariant 13), a
+/// long path it may cut, and two plain columns it may drop.
+fn change_schema() -> Arc<Schema> {
+    Arc::new(
+        Schema::builder(SchemaId::new("ono.test.step", 1), "Step")
+            .field(FieldDef::new("id", FieldType::Int).required())
+            .field(FieldDef::new("action", FieldType::String).required())
+            .field(FieldDef::new("target", FieldType::Path).required())
+            .field(FieldDef::new("owner", FieldType::String).nullable())
+            .field(FieldDef::new("note", FieldType::String).nullable())
+            .field(
+                FieldDef::new(
+                    "risk",
+                    FieldType::enumeration(&["LOW", "MEDIUM", "HIGH", "UNKNOWN"]),
+                )
+                .with_annotation(Annotation::Risk),
+            )
+            .field(
+                FieldDef::new(
+                    "protection",
+                    FieldType::enumeration(&["PROTECTED", "PARTIALLY_PROTECTED", "UNPROTECTED"]),
+                )
+                .with_annotation(Annotation::Protection),
+            )
+            .field(
+                FieldDef::new("status", FieldType::enumeration(&["ok", "failed"]))
+                    .with_role("ok", "ui.success")
+                    .with_role("failed", "ui.danger"),
+            )
+            .identity(["id"])
+            .default_view(["id", "action", "target", "owner", "note", "status"])
+            .label(["{action} {target}"])
+            .build()
+            .expect("a valid schema"),
+    )
+}
+
+fn step(id: i128, target: &str, risk: &str, protection: &str, status: &str) -> Value {
+    let schema = change_schema();
+    let builder = RecordValue::builder(
+        Arc::clone(&schema),
+        Provenance::local("test", schema.id().clone()),
+    )
+    .set("id", Value::Int(id))
+    .expect("id")
+    .set("action", Value::string("restart"))
+    .expect("action")
+    .set(
+        "target",
+        Value::Path(std::path::PathBuf::from(target).into()),
+    )
+    .expect("target")
+    .set("owner", Value::string("operations"))
+    .expect("owner")
+    .set("note", Value::Null)
+    .expect("note")
+    .set("risk", Value::string(risk))
+    .expect("risk")
+    .set("protection", Value::string(protection))
+    .expect("protection")
+    .set("status", Value::string(status))
+    .expect("status");
+    Value::Record(Arc::new(builder.build()))
+}
+
+fn steps() -> Vec<Value> {
+    vec![
+        step(1, "/etc/nginx/nginx.conf", "LOW", "PROTECTED", "ok"),
+        step(
+            2,
+            "/var/lib/postgresql/16/main/postgresql.auto.conf",
+            "HIGH",
+            "PARTIALLY_PROTECTED",
+            "failed",
+        ),
+        step(3, "/srv/www", "UNKNOWN", "UNPROTECTED", "ok"),
+    ]
+}
+
+/// The widths and heights of the §47 matrix.
+const WIDTHS: [usize; 7] = [40, 59, 60, 79, 80, 120, 200];
+const HEIGHTS: [usize; 3] = [10, 24, 50];
+
+/// The profile of a terminal `width` by `height`, stated as a capability record is (ADR-1141).
+fn profile(width: usize, height: usize, environment: &[(&str, &str)]) -> TerminalProfile {
+    let facts = TerminalFacts {
+        stdin_is_tty: true,
+        stdout_is_tty: true,
+        stderr_is_tty: true,
+        interactive: true,
+        size: Some((width, height)),
+    };
+    let mut environment = environment.to_vec();
+    environment.push(("LANG", "C.UTF-8"));
+    TerminalProfile::derive(
+        &TerminalCapabilities::detect(facts, &environment),
+        &Preferences::default(),
+    )
+}
+
+fn rich_profile(width: usize) -> TerminalProfile {
+    profile(width, 24, &[("TERM", "xterm-256color")])
+}
+
+/// The descriptor of `values`, with `focus` as the user's sort keys.
+fn described(values: &[Value], focus: &[&str]) -> PresentationDescriptor {
+    PresentationDescriptor::compile(values, &Request::new().focus(focus.iter().copied()))
+}
+
+/// What a terminal with `profile` shows, coloured as its presentation allows.
+fn shown(values: &[Value], focus: &[&str], profile: &TerminalProfile) -> Vec<String> {
+    Layout::for_profile(profile).render_described_styled(
+        &Renderer::in_zone(TimeZone::UTC),
+        values,
+        &described(values, focus),
+        &Theme::default().with_depth(profile.color_depth()),
+        profile.stdout(),
+    )
+}
+
+/// The same, without escape sequences: what the eye reads.
+fn read(values: &[Value], focus: &[&str], profile: &TerminalProfile) -> Vec<String> {
+    shown(values, focus, profile)
+        .iter()
+        .map(|line| strip(line))
+        .collect()
+}
+
+/// What the plain renderer gives a pipe at `width`.
+fn plain(values: &[Value], width: usize) -> Vec<String> {
+    Layout::new(width).render_described_styled(
+        &Renderer::in_zone(TimeZone::UTC),
+        values,
+        &described(values, &[]),
+        &Theme::default(),
+        Presentation::Pipe,
+    )
+}
+
+fn headers(lines: &[String]) -> Vec<String> {
+    lines
+        .first()
+        .map(|line| line.split_whitespace().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn should_render_the_same_values_richer_at_a_capable_terminal() {
+    // §38.1: a wide terminal shows the default field set.
+    let values = section_38();
+    assert_eq!(
+        read(&values, &["memory"], &rich_profile(120)),
+        [
+            "    PID  NAME              CPU      MEMORY",
+            "   3647  claude-desktop  18.1%    3.21 GiB",
+            "2573964  rustc           82.0%  815.50 MiB",
+            "1719281  postgres         4.2%  651.30 MiB",
+        ],
+        "§38.1 at 120 columns"
+    );
+    // §38.2: "At 58 columns ... CPU is removed because it is less important than identity and
+    // memory in the selected presentation descriptor" — `memory` is what the values were sorted
+    // by, the user's focus.
+    assert_eq!(
+        read(&values, &["memory"], &rich_profile(58)),
+        [
+            "    PID  NAME                MEMORY",
+            "   3647  claude-desktop    3.21 GiB",
+            "2573964  rustc           815.50 MiB",
+            "1719281  postgres        651.30 MiB",
+        ],
+        "§38.2 at 58 columns"
+    );
+    // The plain renderer, given the same values and the same width, keeps every field: rich is
+    // the richer projection of the same values, not another command (§1.3).
+    assert_eq!(
+        headers(&plain(&values, 58)),
+        ["PID", "NAME", "CPU", "MEMORY"],
+        "plain keeps the plain field set"
+    );
+    // §14.2: one object is a compact record at a rich terminal, and a table row in plain output.
+    let one = &values[..1];
+    assert_eq!(
+        read(one, &[], &rich_profile(80)),
+        [
+            "pid    3647",
+            "name   claude-desktop",
+            "cpu    18.1%",
+            "memory 3.21 GiB",
+        ],
+        "one object as a compact record"
+    );
+    assert_eq!(headers(&plain(one, 80)), ["PID", "NAME", "CPU", "MEMORY"]);
+    // The values behind the rows are the values the plain renderer was given (§7.5).
+    let nodes = Renderer::in_zone(TimeZone::UTC).nodes(&values, &described(&values, &["memory"]));
+    let [Node::Table(table)] = nodes.as_slice() else {
+        panic!("one table node: {nodes:?}");
+    };
+    for (index, value) in values.iter().enumerate() {
+        assert_eq!(table.value_of_row(index), Some(value));
+    }
+    // And it is coloured where the terminal is, with roles from the theme.
+    assert!(
+        shown(&values, &[], &rich_profile(120))
+            .iter()
+            .any(|line| line.contains('\u{1b}')),
+        "a capable terminal is coloured"
+    );
+}
+
+#[test]
+fn should_drop_secondary_columns_before_identity() {
+    let values = steps();
+    for width in WIDTHS {
+        for height in HEIGHTS {
+            let profile = profile(width, height, &[("TERM", "xterm-256color")]);
+            let lines = read(&values, &[], &profile);
+            for line in &lines {
+                assert!(
+                    display_width(line) <= width,
+                    "{width}x{height}: {line:?} is wider than the terminal"
+                );
+            }
+            let text = lines.join("\n");
+            // Identity and safety state are never removed before decoration: every id, every
+            // risk and every protection state is on screen, whole, at every width.
+            for kept in [
+                "LOW",
+                "HIGH",
+                "UNKNOWN",
+                "PROTECTED",
+                "PARTIALLY_PROTECTED",
+                "UNPROTECTED",
+            ] {
+                assert!(
+                    text.contains(kept),
+                    "{width}x{height}: `{kept}` was dropped:\n{text}"
+                );
+            }
+            // Committed output does not depend on the height (§9.5, §9.6).
+            assert_eq!(
+                lines,
+                read(&values, &[], &rich_profile(width)),
+                "{width}x{height}: the height changed committed output"
+            );
+        }
+    }
+    // The goldens at each width: the plain columns go first, from the lowest rank, and the
+    // label's fields (`action`, `target`) outlast them; a terminal too narrow for even identity
+    // and safety state stacks the records — a vertical layout, never horizontal scrolling.
+    let golden = |width: usize| read(&values, &[], &rich_profile(width));
+    assert_eq!(
+        golden(200),
+        [
+            "ID  ACTION   TARGET                                            OWNER       NOTE  STATUS  RISK     PROTECTION",
+            " 1  restart  /etc/nginx/nginx.conf                             operations  null  ok      LOW      PROTECTED",
+            " 2  restart  /var/lib/postgresql/16/main/postgresql.auto.conf  operations  null  failed  HIGH     PARTIALLY_PROTECTED",
+            " 3  restart  /srv/www                                          operations  null  ok      UNKNOWN  UNPROTECTED",
+        ]
+    );
+    assert_eq!(
+        golden(120),
+        [
+            "ID  ACTION   TARGET                                            OWNER       NOTE  STATUS  RISK     PROTECTION",
+            " 1  restart  /etc/nginx/nginx.conf                             operations  null  ok      LOW      PROTECTED",
+            " 2  restart  /var/lib/postgresql/16/main/postgresql.auto.conf  operations  null  failed  HIGH     PARTIALLY_PROTECTED",
+            " 3  restart  /srv/www                                          operations  null  ok      UNKNOWN  UNPROTECTED",
+        ]
+    );
+    for width in [79, 60] {
+        assert_eq!(
+            headers(&golden(width)),
+            ["ID", "ACTION", "RISK", "PROTECTION"].map(str::to_owned),
+            "{width} columns: the compact field set is four — identity, safety state, and the \
+             label's best-ranked field"
+        );
+    }
+    // The full tier at 80: the plain columns go for width, and the label's path is cut, marked,
+    // rather than dropped.
+    assert_eq!(
+        golden(80),
+        [
+            "ID  ACTION   TARGET                                 RISK     PROTECTION",
+            " 1  restart  /etc/nginx/nginx.conf                  LOW      PROTECTED",
+            " 2  restart  /var/lib/postgresql/16/main/postgr...  HIGH     PARTIALLY_PROTECTED",
+            " 3  restart  /srv/www                               UNKNOWN  UNPROTECTED",
+        ]
+    );
+    for width in [59, 40] {
+        assert_eq!(
+            headers(&golden(width)),
+            ["ID", "RISK", "PROTECTION"].map(str::to_owned),
+            "{width} columns: identity and safety state, nothing else"
+        );
+    }
+    // A record whose protected fields alone do not fit stacks rather than scrolls.
+    let wide = vec![
+        step(1, "/x", "HIGH", "PARTIALLY_PROTECTED", "ok"),
+        step(2, "/y", "LOW", "PARTIALLY_PROTECTED", "ok"),
+    ];
+    let narrow = Layout::new(24)
+        .rich(false, Density::Normal)
+        .render_described_styled(
+            &Renderer::in_zone(TimeZone::UTC),
+            &wide,
+            &described(&wide, &[]),
+            &Theme::default(),
+            Presentation::Plain,
+        );
+    assert_eq!(
+        narrow,
+        [
+            "id         1",
+            "risk       HIGH",
+            "protection",
+            "  PARTIALLY_PROTECTED",
+            "",
+            "id         2",
+            "risk       LOW",
+            "protection",
+            "  PARTIALLY_PROTECTED",
+        ]
+        .map(str::to_owned),
+        "stacked, every field on its own line, a wide value below its label and never cut"
+    );
+}
+
+#[test]
+fn should_mark_every_truncated_value() {
+    // §15.3: "A truncated value MUST NOT be visually indistinguishable from the full value."
+    let long = "/var/lib/postgresql/16/main/base/16384/pg_internal.init.with.a.very.long.name";
+    let values = vec![
+        step(1, long, "LOW", "PROTECTED", "ok"),
+        step(2, "/srv", "LOW", "PROTECTED", "ok"),
+    ];
+    for width in WIDTHS {
+        for line in read(&values, &[], &rich_profile(width)) {
+            for word in line.split_whitespace() {
+                let whole = long.starts_with(word) && word.len() < long.len();
+                assert!(
+                    !whole || word.ends_with("..."),
+                    "{width}: `{word}` is a cut path without the marker"
+                );
+            }
+        }
+    }
+    // Every node that fits its text to the width marks the cut.
+    let wide = "x".repeat(300);
+    for node in [
+        Node::KeyValue(vec![("key".to_owned(), ono_render::Cell::new(&wide))]),
+        Node::LogStream(vec![ono_render::Cell::new(&wide)]),
+        Node::status(&wide, Token::Dim),
+        Node::Timeline(vec![("12:00".to_owned(), wide.clone())]),
+        Node::Notice {
+            severity: ono_render::Severity::Warning,
+            text: wide.clone(),
+        },
+        Node::Tree(TreeNode::new(&wide)),
+    ] {
+        for layout in [Layout::new(40), Layout::new(40).rich(true, Density::Normal)] {
+            let lines = layout.render_nodes(std::slice::from_ref(&node));
+            assert!(
+                lines.iter().any(|line| line.ends_with("...")),
+                "{}: cut without the marker: {lines:?}",
+                node.component()
+            );
+            assert!(lines.iter().all(|line| display_width(line) <= 40));
+        }
+    }
+}
+
+/// A theme in which every token has a colour of its own, so a painted line can be read back as
+/// the roles that painted it.
+fn probe_theme() -> Theme {
+    let mut theme = Theme::default();
+    for (index, token) in Token::ALL.iter().enumerate() {
+        let colour = u8::try_from(16 + index).expect("fewer than 240 tokens");
+        theme.set(*token, Style::color(Color::Indexed(colour)));
+    }
+    theme
+}
+
+/// `line` with each colour replaced by the name of the token it stands for: `{ui.table.header}PID`.
+fn roles(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find('\u{1b}') {
+        out.push_str(&rest[..at]);
+        let end = rest[at..].find('m').expect("an SGR sequence ends in m") + at;
+        let sequence = &rest[at + 2..end];
+        if sequence == "0" {
+            out.push_str("{/}");
+        } else {
+            let index: usize = sequence
+                .strip_prefix("38;5;")
+                .and_then(|index| index.parse().ok())
+                .expect("a probe colour");
+            out.push_str(&format!("{{{}}}", Token::ALL[index - 16].name()));
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn should_render_one_text_at_every_colour_depth() {
+    let values = steps();
+    // Normalised roles: the header is the header token, values are their type's token, a
+    // contract role paints `failed` as danger and `ok` as success, a null is the null token.
+    let profile = rich_profile(200);
+    let normalised: Vec<String> = Layout::for_profile(&profile)
+        .render_described_styled(
+            &Renderer::in_zone(TimeZone::UTC),
+            &values,
+            &described(&values, &[]),
+            &probe_theme(),
+            Presentation::Terminal,
+        )
+        .iter()
+        .map(|line| roles(line))
+        .collect();
+    assert!(
+        normalised[0].starts_with("{ui.table.header}ID{/}"),
+        "{normalised:?}"
+    );
+    assert!(
+        normalised[2].contains("{ui.danger}failed{/}"),
+        "{normalised:?}"
+    );
+    assert!(
+        normalised[1].contains("{ui.success}ok{/}"),
+        "{normalised:?}"
+    );
+    assert!(
+        normalised[1].contains("{ui.value.null}null{/}"),
+        "{normalised:?}"
+    );
+    assert!(
+        normalised[1].contains("{ui.value.path}/etc/nginx/nginx.conf{/}"),
+        "{normalised:?}"
+    );
+
+    // The same text at every depth; only the colour codes differ, and each depth uses only its
+    // own (§47 Color; ADR-1141 decision 4).
+    let text: Vec<String> = shown(&values, &[], &profile)
+        .iter()
+        .map(|line| strip(line))
+        .collect();
+    for (environment, depth) in [
+        (vec![("TERM", "xterm")], ColorDepth::Ansi16),
+        (vec![("TERM", "xterm-256color")], ColorDepth::Ansi256),
+        (
+            vec![("TERM", "xterm-256color"), ("COLORTERM", "truecolor")],
+            ColorDepth::TrueColor,
+        ),
+    ] {
+        let at = profile_with(&environment);
+        assert_eq!(at.color_depth(), depth);
+        let lines = shown(&values, &[], &at);
+        let stripped: Vec<String> = lines.iter().map(|line| strip(line)).collect();
+        assert_eq!(stripped, text, "{depth:?}: the same text");
+        let codes = sgr_codes(&lines.join("\n"));
+        match depth {
+            ColorDepth::Ansi16 => assert!(
+                codes.iter().all(|code| !code.contains("38;5")),
+                "sixteen colours use no palette index: {codes:?}"
+            ),
+            _ => assert!(
+                codes.iter().any(|code| code.contains("38;5;")),
+                "{depth:?} uses the palette: {codes:?}"
+            ),
+        }
+    }
+    // No colour (`--no-color`): the same layout, no escape at all, the meaning in markers.
+    let mut preferences = Preferences::default();
+    preferences.color = ono_render::ColorPreference::Never;
+    let none = TerminalProfile::derive(
+        &TerminalCapabilities::detect(
+            TerminalFacts {
+                stdin_is_tty: true,
+                stdout_is_tty: true,
+                stderr_is_tty: true,
+                interactive: true,
+                size: Some((200, 24)),
+            },
+            &[("TERM", "xterm-256color"), ("LANG", "C.UTF-8")],
+        ),
+        &preferences,
+    );
+    assert_eq!(none.color_depth(), ColorDepth::None);
+    assert_eq!(none.stdout(), Presentation::Plain);
+    let lines = shown(&values, &[], &none);
+    assert!(
+        lines.iter().all(|line| !line.contains('\u{1b}')),
+        "{lines:?}"
+    );
+    assert!(lines[2].contains("!! failed"), "{lines:?}");
+    let marked: Vec<String> = text
+        .iter()
+        .map(|line| line.replace("!! failed", "failed").replace("ok ok", "ok"))
+        .collect();
+    let unmarked: Vec<String> = lines
+        .iter()
+        .map(|line| line.replace("!! failed", "failed").replace("ok ok", "ok"))
+        .collect();
+    assert_eq!(
+        unmarked
+            .iter()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+        marked
+            .iter()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+        "the same words with and without colour"
+    );
+}
+
+/// A capable terminal of 200 columns with exactly `environment`.
+fn profile_with(environment: &[(&str, &str)]) -> TerminalProfile {
+    profile(200, 24, environment)
+}
+
+/// Every SGR parameter list in `text`.
+fn sgr_codes(text: &str) -> Vec<String> {
+    text.split('\u{1b}')
+        .skip(1)
+        .filter_map(|rest| rest.strip_prefix('['))
+        .filter_map(|rest| rest.split_once('m').map(|(codes, _)| codes.to_owned()))
+        .collect()
+}
+
+#[test]
+fn should_keep_every_meaning_without_colour_or_unicode() {
+    // §29.1, §29.4: with colour off and Unicode off, the rich projection says everything in
+    // text and ASCII.
+    let layout = Layout::new(60).rich(false, Density::Normal);
+    let theme = Theme::default().with_depth(ColorDepth::None);
+    let values = steps();
+    let lines = Layout::new(120)
+        .rich(false, Density::Normal)
+        .render_described_styled(
+            &Renderer::in_zone(TimeZone::UTC),
+            &values,
+            &described(&values, &[]),
+            &theme,
+            Presentation::Plain,
+        );
+    let nodes = [
+        Node::Sparkline {
+            label: "load".to_owned(),
+            points: vec![1.0, 5.0, 3.0],
+        },
+        Node::Gauge {
+            label: "disk".to_owned(),
+            ratio: 0.5,
+        },
+        Node::ObjectPicker {
+            rows: vec!["nginx".to_owned(), "postgres".to_owned()],
+            selected: Some(1),
+        },
+        Node::Timeline(vec![("12:00".to_owned(), "started".to_owned())]),
+        Node::Notice {
+            severity: ono_render::Severity::Warning,
+            text: "degraded".to_owned(),
+        },
+    ];
+    let drawn = layout.render_nodes_styled(&nodes, &theme, Presentation::Plain);
+    for line in lines.iter().chain(drawn.iter()) {
+        assert!(line.is_ascii(), "not ASCII: {line:?}");
+        assert!(!line.contains('\u{1b}'), "coloured: {line:?}");
+    }
+    let text = lines.join("\n");
+    for meaning in ["HIGH", "PARTIALLY_PROTECTED", "!! failed", "null"] {
+        assert!(text.contains(meaning), "`{meaning}` is lost:\n{text}");
+    }
+    let drawn = drawn.join("\n");
+    for meaning in [
+        "load _#=",
+        "disk [##########----------] 50%",
+        "> > postgres",
+        "12:00 * started",
+        "warning: degraded",
+    ] {
+        assert!(drawn.contains(meaning), "`{meaning}` is lost:\n{drawn}");
+    }
+    // With Unicode allowed, the same nodes draw block and arrow glyphs, and the words stay.
+    let unicode = Layout::new(60)
+        .rich(true, Density::Normal)
+        .render_nodes_styled(&nodes, &theme, Presentation::Plain)
+        .join("\n");
+    for glyph in [
+        "\u{2581}\u{2588}",
+        "\u{2588}\u{2591}",
+        "\u{25b6} postgres",
+        "\u{25cf} started",
+    ] {
+        assert!(
+            unicode.contains(glyph),
+            "`{glyph}` is not drawn:\n{unicode}"
+        );
+    }
+    assert!(unicode.contains("warning: degraded"));
+}
+
+#[test]
+fn should_emphasise_only_what_section_44_reserves_emphasis_for() {
+    // §44.2: routine output is quiet. A table of routine values carries no bold, underline or
+    // warning colour in any value cell; the header is the frame, not a value.
+    let theme = Theme::default();
+    let quiet = section_38();
+    let lines = Layout::for_profile(&rich_profile(120)).render_described_styled(
+        &Renderer::in_zone(TimeZone::UTC),
+        &quiet,
+        &described(&quiet, &[]),
+        &theme,
+        Presentation::Terminal,
+    );
+    for line in &lines[1..] {
+        for code in sgr_codes(line) {
+            let parameters: Vec<&str> = code.split(';').collect();
+            assert!(
+                !parameters.starts_with(&["1"]) && !parameters.contains(&"4"),
+                "a routine value is emphasised: {line:?}"
+            );
+        }
+    }
+    // A failure, a risk class and an unknown are emphasised, in their own roles.
+    let values = steps();
+    let profile = rich_profile(200);
+    let painted: Vec<String> = Layout::for_profile(&profile)
+        .render_described_styled(
+            &Renderer::in_zone(TimeZone::UTC),
+            &values,
+            &described(&values, &[]),
+            &probe_theme(),
+            Presentation::Terminal,
+        )
+        .iter()
+        .map(|line| roles(line))
+        .collect();
+    assert!(painted[2].contains("{ui.danger}failed"), "{painted:?}");
+    // A user who knows the command meets no extra ceremony (§44.5): no banner, no frame, no
+    // line beyond the header and the rows.
+    assert_eq!(lines.len(), quiet.len() + 1, "{lines:?}");
+}
+
+#[test]
+fn should_cut_a_very_wide_value_at_half_the_terminal_rather_than_drop_every_column() {
+    // §15.4: a very wide value gets column reduction or a vertical layout, never horizontal
+    // scrolling. A mount table whose identity is one 110-cell path keeps its other columns at
+    // 120 columns: the path is cut — marked — at no less than half the terminal (ADR-1171).
+    let schema = Arc::new(
+        Schema::builder(SchemaId::new("ono.test.mount", 1), "Mount")
+            .field(FieldDef::new("target", FieldType::Path).required())
+            .field(FieldDef::new("filesystem", FieldType::String).required())
+            .field(FieldDef::new("source", FieldType::String).required())
+            .identity(["target"])
+            .default_view(["target", "filesystem", "source"])
+            .build()
+            .expect("a valid schema"),
+    );
+    let mount = |target: &str| {
+        let builder = RecordValue::builder(
+            Arc::clone(&schema),
+            Provenance::local("test", schema.id().clone()),
+        )
+        .set(
+            "target",
+            Value::Path(std::path::PathBuf::from(target).into()),
+        )
+        .expect("target")
+        .set("filesystem", Value::string("overlay"))
+        .expect("filesystem")
+        .set("source", Value::string("overlay"))
+        .expect("source");
+        Value::Record(Arc::new(builder.build()))
+    };
+    let long = format!("/var/lib/docker/rootfs/overlayfs/{}", "d".repeat(78));
+    let values = vec![mount("/"), mount(&long)];
+    let lines = read(&values, &[], &rich_profile(120));
+    assert_eq!(
+        headers(&lines),
+        ["TARGET", "FILESYSTEM", "SOURCE"],
+        "{lines:?}"
+    );
+    let cut = lines[2].split_whitespace().next().expect("the path");
+    assert!(
+        cut.ends_with("...") && display_width(cut) >= 60,
+        "{lines:?}"
+    );
+    assert!(lines.iter().all(|line| display_width(line) <= 120));
+
+    // The same for a very wide value that is not identity: a long file name keeps the other
+    // columns of the compact field set at 60 columns.
+    let file_schema = Arc::new(
+        Schema::builder(SchemaId::new("ono.test.file", 1), "File")
+            .field(FieldDef::new("inode", FieldType::Int).required())
+            .field(FieldDef::new("name", FieldType::String).required())
+            .field(FieldDef::new("kind", FieldType::String).required())
+            .field(FieldDef::new("size", FieldType::ByteSize).required())
+            .identity(["inode"])
+            .default_view(["name", "kind", "size"])
+            .build()
+            .expect("a valid schema"),
+    );
+    let file = |inode: i128, name: &str| {
+        let builder = RecordValue::builder(
+            Arc::clone(&file_schema),
+            Provenance::local("test", file_schema.id().clone()),
+        )
+        .set("inode", Value::Int(inode))
+        .expect("inode")
+        .set("name", Value::string(name))
+        .expect("name")
+        .set("kind", Value::string("file"))
+        .expect("kind")
+        .set("size", Value::ByteSize(ByteSize::from_bytes(4096)))
+        .expect("size");
+        Value::Record(Arc::new(builder.build()))
+    };
+    let values = vec![file(1, "short"), file(2, &"n".repeat(100))];
+    let lines = read(&values, &[], &rich_profile(60));
+    assert_eq!(headers(&lines), ["NAME", "KIND", "SIZE"], "{lines:?}");
+    assert!(lines[2].contains("..."), "{lines:?}");
+    assert!(
+        lines.iter().all(|line| display_width(line) <= 60),
+        "{lines:?}"
+    );
+}

@@ -215,8 +215,13 @@ impl Node {
 /// terminal might not have.
 const SPARK_LEVELS: &[u8] = b"_.-=+*#";
 
-/// A run of numbers as one line of [`SPARK_LEVELS`].
-pub(crate) fn sparkline(points: &[f64]) -> String {
+/// The block levels a sparkline is drawn with where glyphs beyond ASCII may be drawn.
+const SPARK_BLOCKS: [char; 8] = [
+    '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}',
+];
+
+/// A run of numbers as one line of [`SPARK_LEVELS`], or of block glyphs where `unicode` allows.
+pub(crate) fn sparkline(points: &[f64], unicode: bool) -> String {
     let finite: Vec<f64> = points
         .iter()
         .copied()
@@ -224,7 +229,11 @@ pub(crate) fn sparkline(points: &[f64]) -> String {
         .collect();
     let low = finite.iter().copied().fold(f64::INFINITY, f64::min);
     let high = finite.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let top = SPARK_LEVELS.len() - 1;
+    let top = if unicode {
+        SPARK_BLOCKS.len() - 1
+    } else {
+        SPARK_LEVELS.len() - 1
+    };
     points
         .iter()
         .map(|point| {
@@ -242,16 +251,25 @@ pub(crate) fn sparkline(points: &[f64]) -> String {
                 reason = "the level is rounded and clamped to the table's indices"
             )]
             let index = (level.max(0.0) as usize).min(top);
-            char::from(SPARK_LEVELS[index])
+            if unicode {
+                SPARK_BLOCKS[index]
+            } else {
+                char::from(SPARK_LEVELS[index])
+            }
         })
         .collect()
 }
 
-/// A proportion as a bar of twenty cells and a percentage.
-pub(crate) fn gauge(ratio: f64) -> String {
+/// A proportion as a bar of twenty cells and a percentage; block glyphs where `unicode` allows.
+pub(crate) fn gauge(ratio: f64, unicode: bool) -> String {
     const CELLS: usize = 20;
+    let (full, empty) = if unicode {
+        ("\u{2588}", "\u{2591}")
+    } else {
+        ("#", "-")
+    };
     if !ratio.is_finite() {
-        return format!("[{}] ?", "-".repeat(CELLS));
+        return format!("[{}] ?", empty.repeat(CELLS));
     }
     let clamped = ratio.clamp(0.0, 1.0);
     #[expect(
@@ -262,8 +280,8 @@ pub(crate) fn gauge(ratio: f64) -> String {
     let filled = ((clamped * CELLS as f64).round() as usize).min(CELLS);
     format!(
         "[{}{}] {:.0}%",
-        "#".repeat(filled),
-        "-".repeat(CELLS - filled),
+        full.repeat(filled),
+        empty.repeat(CELLS - filled),
         clamped * 100.0
     )
 }

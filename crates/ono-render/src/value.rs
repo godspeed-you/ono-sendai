@@ -581,7 +581,20 @@ fn columns(descriptor: &PresentationDescriptor) -> Vec<Column> {
         .summary_fields()
         .iter()
         .map(|name| match descriptor.field(name) {
-            Some(field) => Column::new(field.header()).align(field.align()),
+            Some(field) => {
+                let mut column = Column::new(field.header())
+                    .align(field.align())
+                    .rank(field.rank());
+                if field.importance() == crate::Importance::Primary {
+                    column = column.identity();
+                } else if field.is_protected() {
+                    column = column.protected();
+                }
+                if field.is_labelled() {
+                    column = column.labelled();
+                }
+                column
+            }
             None => Column::new(name.to_uppercase()),
         })
         .collect()

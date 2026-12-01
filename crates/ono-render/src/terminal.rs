@@ -657,6 +657,18 @@ impl WidthTier {
     /// The narrowest width of the full tier.
     pub const FULL_FROM: usize = 80;
 
+    /// How many columns a rich table shows in this tier, identity and safety state never counted
+    /// out (v0.7 §9.4 "full default field set", "compact field set", "aggressively compact";
+    /// ADR-1171): every shown field, four, three. `None` is no limit.
+    #[must_use]
+    pub const fn fields(self) -> Option<usize> {
+        match self {
+            WidthTier::Full => None,
+            WidthTier::Compact => Some(4),
+            WidthTier::Narrow => Some(3),
+        }
+    }
+
     /// The tier `width` columns fall in, with `density` applied: compact density never offers
     /// the full tier.
     #[must_use]
