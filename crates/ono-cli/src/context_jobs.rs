@@ -54,13 +54,13 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
         return Err(no_such_job(number));
     };
 
-    // The table repaints in place only where the cursor may be moved (v0.7 §4.8, ADR-1141).
-    let terminal = crate::terminal::profile().cursor_movement();
+    // The table repaints in place only where the cursor may be moved (v0.7 §4.8, ADR-1141): the
+    // profile hands out the region, or none.
+    let mut region = crate::live::Region::at(&crate::terminal::profile());
     let renderer = Renderer::new();
     let theme = Theme::clone(session.theme());
     let (width, height) = crate::eval::native::live_geometry();
     let layout = Layout::new(width).max_rows(height.saturating_sub(3).max(4));
-    let mut painted = 0usize;
     let mut shown: Option<Vec<Value>> = None;
     let mut next_frame = std::time::Instant::now();
     let mut interrupted = false;
@@ -78,10 +78,12 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
         }
         // A live table is a presentation over the job's rows (ADR-0024): repainted at most once
         // a frame, and only where a terminal shows it.
-        if terminal && std::time::Instant::now() >= next_frame {
+        if let Some(region) = region.as_mut()
+            && std::time::Instant::now() >= next_frame
+        {
             let rows = rows_of(&job.model);
             if !rows.is_empty() && shown.as_ref() != Some(&rows) {
-                painted = repaint(&layout, &renderer, &theme, &rows, painted);
+                repaint(&layout, &renderer, &theme, &rows, region);
                 shown = Some(rows);
             }
             next_frame = std::time::Instant::now() + std::time::Duration::from_millis(250);
@@ -98,8 +100,11 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
 
     // The table's last state, where it was not already on the screen.
     let rows = rows_of(&job.model);
-    if terminal && !rows.is_empty() && shown.as_ref() != Some(&rows) {
-        repaint(&layout, &renderer, &theme, &rows, painted);
+    if let Some(region) = region.as_mut()
+        && !rows.is_empty()
+        && shown.as_ref() != Some(&rows)
+    {
+        repaint(&layout, &renderer, &theme, &rows, region);
         shown = Some(rows.clone());
     }
     let mut values = std::mem::take(
@@ -145,15 +150,14 @@ fn rows_of(model: &crate::session::LiveModel) -> Vec<Value> {
         .collect()
 }
 
-/// Repaints the job's table over its previous frame, answering the new line count.
+/// Repaints the job's table over its previous frame.
 fn repaint(
     layout: &Layout,
     renderer: &Renderer,
     theme: &Theme,
     rows: &[Value],
-    painted: usize,
-) -> usize {
-    use std::io::Write as _;
+    region: &mut crate::live::Region,
+) {
     let lines = layout.render_view_styled(
         renderer,
         rows,
@@ -161,15 +165,7 @@ fn repaint(
         theme,
         crate::terminal::profile().stdout(),
     );
-    let mut out = std::io::stdout().lock();
-    if painted > 0 {
-        let _ = write!(out, "\x1b[{painted}A\x1b[0J");
-    }
-    for line in &lines {
-        let _ = writeln!(out, "{line}");
-    }
-    let _ = out.flush();
-    lines.len()
+    let _ = region.draw(&mut std::io::stdout().lock(), &lines);
 }
 
 /// Shows what a collected job produced, as the foreground shows a result: the bytes a

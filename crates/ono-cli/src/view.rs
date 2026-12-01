@@ -6,8 +6,6 @@
 //! deterministically instead — §31.55's own fallback, and §17.4's law that nothing interactive
 //! hides in a pipeline.
 
-use std::io::Write;
-
 use ono_core::{ErrorCode, ExitStatus};
 use ono_editor::{KeyCode, RawMode, read_key};
 use ono_render::{Layout, Presentation, Renderer, Token, View};
@@ -40,7 +38,7 @@ pub fn run(session: &mut Session, name: &str, values: Vec<Value>) -> Eval<ExitSt
     // moved; anywhere else — redirection, `TERM=dumb`, `--plain` — the view falls back to the
     // plain rendering of the same values (§31.55, v0.7 §4.8, ADR-1141).
     let profile = crate::terminal::profile();
-    if !profile.cursor_movement() {
+    let Some(region) = crate::live::Region::at(&profile) else {
         let sink = crate::sink::Sink::for_stdout().with_theme(session.theme());
         let sink = if tree {
             sink.with_view(View::Tree)
@@ -50,9 +48,9 @@ pub fn run(session: &mut Session, name: &str, values: Vec<Value>) -> Eval<ExitSt
         sink.write(&values);
         crate::report::retention_notice(session.retain(&values));
         return Ok(ExitStatus::SUCCESS);
-    }
+    };
 
-    let selected = browse(&values, tree, profile.stdout()).map_err(|error| {
+    let selected = browse(&values, tree, profile.stdout(), region).map_err(|error| {
         Flow::Failed(ErrorValue::new(
             ErrorCode::IoPermissionDenied,
             format!("the terminal refused the view: {error}"),
@@ -73,6 +71,7 @@ fn browse(
     values: &[Value],
     tree: bool,
     presentation: Presentation,
+    mut region: crate::live::Region,
 ) -> std::io::Result<Option<Value>> {
     let theme = crate::terminal::theme();
     let renderer = Renderer::new();
@@ -85,7 +84,6 @@ fn browse(
     let mut cursor = 0usize;
     let mut offset = 0usize;
     let mut pane = false;
-    let mut painted = 0usize;
 
     let outcome = loop {
         // The frame: a viewport of rows, the cursor marked, the pane below when open.
@@ -134,14 +132,7 @@ fn browse(
             presentation,
         ));
 
-        if painted > 0 {
-            write!(out, "\x1b[{painted}A\x1b[0J")?;
-        }
-        for line in &lines {
-            writeln!(out, "{line}")?;
-        }
-        out.flush()?;
-        painted = lines.len();
+        region.draw(&mut out, &lines)?;
 
         match read_key()?.code() {
             KeyCode::Up => {

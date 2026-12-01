@@ -17,6 +17,44 @@ use ono_value::{ErrorValue, Value};
 /// the screen can only show the newest state anyway (ADR-0024).
 const FRAME: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// The block of lines at the bottom of standard output that a live view draws over its previous
+/// self (v0.7 §18.4): the one place the shell moves the cursor up over output it wrote.
+///
+/// A region is only had where the session's profile says output may be repainted in place
+/// (`TerminalProfile::cursor_movement`); anywhere else a view takes its line-oriented projection
+/// (ADR-1166). The live table of a stream, the live table of a foregrounded job and the `view`
+/// browser draw through it, each rendering its own lines through the host view tree.
+#[derive(Debug, Default)]
+pub(crate) struct Region {
+    /// How many lines the last frame took.
+    painted: usize,
+}
+
+impl Region {
+    /// A region at the session's terminal, where its output may be repainted in place.
+    pub(crate) const fn at(profile: &ono_render::TerminalProfile) -> Option<Self> {
+        if profile.cursor_movement() {
+            Some(Self { painted: 0 })
+        } else {
+            None
+        }
+    }
+
+    /// Draws `lines` over the previous frame — up over it, erase to the end of the screen, the new
+    /// lines — so the frame below can only shrink through this, never leave stale rows behind.
+    pub(crate) fn draw(&mut self, out: &mut impl Write, lines: &[String]) -> std::io::Result<()> {
+        if self.painted > 0 {
+            write!(out, "\x1b[{}A\x1b[0J", self.painted)?;
+        }
+        for line in lines {
+            writeln!(out, "{line}")?;
+        }
+        out.flush()?;
+        self.painted = lines.len();
+        Ok(())
+    }
+}
+
 /// Drains `stream` into an in-place table until the stream ends or is cancelled.
 ///
 /// Each event either replaces one row (`snapshot`, `added`, `changed` — by the identity of the
@@ -31,7 +69,7 @@ pub async fn show(
     let mut stream = stream;
     let mut rows: BTreeMap<String, Value> = BTreeMap::new();
     let mut failures = Vec::new();
-    let mut painted = 0usize;
+    let mut region = Region { painted: 0 };
     let mut dirty = false;
     let renderer = Renderer::new();
     let row_limit = height.saturating_sub(3).max(4);
@@ -45,7 +83,7 @@ pub async fn show(
             event = stream.recv() => event,
             () = tokio::time::sleep_until(next_frame) => {
                 if dirty {
-                    painted = repaint(&layout, &renderer, theme, &rows, painted);
+                    repaint(&layout, &renderer, theme, &rows, &mut region);
                     dirty = false;
                 }
                 next_frame = tokio::time::Instant::now() + FRAME;
@@ -66,7 +104,7 @@ pub async fn show(
     }
 
     if dirty {
-        repaint(&layout, &renderer, theme, &rows, painted);
+        repaint(&layout, &renderer, theme, &rows, &mut region);
     }
     failures
 }
@@ -269,14 +307,14 @@ pub(crate) fn apply(rows: &mut BTreeMap<String, Value>, event: &Value) -> bool {
     }
 }
 
-/// Repaints the table over the previous frame, answering the new line count.
+/// Repaints the table over the previous frame.
 fn repaint(
     layout: &Layout,
     renderer: &Renderer,
     theme: &Theme,
     rows: &BTreeMap<String, Value>,
-    painted: usize,
-) -> usize {
+    region: &mut Region,
+) {
     let values: Vec<Value> = rows.values().cloned().collect();
     let lines = layout.render_view_styled(
         renderer,
@@ -285,18 +323,7 @@ fn repaint(
         theme,
         crate::terminal::profile().stdout(),
     );
-
-    let mut out = std::io::stdout().lock();
-    if painted > 0 {
-        // Up over the previous frame, then erase to the end of the screen: the frame below can
-        // only shrink through this, never leave stale rows behind.
-        let _ = write!(out, "\x1b[{painted}A\x1b[0J");
-    }
-    for line in &lines {
-        let _ = writeln!(out, "{line}");
-    }
-    let _ = out.flush();
-    lines.len()
+    let _ = region.draw(&mut std::io::stdout().lock(), &lines);
 }
 
 #[cfg(test)]
