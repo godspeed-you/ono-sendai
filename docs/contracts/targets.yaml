@@ -359,6 +359,12 @@ targets:
     summary: The session's own terminal, whose modes `set terminal sane` puts back. # v0.7 §45.8, ADR-1190
     schema: null
     phase: H
+  - id: ono.target.presentation
+    name: presentation
+    category: system
+    summary: How the session's output is drawn — its terminal profile and, for given values, the presentation decisions. # v0.7 §5.8, §39.2, ADR-1266
+    schema: ono.presentation/1
+    phase: D
   - id: ono.target.limits
     name: limits
     category: system

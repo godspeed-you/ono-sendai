@@ -1766,6 +1766,55 @@ Default view: `id`, `version`, `state`, `trust`, `jobs`, `memory`
 | `restart_count` | `int` | — | required | How often the supervisor has restarted this package's instance in this session (spec §31.34). A package that keeps restarting should be visible as one. |
 | `last_error` | `ono.error/1` | — | nullable | The most recent structured error from this package. Null when it has produced none. |
 
+## Presentation — `ono.presentation/1`
+
+How the session's standard output is drawn and, for values given to it, how they are drawn and which source decided.
+
+
+| field | type | unit | presence | meaning |
+|---|---|---|---|---|
+| `styling` | `enum` | — | required | The TTY presentation profile's styling (v0.7 §3.5, ADR-1141) — the effective TTY/plain policy. |
+| `stdout` | `enum` | — | required | How the session's standard output is drawn (`Presentation`, ADR-1141): `terminal` in colour, `plain` for a person without colour (ADR-0558's markers), `pipe` and `redirect` for a reader that is not a person. |
+| `stderr` | `enum` | — | required | How the session's standard error is drawn, in the same words. |
+| `interactive` | `bool` | — | required | Whether this is an interactive session — a person at a prompt. |
+| `stdin_terminal` | `bool` | — | required | Whether standard input is a terminal. |
+| `stdout_terminal` | `bool` | — | required | Whether standard output is a terminal. |
+| `stderr_terminal` | `bool` | — | required | Whether standard error is a terminal. |
+| `dumb` | `bool` | — | required | Whether the terminal declared itself able to print lines and nothing more — `TERM` equal to `dumb`, empty or `unknown` (v0.7 §4.8, ADR-1165). |
+| `width` | `int` | — | required | The width views are laid out for (ADR-0979) — a stated `COLUMNS`, else the terminal's own, else 80. |
+| `height` | `int` | — | nullable | The height transient regions are bounded by; null where nobody can say (§9.5). |
+| `width_tier` | `enum` | — | required | The width tier of v0.7 §9.4 the width and `render.density` give (ADR-1141, ADR-1171). |
+| `color` | `enum` | — | required | The colour depth the profile paints with, after `render.color`, `NO_COLOR` and the terminal. |
+| `color_setting` | `enum` | — | required | The `render.color` setting in force (`--color`, `--no-color`, `NO_COLOR`). |
+| `unicode` | `bool` | — | required | Whether symbols and block glyphs beyond ASCII are drawn (§20.3, §45.5). |
+| `unicode_setting` | `enum` | — | required | The `render.unicode` setting in force. |
+| `tty_setting` | `enum` | — | required | The `render.tty` setting in force (`--rich`, `--plain`). |
+| `cursor_movement` | `bool` | — | required | Whether output may move the cursor and be repainted in place. |
+| `bracketed_paste` | `bool` | — | required | Whether the line editor asks the terminal to mark a paste (§20.5). |
+| `hyperlinks` | `bool` | — | required | Whether OSC 8 hyperlinks are emitted — never in v0.7 (§20.4, ADR-1141). |
+| `density` | `enum` | — | required | The `render.density` in force (ADR-1175). |
+| `guidance` | `bool` | — | required | The guidance policy: whether the Guidance Surface is drawn — `completion.guidance` on and a terminal the profile gives guidance to (v0.7 §13, ADR-1202). |
+| `guidance_setting` | `bool` | — | required | The `completion.guidance` setting in force. |
+| `progress` | `enum` | — | required | How the progress of a running operation is shown (ADR-1186). |
+| `values` | `int` | — | nullable | How many values were described; null when none were given and only the profile is shown. |
+| `schema` | `string` | — | nullable | The schema the values share, whose contract supplied the schema tier; null for values of no one schema. |
+| `shape` | `enum` | — | nullable | What the values have in common, which decides the fallback tier (ADR-1156). |
+| `requested_view` | `string` | — | nullable | The view family the user asked for (`--view`), the first descriptor input; null when none was asked. |
+| `hint` | `string` | — | nullable | The view family the producing command hinted, the second descriptor input; null when none did. |
+| `schema_view` | `string` | — | nullable | The view family the schema contract names under `default_view.view` (ADR-1157), the third input. |
+| `view` | `string` | — | nullable | The view family the descriptor resolved (v0.7 §5.5). |
+| `view_source` | `enum` | — | nullable | Which descriptor input won the view question (§5.5): the user's projection, the command's hint, the schema contract, or the generic fallback of the values' shape. |
+| `fields` | `list<string>` | — | nullable | The fields the descriptor shows, in order. |
+| `fields_source` | `enum` | — | nullable | Which input won the question of the shown fields — a `select` is the user's projection (ADR-1156). |
+| `identity_fields` | `list<string>` | — | nullable | The schema's identity fields, which no width ever drops (§6.4, ADR-1171). |
+| `drawn_as` | `string` | — | nullable | The family that actually draws the values at standard output: the resolved view, or the built-in view a family that cannot draw these values leaves them to. |
+| `layout` | `enum` | — | nullable | The width-budget decision: a table, one object as a compact record (§14.2), records stacked as labelled lines because no table fits (§15.4), or lines a family draws without a table. |
+| `kept` | `list<string>` | — | nullable | The columns the width budget keeps, in their order. |
+| `dropped_for_tier` | `list<string>` | — | nullable | The columns the width tier's field set leaves out (§9.4, ADR-1171). |
+| `dropped_for_width` | `list<string>` | — | nullable | The columns given up because the kept columns' widths overflowed (§15.2, ADR-1171). |
+| `cut` | `list<string>` | — | nullable | The kept columns shortened, with the visible marker, to fit (§15.3). |
+| `fallback` | `enum` | — | nullable | The renderer fallback of §5.6 when the values were drawn once, for this record and shown to nobody: `none`, `plain` (the styled rendering failed and the plain one was used), or `unrendered` (neither could draw them; the result is unchanged). |
+
 ## ProbeResult — `ono.probe-result/1`
 
 What one reachability probe found — whether the peer answered, how long it took, and why not.

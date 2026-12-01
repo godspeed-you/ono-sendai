@@ -157,6 +157,10 @@ composition_root:
     # Laying them out is `ono-editor`'s; the facts are registry metadata, not domain logic.
     - guidance.rs
     - hosts.rs
+    # `inspect presentation` (v0.7 §5.8, §39.2, ADR-1266): the session's published terminal
+    # profile and the sink's decisions about piped values, in one record. The profile, the
+    # descriptor and the width budget are `ono-render`'s; this reads them and decides nothing.
+    - introspection.rs
     - invocation.rs
     - kuang_acquire.rs
     - kuang_catalog.rs

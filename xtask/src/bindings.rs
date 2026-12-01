@@ -123,6 +123,10 @@ const BOUND_ELSEWHERE: &[(&str, &str)] = &[
         "ono.meta.explain",
         "the evaluator, which plans with the session's aliases, functions and link (ADR-0942)",
     ),
+    (
+        "ono.presentation.inspect",
+        "`ono-cli`, which publishes the session's terminal profile (ADR-1266)",
+    ),
     // --- `ono-cli` answers it as a shell builtin -----------------------------------------------
     // KUANG/11's lifecycle and the remote link table are the shell's: the supervisor and the
     // link store are session state, so `crates/ono-cli/src/plugins.rs` and `remote.rs` claim

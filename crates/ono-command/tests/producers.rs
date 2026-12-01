@@ -192,6 +192,9 @@ fn should_leave_unbound_only_the_delivered_commands_nothing_here_can_answer() {
             // ADR-0020 §9: setting a variable changes the session's own scope, which the
             // evaluator owns.
             "ono.env.set",
+            // `inspect presentation` reads the session's published terminal profile, which only
+            // `ono-cli` has (v0.7 §39.2, ADR-1266).
+            "ono.presentation.inspect",
             // A provider delivers `set process` by advertising `process.set` (ADR-0068 §3,
             // ADR-0092); a table built without providers binds only the verbs every `act`
             // speaks.

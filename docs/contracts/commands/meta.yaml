@@ -260,6 +260,37 @@ commands:
       - inspect limits
       - inspect limits limits.materialize_bytes
 
+  # --- presentation introspection, v0.7 §5.8, §39.2 and ADR-1266 ----------------------------
+  - id: ono.presentation.inspect
+    verb: inspect
+    target: presentation
+    summary: Show the session's presentation profile and, for values piped in, how they are drawn and which source decided.
+    stability: stable                     # v0.7 §39.2: "through the existing command vocabulary"
+    argument_mode: words
+    input: "null | any"
+    output: ono.presentation/1
+    provider_capability: null
+    note: >-
+      Metadata only (v0.7 §43.1, §5.8): it reads the session's terminal profile and the descriptor
+      the renderer compiles, changes neither, and nothing reads its answer back. Alone it shows the
+      profile — styling, the destinations, terminal size and capabilities, colour, Unicode,
+      guidance and progress policy. Given values through the pipeline it adds, for the session's
+      standard output, the descriptor's inputs and which precedence source won the view and the
+      fields (user projection, command hint, schema, fallback), the family that draws them, the
+      width-budget decisions — the columns kept, those the width tier or the width dropped and
+      those cut — and the renderer fallback a real rendering of them took. No `console` namespace
+      and no new syntax (v0.7 §39.2, §39.3; ADR-1269).
+    selectors: []
+    options:
+      - {name: view, type: string, doc: "Describe the values as if the user had asked for this built-in view — `table`, `list`, `record`, `tree`, `raw` or `hex` — the user's projection of §5.5."}
+    privilege: none
+    streaming: false
+    phase: D                              # v0.7 §48.4 phase D: "terminal capability decisions are inspectable"
+    examples:
+      - inspect presentation
+      - get process | take 3 | inspect presentation
+      - get process | select pid name | inspect presentation --view list
+
   # --- context stack, spec §14.1 ------------------------------------------------------------
   - id: ono.context.leave
     verb: leave

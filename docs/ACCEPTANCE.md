@@ -4267,18 +4267,22 @@ Conventions this subsection relies on:
 
 #### 4.13.13 Presentation introspection and tracing (§5.8, §34, §39.2–§39.3; #238)
 
-- [ ] **Introspection is a registered command.** The command that shows the profile, terminal size
-      and capabilities, colour and Unicode policy and guidance policy is in `docs/contracts`, with
+- [x] **Introspection is a registered command.** The command that shows the profile, terminal size
+      and capabilities, colour and Unicode policy and guidance policy is in the contracts
+      (`docs/contracts/commands/meta.yaml`, `docs/contracts/schemas/presentation.v1.yaml`), with
       `help` and completion answered from the registry, and no `console` namespace (§39.2, #238) —
-      crates/ono-cli/tests/presentation_introspection.rs::should_answer_help_and_completion_from_the_registry,
-      case 555-presentation-introspection.
-- [ ] **It names the winning source.** For a fixture value it reports the descriptor inputs, the
+      `crates/ono-cli/tests/presentation_introspection.rs::should_answer_help_and_completion_from_the_registry`,
+      `crates/ono-cli/tests/presentation_introspection.rs::should_show_the_profile_and_its_policies`,
+      case `555-presentation-introspection`.
+- [x] **It names the winning source.** For a fixture value it reports the descriptor inputs, the
       precedence source that won, the view family, the width-budget decisions and any fallback
-      (§5.8, #238) — crates/ono-cli/tests/presentation_introspection.rs::should_name_the_precedence_source_that_won.
-- [ ] **Introspection never corrupts machine output.** With stdout redirected its output carries
+      (§5.8, #238) — `crates/ono-cli/tests/presentation_introspection.rs::should_name_the_precedence_source_that_won`,
+      `crates/ono-cli/tests/presentation_introspection.rs::should_report_the_fallback_a_failing_renderer_took`,
+      `crates/ono-render/tests/budget.rs::should_say_the_width_dropped_and_cut_columns`.
+- [x] **Introspection never corrupts machine output.** With stdout redirected its output carries
       no ANSI, and nothing at runtime depends on it (§5.8, #238) —
-      crates/ono-cli/tests/presentation_introspection.rs::should_write_no_escape_bytes_when_redirected,
-      case 556-introspection-redirected-is-clean.
+      `crates/ono-cli/tests/presentation_introspection.rs::should_write_no_escape_bytes_when_redirected`,
+      case `556-introspection-redirected-is-clean`.
 - [x] **Traces carry no payload.** Presentation tracing of profile selection, capability detection,
       descriptor resolution, view selection, fallback, guidance, completion, resize and reference
       eviction records no result payload by default (§34.1–§34.3, #238) —

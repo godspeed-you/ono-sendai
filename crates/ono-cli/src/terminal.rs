@@ -31,6 +31,9 @@ struct Published {
     /// Shared, not copied: every profile read — one per keystroke at the prompt — clones the
     /// published state, and a theme is two dozen styles.
     theme: Arc<Theme>,
+    /// `render.table.max_rows`, the display preview of a terminal (ADR-1159); `None` shows every
+    /// row.
+    table_rows: Option<usize>,
 }
 
 fn published() -> &'static RwLock<Option<Published>> {
@@ -123,7 +126,16 @@ pub fn install(session: &Session) {
         capabilities,
         preferences,
         theme,
+        table_rows: table_rows(session.settings()),
     });
+}
+
+/// `render.table.max_rows` as a display preview: `None` for 0, which shows every row.
+fn table_rows(settings: &Settings) -> Option<usize> {
+    settings
+        .int("render.table.max_rows")
+        .and_then(|rows| usize::try_from(rows).ok())
+        .filter(|rows| *rows > 0)
 }
 
 /// Re-reads the preferences and the theme from `session` and publishes them over the record
@@ -145,6 +157,7 @@ pub fn publish(session: &mut Session) {
         capabilities,
         preferences,
         theme,
+        table_rows: table_rows(session.settings()),
     });
 }
 
@@ -168,6 +181,7 @@ fn current() -> Published {
         capabilities: TerminalCapabilities::detect(facts(false), &borrowed),
         preferences: Preferences::default(),
         theme: Arc::new(Theme::default()),
+        table_rows: None,
     }
 }
 
@@ -194,6 +208,21 @@ pub fn view_size() -> (usize, usize) {
         Ok((columns, rows)) if columns >= 4 && rows >= 2 => (columns, rows),
         _ => (ono_render::ASSUMED_WIDTH, ono_render::ASSUMED_HEIGHT),
     }
+}
+
+/// The presentation preferences in force — the `render.*` and `completion.guidance` settings the
+/// profile was derived from — for `inspect presentation` to name beside what they gave
+/// (ADR-1266).
+#[must_use]
+pub fn preferences_in_force() -> Preferences {
+    current().preferences
+}
+
+/// The display preview a terminal's table is bounded by (`render.table.max_rows`, ADR-1159), as
+/// published with the profile.
+#[must_use]
+pub fn table_row_limit() -> Option<usize> {
+    current().table_rows
 }
 
 /// The theme every renderer paints with, at the depth the profile allows.
