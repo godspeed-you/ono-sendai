@@ -69,3 +69,40 @@ fn should_lay_every_redirected_view_out_by_the_same_rule() {
         );
     }
 }
+
+#[test]
+fn should_lay_a_returned_rendering_out_at_eighty_columns_whatever_columns_says() {
+    // `format table` returns a string value (ADR-1163), and a value does not depend on the
+    // terminal or on `COLUMNS`: the same pipeline yields the same string everywhere (v0.7 §2
+    // invariant 4, ADR-1177). Only the shell's own drawing of a result follows `COLUMNS`
+    // (ADR-0979).
+    let script = "get config | select key description | format table | to json";
+    let value = |columns: Option<&str>| {
+        let shell = Shell::new().env("NO_COLOR", "1").args(["-c", script]);
+        let shell = match columns {
+            Some(columns) => shell.env("COLUMNS", columns),
+            None => shell.env_remove("COLUMNS"),
+        };
+        let run = shell.run();
+        run.assert_success();
+        run.stdout().to_owned()
+    };
+    let unstated = value(None);
+    assert_eq!(value(Some("40")), unstated, "COLUMNS=40 changed the value");
+    assert_eq!(
+        value(Some("200")),
+        unstated,
+        "COLUMNS=200 changed the value"
+    );
+    let rendered: Vec<String> = serde_json::from_str(unstated.trim()).expect("a JSON list");
+    let widest = rendered
+        .iter()
+        .flat_map(|text| text.lines())
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0);
+    assert!(
+        (70..=80).contains(&widest),
+        "the rendering is laid out at eighty columns: {widest}"
+    );
+}

@@ -307,9 +307,6 @@ did not close:
   escaped ESC. Escaping `\` waits until a cell is sanitised once (F1-ARC N1, three to four passes
   today, each allocating); ADR-1169 says why. Exit: sanitise once at `Cell`, then escape the
   backslash before `u{`.
-- **`format table` lays out at a fixed 80 columns** (`REDIRECTED_WIDTH`, `ono-command`), not at a
-  stated `COLUMNS` as ADR-0979 says every view does — a width question, not the preview bound
-  ADR-1163 fixed. Exit: an ADR on whether a rendering value may depend on `COLUMNS`.
 
 **Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
 issue's scope, found by the three Phase A audits of `9e754878` (the value-to-terminal path, the

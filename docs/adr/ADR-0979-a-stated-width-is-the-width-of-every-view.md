@@ -1,6 +1,6 @@
 # ADR-0979: A stated width is the width of every view
 
-- Status: accepted
+- Status: superseded by ADR-1177 (in part: that a stated `COLUMNS` is the width of a rendering a command returns as a value — `format table` and its siblings stay at eighty columns)
 - Date: 2026-11-10
 - Spec refs: v0.2 §4.6; v0.4 §23.2, §39.3; ADR-0166; issue #209
 - Decided by: agent (autonomous)
