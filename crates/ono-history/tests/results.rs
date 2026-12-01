@@ -306,3 +306,23 @@ fn should_treat_a_value_held_under_a_secret_named_field_as_sensitive() {
         "§17.4: under the excluding policy the result is not retained"
     );
 }
+
+#[test]
+fn should_not_call_a_withheld_result_truncated() {
+    // T-REV N9: a result withheld as sensitive was not cut short by a limit; its summary says
+    // what it was — type and count — and its reference says it was withheld, not truncated.
+    let mut excluding = ResultHistory::new(RetentionLimits::default());
+    let withheld = excluding.retain_with(
+        &[Value::string("--password=hunter2")],
+        &Policy::default(),
+        SensitiveResults::Exclude,
+    );
+    let state = excluding.inspect(withheld.reference().unwrap());
+    assert_eq!(state.secrecy(), Secrecy::Withheld);
+    let summary = state.summary().expect("a summary");
+    assert!(
+        !summary.truncated(),
+        "withholding is not truncation: {summary:?}"
+    );
+    assert_eq!(summary.count(), Some(1));
+}

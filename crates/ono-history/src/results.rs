@@ -729,7 +729,9 @@ impl ResultHistory {
             reference: Some(reference),
             withheld,
         };
-        let summary = ResultSummary::of(values, outcome.kept);
+        // A withheld result was not cut short by a limit: its summary counts what it held, and its
+        // reference says it was withheld (T-REV N9).
+        let summary = ResultSummary::of(values, if withheld { kept.len() } else { outcome.kept });
         let (values, bytes, secrecy) = if withheld {
             (std::sync::Arc::from(Vec::new()), 0, Secrecy::Withheld)
         } else {
