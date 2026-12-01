@@ -29,6 +29,7 @@
 mod descriptor;
 mod family;
 mod presentation;
+mod provenance;
 mod sanitise;
 mod table;
 mod terminal;
@@ -52,6 +53,7 @@ pub use descriptor::{
 };
 pub use family::ViewFamily;
 pub use presentation::Presentation;
+pub use provenance::provenance_note;
 pub use sanitise::sanitise;
 pub use table::{Align, Cell, Column, Detail, Layout, Table};
 pub use terminal::{

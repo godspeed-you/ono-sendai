@@ -809,3 +809,104 @@ fn should_cut_a_very_wide_value_at_half_the_terminal_rather_than_drop_every_colu
         "{lines:?}"
     );
 }
+
+/// The §38.1 process from `link`, as `adapter` decoded it where one did.
+fn process_from(pid: i128, name: &str, link: Option<&str>, adapter: Option<&str>) -> Value {
+    let schema = process_schema();
+    let mut provenance = match link {
+        Some(host) => Provenance::remote("test", host, schema.id().clone()),
+        None => Provenance::local("test", schema.id().clone()),
+    };
+    if let Some(adapter) = adapter {
+        provenance = provenance.adapted_by(
+            ono_value::AdapterTrace::new(adapter, "1.0.0", std::path::Path::new("/usr/bin/ss"))
+                .decoded_by("lines", "version-constrained"),
+        );
+    }
+    let builder = RecordValue::builder(Arc::clone(&schema), provenance)
+        .set("pid", Value::Int(pid))
+        .expect("pid")
+        .set("name", Value::string(name))
+        .expect("name");
+    Value::Record(Arc::new(builder.build()))
+}
+
+fn drawn_for(values: &[Value], presentation: Presentation) -> Vec<String> {
+    let descriptor = PresentationDescriptor::compile(values, &Request::new());
+    Layout::new(100).render_described_styled(
+        &Renderer::in_zone(TimeZone::UTC),
+        values,
+        &descriptor,
+        &Theme::default(),
+        presentation,
+    )
+}
+
+#[test]
+fn should_keep_provenance_inspectable() {
+    // §14.5: provenance stays collapsed — no column of it — and is inspectable through `inspect`.
+    // Where it matters for trust, one compact line says so, at a terminal a person reads only.
+    let local = vec![
+        process_from(1, "nginx", None, None),
+        process_from(2, "postgres", None, None),
+    ];
+    for presentation in [Presentation::Terminal, Presentation::Plain] {
+        let lines = drawn_for(&local, presentation);
+        assert!(
+            !lines
+                .iter()
+                .any(|line| strip(line).starts_with("provenance:")),
+            "routine local values carry no provenance line (§44.2): {lines:#?}"
+        );
+    }
+
+    // §24.4: rows from two links cannot be told apart by their cells, so the scope is named.
+    let mixed = vec![
+        process_from(1, "nginx", None, None),
+        process_from(1, "nginx", Some("web01"), None),
+    ];
+    let lines = drawn_for(&mixed, Presentation::Plain);
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("provenance: from 2 links (local, web01); see `inspect`"),
+        "{lines:#?}"
+    );
+    let rich = drawn_for(&mixed, Presentation::Terminal);
+    assert_eq!(
+        strip(rich.last().expect("a line")),
+        "provenance: from 2 links (local, web01); see `inspect`"
+    );
+
+    // v0.3: values an adapter read off a program's text are as good as that program's text.
+    let adapted = vec![process_from(1, "nginx", None, Some("ono.adapter.ss"))];
+    let lines = drawn_for(&adapted, Presentation::Plain);
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(
+            "provenance: adapted from /usr/bin/ss by ono.adapter.ss (lines, version-constrained); \
+             see `inspect`"
+        ),
+        "{lines:#?}"
+    );
+
+    // A pipe and a file get the rows and nothing about them (§6.6, ADR-1159).
+    for presentation in [Presentation::Pipe, Presentation::Redirect] {
+        let lines = drawn_for(&mixed, presentation);
+        assert!(
+            !lines.iter().any(|line| line.starts_with("provenance:")),
+            "{presentation:?}: {lines:#?}"
+        );
+    }
+
+    // The line is derived from the provenance and nothing else: the same rows from one link say
+    // nothing.
+    let one = vec![
+        process_from(1, "nginx", Some("web01"), None),
+        process_from(2, "postgres", Some("web01"), None),
+    ];
+    assert!(
+        !drawn_for(&one, Presentation::Plain)
+            .iter()
+            .any(|line| line.starts_with("provenance:"))
+    );
+}

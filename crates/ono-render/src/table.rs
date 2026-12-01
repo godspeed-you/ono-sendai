@@ -517,15 +517,19 @@ impl Layout {
         theme: &Theme,
         presentation: Presentation,
     ) -> Vec<String> {
-        self.view_lines(
-            renderer,
-            values,
-            descriptor,
-            Some(Paint {
-                theme,
-                presentation,
-            }),
-        )
+        let paint = Some(Paint {
+            theme,
+            presentation,
+        });
+        let mut lines = self.view_lines(renderer, values, descriptor, paint);
+        // v0.7 §14.5, §24.4: provenance that matters for trust gets one compact line under the
+        // rows, where a person reads them; a pipe and a file get the rows alone (ADR-1240).
+        if matches!(presentation, Presentation::Terminal | Presentation::Plain)
+            && let Some(note) = crate::provenance_note(values)
+        {
+            lines.extend(self.nodes_with(&[Node::status(note, Token::Dim)], paint));
+        }
+        lines
     }
 
     /// The descriptor of a request for nothing but `view`.
