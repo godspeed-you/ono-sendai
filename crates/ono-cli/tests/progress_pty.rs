@@ -475,3 +475,36 @@ fn should_write_a_bounded_number_of_static_lines_however_many_actions_there_are(
         "at most a start and an end for each of the three phases: {progress} lines in {seen:?}"
     );
 }
+
+#[test]
+fn should_restore_the_modes_a_program_an_apply_ran_left_behind() {
+    // v0.7 §41.3, §45.8; ADR-1189: after every program that had the terminal, the shell puts the
+    // safe modes back before the next prompt. R-REV item 4: a program an opaque action runs
+    // inherits the terminal without the shell handing it over, and nothing was put back.
+    let home = build_disk_home("progress-pty");
+    let planned = ono_with(
+        home.path(),
+        "ONO_CHANGE_ALLOW_OPAQUE_ACTIONS",
+        "true",
+        r"plan --opaque /bin/sh -c 'printf \033[?1000hMODES-LEFT' | to json",
+    );
+    planned.assert_success();
+    let id = plan_id(&planned);
+    let seen = at_the_prompt(
+        home.path(),
+        &format!("apply {}", &id[..8]),
+        "PREPARE",
+        &[
+            ("TERM", "xterm-256color"),
+            ("ONO_CHANGE_ALLOW_OPAQUE_ACTIONS", "true"),
+        ],
+    );
+    let left = seen.find("MODES-LEFT").expect("the program ran");
+    let answered = left + seen[left..].find("PREPARE").expect("the result");
+    let prompt = answered + seen[answered..].find("> ").expect("the next prompt");
+    assert!(
+        seen[left..prompt].contains("\u{1b}[?1000l") && seen[left..prompt].contains("\u{1b}[?25h"),
+        "mouse reporting is switched off and the cursor shown before the next prompt: {:?}",
+        &seen[left..]
+    );
+}

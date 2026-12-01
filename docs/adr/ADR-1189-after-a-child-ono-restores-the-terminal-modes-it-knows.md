@@ -1,6 +1,6 @@
 # ADR-1189: After a child, Ono restores the terminal modes it knows
 
-- Status: accepted
+- Status: accepted — amended by ADR-1250 (a program an opaque `apply` action runs counts as having had the terminal)
 - Date: 2026-12-01
 - Spec refs: v0.7 §2 (invariants 8, 10), §4.8, §19.1, §19.4, §19.5, §33.4, §36.6, §41.1, §41.3,
   §43.1, §43.4, §45.8; v0.2 §18, §21

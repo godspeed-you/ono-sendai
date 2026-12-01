@@ -210,6 +210,13 @@ impl Terminal {
 /// answered.
 static HANDED_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Records that a program shared the shell's terminal in the foreground without being handed it —
+/// one started in the shell's own group, such as the program an opaque `apply` action runs — so
+/// the modes it may have left are put back before the next prompt like any other (ADR-1250).
+pub fn note_terminal_shared() {
+    HANDED_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Whether the terminal was handed to a program since this was last asked, and forgets it.
 ///
 /// A program that had the terminal may have left modes behind that termios does not hold — the
