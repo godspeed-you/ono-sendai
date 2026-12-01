@@ -657,8 +657,11 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
                     flush_failing = true;
                 }
             }
-            editor.push_history(line.clone());
         }
+        // Recall is conventional history whether or not a file keeps it: under `--no-config`, and
+        // when the file could not be opened, Up still reaches what this session ran (v0.7 §16.4;
+        // T-REV S15).
+        editor.push_history(line.clone());
 
         if let Some(status) = session.leaving() {
             return status;
