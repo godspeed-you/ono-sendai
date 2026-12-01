@@ -561,7 +561,10 @@ impl Layout {
                 .iter()
                 .map(|line| self.paint_full(&crate::sanitise(line.text()), line.token(), paint))
                 .collect(),
-            Node::Table(table) => self.render_with(table.table(), paint),
+            Node::Table(table) => match table.selected() {
+                None => self.render_with(table.table(), paint),
+                Some(selected) => self.selected_table(table.table(), selected, paint),
+            },
             Node::Tree(tree) => self.tree_with(tree, paint),
             Node::Graph(trees) => trees
                 .iter()
@@ -613,22 +616,26 @@ impl Layout {
                 }
                 lines
             }
-            Node::CommandPalette(entries) => entries
-                .iter()
-                .map(|entry| self.paint_line(entry, Token::Foreground, paint))
-                .collect(),
-            Node::ObjectPicker { rows, selected } => rows
-                .iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    if Some(index) == *selected {
-                        let cursor = if self.unicode() { '\u{25b6}' } else { '>' };
-                        self.paint_line(&format!("{cursor} {row}"), Token::Selection, paint)
-                    } else {
-                        self.paint_line(&format!("  {row}"), Token::Foreground, paint)
-                    }
-                })
-                .collect(),
+            Node::CommandPalette {
+                query,
+                entries,
+                selected,
+            } => {
+                let mut lines = Vec::new();
+                if !query.is_empty() {
+                    lines.push(self.paint_line(&format!("filter: {query}"), Token::Accent, paint));
+                }
+                match selected {
+                    None => lines.extend(
+                        entries
+                            .iter()
+                            .map(|entry| self.paint_line(entry, Token::Foreground, paint)),
+                    ),
+                    Some(_) => lines.extend(self.selectable(entries, *selected, paint)),
+                }
+                lines
+            }
+            Node::ObjectPicker { rows, selected } => self.selectable(rows, *selected, paint),
             Node::StatusLine(cell) => vec![self.paint_line(cell.text(), cell.token(), paint)],
             Node::Timeline(entries) => {
                 let at = entries
@@ -681,6 +688,209 @@ impl Layout {
                 Token::Foreground,
                 paint,
             )],
+        }
+    }
+
+    /// Rows with a cursor before the selected one: `>` (`▶` where Unicode may be drawn), so the
+    /// selection reads without colour (v0.7 §29.4).
+    fn selectable(
+        &self,
+        rows: &[String],
+        selected: Option<usize>,
+        paint: Option<Paint<'_>>,
+    ) -> Vec<String> {
+        rows.iter()
+            .enumerate()
+            .map(|(index, row)| {
+                if Some(index) == selected {
+                    let cursor = if self.unicode() { '\u{25b6}' } else { '>' };
+                    self.paint_line(&format!("{cursor} {row}"), Token::Selection, paint)
+                } else {
+                    self.paint_line(&format!("  {row}"), Token::Foreground, paint)
+                }
+            })
+            .collect()
+    }
+
+    /// A table whose row `selected` carries the cursor, every row indented two cells for it.
+    fn selected_table(
+        &self,
+        table: &Table,
+        selected: usize,
+        paint: Option<Paint<'_>>,
+    ) -> Vec<String> {
+        const GUTTER: usize = 2;
+        let inner = Layout {
+            width: self.width.saturating_sub(GUTTER).max(1),
+            // A cursor needs rows to stand on: one object stays a table row.
+            rich: None,
+            ..self.clone()
+        };
+        let lines = inner.render_with(table, paint);
+        let shown = self.max_rows.unwrap_or(table.len()).min(table.len());
+        // Only a laid-out table has a line per row below its header; stacked records keep no
+        // cursor rather than a wrong one.
+        let tabular = lines.len() == shown + 1 || lines.len() == shown + 2;
+        lines
+            .into_iter()
+            .enumerate()
+            .map(|(at, line)| {
+                if tabular && at == selected + 1 {
+                    let cursor = if self.unicode() { "\u{25b6} " } else { "> " };
+                    format!(
+                        "{}{line}",
+                        self.colour_full(cursor, Token::Selection, paint)
+                    )
+                } else {
+                    format!("{}{line}", " ".repeat(GUTTER))
+                }
+            })
+            .collect()
+    }
+
+    /// Lays `node` out as one full screen `height` rows high — the frame a view host paints on the
+    /// alternate screen (v0.2 §31.27; ADR-1174): every line fitted to the width, a paragraph
+    /// wrapped rather than cut, a log showing its newest lines, a list scrolled to its selection,
+    /// a trailing status line pinned to the last row, and never more rows than the screen has.
+    #[must_use]
+    pub fn frame(
+        &self,
+        node: &Node,
+        height: usize,
+        theme: &Theme,
+        presentation: Presentation,
+    ) -> Vec<String> {
+        let paint = Some(Paint {
+            theme,
+            presentation,
+        });
+        let mut lines = self.frame_with(node, height.max(1), paint);
+        lines.truncate(height.max(1));
+        lines
+    }
+
+    fn frame_with(&self, node: &Node, height: usize, paint: Option<Paint<'_>>) -> Vec<String> {
+        match node {
+            Node::Text(lines) => lines
+                .iter()
+                .flat_map(|line| wrap(&crate::sanitise(line.text()), self.width))
+                .map(|line| self.paint_line(&line, Token::Foreground, paint))
+                .take(height)
+                .collect(),
+            Node::LogStream(lines) => {
+                let skip = lines.len().saturating_sub(height);
+                self.node_with(&Node::LogStream(lines[skip..].to_vec()), paint)
+            }
+            Node::Sparkline { label, points } => {
+                let room = self
+                    .width
+                    .saturating_sub(display_width(&crate::sanitise(label)) + 1)
+                    .max(1);
+                let skip = points.len().saturating_sub(room);
+                self.node_with(
+                    &Node::Sparkline {
+                        label: label.clone(),
+                        points: points[skip..].to_vec(),
+                    },
+                    paint,
+                )
+            }
+            Node::Split(panes) => {
+                let status_last = matches!(panes.last(), Some(Node::StatusLine(_)));
+                let body = if status_last {
+                    &panes[..panes.len() - 1]
+                } else {
+                    &panes[..]
+                };
+                let body_height = if status_last {
+                    height.saturating_sub(1)
+                } else {
+                    height
+                };
+                let mut lines = Vec::new();
+                for pane in body {
+                    let room = body_height.saturating_sub(lines.len());
+                    if room == 0 {
+                        break;
+                    }
+                    let mut drawn = self.frame_with(pane, room, paint);
+                    drawn.truncate(room);
+                    lines.extend(drawn);
+                }
+                if status_last {
+                    while lines.len() < body_height {
+                        lines.push(String::new());
+                    }
+                    if let Some(status) = panes.last() {
+                        lines.extend(self.node_with(status, paint));
+                    }
+                }
+                lines
+            }
+            Node::Tabs {
+                titles,
+                active,
+                body,
+            } => {
+                let mut lines = self.node_with(
+                    &Node::Tabs {
+                        titles: titles.clone(),
+                        active: *active,
+                        body: Box::new(Node::Text(Vec::new())),
+                    },
+                    paint,
+                );
+                lines.extend(self.frame_with(body, height.saturating_sub(1), paint));
+                lines
+            }
+            // A table with a cursor scrolls to keep it on screen, below its header.
+            Node::Table(node) if node.selected().is_some() => {
+                let table = node.table();
+                let room = height.saturating_sub(1).max(1);
+                let (first, shown) = window(table.len(), node.selected(), room);
+                let mut visible = Table::new(table.columns().to_vec());
+                for row in &table.rows()[first..first + shown] {
+                    visible.push_row(row.clone());
+                }
+                self.node_with(
+                    &Node::Table(
+                        crate::TableNode::new(visible, Vec::new())
+                            .with_selected(node.selected().map(|at| at - first)),
+                    ),
+                    paint,
+                )
+            }
+            Node::ObjectPicker { rows, selected } => {
+                let (first, shown) = window(rows.len(), *selected, height);
+                self.node_with(
+                    &Node::ObjectPicker {
+                        rows: rows[first..first + shown].to_vec(),
+                        selected: selected.map(|at| at - first),
+                    },
+                    paint,
+                )
+            }
+            Node::CommandPalette {
+                query,
+                entries,
+                selected,
+            } => {
+                let room = if query.is_empty() {
+                    height
+                } else {
+                    height.saturating_sub(1)
+                };
+                let (first, shown) = window(entries.len(), *selected, room);
+                self.node_with(
+                    &Node::CommandPalette {
+                        query: query.clone(),
+                        entries: entries[first..first + shown].to_vec(),
+                        selected: selected.map(|at| at - first),
+                    },
+                    paint,
+                )
+            }
+            other => self.node_with(other, paint),
         }
     }
 
@@ -1269,6 +1479,38 @@ pub(crate) fn hex_dump(bytes: &[u8]) -> Vec<String> {
             format!("{:08x}  {hex:<47}  |{text}|", row * 16)
         })
         .collect()
+}
+
+/// The first row and the number of rows of a list `len` long shown in `room` rows, scrolled so
+/// that `selected` is among them.
+fn window(len: usize, selected: Option<usize>, room: usize) -> (usize, usize) {
+    let room = room.max(1);
+    let first = selected
+        .filter(|at| *at < len)
+        .map_or(0, |at| at.saturating_sub(room - 1));
+    (first, room.min(len - first.min(len)))
+}
+
+/// `text` broken at spaces into lines of at most `width` cells; a word wider than the width is
+/// cut with the marker.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ').filter(|word| !word.is_empty()) {
+        let next = if line.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{line} {word}")
+        };
+        if display_width(&next) > width && !line.is_empty() {
+            lines.push(std::mem::take(&mut line));
+            line = word.to_owned();
+        } else {
+            line = next;
+        }
+    }
+    lines.push(shorten(&line, width));
+    lines
 }
 
 /// Shortens `text` to at most `width` terminal cells, marking that it was cut.

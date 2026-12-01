@@ -43,13 +43,32 @@ impl Severity {
 pub struct TableNode {
     table: Table,
     rows: Vec<Value>,
+    selected: Option<usize>,
 }
 
 impl TableNode {
     /// A table whose row `i` was drawn from `rows[i]`.
     #[must_use]
     pub fn new(table: Table, rows: Vec<Value>) -> Self {
-        Self { table, rows }
+        Self {
+            table,
+            rows,
+            selected: None,
+        }
+    }
+
+    /// The same table with row `selected` marked as the one a view's cursor stands on (a
+    /// KUANG/11 `Table`'s `selected`, ADR-1174). The mark is presentation: no value changes.
+    #[must_use]
+    pub fn with_selected(mut self, selected: Option<usize>) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// The row a view's cursor stands on, if any.
+    #[must_use]
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
     }
 
     /// The laid-out cells.
@@ -106,8 +125,15 @@ pub enum Node {
     },
     /// Panes shown together; linear output draws them one after another.
     Split(Vec<Node>),
-    /// Commands on offer.
-    CommandPalette(Vec<String>),
+    /// Commands on offer, filtered by what was typed, one of them perhaps selected.
+    CommandPalette {
+        /// What was typed to filter the entries.
+        query: String,
+        /// The entries on offer.
+        entries: Vec<String>,
+        /// The selected entry.
+        selected: Option<usize>,
+    },
     /// Objects to pick from, one of them perhaps selected.
     ObjectPicker {
         /// The rows on offer.
@@ -175,7 +201,7 @@ impl Node {
             Node::Gauge { .. } => "Gauge",
             Node::Tabs { .. } => "Tabs",
             Node::Split(_) => "Split",
-            Node::CommandPalette(_) => "CommandPalette",
+            Node::CommandPalette { .. } => "CommandPalette",
             Node::ObjectPicker { .. } => "ObjectPicker",
             Node::StatusLine(_) => "StatusLine",
             Node::Timeline(_) => "Timeline",

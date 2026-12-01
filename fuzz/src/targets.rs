@@ -972,7 +972,11 @@ fn text_nodes(text: &str) -> Vec<ono_render::Node> {
             body: Box::new(Node::status(text, Token::Dim)),
         },
         Node::Timeline(vec![(text.to_owned(), text.to_owned())]),
-        Node::CommandPalette(vec![text.to_owned()]),
+        Node::CommandPalette {
+            query: text.to_owned(),
+            entries: vec![text.to_owned(), "plain".to_owned()],
+            selected: Some(0),
+        },
         Node::Sparkline {
             label: text.to_owned(),
             points: vec![1.0, 3.0, 2.0],

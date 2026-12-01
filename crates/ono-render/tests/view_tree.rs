@@ -63,7 +63,11 @@ fn every_node() -> Vec<Node> {
             body: Box::new(Node::text(["second body"])),
         },
         Node::Split(vec![Node::text(["left"]), Node::text(["right"])]),
-        Node::CommandPalette(vec!["get process".to_owned()]),
+        Node::CommandPalette {
+            query: String::new(),
+            entries: vec!["get process".to_owned()],
+            selected: None,
+        },
         Node::ObjectPicker {
             rows: vec!["a".to_owned(), "b".to_owned()],
             selected: Some(1),
@@ -262,7 +266,11 @@ fn should_measure_a_nodes_own_text_after_making_it_inert() {
             body: Box::new(Node::text(["body"])),
         },
         Node::Timeline(vec![(hostile.clone(), hostile.clone())]),
-        Node::CommandPalette(vec![hostile.clone()]),
+        Node::CommandPalette {
+            query: hostile.clone(),
+            entries: vec![hostile.clone()],
+            selected: Some(0),
+        },
         Node::Sparkline {
             label: hostile.clone(),
             points: vec![1.0, 2.0, 3.0],
@@ -307,4 +315,49 @@ fn should_measure_a_nodes_own_text_after_making_it_inert() {
             }
         }
     }
+}
+
+#[test]
+fn should_lay_a_view_out_as_one_screen() {
+    // ADR-1174: a host view is one screen high. A trailing status line keeps the last row, a log
+    // shows its newest lines, a table with a cursor scrolls to keep it on screen below its header,
+    // and no frame is taller than the screen.
+    let theme = ono_render::Theme::default();
+    let layout = Layout::new(30);
+    let mut table = ono_render::Table::new(vec![ono_render::Column::new("item")]);
+    for at in 1..=60 {
+        table.push_row(vec![Cell::new(format!("item {at}"))]);
+    }
+    let screen = Node::Split(vec![
+        Node::Table(ono_render::TableNode::new(table, Vec::new()).with_selected(Some(40))),
+        Node::status("41/60", Token::Dim),
+    ]);
+    for height in [5, 10, 24] {
+        let lines = layout.frame(&screen, height, &theme, ono_render::Presentation::Pipe);
+        assert_eq!(lines.len(), height, "{height}: {lines:?}");
+        assert_eq!(lines[height - 1], "41/60", "{height}: {lines:?}");
+        assert_eq!(
+            lines[0].trim(),
+            "item",
+            "{height}: the header stays: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line == "> item 41"),
+            "{height}: the cursor's row is on screen: {lines:?}"
+        );
+    }
+    let log = Node::LogStream((1..=50).map(|at| Cell::new(format!("line {at}"))).collect());
+    let lines = layout.frame(&log, 4, &theme, ono_render::Presentation::Pipe);
+    assert_eq!(lines, ["line 47", "line 48", "line 49", "line 50"]);
+    let text = Node::text(["one two three four five six seven eight nine ten eleven twelve"]);
+    let lines = layout.frame(&text, 10, &theme, ono_render::Presentation::Pipe);
+    assert_eq!(
+        lines,
+        [
+            "one two three four five six",
+            "seven eight nine ten eleven",
+            "twelve"
+        ],
+        "a paragraph is wrapped, not cut"
+    );
 }
