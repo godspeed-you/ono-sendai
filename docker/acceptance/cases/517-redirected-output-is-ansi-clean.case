@@ -25,7 +25,7 @@ run: |
     'let p = (explain get process); $p' \
     'get context' \
     'let x = [{a: 1, b: null}, {a: 2, b: ""}]; $x' \
-    'set config render.table.max_rows = 1; get process | format table' \
+    'set config render.table.max_rows = 1; get process | format table --max-rows 1' \
     'get file /no/such/file'
   do
     n=$((n + 1))
