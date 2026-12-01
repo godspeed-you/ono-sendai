@@ -188,6 +188,11 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   `crates/ono-render/`, `crates/ono-cli/src/{sink,report,kuang_views}.rs`, the domain render crates,
   cases 520–525, 542–547, 553–554, ADR-1171 … ADR-1190.
 
+- [t3-introspect-v070 | 2026-12-01] v0.7 issue #238 (presentation introspection and tracing) —
+  branch `implementation-v070-introspect`. Files: `crates/ono-core/src/trace.rs`,
+  `crates/ono-cli/src/{presentation,introspection,sink,terminal}.rs`, `crates/ono-render/src/table.rs`
+  (`Layout::budget`), cases 555–556, ADR-1266 … ADR-1271. Delivered on the branch; it awaits the merge.
+
 ## What is left, and why
 
 **v0.7 — Presentation Consolidation & Rich TTY — is the active tranche** (above). Its tracker
@@ -293,6 +298,13 @@ gh issue list --limit 100        # the backlog
 gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
+
+**Found by #238 (2026-12-01, `implementation-v070-introspect`).**
+
+- **The core build warns about an unused macro.** `cargo build -p ono-cli --no-default-features`
+  warns `unused macro definition: say` and `unused import: say` (`crates/ono-cli/src/report.rs`,
+  lines 182 and 188) — present before #238, which does not touch the file; clippy runs with
+  `--all-features` and does not see it. Exit: the macro is `cfg`'d to the features that use it.
 
 **Found by the `plugin_concurrency` hang investigation (2026-12-01, `implementation-v070-rich`).**
 
