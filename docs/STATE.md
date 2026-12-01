@@ -313,9 +313,6 @@ did not close:
 - **`format table` lays out at a fixed 80 columns** (`REDIRECTED_WIDTH`, `ono-command`), not at a
   stated `COLUMNS` as ADR-0979 says every view does — a width question, not the preview bound
   ADR-1163 fixed. Exit: an ADR on whether a rendering value may depend on `COLUMNS`.
-- **Size probes outside the capability layer** (F1-ARC N4): `kuang_views.rs`,
-  `spatial/interactive.rs`, `temporal/timeline_view.rs` call `terminal_size()` with a literal
-  `(80, 24)`; ADR-1141 names `ASSUMED_*` as the one home.
 
 **Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
 issue's scope, found by the three Phase A audits of `9e754878` (the value-to-terminal path, the

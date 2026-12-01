@@ -178,6 +178,18 @@ pub fn profile() -> TerminalProfile {
     TerminalProfile::derive(&held.capabilities.resized(measured()), &held.preferences)
 }
 
+/// The size a full-screen view is drawn at, columns by rows: the terminal's own, recorded as the
+/// size the view was drawn at so a later resize is noticed (issue #6); where the terminal answers
+/// nothing a view can use — no size, or one too small for a frame — the assumed size of the
+/// capability layer (ADR-1141 decision 6).
+#[must_use]
+pub fn view_size() -> (usize, usize) {
+    match ono_editor::terminal_size() {
+        Ok((columns, rows)) if columns >= 4 && rows >= 2 => (columns, rows),
+        _ => (ono_render::ASSUMED_WIDTH, ono_render::ASSUMED_HEIGHT),
+    }
+}
+
 /// The theme every renderer paints with, at the depth the profile allows.
 #[must_use]
 pub fn theme() -> Theme {

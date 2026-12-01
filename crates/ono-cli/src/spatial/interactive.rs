@@ -217,7 +217,7 @@ pub async fn run_map_view(
     let mut request = request;
     let mut center = center;
 
-    let (columns, rows) = ono_editor::terminal_size().unwrap_or((80, 24));
+    let (columns, rows) = crate::terminal::view_size();
     let keymap = configured_keymap();
 
     // Both guards, and in this order: the screen is given back before the line discipline, so a

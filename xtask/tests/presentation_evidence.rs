@@ -1706,7 +1706,7 @@ fn should_find_no_ad_hoc_column_layout_outside_the_renderer() {
 
 /// The reads that decide presentation, which only the capability layer may make (v0.7 §20.1,
 /// §48.4's exit criterion, ADR-1128, ADR-1141).
-const TERMINAL_CHECKS: [&str; 10] = [
+const TERMINAL_CHECKS: [&str; 11] = [
     "\"TERM\"",
     "\"NO_COLOR\"",
     "\"COLUMNS\"",
@@ -1717,6 +1717,9 @@ const TERMINAL_CHECKS: [&str; 10] = [
     "\"LANG\"",
     "Presentation::choose",
     "is_terminal(",
+    // A size probe with a fallback of its own: the capability layer's `view_size` is the one
+    // place the terminal's size and `ASSUMED_*` meet (ADR-1141 decision 6).
+    "::terminal_size(",
 ];
 
 /// The places outside `terminal.rs` that may name one, each with the reason it is not a

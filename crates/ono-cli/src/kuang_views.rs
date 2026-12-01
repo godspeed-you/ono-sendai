@@ -80,11 +80,8 @@ impl ViewHost for ShellViews {
             return Ok(None);
         }
         // A terminal that reports no size — one behind `script(1)` on a pipe — gets the
-        // classic one rather than a one-row view.
-        let (columns, rows) = match ono_editor::terminal_size() {
-            Ok((columns, rows)) if columns >= 4 && rows >= 2 => (columns, rows),
-            _ => (80, 24),
-        };
+        // assumed one rather than a one-row view.
+        let (columns, rows) = crate::terminal::view_size();
         let size = ViewSize {
             rows: u16::try_from(rows).unwrap_or(u16::MAX),
             columns: u16::try_from(columns).unwrap_or(u16::MAX),
