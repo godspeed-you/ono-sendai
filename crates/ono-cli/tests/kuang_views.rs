@@ -476,3 +476,52 @@ fn should_open_the_tab_a_package_names_active() {
     };
     assert_eq!(active, 1, "the active tab is the one `active` names");
 }
+
+#[test]
+fn should_draw_a_graph_as_the_trees_its_edges_make_in_the_order_given() {
+    // ADR-1174: `Graph.nodes` and `.edges` of `{from, to, label}`: each node, listed or first
+    // named by an edge, with its outgoing edges as children in the order the package gave them.
+    let graph = json!({
+        "component": "Graph",
+        "nodes": ["b", "a"],
+        "edges": [
+            {"from": "a", "to": "b", "label": "calls"},
+            {"from": "c", "to": "a"},
+            {"from": "a", "to": "c"},
+        ],
+    });
+    let ono_render::Node::Graph(trees) = node(&graph) else {
+        panic!("a graph");
+    };
+    let shape: Vec<(String, Vec<(String, Option<String>)>)> = trees
+        .iter()
+        .map(|tree| {
+            (
+                tree.label().to_owned(),
+                tree.children()
+                    .iter()
+                    .map(|child| {
+                        (
+                            child.label().to_owned(),
+                            child.relationship().map(str::to_owned),
+                        )
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("b".to_owned(), vec![]),
+            (
+                "a".to_owned(),
+                vec![
+                    ("b".to_owned(), Some("calls".to_owned())),
+                    ("c".to_owned(), None)
+                ]
+            ),
+            ("c".to_owned(), vec![("a".to_owned(), None)]),
+        ]
+    );
+}
