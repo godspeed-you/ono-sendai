@@ -21,12 +21,85 @@ pub fn facts(
     cursor: usize,
     piped: Option<&str>,
 ) -> Vec<Fact> {
-    let Ok(registry) = crate::eval::native::registry() else {
-        return Vec::new();
-    };
+    facts_resolving(&[], adapters, resolver, line, cursor, piped)
+}
+
+/// [`facts`], with the session's functions and aliases resolved first, in ADR-0011's order: a
+/// function is the session's own and its facts are that it is one; an alias expands once and the
+/// facts are those of what it expands to (ADR-1231). Nothing of a native command a definition
+/// shadows is stated.
+#[must_use]
+pub fn facts_resolving(
+    definitions: &[crate::session::DefinedName],
+    adapters: Option<&ono_adapter::Registry>,
+    resolver: Option<&ono_command::Resolver>,
+    line: &str,
+    cursor: usize,
+    piped: Option<&str>,
+) -> Vec<Fact> {
     let cursor = cursor.min(line.len());
     let context = ono_command::StageContext::from_line(line, cursor);
     // While the head itself is being typed there is no command yet to say anything about.
+    let Some(head) = context.head() else {
+        return Vec::new();
+    };
+    let typed = line.get(..cursor).unwrap_or(line);
+    let stage_start = typed.rfind(['|', ';', '&']).map_or(0, |at| at + 1);
+    let defined = |kind: ono_command::CandidateKind| {
+        definitions
+            .iter()
+            .find(|definition| definition.name == head && definition.kind == kind)
+    };
+    if let Some(function) = defined(ono_command::CandidateKind::Function) {
+        return vec![
+            Fact::new(
+                "function",
+                format!("defined in this session: {}", function.doc),
+            ),
+            Fact::new("more", "explain <line>"),
+        ];
+    }
+    if let Some(alias) = defined(ono_command::CandidateKind::Alias) {
+        // Expanded once, then resolved again from the top — but never as an alias a second time,
+        // which is how a cycle ends (ADR-0011).
+        let head_at = typed[stage_start..]
+            .find(head)
+            .map_or(stage_start, |at| stage_start + at);
+        let expansion = alias.doc.trim();
+        let expanded = format!(
+            "{}{}{}",
+            &line[..head_at],
+            expansion,
+            &line[head_at + head.len()..]
+        );
+        let moved = cursor - head.len() + expansion.len();
+        let rest: Vec<crate::session::DefinedName> = definitions
+            .iter()
+            .filter(|definition| definition.kind != ono_command::CandidateKind::Alias)
+            .cloned()
+            .collect();
+        let mut facts = vec![Fact::new("alias", format!("{head} → {expansion}"))];
+        facts.extend(facts_resolving(
+            &rest, adapters, resolver, &expanded, moved, piped,
+        ));
+        return facts;
+    }
+    native_facts(adapters, resolver, line, cursor, piped)
+}
+
+/// The facts of a head that is no definition of the session's: a native command, a verb, a
+/// builtin, or a program.
+fn native_facts(
+    adapters: Option<&ono_adapter::Registry>,
+    resolver: Option<&ono_command::Resolver>,
+    line: &str,
+    cursor: usize,
+    piped: Option<&str>,
+) -> Vec<Fact> {
+    let Ok(registry) = crate::eval::native::registry() else {
+        return Vec::new();
+    };
+    let context = ono_command::StageContext::from_line(line, cursor);
     let Some(head) = context.head() else {
         return Vec::new();
     };

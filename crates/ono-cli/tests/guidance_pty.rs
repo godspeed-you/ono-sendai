@@ -404,3 +404,50 @@ fn should_offer_no_local_value_inside_a_link_frame_and_say_why() {
     );
     terminal.leave();
 }
+
+#[test]
+fn should_state_the_facts_of_what_an_alias_or_a_function_resolves_to() {
+    // ADR-0011's order: a function, then an alias, before a native command. Guidance names what
+    // the head resolves to and states the facts of that, never those of the native command the
+    // name shadows (ADR-1231).
+    let (_home, mut terminal) = shell(40, &[]);
+    let define = |terminal: &mut Terminal, line: &str| {
+        let mark = terminal.mark();
+        terminal.send(line);
+        terminal.send("\r");
+        assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.ends_with('>')));
+        terminal.settle(Duration::from_millis(200));
+    };
+    define(&mut terminal, "alias get = stop");
+    type_and_settle(&mut terminal, "get process --");
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    let aliased = below_cursor(&terminal);
+    assert!(
+        aliased
+            .iter()
+            .any(|row| row.starts_with("alias") && row.contains("stop")),
+        "the region says `get` is an alias of `stop`; region {aliased:#?}"
+    );
+    assert!(
+        aliased
+            .iter()
+            .any(|row| row.starts_with("mutation") && row.contains("yes")),
+        "and states the facts of `stop process`, not of the native `get`; region {aliased:#?}"
+    );
+    terminal.send("\u{15}");
+    define(&mut terminal, "fn stop() { echo shadowed }");
+    type_and_settle(&mut terminal, "stop process --");
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    let defined = below_cursor(&terminal);
+    assert!(
+        defined.iter().any(|row| row.starts_with("function")),
+        "the region says `stop` is the session's function; region {defined:#?}"
+    );
+    assert!(
+        !defined.iter().any(|row| row.starts_with("mutation")),
+        "nothing of the native `stop process` it shadows is stated; region {defined:#?}"
+    );
+    terminal.leave();
+}

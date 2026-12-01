@@ -373,7 +373,13 @@ impl Completer for ShellCompleter {
         let piped = self
             .upstream_schema(line, cursor)
             .map(|schema| schema.id().to_string());
-        let mut facts = crate::guidance::facts(
+        let definitions = self
+            .definitions
+            .as_ref()
+            .and_then(|definitions| definitions.read().ok().map(|held| held.clone()))
+            .unwrap_or_default();
+        let mut facts = crate::guidance::facts_resolving(
+            &definitions,
             self.adapters.as_deref(),
             self.resolver.as_ref(),
             line,
