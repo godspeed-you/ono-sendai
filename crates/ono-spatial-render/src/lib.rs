@@ -41,13 +41,32 @@ const LABEL_WIDTH: usize = 14;
 /// what actually fits.
 #[must_use]
 pub fn place_view(view: &RecordValue, width: usize) -> Vec<String> {
+    place_view_cells(view, width)
+        .into_iter()
+        .map(|cell| cell.text().to_owned())
+        .collect()
+}
+
+/// [`place_view`], with the role each semantic word plays (v0.7 §7.4, §44.2; ADR-1242): a
+/// tombstone and a link that is not connected play the warning role their words already state;
+/// everything else is ordinary text.
+#[must_use]
+pub fn place_view_cells(view: &RecordValue, width: usize) -> Vec<ono_render::Cell> {
     let width = width.max(20);
+    let mut cells: Vec<ono_render::Cell> = Vec::new();
     let mut lines = Vec::new();
     lines.push(fit(&heading(view), width));
     // §10.3: "A tombstone MUST be visually distinct." It is a line of its own, in words rather
     // than in colour, because §39.1 forbids colour from carrying meaning on its own.
     if let Some(state) = tombstone_state(view) {
-        lines.push(fit(&format!(" tombstone — {state}"), width));
+        cells.extend(lines.drain(..).map(ono_render::Cell::new));
+        cells.push(fit_cell(
+            ono_render::Cell::styled([
+                (" ".to_owned(), ono_render::Token::Foreground),
+                (format!("tombstone — {state}"), ono_render::Token::Warning),
+            ]),
+            width,
+        ));
     }
 
     // §15.3 shows the boundary as its own block, directly under the heading, because it is what
@@ -79,8 +98,9 @@ pub fn place_view(view: &RecordValue, width: usize) -> Vec<String> {
         };
         lines.push(String::new());
         lines.push(" links".to_owned());
+        cells.extend(lines.drain(..).map(ono_render::Cell::new));
         for link in &links {
-            lines.push(fit(&link_line(link, at), width));
+            cells.push(fit_cell(link_line(link, at), width));
         }
     }
 
@@ -119,7 +139,14 @@ pub fn place_view(view: &RecordValue, width: usize) -> Vec<String> {
         };
         lines.push(fit(&line, width));
     }
-    lines
+    cells.extend(lines.into_iter().map(ono_render::Cell::new));
+    cells
+}
+
+/// A line whose words play roles, cut to `width` as [`fit`] cuts a plain one (ADR-1237).
+fn fit_cell(cell: ono_render::Cell, width: usize) -> ono_render::Cell {
+    let fitted = fit(cell.text(), width);
+    cell.shortened_to(fitted)
 }
 
 /// `SYSTEM / web01   local` — the place, the host it belongs to, and where that is (§6.1, §7.1).
@@ -192,7 +219,10 @@ fn exit_line(group: &RecordValue) -> String {
 ///
 /// `at` is when the view was made, in nanoseconds since the epoch, which is what "ago" is
 /// measured from — this crate has no clock. A link that was never connected says so rather than showing an age (§35.3).
-fn link_line(link: &RecordValue, at: Option<i128>) -> String {
+///
+/// The state word plays the role `link-place.v1.yaml` gives it — a link that is not connected is
+/// a degraded one (v0.7 §44.2) — read through the record's contract (ADR-1157).
+fn link_line(link: &RecordValue, at: Option<i128>) -> ono_render::Cell {
     let name = text(link, "name").unwrap_or_default();
     let state = text(link, "state").unwrap_or_default();
     // A latency the link was probed for just now is the figure §19.1 shows; the handshake's
@@ -233,7 +263,23 @@ fn link_line(link: &RecordValue, at: Option<i128>) -> String {
         ),
         _ => String::new(),
     };
-    format!("   {name:<LABEL_WIDTH$} {state:<13} {detail}{same}")
+    let role = ono_value::presentation_of(link.schema())
+        .field("state")
+        .and_then(|field| field.role_of(&state))
+        .and_then(ono_render::Token::from_name)
+        .unwrap_or(ono_render::Token::Foreground);
+    let gap = " ".repeat(13usize.saturating_sub(ono_render::display_width(&state)) + 1);
+    ono_render::Cell::styled([
+        (
+            format!("   {name:<LABEL_WIDTH$} "),
+            ono_render::Token::Foreground,
+        ),
+        (state, role),
+        (
+            format!("{gap}{detail}{same}"),
+            ono_render::Token::Foreground,
+        ),
+    ])
 }
 
 /// A span of nanoseconds in the one unit a reader takes in at a glance: `12ms`, `3h`.
