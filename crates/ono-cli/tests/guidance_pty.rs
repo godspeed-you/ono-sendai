@@ -186,8 +186,8 @@ fn should_page_a_large_candidate_set() {
         type_and_settle(&mut terminal, TAB);
         let region = below_cursor(&terminal);
         assert!(
-            !region.is_empty() && region.len() <= usize::from(rows) / 3 + 1,
-            "at {rows} rows the region keeps to a third of the screen; region {region:#?}"
+            !region.is_empty() && region.len() <= usize::from(rows) / 2,
+            "at {rows} rows the region keeps to half the screen (ADR-1206); region {region:#?}"
         );
         let footer = region.last().cloned().unwrap_or_default();
         assert!(

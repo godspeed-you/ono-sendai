@@ -213,10 +213,11 @@ fn should_page_a_large_candidate_set_inside_a_bounded_region() {
         type_text(&mut editor, "get item");
         ask(&mut editor);
         let lines = frame_lines(&editor);
+        // The region below the line keeps to half the screen (ADR-1206).
         assert!(
-            lines.len() <= height / 2,
-            "at {height} rows the frame keeps to a part of the screen: {} lines",
-            lines.len()
+            lines.len() - 1 <= height / 2,
+            "at {height} rows the region keeps to a part of the screen: {} lines",
+            lines.len() - 1
         );
         assert!(
             lines.iter().any(|line| line.contains("of 200")),
@@ -309,4 +310,72 @@ fn should_name_a_kind_and_no_type_for_a_program_nothing_describes() {
         row.split_whitespace().collect::<Vec<_>>(),
         ["frobnicate", "program"]
     );
+}
+
+#[test]
+fn should_complete_a_narrowed_word_with_tab_before_stepping_through_it() {
+    // v0.7 §21.1, §44.5: typing more and pressing Tab still completes, guidance or not. While no
+    // candidate is highlighted, Tab inserts the one candidate left, or extends the word as far as
+    // the candidates left agree; only when it cannot does it step through them.
+    let mut editor = guided(Guided {
+        candidates: vec![
+            Candidate::field("pid"),
+            Candidate::field("pid_namespace"),
+            Candidate::field("ppid"),
+            Candidate::field("cpu"),
+        ],
+        facts: Vec::new(),
+    });
+    type_text(&mut editor, "where p");
+    ask(&mut editor);
+    assert!(editor.guidance_visible());
+    type_text(&mut editor, "i");
+    editor.feed(key(KeyCode::Tab));
+    assert_eq!(
+        editor.line(),
+        "where pid",
+        "Tab extended the word as far as `pid`"
+    );
+    assert!(editor.guidance_visible(), "two candidates still match");
+    type_text(&mut editor, "_");
+    editor.feed(key(KeyCode::Tab));
+    assert_eq!(
+        editor.line(),
+        "where pid_namespace",
+        "Tab inserted the one left"
+    );
+    assert!(!editor.guidance_visible());
+}
+
+#[test]
+fn should_show_every_candidate_that_fits_before_the_facts() {
+    // §12.6 pages what does not fit; what fits is shown whole, and the facts take the rows the
+    // candidates leave.
+    let mut editor = guided(Guided {
+        candidates: (0..11)
+            .map(|index| Candidate::value(format!("5unit{index:02}")))
+            .collect(),
+        facts: vec![
+            Fact::new("usage", "where [predicate]"),
+            Fact::new("types", "stream<any> → stream<any>"),
+            Fact::new("mutation", "no"),
+            Fact::new("more", "help where"),
+        ],
+    });
+    editor.set_height(Some(30));
+    type_text(&mut editor, "where size > 5");
+    ask(&mut editor);
+    let lines = frame_lines(&editor);
+    for index in 0..11 {
+        let name = format!("5unit{index:02}");
+        assert!(
+            lines.iter().any(|line| line.contains(&name)),
+            "{name} is shown: {lines:#?}"
+        );
+    }
+    assert!(
+        !lines.iter().any(|line| line.contains(" of ")),
+        "nothing is paged: {lines:#?}"
+    );
+    assert!(lines.iter().any(|line| line.starts_with("usage")));
 }

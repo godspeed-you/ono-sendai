@@ -649,7 +649,25 @@ impl Editor {
         let guidance = self.guidance.as_mut()?;
         match action {
             EditAction::Complete => {
-                guidance.next(page);
+                let cursor = self.buffer.cursor();
+                match guidance.tab_completion(self.buffer.text(), cursor) {
+                    Some((text, whole)) => {
+                        let start = guidance.start();
+                        self.buffer.replace_range(start..cursor.max(start), &text);
+                        let mut kept = self.guidance.take();
+                        if !whole
+                            && let Some(guidance) = kept.as_mut()
+                            && guidance.refilter(self.buffer.text(), self.buffer.cursor())
+                        {
+                            self.guidance = kept;
+                        } else {
+                            self.completion_offered = false;
+                        }
+                        self.navigation = None;
+                        self.refresh_highlight();
+                    }
+                    None => guidance.next(page),
+                }
                 Some(Outcome::Continue)
             }
             EditAction::CompletePrevious => {

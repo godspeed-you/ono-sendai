@@ -24,7 +24,7 @@ use crate::frame::{cell_width, shorten, visible};
 /// The fewest rows the region is given, whatever the terminal: a fact and two candidates.
 const LEAST_ROWS: usize = 3;
 /// The most rows the region takes, however tall the terminal: guidance is not a pane (§13.3).
-const MOST_ROWS: usize = 12;
+const MOST_ROWS: usize = 16;
 /// The most facts shown above the candidates.
 const MOST_FACTS: usize = 5;
 /// The line a partial candidate set ends with (v0.4.1 §36.2).
@@ -32,11 +32,11 @@ const INCOMPLETE: &str = "…";
 /// Cells between the columns of a candidate row.
 const GAP: usize = 2;
 
-/// How many rows the region may take on a terminal `height` rows tall: a third of it, within
-/// [`LEAST_ROWS`] and [`MOST_ROWS`], so it never takes the screen (v0.7 §12.6, §9.5).
+/// How many rows the region may take on a terminal `height` rows tall: half of it, within
+/// [`LEAST_ROWS`] and [`MOST_ROWS`], so it never takes the screen (v0.7 §12.6, §9.5; ADR-1206).
 #[must_use]
 pub(crate) fn rows_for(height: Option<usize>) -> usize {
-    height.map_or(8, |height| (height / 3).clamp(LEAST_ROWS, MOST_ROWS))
+    height.map_or(8, |height| (height / 2).clamp(LEAST_ROWS, MOST_ROWS))
 }
 
 /// The visible guidance: the answer it was built from and the highlight.
@@ -169,14 +169,56 @@ impl Guidance {
 
     /// How many fact rows the region shows: at most [`MOST_FACTS`], and never more than half of
     /// `rows`, so the candidates keep the larger part of it.
+    ///
+    /// The candidates come first (ADR-1206): the facts take the rows the candidates leave, and
+    /// keep at least a quarter of the region however many candidates there are.
     fn fact_rows(&self, rows: usize) -> usize {
-        self.facts.len().min(MOST_FACTS).min(rows / 2)
+        let room = rows.saturating_sub(self.shown.len()).max(rows / 4);
+        self.facts.len().min(MOST_FACTS).min(room)
     }
 
-    /// How many candidate rows fit `rows` once the facts and the footer have theirs.
+    /// How many candidate rows fit `rows` once the facts — and a footer, where the candidates do
+    /// not all fit or are a partial set — have theirs.
     pub(crate) fn page(&self, rows: usize) -> usize {
-        let footer = 1;
-        rows.saturating_sub(self.fact_rows(rows) + footer).max(1)
+        let room = rows.saturating_sub(self.fact_rows(rows));
+        let footer = usize::from(self.shown.len() > room || self.incomplete);
+        room.saturating_sub(footer).max(1)
+    }
+
+    /// What Tab inserts before it steps through the candidates (v0.7 §21.1, §44.5): while none is
+    /// highlighted, the one candidate the word still matches — when the set is whole — or the
+    /// longest prefix the candidates it matches share, when that is longer than the word.
+    /// `None` when Tab should step instead.
+    pub(crate) fn tab_completion(&self, line: &str, cursor: usize) -> Option<(String, bool)> {
+        if self.selected.is_some() {
+            return None;
+        }
+        let word = line.get(self.start..cursor)?;
+        let shown: Vec<&str> = self
+            .shown
+            .iter()
+            .filter_map(|index| self.candidates.get(*index))
+            .map(Candidate::text)
+            .collect();
+        if let [only] = shown.as_slice()
+            && !self.incomplete
+        {
+            return (*only != word).then(|| ((*only).to_owned(), true));
+        }
+        let first = shown.first()?;
+        let mut end = first.len();
+        for other in &shown[1..] {
+            let shared = first
+                .char_indices()
+                .zip(other.char_indices())
+                .take_while(|((_, left), (_, right))| left == right)
+                .map(|((offset, character), _)| offset + character.len_utf8())
+                .last()
+                .unwrap_or(0);
+            end = end.min(shared);
+        }
+        let prefix = first.get(..end)?;
+        (prefix.len() > word.len() && prefix.starts_with(word)).then(|| (prefix.to_owned(), false))
     }
 
     /// The region's lines, at most `rows` of them, `width` cells wide.
