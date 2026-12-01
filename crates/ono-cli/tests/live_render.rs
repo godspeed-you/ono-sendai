@@ -20,6 +20,31 @@ use ono_process::{Command, Executor, PtySession, WindowSize};
 use ono_testkit::scratch;
 use support::read_until;
 
+#[test]
+fn should_write_no_cursor_sequence_from_a_redirected_watch() {
+    // §18.5: "Cursor-rewriting progress/live presentation MUST NOT leak into redirected files."
+    // A capable TERM does not make a pipe a terminal: a bounded watch writes its values, and an
+    // unbounded one is refused — neither with an escape sequence.
+    for script in [
+        "watch process --every 100ms | take 3",
+        "watch process --every 100ms | take 3 | select pid",
+        "watch process --every 100ms",
+    ] {
+        let run = ono_testkit::Shell::new()
+            .env_remove("NO_COLOR")
+            .env("TERM", "xterm-256color")
+            .args(["-c", script])
+            .timeout(Duration::from_secs(60))
+            .run();
+        let both = format!("{}{}", run.stdout(), run.stderr());
+        assert!(!both.is_empty(), "`{script}` said something into the pipe");
+        assert!(
+            !both.contains('\u{1b}'),
+            "`{script}` wrote an escape sequence into a pipe: {both:?}"
+        );
+    }
+}
+
 /// An interactive `ono` at a pseudo-terminal with exactly the presentation given.
 fn interactive(
     home: &ono_testkit::Scratch,

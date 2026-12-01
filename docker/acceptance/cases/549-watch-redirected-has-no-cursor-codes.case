@@ -1,0 +1,35 @@
+# Issue #236, v0.7 §18.4, §18.5, §46.3, §47 "Live regression" (ADR-0024, ADR-0954, ADR-1188): `watch`
+# whose output is redirected carries no cursor sequence, however capable the TERM: a bounded watch
+# writes its values, an unbounded one is refused as it always was — neither with an escape byte.
+case: a redirected watch writes values or its refusal, never a cursor sequence
+timeout: 90
+run: |
+  prove() {
+    local id="$1" what="$2" check="$3" out
+    if out=$(eval "$check" 2>&1); then
+      printf 'PROVED %s: %s\n' "$id" "$what"
+    else
+      printf 'FAILED %s: %s\n' "$id" "$what"
+      printf '%s\n' "$out" | head -6 | sed 's/^/        /'
+    fi
+  }
+  export TERM=xterm-256color
+  unset NO_COLOR
+  ono -c 'watch process --every 100ms | take 3' > /tmp/bounded.out 2> /tmp/bounded.err; bounded=$?
+  ono -c 'watch process --every 100ms' > /tmp/unbounded.out 2> /tmp/unbounded.err; unbounded=$?
+  ono -c 'watch process --every 100ms | take 3 | to jsonl' > /tmp/events.jsonl 2>&1
+  prove w1 "a bounded watch into a file writes its values (§18.5)" \
+    "test $bounded -eq 0 && test -s /tmp/bounded.out"
+  prove w2 "and no escape byte (§18.5)" "! grep -aq \$'\e' /tmp/bounded.out /tmp/bounded.err"
+  prove w3 "an unbounded watch into a file is refused as it was before v0.7 (ADR-0954)" \
+    "test $unbounded -ne 0 && grep -q 'unbounded' /tmp/unbounded.err"
+  prove w4 "and the refusal carries no escape byte either" "! grep -aq \$'\e' /tmp/unbounded.out /tmp/unbounded.err"
+  prove w5 "the events stay the machine representation (ADR-0024)" \
+    "test \$(wc -l < /tmp/events.jsonl) -eq 3 && grep -q '\"kind\"' /tmp/events.jsonl"
+exit: 0
+stdout-contains: PROVED w1
+stdout-contains: PROVED w2
+stdout-contains: PROVED w3
+stdout-contains: PROVED w4
+stdout-contains: PROVED w5
+stdout-not-contains: FAILED

@@ -4188,8 +4188,10 @@ Conventions this subsection relies on:
 - [ ] **`watch` and live updates are not regressed.** The existing `watch` and in-place update
       tests pass unchanged, in-place updates go through the host render path and the capability
       record, and redirected `watch` output contains no cursor sequences (§18.4, §18.5, #236) —
-      `crates/ono-cli/tests/watch.rs`, crates/ono-cli/tests/live_render.rs::should_write_no_cursor_sequence_from_a_redirected_watch,
-      case 549-watch-redirected-has-no-cursor-codes.
+      `crates/ono-cli/tests/watch_live.rs`, `crates/ono-cli/tests/watch_host.rs`,
+      `crates/ono-cli/tests/live_render.rs::should_write_no_cursor_sequence_from_a_redirected_watch`,
+      `crates/ono-cli/tests/live_render.rs::should_show_a_live_jobs_frames_on_fg_where_the_terminal_cannot_be_repainted`,
+      case `549-watch-redirected-has-no-cursor-codes`.
 - [ ] **Progress never invents a percentage.** Progress fixtures with and without a total show a
       bounded transient line only where the operation exposes progress, no percentage without a
       total, and a static form in reduced-motion mode (§7.9, §18.3, §29.3, #236) —
@@ -4276,7 +4278,8 @@ Conventions this subsection relies on:
       case `537-expired-reference-fails-explicitly`, case `538-sensitive-result-is-not-retained`.
 - [ ] **§47 Live regression.** "`watch`, cancellation, in-place TTY update, redirect behavior": the
       existing suites unchanged plus the redirected-`watch` test (#236) —
-      `crates/ono-cli/tests/watch.rs`, case 549-watch-redirected-has-no-cursor-codes.
+      `crates/ono-cli/tests/watch_live.rs`, `crates/ono-cli/tests/live_render.rs`,
+      case `549-watch-redirected-has-no-cursor-codes`.
 - [ ] **§47 External programs.** "stdout/stderr, pager/editor/TUI, child terminal restoration":
       PTY handoff tests (#236) — `crates/ono-cli/tests/handoff_pty.rs`,
       case `548-editor-and-pager-get-the-terminal`.
@@ -4369,7 +4372,8 @@ Conventions this subsection relies on:
 - [ ] **§46.3 Signal keys.** "Ctrl-C/Ctrl-D behavior is not changed by presentation" (#236) —
       case `551-ctrl-c-d-z-unchanged`.
 - [ ] **§46.3 Live views.** "existing `watch`/live-view behavior is not regressed" (#236) —
-      `crates/ono-cli/tests/watch.rs`, case 549-watch-redirected-has-no-cursor-codes.
+      `crates/ono-cli/tests/watch_live.rs`, `crates/ono-cli/tests/live_render.rs`,
+      case `549-watch-redirected-has-no-cursor-codes`.
 - [x] **§46.4 Place and remote.** "v0.4 place/remote boundaries are projected without inventing a
       second context record" (#231) — case `526-prompt-names-local-and-remote`,
       case `529-context-inspection-is-not-the-prompt`.
