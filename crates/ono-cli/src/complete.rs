@@ -167,6 +167,14 @@ fn objects(
     if let Some((cached, capped)) = cached(target) {
         return (cached, !capped);
     }
+    // One read of a target at a time (v0.7 §12.5, §40.5; ADR-1203). A keystroke that finds one
+    // still running starts no second read beside it: it answers at once, with nothing yet and
+    // marked partial — pending — and the read already running fills the cache when it ends. A
+    // source that never answers therefore holds one thread, not one per Tab, and costs every
+    // keystroke after the first nothing at all.
+    let Some(reading) = Reading::start(target) else {
+        return (Vec::new(), false);
+    };
 
     let (answer, wait) = std::sync::mpsc::channel();
     let environment = environment.to_vec();
@@ -179,6 +187,7 @@ fn objects(
     // stops looking for more, which is §36.2's "at the hard budget it MUST stop additional
     // discovery work and return what it has".
     std::thread::spawn(move || {
+        let _reading = reading;
         let (values, whole, capped) = read(&environment, &owned_target, &owned_fields, deadline);
         // Only a read that asked every provider is what the target holds; one the hard budget
         // stopped is how far this keystroke got. Keeping the second would make one impatient Tab
@@ -258,6 +267,38 @@ fn read(
     })
 }
 
+/// A read of one target in flight; the target is free to be read again when this is dropped.
+struct Reading {
+    target: String,
+}
+
+impl Reading {
+    /// Claims `target` for one read, or `None` while another read of it is still running.
+    fn start(target: &str) -> Option<Self> {
+        let mut reading = in_flight()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        reading.insert(target.to_owned()).then(|| Self {
+            target: target.to_owned(),
+        })
+    }
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        in_flight()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.target);
+    }
+}
+
+/// The targets a read is running for.
+fn in_flight() -> &'static Mutex<std::collections::BTreeSet<String>> {
+    static IN_FLIGHT: OnceLock<Mutex<std::collections::BTreeSet<String>>> = OnceLock::new();
+    IN_FLIGHT.get_or_init(|| Mutex::new(std::collections::BTreeSet::new()))
+}
+
 /// What a provider last said about a target, while it is still fresh.
 type Cache = Mutex<BTreeMap<String, (Instant, Vec<String>, bool)>>;
 
@@ -316,14 +357,32 @@ pub fn document(answer: &crate::repl::Answer, line: &str, cursor: usize) -> Stri
     use ono_value::{MapValue, Value};
 
     let offset = |at: usize| Value::Int(i128::try_from(at).unwrap_or(i128::MAX));
-    let candidates = Value::list(answer.candidates.iter().map(|offered| {
+    // Each candidate whole, as the completion pipeline gave it (ADR-1137): the three keys v0.6.1
+    // named, and — additively, only where they are known — its display, its source and the types
+    // its registry declares. A key nothing declares is absent, never invented (v0.7 §12.3, §13.4;
+    // ADR-1201).
+    let candidates = Value::list(answer.candidates.iter().map(|candidate| {
         let mut map = MapValue::default();
-        map.insert("text".into(), Value::string(&offered.text));
-        map.insert("kind".into(), Value::string(offered.kind));
+        map.insert("text".into(), Value::string(candidate.text()));
+        map.insert("kind".into(), Value::string(candidate.kind().as_str()));
         map.insert(
             "doc".into(),
-            offered.doc.as_deref().map_or(Value::Null, Value::string),
+            candidate.doc().map_or(Value::Null, Value::string),
         );
+        let known = [
+            (
+                "display",
+                candidate.has_display().then(|| candidate.display()),
+            ),
+            ("source", candidate.source()),
+            ("expected_type", candidate.expected_type()),
+            ("result_type", candidate.result_type()),
+        ];
+        for (key, value) in known {
+            if let Some(value) = value {
+                map.insert(key.into(), Value::string(value));
+            }
+        }
         Value::Map(Arc::new(map))
     }));
     let fields = [

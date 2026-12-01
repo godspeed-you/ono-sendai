@@ -24,6 +24,7 @@ mod reap;
 mod rng;
 mod run;
 mod scratch;
+mod screen;
 mod skip;
 pub mod temporal;
 
@@ -40,6 +41,7 @@ pub use scratch::{
     Scratch, executable_copy, executable_script, scratch, scratch_outside_any_checkout,
     socket_scratch, while_text_file_busy,
 };
+pub use screen::Screen;
 pub use skip::{
     DescriptorShortfall, SkipReason, TestPrerequisite, require, require_descriptors, skipped,
 };

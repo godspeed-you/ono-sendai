@@ -1,0 +1,23 @@
+# Issue #232, v0.7 §12.1, §12.2, §12.3, ADR-1137, ADR-1201: guidance changes how candidates are
+# shown, never which or in what order — `ono --complete` (the completer Tab uses) answers the same
+# document with `completion.guidance` on and off — and each candidate carries what its registry
+# declares: its kind, its source and its expected and result type.
+case: the candidate set is the same with guidance on and off, and carries its declared types
+timeout: 90
+run: |
+  for line in 'get pro' 'get process | where c' 'get process | sort ' 'stop '; do
+    ONO_COMPLETION_GUIDANCE=true ono --complete "$line" > /tmp/on.json
+    ONO_COMPLETION_GUIDANCE=false ono --complete "$line" > /tmp/off.json
+    cmp -s /tmp/on.json /tmp/off.json && echo "PROVED '$line': the same candidates in the same order" || echo "FAILED '$line' differs"
+  done
+  ono --complete 'get pro' > /tmp/target.json
+  grep -q '"text":"process","kind":"target"' /tmp/target.json && grep -q '"result_type":"stream<ono.process/1>"' /tmp/target.json && echo "PROVED a target carries its command's result type" || { echo "FAILED target type"; cat /tmp/target.json; }
+  grep -q '"source":"command:ono.process.get"' /tmp/target.json && echo "PROVED a target names the registry entry it came from" || echo "FAILED target source"
+  ono --complete 'get process | where cp' > /tmp/field.json
+  grep -q '"text":"cpu","kind":"field"' /tmp/field.json && grep -q '"result_type":"float<percent>?"' /tmp/field.json && echo "PROVED a field carries its schema type, unit and nullability" || { echo "FAILED field type"; cat /tmp/field.json; }
+exit: 0
+stdout-contains: PROVED 'get pro': the same candidates in the same order
+stdout-contains: PROVED 'get process | where c': the same candidates in the same order
+stdout-contains: PROVED a target carries its command's result type
+stdout-contains: PROVED a field carries its schema type, unit and nullability
+stdout-not-contains: FAILED

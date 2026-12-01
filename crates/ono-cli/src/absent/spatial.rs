@@ -67,16 +67,31 @@ pub mod complete {
         pub line: String,
     }
 
+    /// What the neighbourhood answers; in this build, nothing, and never pending.
+    #[derive(Debug, Clone, Default)]
+    pub struct Neighbourhood {
+        /// What is offered.
+        pub offers: Vec<Offer>,
+        /// Whether the neighbourhood could not be read just now.
+        pub pending: bool,
+    }
+
     /// No place is visible from here.
     #[must_use]
-    pub const fn places_here(_prefix: &str) -> Vec<Offer> {
-        Vec::new()
+    pub const fn places_here(_prefix: &str) -> Neighbourhood {
+        Neighbourhood {
+            offers: Vec::new(),
+            pending: false,
+        }
     }
 
     /// No relation leaves from here.
     #[must_use]
-    pub const fn relations_here() -> Vec<Offer> {
-        Vec::new()
+    pub const fn relations_here() -> Neighbourhood {
+        Neighbourhood {
+            offers: Vec::new(),
+            pending: false,
+        }
     }
 }
 

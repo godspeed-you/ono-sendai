@@ -150,8 +150,9 @@ fn usage() {
     eprintln!(
         "  perf           run the performance benchmarks of spec section 37.1 \
 [--profile S|M|L] [--iterations N] [--compare <path>] [--write-baseline] \
-[--skip-temporal] [--skip-completion]; --compare exits 0 when every row held, 3 when one \
-regressed, 4 when none regressed and one could not be adjudicated (ADR-0909)"
+[--skip-temporal] [--skip-completion] [--keystrokes]; --compare exits 0 when every row held, 3 \
+when one regressed, 4 when none regressed and one could not be adjudicated (ADR-0909); \
+--keystrokes reports only v0.7 section 30.2's edit and guidance latency"
     );
     eprintln!(
         "  terminology    the documentation terminology contract of section 19.1 over this \
@@ -419,6 +420,10 @@ fn compare_builds(args: &[String]) -> ExitCode {
 /// inspected and may not be written into the baseline — §37.2's environment includes the release
 /// build flags, so a debug figure is a figure about a different build.
 fn perf(args: &[String]) -> ExitCode {
+    /// How many times the keystroke benchmark types its lines: enough keystrokes for a stable
+    /// 95th percentile (several thousand), few enough to take seconds.
+    const KEYSTROKE_ROUNDS: usize = 5;
+
     let mut profile: Option<String> = None;
     let mut iterations = perf::MIN_ITERATIONS;
     let mut compare: Option<PathBuf> = None;
@@ -428,6 +433,7 @@ fn perf(args: &[String]) -> ExitCode {
     let mut sample_index = 0u32;
     let mut skip_temporal = false;
     let mut skip_completion = false;
+    let mut keystrokes_only = false;
 
     let mut rest = args.iter();
     while let Some(argument) = rest.next() {
@@ -466,6 +472,9 @@ fn perf(args: &[String]) -> ExitCode {
             // The completion row is sampled inside this executable too (issue #151); a run of a
             // debug xtask against a release `ono` compares cleanly only without it.
             "--skip-completion" => skip_completion = true,
+            // v0.7 §30.2's keystroke path alone: measured in this process, against no binary and
+            // no reference environment, so a developer can read it at any time.
+            "--keystrokes" => keystrokes_only = true,
             other => return usage_error(&format!("perf: unknown argument `{other}`")),
         }
     }
@@ -478,6 +487,12 @@ fn perf(args: &[String]) -> ExitCode {
 
     if let Some(name) = sample_temporal {
         return sample_temporal_row(&name, sample_index);
+    }
+
+    if keystrokes_only {
+        println!("perf: v0.7 section 30.2's keystroke path, this process's build");
+        println!("{}", perf::measure_keystrokes(KEYSTROKE_ROUNDS).report());
+        return ExitCode::SUCCESS;
     }
 
     let root = repo_root();
@@ -629,6 +644,13 @@ fn perf(args: &[String]) -> ExitCode {
                 );
             }
         }
+    }
+
+    // v0.7 §30.2: the local edit and guidance update, reported beside the reference budget and
+    // never gated on it — the figures are "engineering targets, not protocol guarantees"
+    // (`docs/ACCEPTANCE.md` §4.13.15, ADR-1204).
+    if !temporal_only {
+        println!("{}", perf::measure_keystrokes(KEYSTROKE_ROUNDS).report());
     }
 
     let mut outcome: Option<perf::Outcome> = None;

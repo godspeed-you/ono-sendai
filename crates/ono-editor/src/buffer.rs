@@ -198,10 +198,12 @@ impl LineBuffer {
         let start = floor_boundary(&self.text, range.start);
         let end = floor_boundary(&self.text, range.end).max(start);
         self.text.replace_range(start..end, text);
-        self.cursor = if self.cursor <= start {
-            self.cursor
-        } else if self.cursor >= end {
+        // A cursor at the end of the range — an empty range where it stands included — ends after
+        // the new text; one before the range stays where it was.
+        self.cursor = if self.cursor >= end {
             self.cursor - (end - start) + text.len()
+        } else if self.cursor <= start {
+            self.cursor
         } else {
             start + text.len()
         };

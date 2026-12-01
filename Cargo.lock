@@ -2353,6 +2353,7 @@ dependencies = [
  "ono-core",
  "rustix",
  "serde_yaml_ng",
+ "unicode-width",
 ]
 
 [[package]]
@@ -3953,6 +3954,7 @@ dependencies = [
  "ono-cli",
  "ono-command",
  "ono-core",
+ "ono-editor",
  "ono-fuzz",
  "ono-kuang-protocol",
  "ono-kuang-testhost",

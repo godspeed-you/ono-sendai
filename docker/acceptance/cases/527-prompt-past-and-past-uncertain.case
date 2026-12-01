@@ -1,0 +1,33 @@
+# Issue #231, v0.7 §11.3, §25.1, §38.3, §46.4: in a v0.5 historical context the prompt carries the
+# canonical marker — `[PAST?]` where coverage is partial or uncertain, which is what a recording
+# session's own few seconds are — for as long as the context lasts, never collapsed into `[PAST]`,
+# with and without colour, and gone again at `now` (ADR-1136, ADR-1200). Without colour the marker
+# is the word alone: no theme marker beside it, so the typed line stands right after the prompt.
+case: the prompt keeps [PAST?] distinct and visible for as long as the past lasts
+timeout: 150
+run: |
+  lines() { tr -d '\r' < "$1" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g'; }
+  session() {
+    ( sleep 6; printf 'at -2s\r'; sleep 3
+      printf 'echo still-in-the-past\r'; sleep 2
+      printf 'now\r'; sleep 2; printf 'exit\r' ) \
+      | ONO_TEMPORAL_RECORDING_ENABLED=true script -qfc ono "$1" > /dev/null 2>&1
+  }
+  export TERM=xterm-256color
+  NO_COLOR=1 session /tmp/plain.typescript
+  unset NO_COLOR; session /tmp/colour.typescript
+  for kind in plain colour; do
+    ts=/tmp/$kind.typescript
+    lines "$ts" | grep -q '\[PAST?\] > echo still-in-the-past' && echo "PROVED $kind: [PAST?] stays on the prompt across a command" || { echo "FAILED $kind: marker across a command"; lines "$ts" | grep -a PAST | tail -3; }
+    lines "$ts" | grep -o '\[PAST[?]*\]' | grep -qx '\[PAST\]' && echo "FAILED $kind: [PAST?] was shown as [PAST]" || echo "PROVED $kind: [PAST?] is never collapsed into [PAST]"
+    lines "$ts" | grep -a 'still-in-the-past' | grep -q '! *\[PAST' && echo "FAILED $kind: a theme marker beside the word" || echo "PROVED $kind: the marker is the word alone"
+    lines "$ts" | grep -a '> exit' | tail -1 | grep -q PAST && echo "FAILED $kind: the marker outlived the past" || echo "PROVED $kind: at now the marker is gone"
+  done
+exit: 0
+stdout-contains: PROVED plain: [PAST?] stays on the prompt across a command
+stdout-contains: PROVED colour: [PAST?] stays on the prompt across a command
+stdout-contains: PROVED plain: [PAST?] is never collapsed into [PAST]
+stdout-contains: PROVED colour: [PAST?] is never collapsed into [PAST]
+stdout-contains: PROVED plain: the marker is the word alone
+stdout-contains: PROVED plain: at now the marker is gone
+stdout-not-contains: FAILED

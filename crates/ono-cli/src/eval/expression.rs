@@ -149,19 +149,26 @@ pub fn eval_expr(session: &mut Session, expression: &Expr, source: &str) -> Eval
                 .resolve_previous(n)
                 .map(Value::List)
                 .map_err(Flow::Failed),
-            ono_parser::CurrentSelector::Item(n) => session
-                .previous_result(1)
-                .and_then(|values| values.get(n.checked_sub(1)? as usize))
-                .cloned()
-                .ok_or_else(|| {
-                    Flow::Failed(
-                        ErrorValue::new(
-                            ErrorCode::ResolveTargetNotFound,
-                            format!("no item {n} in the current result at {}", current.span),
+            // An item of a result that expired is not an absent item: the result is gone, and
+            // the answer is its expiry error, with nothing run again (v0.7 §17.3, §45.7).
+            ono_parser::CurrentSelector::Item(n) => {
+                let values = match session.current_result(&format!("@{n}")) {
+                    Some(Err(expired)) => return Err(Flow::Failed(expired)),
+                    Some(Ok(values)) => Some(values),
+                    None => None,
+                };
+                values
+                    .and_then(|values| values.get(n.checked_sub(1)? as usize).cloned())
+                    .ok_or_else(|| {
+                        Flow::Failed(
+                            ErrorValue::new(
+                                ErrorCode::ResolveTargetNotFound,
+                                format!("no item {n} in the current result at {}", current.span),
+                            )
+                            .with_help("`@N` names row N of the last shown result (spec §6.4)"),
                         )
-                        .with_help("`@N` names row N of the last shown result (spec §6.4)"),
-                    )
-                }),
+                    })
+            }
             // The item an enclosing block is iterating shadows the interactive selection for
             // the block's duration (spec §19.4, ADR-0071 §1).
             ono_parser::CurrentSelector::Current if session.binding("@").is_some() => {

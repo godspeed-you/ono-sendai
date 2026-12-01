@@ -276,7 +276,11 @@ fn should_list_each_field_with_its_doc_when_a_predicate_waits_for_one() {
     let mut shell = interactive_shell_in(&directory);
     let _ = read_until(&mut shell, "local://", Duration::from_secs(10));
 
+    // The listing is the bounded guidance region of v0.7 §12.6, which pages a large set: typing
+    // narrows it to the fields that begin with `p`, `pid` among them (ADR-1202).
     shell.write_all(b"get process | where \t\t").expect("input");
+    let _ = read_until(&mut shell, "field", Duration::from_secs(10));
+    shell.write_all(b"p").expect("input");
     let seen = read_until(&mut shell, "The process id.", Duration::from_secs(10));
     assert!(
         seen.contains("The process id."),
@@ -301,11 +305,15 @@ fn should_list_the_operators_of_a_field_and_no_file_after_it() {
     shell
         .write_all(b"get filesystem | where size \t\t")
         .expect("input");
-    let seen = read_until(
-        &mut shell,
-        "Greater than or equal.",
-        Duration::from_secs(10),
-    );
+    let listed = read_until(&mut shell, "operator", Duration::from_secs(10));
+    // The guidance region pages the set (v0.7 §12.6, ADR-1202); `>` narrows it to `>` and `>=`.
+    shell.write_all(b">").expect("input");
+    let seen = listed
+        + &read_until(
+            &mut shell,
+            "Greater than or equal.",
+            Duration::from_secs(10),
+        );
     assert!(
         seen.contains(">=") && seen.contains("Greater than or equal."),
         "issue #134: the operators of `size` are listed with their docs; saw:\n{seen:?}"

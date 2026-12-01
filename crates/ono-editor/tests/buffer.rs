@@ -238,3 +238,14 @@ fn should_replace_a_range_and_carry_the_cursor_with_it() {
     assert_eq!(buffer.text(), "get process");
     assert_eq!(buffer.cursor(), 11);
 }
+
+#[test]
+fn should_put_the_cursor_after_text_inserted_where_it_stands() {
+    // An empty range at the cursor is an insertion there, and the cursor ends after it — as it
+    // does for a range it stood at the end of. Completing an empty word used to leave the cursor
+    // before the completion, so the next key typed went in front of it.
+    let mut buffer = LineBuffer::from_text("get ");
+    buffer.replace_range(4..4, "process");
+    assert_eq!(buffer.text(), "get process");
+    assert_eq!(buffer.cursor(), 11);
+}

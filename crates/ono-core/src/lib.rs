@@ -7,11 +7,14 @@
 //! - [`Span`] — byte ranges into a source line, carried by every diagnostic (spec §16.3);
 //! - [`ErrorCode`] and [`ErrorKind`] — the stable error taxonomy of spec §43 and §16.1;
 //! - [`ExitStatus`] — the exit-status contract of ADR-0008;
-//! - [`diagnostic!`] — a line of commentary on standard error that cannot kill the writer.
+//! - [`diagnostic!`] — a line of commentary on standard error that cannot kill the writer;
+//! - [`complete::Candidate`] — the completion candidate the registries produce and the line
+//!   editor shows, shared because neither may depend on the other (ADR-1201).
 
 #![forbid(unsafe_code)]
 
 pub mod children;
+pub mod complete;
 mod diagnostic;
 mod error;
 mod exit;

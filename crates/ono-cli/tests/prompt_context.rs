@@ -1,0 +1,443 @@
+//! The prompt as the context surface of v0.7 §10–§11: what it says about where, when and as whom
+//! the next command runs, read off a real pseudo-terminal through a screen model, with and without
+//! colour (v0.7 §47 "Context"; ADR-1136, ADR-1200).
+//!
+//! Every assertion is about what a person sees on the prompt row — never about how a segment was
+//! assembled (AGENTS.md §11).
+
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test states its preconditions directly (AGENTS.md section 16)"
+)]
+
+#[path = "support/terminal.rs"]
+mod terminal;
+
+use std::time::Duration;
+
+use ono_testkit::scratch;
+use terminal::Terminal;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// The environment of a terminal without colour, and of one with it.
+const WITHOUT_COLOUR: &[(&str, &str)] = &[("NO_COLOR", "1")];
+const WITH_COLOUR: &[(&str, &str)] = &[];
+
+/// The prompt row as it stands: the row the cursor is on.
+fn prompt_row(terminal: &Terminal) -> String {
+    terminal.screen().cursor_line()
+}
+
+/// Runs `line` and waits for the next prompt, recognised by `prompt`.
+fn run(terminal: &mut Terminal, line: &str, prompt: &str) {
+    let before = terminal.mark();
+    terminal.send(line);
+    terminal.send("\r");
+    let seen = terminal.wait_for_prompt_after(before, PATIENCE, |row| {
+        row.contains(prompt) && row.trim_end().ends_with('>')
+    });
+    assert!(
+        seen,
+        "the prompt after `{line}` should name `{prompt}`; the screen was:\n{}\n(raw since: {:?})",
+        terminal.screen().text(),
+        terminal.since(before)
+    );
+    terminal.settle(Duration::from_millis(150));
+}
+
+fn tell_remote_from_local(environment: &[(&str, &str)]) {
+    let home = scratch();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], environment);
+    assert!(
+        terminal.wait_for(PATIENCE, |screen| screen
+            .cursor_line()
+            .starts_with("local://")),
+        "a local session names `local` on its prompt; saw:\n{}",
+        terminal.screen().text()
+    );
+    run(
+        &mut terminal,
+        "link host testbox --transport local",
+        "local://",
+    );
+    run(&mut terminal, "enter link testbox", "testbox");
+    let row = prompt_row(&terminal);
+    assert!(
+        row.starts_with("testbox://") && !row.contains("local"),
+        "§11.6: a linked host takes `local`'s place in the text of the prompt; saw {row:?}"
+    );
+
+    // §11.6, §24.4: the full identity is one ordinary inspection away, and it is the semantic
+    // record, not the prompt's spelling of it.
+    let before = terminal.mark();
+    run(&mut terminal, "get context | to json", "testbox");
+    let answer = terminal.since(before).to_owned();
+    assert!(
+        answer.contains("\"kind\":\"link\"") && answer.contains("\"identity\":\"testbox\""),
+        "`get context` names the link frame and its identity; saw {answer:?}"
+    );
+    run(&mut terminal, "leave", "local://");
+    terminal.leave();
+}
+
+#[test]
+fn should_tell_a_remote_link_from_local_without_colour() {
+    tell_remote_from_local(WITHOUT_COLOUR);
+}
+
+#[test]
+fn should_tell_a_remote_link_from_local_with_colour() {
+    tell_remote_from_local(WITH_COLOUR);
+}
+
+fn past_marker(environment: &[(&str, &str)]) {
+    let home = scratch();
+    // A recording session, so it has a past to stand in (v0.5 §10.7).
+    let mut recording = vec![("ONO_TEMPORAL_RECORDING_ENABLED", "true")];
+    recording.extend_from_slice(environment);
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], &recording);
+    assert!(terminal.wait_text("local://", PATIENCE));
+    terminal.settle(Duration::from_secs(3));
+    // What the recorder saw two seconds ago is not complete coverage of everything a place
+    // summary needs, so v0.5 §8.6 makes the marker `[PAST?]`, never `[PAST]`.
+    run(&mut terminal, "at -2s", "[PAST");
+    let row = prompt_row(&terminal);
+    assert!(
+        row.contains("[PAST?]"),
+        "§11.3: materially partial or uncertain coverage is `[PAST?]` on the prompt; saw {row:?}"
+    );
+
+    // §11.3: "The marker MUST remain visible … for as long as that historical context is
+    // active" — across a command, and with the line being typed beside it, not over it.
+    run(&mut terminal, "echo still-here", "[PAST?]");
+    terminal.send("echo typed");
+    assert!(
+        terminal.wait_for(PATIENCE, |screen| screen
+            .cursor_line()
+            .contains("[PAST?] > echo typed")),
+        "the line being typed stands after the whole prompt, marker and all; saw {:?}",
+        prompt_row(&terminal)
+    );
+    terminal.settle(Duration::from_millis(150));
+    let row = prompt_row(&terminal);
+    assert_eq!(
+        terminal.screen().cursor_column(),
+        row.chars().count(),
+        "the cursor stands at the end of the typed line, not inside the prompt; row {row:?}"
+    );
+    assert!(
+        row.contains(" [PAST?] > echo typed") && !row.contains('!'),
+        "the prompt's words carry the meaning, with no marker beside them; row {row:?}"
+    );
+    terminal.send("\u{15}");
+    run(&mut terminal, "now", "local://");
+    assert!(
+        !prompt_row(&terminal).contains("[PAST"),
+        "back in the present the marker is gone; saw {:?}",
+        prompt_row(&terminal)
+    );
+    terminal.leave();
+}
+
+#[test]
+fn should_keep_past_uncertain_distinct_from_past() {
+    past_marker(WITHOUT_COLOUR);
+}
+
+#[test]
+fn should_keep_past_uncertain_distinct_from_past_with_colour() {
+    past_marker(WITH_COLOUR);
+}
+
+#[test]
+fn should_count_every_job_in_the_prompt() {
+    // v0.7 §18.6, ADR-1136 decision 2: `+N` counts every job the shell holds — a process job and a
+    // native background pipeline alike.
+    let home = scratch();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], WITHOUT_COLOUR);
+    assert!(terminal.wait_text("local://", PATIENCE));
+    run(&mut terminal, "sleep 30 &", "+1");
+    run(&mut terminal, "get process | count &", "local://");
+    let row = prompt_row(&terminal);
+    assert!(
+        row.contains("+2"),
+        "a native background pipeline is a job the shell holds, and the prompt counts it; \
+         saw {row:?}"
+    );
+    terminal.leave();
+}
+
+#[test]
+fn should_show_no_plan_marker_v06_does_not_define() {
+    // ADR-1136 decision 3: v0.6 defines no session plan context, so planning a change leaves the
+    // prompt exactly as it was — plan and risk visibility come from the plan's own result.
+    let home = scratch();
+    home.write("victim.txt", "x");
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], WITHOUT_COLOUR);
+    assert!(terminal.wait_text("local://", PATIENCE));
+    terminal.settle(Duration::from_millis(200));
+    let before = prompt_row(&terminal);
+    run(&mut terminal, "plan remove file victim.txt", "local://");
+    let after = prompt_row(&terminal);
+    assert_eq!(
+        before, after,
+        "§11.4 with nothing to project: the prompt after a plan is the prompt before it"
+    );
+    terminal.leave();
+}
+
+#[test]
+fn should_inspect_context_independently_of_the_prompt() {
+    // v0.7 §3.8: "If a structured `context` inspection command exists, that command returns the
+    // inherited semantic context representation, not the formatted prompt summary." Whatever the
+    // prompt is told to show, and however wide the terminal, the record is the same.
+    let home = scratch();
+    std::fs::create_dir_all(home.path().join("deep/er")).expect("a directory");
+    let inspect = |settings: &str, environment: &[(&str, &str)]| {
+        let mut shell = ono_testkit::Shell::new()
+            .env("HOME", home.path().display().to_string())
+            .env(
+                "ONO_CONFIG_DIR",
+                home.path().join("ono").display().to_string(),
+            )
+            .cwd(home.path().join("deep/er"))
+            .args([
+                "-c".to_owned(),
+                format!(
+                    "{settings}link host testbox --transport local; enter link testbox; \
+                     get context | to json"
+                ),
+            ]);
+        for (name, value) in environment {
+            shell = shell.env(*name, *value);
+        }
+        let run = shell.run();
+        assert!(run.status().is_success(), "{:?}", run.stderr());
+        run.stdout().to_owned()
+    };
+    let plain = inspect("", &[]);
+    let restyled = inspect(
+        "set config prompt.path = \"full\"; set config prompt.vcs = false; ",
+        &[("NO_COLOR", "1"), ("COLUMNS", "40")],
+    );
+    assert_eq!(
+        plain, restyled,
+        "the semantic context does not depend on how the prompt is drawn"
+    );
+    assert!(
+        plain.contains("\"identity\":\"testbox\"") && !plain.contains("://"),
+        "the record carries the identity, not the prompt's spelling of it: {plain}"
+    );
+}
+
+/// A session standing on a linked host, in a deep directory inside a checkout, in the past and
+/// holding a job — every segment of the prompt asking for room at once.
+fn crowded(columns: u16, environment: &[(&str, &str)]) -> String {
+    let home = scratch();
+    home.write(".git/HEAD", "ref: refs/heads/a-rather-long-branch-name\n");
+    let deep = home.path().join("one/two/three/four/five");
+    std::fs::create_dir_all(&deep).expect("a deep directory");
+    // A recording session, so it has a past to stand in (v0.5 §10.7).
+    let mut recording = vec![("ONO_TEMPORAL_RECORDING_ENABLED", "true")];
+    recording.extend_from_slice(environment);
+    let mut terminal = Terminal::start(home.path(), 30, columns, &[], &recording);
+    assert!(terminal.wait_text("local", PATIENCE));
+    terminal.settle(Duration::from_secs(3));
+    run(&mut terminal, "cd one/two/three/four/five", "five");
+    run(&mut terminal, "sleep 30 &", "local");
+    run(
+        &mut terminal,
+        "link host testbox --transport local",
+        "local",
+    );
+    run(&mut terminal, "at -2s", "[PAST");
+    run(&mut terminal, "enter link testbox", "testbox");
+    let row = prompt_row(&terminal);
+    terminal.leave();
+    row
+}
+
+#[test]
+fn should_keep_the_link_identity_at_every_width() {
+    // v0.7 §10.3 and invariant 13: under width pressure decoration goes first, and a non-local
+    // link identity and the historical marker are never dropped before it. The prompt fits the
+    // budget the editor leaves for typing instead of wrapping the line away.
+    let mut seen = Vec::new();
+    for columns in [40u16, 60, 80, 120, 160] {
+        for environment in [WITHOUT_COLOUR, WITH_COLOUR] {
+            let row = crowded(columns, environment);
+            assert!(
+                row.starts_with("testbox"),
+                "at {columns} columns the link identity leads the prompt; saw {row:?}"
+            );
+            assert!(
+                row.contains("[PAST?]"),
+                "at {columns} columns the historical marker stays; saw {row:?}"
+            );
+            assert!(
+                row.trim_end().ends_with('>'),
+                "at {columns} columns the whole prompt fits on its row; saw {row:?}"
+            );
+            if row.contains("git:") {
+                assert!(
+                    row.contains("+1"),
+                    "the jobs summary outranks the source-control decoration: at {columns} \
+                     columns the branch must go before the job count does; saw {row:?}"
+                );
+            }
+            seen.push(row);
+        }
+    }
+    let (narrow, wide) = (&seen[0], &seen[seen.len() - 2]);
+    assert!(
+        !narrow.contains("git:") && !narrow.contains('@'),
+        "at 40 columns the decoration has given way; saw {narrow:?}"
+    );
+    assert!(
+        wide.contains("git:") && wide.contains("+1") && wide.contains('@'),
+        "with room for everything, everything is shown; saw {wide:?}"
+    );
+}
+
+#[test]
+fn should_show_the_working_directory_the_way_prompt_path_asks() {
+    // v0.2 §30's `prompt.path`: `smart` shortens the leading components of a long path, `full`
+    // shows it whole and `name` shows only where you are.
+    let home = ono_testkit::scratch_outside_any_checkout();
+    let deep = home.path().join("alpha/bravo/charlie/delta/echo/foxtrot");
+    std::fs::create_dir_all(&deep).expect("a deep directory");
+    let mut terminal = Terminal::start(home.path(), 30, 120, &[], WITHOUT_COLOUR);
+    assert!(terminal.wait_text("local://", PATIENCE));
+    run(
+        &mut terminal,
+        "cd alpha/bravo/charlie/delta/echo/foxtrot",
+        "foxtrot",
+    );
+    run(
+        &mut terminal,
+        "set config prompt.path = \"name\"",
+        "foxtrot",
+    );
+    let named = prompt_row(&terminal);
+    assert!(
+        named.starts_with("local://foxtrot >"),
+        "`name` shows the last component alone; saw {named:?}"
+    );
+    run(
+        &mut terminal,
+        "set config prompt.path = \"full\"",
+        "foxtrot",
+    );
+    let full = prompt_row(&terminal);
+    assert!(
+        full.contains("~/alpha/bravo/charlie/delta/echo/foxtrot"),
+        "`full` shows the path whole; saw {full:?}"
+    );
+    run(
+        &mut terminal,
+        "set config prompt.path = \"smart\"",
+        "foxtrot",
+    );
+    let smart = prompt_row(&terminal);
+    assert!(
+        smart.contains("/foxtrot") && !smart.contains("alpha") && smart != full,
+        "`smart` shortens what leads to the last component; saw {smart:?}"
+    );
+    terminal.leave();
+}
+
+/// The rows from the one that begins with `head` on, through everything a person can scroll to.
+fn rows_from(terminal: &Terminal, head: &str) -> Vec<String> {
+    let history = terminal.screen().history();
+    let start = history
+        .iter()
+        .rposition(|row| row.contains(head))
+        .unwrap_or_else(|| panic!("no row shows {head:?}: {history:#?}"));
+    history[start..].to_vec()
+}
+
+#[test]
+fn should_commit_a_wrapped_multiline_command_intact() {
+    // v0.7 §10.4: "Commands longer than terminal width and multiline commands MUST render without
+    // corrupting prior scrollback", and §10.5: "committed command text becomes stable scrollback".
+    // Committing with the cursor on the first row of a command that spans several must leave
+    // every row of it where it was, and the output must start below the last one.
+    let home = scratch();
+    let mut terminal = Terminal::start(home.path(), 24, 40, &[], WITHOUT_COLOUR);
+    assert!(terminal.wait_for(PATIENCE, |screen| screen.cursor_line().ends_with('>')));
+
+    // Longer than the terminal is wide, committed with the cursor at its start.
+    let mark = terminal.mark();
+    terminal.send("echo aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd");
+    terminal.send("\u{1}\r");
+    assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.ends_with('>')));
+    let rows = rows_from(&terminal, "> echo aaaa");
+    let typed: String = rows[0]
+        .split_once("> ")
+        .map_or("", |(_, rest)| rest)
+        .to_owned()
+        + &rows[1];
+    assert_eq!(
+        typed, "echo aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd",
+        "the wrapped command stays whole in scrollback; rows were {rows:#?}"
+    );
+    assert_eq!(
+        format!("{}{}", rows[2], rows[3]),
+        "aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd",
+        "the output starts below the command's last row (and wraps itself); rows were {rows:#?}"
+    );
+
+    // Two lines, committed from the first.
+    let mark = terminal.mark();
+    terminal.send("echo first-of-two\u{1b}\recho second-of-two");
+    terminal.send(&"\u{2}".repeat("echo second-of-two".len() + 1));
+    terminal.send("\r");
+    assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.ends_with('>')));
+    let rows = rows_from(&terminal, "> echo first-of-two");
+    assert_eq!(
+        rows[1], ".. echo second-of-two",
+        "the second line of the command stays in scrollback; rows were {rows:#?}"
+    );
+    assert!(
+        rows[2..].iter().any(|row| row == "first-of-two")
+            && rows[2..].iter().any(|row| row == "second-of-two"),
+        "both lines ran, below the command; rows were {rows:#?}"
+    );
+    terminal.leave();
+}
+
+fn spatial_place(environment: &[(&str, &str)]) {
+    // v0.7 §24.1, v0.4 §21.1–§21.2: the current place stands beside the link in the prompt's own
+    // words, as `<host>/<place-kind>`, with and without colour — and leaving it takes it away.
+    let home = scratch();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], environment);
+    assert!(terminal.wait_for(PATIENCE, |screen| {
+        screen.cursor_line().starts_with("local://")
+    }));
+    run(&mut terminal, "enter compute", "local/compute://");
+    let row = prompt_row(&terminal);
+    assert!(
+        row.starts_with("local/compute://"),
+        "the place follows the link on the prompt; saw {row:?}"
+    );
+    run(&mut terminal, "home", "local://");
+    assert!(
+        prompt_row(&terminal).starts_with("local://"),
+        "at the root the place adds nothing; saw {:?}",
+        prompt_row(&terminal)
+    );
+    terminal.leave();
+}
+
+#[test]
+fn should_show_the_spatial_place_without_colour() {
+    spatial_place(WITHOUT_COLOUR);
+}
+
+#[test]
+fn should_show_the_spatial_place_with_colour() {
+    spatial_place(WITH_COLOUR);
+}

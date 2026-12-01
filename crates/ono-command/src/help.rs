@@ -576,7 +576,10 @@ fn command_help(
     }
 }
 
-fn synopsis(command: &CommandContract) -> String {
+/// The one-line synopsis `help` prints for `command` — `stop process [pid] [--timeout <duration>]`
+/// — which the Guidance Surface shows too, from the same metadata (v0.7 §13.2).
+#[must_use]
+pub fn synopsis(command: &CommandContract) -> String {
     let mut synopsis = command.spelling();
     for selector in command.selectors() {
         synopsis.push_str(&format!(" [{}]", selector.name()));

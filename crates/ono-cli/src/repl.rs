@@ -7,6 +7,7 @@
 use std::io::Write;
 use std::path::Path;
 
+use ono_command::{Candidate, CandidateKind};
 use ono_core::{ExitStatus, Span};
 use ono_editor::{Completer, Completion, Editor, Highlighter, Outcome};
 use ono_history::{History, Outcome as HistoryOutcome, Policy};
@@ -18,8 +19,9 @@ use crate::resolve;
 use crate::session::Session;
 
 /// Highlighting driven by the real parser, which is what keeps what the user sees and what the
-/// shell runs the same thing (spec §24.4).
-struct ParserHighlighter;
+/// shell runs the same thing (spec §24.4). Public so the keystroke benchmark drives the editor the
+/// shell installs (v0.7 §30.2).
+pub struct ParserHighlighter;
 
 impl Highlighter for ParserHighlighter {
     fn highlight(&self, line: &str) -> Vec<(Span, Token)> {
@@ -75,26 +77,19 @@ pub struct ShellCompleter {
     definitions: Option<crate::session::SharedDefinitions>,
 }
 
-/// One candidate as the shell offers it: the text, what kind of thing it is, and its doc.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Offered {
-    /// What replaces the span.
-    pub text: String,
-    /// The kind, in `ono.completion/1`'s words (ADR-0945).
-    pub kind: &'static str,
-    /// The one line shown beside it, where it has one.
-    pub doc: Option<String>,
-}
-
 /// What the shell's completer answers for one line and cursor — what Tab shows, as data.
+///
+/// Each candidate is the completion pipeline's own `ono_command::Candidate`, carried to the editor
+/// and to `ono --complete` unchanged (v0.6.1 §17, ADR-1137): its kind, its doc and the types the
+/// registry declares for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
     /// The bytes of the line the candidates replace.
     pub span: Span,
     /// The candidates, in the order they are offered.
-    pub candidates: Vec<Offered>,
-    /// The discovery listing shown at once, where the candidates are a neighbourhood (§9.4).
-    pub listing: Vec<String>,
+    pub candidates: Vec<Candidate>,
+    /// Whether the candidates are a neighbourhood shown at once, each by its display line (§9.4).
+    pub discovery: bool,
     /// Whether the candidates are every candidate there is (v0.4.1 §36.2, ADR-0944).
     pub complete: bool,
 }
@@ -213,15 +208,15 @@ impl ShellCompleter {
         // §9.4: after a spatial verb, completion is a lightweight local map — the places or
         // relations the session can see from where it stands, offered at once and *before* the
         // broader matches the registry and the filesystem know about.
-        let neighbourhood = if is_head || prefix.starts_with('-') {
-            Vec::new()
+        let (neighbourhood, pending) = if is_head || prefix.starts_with('-') {
+            (Vec::new(), false)
         } else {
             spatial_offers(line, start, prefix)
         };
 
         // Each candidate with its kind and the doc the registry gives it, which the editor shows
         // beside it and never inserts (issue #136).
-        let mut candidates: Vec<Offered> = Vec::new();
+        let mut candidates: Vec<Candidate> = Vec::new();
         // Whether a path can stand here is a property of the position, decided with everything
         // else the registry knows about it — not a fallback for an empty answer (issue #133).
         let mut paths = true;
@@ -250,22 +245,10 @@ impl ShellCompleter {
             };
             let completions = ono_command::complete(registry, &context, values);
             incomplete = !completions.is_complete();
-            for candidate in completions {
-                candidates.push(Offered {
-                    text: candidate.text().to_owned(),
-                    kind: candidate.kind().as_str(),
-                    doc: candidate.doc().map(str::to_owned),
-                });
-            }
+            candidates.extend(completions);
         }
 
-        let undocumented = |kind: &'static str| {
-            move |text: String| Offered {
-                text,
-                kind,
-                doc: None,
-            }
-        };
+        let undocumented = |kind: CandidateKind| move |text: String| Candidate::new(text, kind);
         if is_head {
             // Steps 2 and 3 of the resolution order are the session's own names, and a function
             // stands at any stage position (ADR-0011, ADR-0951, issue #223).
@@ -276,10 +259,9 @@ impl ShellCompleter {
                     definitions
                         .iter()
                         .filter(|defined| defined.name.starts_with(prefix))
-                        .map(|defined| Offered {
-                            text: defined.name.clone(),
-                            kind: defined.kind.as_str(),
-                            doc: Some(defined.doc.clone()),
+                        .map(|defined| {
+                            Candidate::new(defined.name.clone(), defined.kind)
+                                .with_doc(defined.doc.clone())
                         }),
                 );
             }
@@ -287,14 +269,15 @@ impl ShellCompleter {
                 self.commands
                     .iter()
                     .filter(|name| name.starts_with(prefix))
-                    .map(|name| Offered {
-                        text: name.clone(),
-                        kind: if resolve::BUILTINS.contains(&name.as_str()) {
-                            "builtin"
+                    .map(|name| {
+                        // A program on `PATH` is offered by name and kind only: nothing in the
+                        // registries describes its arguments or its output (v0.7 §13.4).
+                        let kind = if resolve::BUILTINS.contains(&name.as_str()) {
+                            CandidateKind::Builtin
                         } else {
-                            "program"
-                        },
-                        doc: None,
+                            CandidateKind::Program
+                        };
+                        Candidate::new(name.clone(), kind)
                     }),
             );
         } else if prefix.starts_with('-') {
@@ -304,25 +287,25 @@ impl ShellCompleter {
                 self.declared_flags(line, start)
                     .into_iter()
                     .filter(|flag| flag.starts_with(prefix))
-                    .map(undocumented("option")),
+                    .map(undocumented(CandidateKind::Option)),
             );
         } else if paths {
             // An option is the registry's business; a path is the filesystem's.
             candidates.extend(
                 path_candidates(prefix)
                     .into_iter()
-                    .map(undocumented("path")),
+                    .map(undocumented(CandidateKind::Path)),
             );
         }
 
         // One candidate per text, keeping a doc wherever one of its sources had it.
-        candidates.sort_by(|left, right| left.text.cmp(&right.text));
+        candidates.sort_by(|left, right| left.text().cmp(right.text()));
         candidates.dedup_by(|later, kept| {
-            if later.text != kept.text {
+            if later.text() != kept.text() {
                 return false;
             }
-            if kept.doc.is_none() {
-                kept.doc = later.doc.take();
+            if kept.doc().is_none() {
+                *kept = kept.clone().documented(later.doc());
             }
             true
         });
@@ -332,37 +315,30 @@ impl ShellCompleter {
             return Answer {
                 span,
                 candidates,
-                listing: Vec::new(),
-                complete: !incomplete,
+                discovery: false,
+                complete: !incomplete && !pending,
             };
         }
 
         // §9.4: "prioritize services visible in the current neighborhood and then offer broader
         // matches" — in that order, and shown, because the point is to teach the neighbourhood.
+        // Each neighbour is shown by its line — the name and the count or state §9.4 allows.
         let kind = neighbourhood_kind(line, start);
-        let mut listing: Vec<String> = neighbourhood
-            .iter()
-            .map(|offer| offer.line.clone())
-            .collect();
-        let mut merged: Vec<Offered> = neighbourhood
+        let mut merged: Vec<Candidate> = neighbourhood
             .into_iter()
-            .map(|offer| Offered {
-                text: offer.insert,
-                kind,
-                doc: None,
-            })
+            .map(|offer| Candidate::new(offer.insert, kind).with_display(offer.line))
             .collect();
         for candidate in candidates {
-            if !merged.iter().any(|kept| kept.text == candidate.text) {
-                listing.push(format!("  {}", candidate.text));
-                merged.push(candidate);
+            if !merged.iter().any(|kept| kept.text() == candidate.text()) {
+                let line = format!("  {}", candidate.text());
+                merged.push(candidate.with_display(line));
             }
         }
         Answer {
             span,
             candidates: merged,
-            listing,
-            complete: !incomplete,
+            discovery: true,
+            complete: !incomplete && !pending,
         }
     }
 }
@@ -370,31 +346,37 @@ impl ShellCompleter {
 impl Completer for ShellCompleter {
     fn complete(&self, line: &str, cursor: usize) -> Completion {
         let answer = self.answer(line, cursor);
-        let incomplete = !answer.complete;
-        let (texts, docs): (Vec<String>, Vec<Option<String>>) = answer
-            .candidates
-            .into_iter()
-            .map(|offered| (offered.text, offered.doc))
-            .unzip();
-        if answer.listing.is_empty() {
-            return Completion::new(answer.span, texts)
-                .documented(docs)
-                .incomplete(incomplete);
+        // What the registries say about the command being written, for the guidance region
+        // (v0.7 §13); the editor shows it only beside a listing, and only with guidance on.
+        let piped = self
+            .upstream_schema(line, cursor)
+            .map(|schema| schema.id().to_string());
+        let facts = crate::guidance::facts(
+            self.adapters.as_deref(),
+            self.resolver.as_ref(),
+            line,
+            cursor,
+            piped.as_deref(),
+        );
+        let completion = Completion::of(answer.span, answer.candidates)
+            .incomplete(!answer.complete)
+            .with_facts(facts);
+        if answer.discovery {
+            completion.discovered()
+        } else {
+            completion
         }
-        Completion::new(answer.span, texts)
-            .shown(answer.listing)
-            .incomplete(incomplete)
     }
 }
 
 /// What the spatial verb before the cursor offers: places, or the relations of `follow`.
-fn neighbourhood_kind(line: &str, start: usize) -> &'static str {
+fn neighbourhood_kind(line: &str, start: usize) -> CandidateKind {
     let stage = &line[..start];
     let stage = &stage[stage.rfind(['|', ';', '&']).map_or(0, |at| at + 1)..];
     if stage.trim() == "follow" {
-        "relation"
+        CandidateKind::Relation
     } else {
-        "place"
+        CandidateKind::Place
     }
 }
 
@@ -406,21 +388,30 @@ fn neighbourhood_kind(line: &str, start: usize) -> &'static str {
 /// The answer is prepended to the ordinary candidates rather than replacing them, because
 /// `enter service nginx` is still the v0.2 spelling and its targets are still offered — §9.4 asks
 /// for the neighbourhood *first*, not alone.
-fn spatial_offers(line: &str, start: usize, prefix: &str) -> Vec<crate::spatial::complete::Offer> {
+///
+/// The second half says whether the neighbourhood is pending: the spatial state was held by a
+/// reader behind the prompt, so what is offered is not all there is (ADR-1203).
+fn spatial_offers(
+    line: &str,
+    start: usize,
+    prefix: &str,
+) -> (Vec<crate::spatial::complete::Offer>, bool) {
     let stage = &line[..start];
     let stage = &stage[stage.rfind(['|', ';', '&']).map_or(0, |at| at + 1)..];
-    let offers = match stage.trim() {
+    let neighbourhood = match stage.trim() {
         // §6.3, §6.5, §6.9: all three take a place, and the places are the same ones.
         "enter" | "jump" | "map" => crate::spatial::complete::places_here(prefix),
         // §6.4, §9.4's second half: the relations this place actually has.
         "follow" => crate::spatial::complete::relations_here(),
-        _ => return Vec::new(),
+        _ => return (Vec::new(), false),
     };
     let prefix = prefix.to_lowercase();
-    offers
+    let offers = neighbourhood
+        .offers
         .into_iter()
         .filter(|offer| offer.insert.to_lowercase().starts_with(&prefix))
-        .collect()
+        .collect();
+    (offers, neighbourhood.pending)
 }
 
 fn path_candidates(prefix: &str) -> Vec<String> {
@@ -551,6 +542,10 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
         // The editor drives the line wherever the terminal can be driven: `--plain` changes the
         // formatting, not the editor (v0.7 §4.4, §16.4; ADR-1165).
         let line_oriented = !profile.line_editing();
+        // The Guidance Surface where the profile allows it (`completion.guidance`, a terminal that
+        // can be driven), bounded by the terminal's height (v0.7 §12.6, §13; ADR-1202).
+        editor.set_guidance(profile.guidance());
+        editor.set_height(profile.height());
         let prompt = prompt_of(session);
         let read = if line_oriented {
             read_plain_line(&prompt, &theme, presentation)
@@ -775,7 +770,13 @@ fn read_line(
                 // Paste mode is switched off before the line is finished, so the request stays in
                 // the editor's own frame and the command's output starts on a clean line.
                 drop(paste);
+                // The commit boundary of v0.7 §10.5: the committed line is drawn once more, whole,
+                // with the cursor after its last row and nothing transient below it — so a listing
+                // is cleared rather than left for the output to overwrite, and the rows of a
+                // wrapped or multiline command after the cursor stay in scrollback (§10.4).
+                editor.set_line(line.clone());
                 let frame = editor.frame(terminal_width(), presentation, theme);
+                let _ = renderer.draw(&frame);
                 let _ = renderer.finish(&frame);
                 editor.reset();
                 drop(raw);
@@ -784,6 +785,7 @@ fn read_line(
             Outcome::EndOfInput => {
                 drop(paste);
                 let frame = editor.frame(terminal_width(), presentation, theme);
+                let _ = renderer.draw(&frame);
                 let _ = renderer.finish(&frame);
                 drop(raw);
                 return None;
@@ -884,8 +886,63 @@ fn print_identity_line(session: &Session, theme: &Theme, presentation: Presentat
     let _ = session;
 }
 
-/// The prompt as a HUD (spec §4.2): where commands will run, and where you are.
+/// The prompt as a HUD (spec §4.2): where commands will run, and where you are — fitted to the
+/// room the terminal leaves for typing (v0.7 §10.3).
 fn prompt_of(session: &mut Session) -> ono_editor::Prompt {
+    let elevated = ono_process::effective_uid() == 0;
+    fit_prompt(
+        prompt_segments(session, elevated),
+        prompt_budget(terminal_width()),
+    )
+}
+
+/// What one prompt segment is, which decides what width pressure may do to it (v0.7 §10.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// Where the next command runs: `local`, or the linked host. Never dropped.
+    Link,
+    /// The spatial place beside the link (v0.4 §21.2).
+    Place,
+    /// ` root`: an elevated identity (v0.7 §11.5). Never dropped.
+    Root,
+    /// `://`, which ties the link to the location.
+    Separator,
+    /// The entered object, or the working directory.
+    Location,
+    /// `git:<branch>`: decoration (§10.3 item 5).
+    Vcs,
+    /// `@12:07:14`: decoration of the historical marker beside it.
+    Clock,
+    /// `[PAST]` or `[PAST?]`, verbatim from v0.5 (v0.7 §11.3). Never dropped.
+    Marker,
+    /// `+N`: the jobs the shell holds (§10.3 item 4, §18.6).
+    Jobs,
+    /// ` > ` or ` # `. Never dropped.
+    Terminator,
+}
+
+/// One segment of the prompt: its text, the token that paints it, and its role.
+#[derive(Debug, Clone)]
+struct Segment {
+    text: String,
+    token: Token,
+    role: Role,
+}
+
+impl Segment {
+    fn new(text: impl Into<String>, token: Token, role: Role) -> Self {
+        Self {
+            text: text.into(),
+            token,
+            role,
+        }
+    }
+}
+
+/// The segments of the prompt, read from the context sources the earlier releases defined — the
+/// context stack, the published spatial standing, the published temporal coordinate and the job
+/// tables — and nothing else (v0.7 §3.8, ADR-1136).
+fn prompt_segments(session: &mut Session, elevated: bool) -> Vec<Segment> {
     // Spec §14.4: the active link frame determines where provider calls and processes run, and
     // the prompt MUST make that unambiguous — the host takes `local`'s place entirely.
     // v0.4 §19.2/§21.1: standing on a linked host is the same fact about where the next command
@@ -898,68 +955,156 @@ fn prompt_of(session: &mut Session) -> ono_editor::Prompt {
     #[cfg(feature = "spatial")]
     let linked = linked.or_else(crate::spatial::host_segment);
     let location = linked.unwrap_or_else(|| "local".to_owned());
-    let mut prompt = ono_editor::Prompt::plain("").segment(location, Token::PromptLink);
+    let mut segments = vec![Segment::new(location, Token::PromptLink, Role::Link)];
 
     // Spec v0.4 §21.1: the current spatial place is a semantic component of the prompt beside the
     // link, and §21.2 keeps it to `<host>/<place-kind>/<display-name>` so a deep traversal never
     // takes the line the user is typing with it. The link segment above is the path's first
     // segment, so only what the place adds to it is painted here.
     if let Some(place) = spatial_place(session) {
-        prompt = prompt.segment(place, Token::PromptContext);
+        segments.push(Segment::new(place, Token::PromptContext, Role::Place));
     }
 
     // Spec §17.2: an elevated context must be impossible to miss. The kernel's answer, not
     // `$USER`'s — and painted in the token the theme reserves for exactly this.
-    if ono_process::effective_uid() == 0 {
-        prompt = prompt.segment(" root", Token::PromptRoot);
+    if elevated {
+        segments.push(Segment::new(" root", Token::PromptRoot, Role::Root));
     }
-    prompt = prompt.segment("://", Token::Dim);
+    segments.push(Segment::new("://", Token::Dim, Role::Separator));
 
     // Spec §14.3: inside an object context the prompt names the object — `local://service/nginx`
     // — because a frame that changes what commands act on must be impossible to miss
-    // (ADR-0023). The working directory returns to the prompt when the frame is left.
+    // (ADR-0023). The working directory returns to the prompt when the frame is left, shown the
+    // way `prompt.path` asks (v0.2 §30, ADR-1200).
     let object = session.frames().iter().rev().find_map(|entry| {
         matches!(entry.frame.kind(), ono_command::FrameKind::Object)
             .then(|| format!("{}/{}", entry.frame.target(), entry.frame.identity()))
     });
-    match object {
-        Some(entered) => {
-            prompt = prompt.segment(entered, Token::PromptContext);
-        }
-        None => {
-            prompt = prompt.segment(
-                short_path(session.cwd(), session.home().as_deref()),
-                Token::PromptContext,
-            );
-        }
-    }
+    let shown = object.unwrap_or_else(|| {
+        let style = session.settings().text("prompt.path").unwrap_or("smart");
+        path_in_style(session.cwd(), session.home().as_deref(), style)
+    });
+    segments.push(Segment::new(shown, Token::PromptContext, Role::Location));
 
     // Spec §4.2's optional `vcs` segment: `git:main` when the working directory is inside a
     // checkout, and nothing at all when it is not (ADR-0250).
     if let Some(branch) = vcs_segment(session) {
-        prompt = prompt.segment(format!(" {branch}"), Token::Dim);
+        segments.push(Segment::new(format!(" {branch}"), Token::Dim, Role::Vcs));
     }
 
     // v0.5 §4.6: `local/service/nginx:// @12:07:14 [PAST] >`. Two segments, because they carry
     // two different facts: the dim clock says which instant is being read, and the emphasised
     // marker says that a historical instant is being read at all. §45.2 requires the second to
     // survive monochrome, so it is a word — the colour is decoration over a meaning the
-    // characters already have, exactly as the `root` segment above works.
+    // characters already have. The word is v0.5's own (`TemporalContext::prompt_marker`), and an
+    // exceptional context gets the theme's warning emphasis, not the privilege token (v0.7 §11.2).
     if let Some((clock, marker)) = crate::temporal::marker_segments() {
-        prompt = prompt.segment(format!(" {clock}"), Token::Dim);
-        prompt = prompt.segment(format!(" {marker}"), Token::PromptRoot);
+        if !clock.is_empty() {
+            segments.push(Segment::new(format!(" {clock}"), Token::Dim, Role::Clock));
+        }
+        segments.push(Segment::new(
+            format!(" {marker}"),
+            Token::Warning,
+            Role::Marker,
+        ));
     }
 
-    let jobs = session.executor().jobs().len();
+    // v0.7 §18.6, ADR-1136 decision 2: every job the shell holds — a program's and a native
+    // background pipeline's alike.
+    let jobs = session.executor().jobs().len() + session.native_jobs().len();
     if jobs > 0 {
-        prompt = prompt.segment(format!(" +{jobs}"), Token::Accent);
+        segments.push(Segment::new(format!(" +{jobs}"), Token::Accent, Role::Jobs));
     }
-    let marker = if ono_process::effective_uid() == 0 {
-        " # "
-    } else {
-        " > "
+    let terminator = if elevated { " # " } else { " > " };
+    segments.push(Segment::new(terminator, Token::Dim, Role::Terminator));
+    segments
+}
+
+/// How many cells the prompt may take of a terminal `width` wide: two thirds, so the line being
+/// typed keeps at least a third of the row (v0.7 §10.3, ADR-1200).
+fn prompt_budget(width: usize) -> usize {
+    (width * 2 / 3).max(16)
+}
+
+/// The prompt, reduced in v0.7 §10.3's order until it fits `budget` cells: the decoration first
+/// (the branch, then the clock), then the jobs summary, then the location and the place shrink to
+/// their last component, the location to `…`, and the place goes. The link identity, the
+/// privilege segment, the historical marker and the terminator are never dropped — a prompt that
+/// cannot fit without them wraps instead (invariant 13, ADR-1136 decision 6).
+fn fit_prompt(mut segments: Vec<Segment>, budget: usize) -> ono_editor::Prompt {
+    let width = |segments: &[Segment]| -> usize {
+        segments
+            .iter()
+            .map(|segment| ono_render::display_width(&ono_render::sanitise(&segment.text)))
+            .sum()
     };
-    prompt.segment(marker, Token::Dim)
+    let reductions: [fn(&mut Vec<Segment>); 7] = [
+        |segments| segments.retain(|segment| segment.role != Role::Vcs),
+        |segments| segments.retain(|segment| segment.role != Role::Clock),
+        |segments| segments.retain(|segment| segment.role != Role::Jobs),
+        |segments| shorten(segments, Role::Location, last_component),
+        |segments| shorten(segments, Role::Place, last_component),
+        |segments| shorten(segments, Role::Location, |_| "…".to_owned()),
+        |segments| segments.retain(|segment| segment.role != Role::Place),
+    ];
+    for reduce in reductions {
+        if width(&segments) <= budget {
+            break;
+        }
+        reduce(&mut segments);
+    }
+    segments
+        .into_iter()
+        .fold(ono_editor::Prompt::plain(""), |prompt, segment| {
+            prompt.segment(segment.text, segment.token)
+        })
+}
+
+/// Rewrites the text of every segment playing `role`.
+fn shorten(segments: &mut [Segment], role: Role, rewrite: fn(&str) -> String) {
+    for segment in segments.iter_mut().filter(|segment| segment.role == role) {
+        segment.text = rewrite(&segment.text);
+    }
+}
+
+/// `…/nginx` for `/compute/process/nginx`, `…/five` for `~/one/two/three/four/five`: the
+/// component that says where you are, kept whole.
+fn last_component(text: &str) -> String {
+    let leading = if text.starts_with('/') { "/" } else { "" };
+    let trimmed = text.trim_matches('/');
+    match trimmed.rsplit_once('/') {
+        Some((_, last)) => format!("{leading}…/{last}"),
+        None => text.to_owned(),
+    }
+}
+
+/// The working directory in the style `prompt.path` names (v0.2 §30, ADR-1200): `smart` (the
+/// default, and what an unknown word reads as) shortens the leading components of a long path,
+/// `full` shows it whole, `name` shows its last component. Home is `~` in every style.
+fn path_in_style(path: &std::path::Path, home: Option<&std::path::Path>, style: &str) -> String {
+    match style {
+        "full" => {
+            if let Some(home) = home
+                && let Ok(rest) = path.strip_prefix(home)
+            {
+                if rest.as_os_str().is_empty() {
+                    return "~".to_owned();
+                }
+                return format!("~/{}", rest.display());
+            }
+            path.display().to_string()
+        }
+        "name" => {
+            if home.is_some_and(|home| path == home) {
+                return "~".to_owned();
+            }
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        }
+        _ => short_path(path, home),
+    }
 }
 
 /// The source-control segment of spec §4.2, or nothing when there is none to show.
@@ -1256,7 +1401,7 @@ mod tests {
         // knows a verb has targets at all.
         let completion = completer().complete("get pro", 7);
         assert!(
-            completion.candidates.contains(&"process".to_owned()),
+            completion.texts().contains(&"process"),
             "got {:?}",
             completion.candidates
         );
@@ -1272,7 +1417,7 @@ mod tests {
     fn should_offer_a_verb_at_the_start_of_a_stage() {
         let completion = completer().complete("ge", 2);
         assert!(
-            completion.candidates.contains(&"get".to_owned()),
+            completion.texts().contains(&"get"),
             "got {:?}",
             completion.candidates
         );
@@ -1282,7 +1427,7 @@ mod tests {
     fn should_offer_a_verb_after_a_pipe_because_a_new_stage_starts_there() {
         let completion = completer().complete("get process | whe", 17);
         assert!(
-            completion.candidates.contains(&"where".to_owned()),
+            completion.texts().contains(&"where"),
             "got {:?}",
             completion.candidates
         );
@@ -1295,7 +1440,7 @@ mod tests {
             completion
                 .candidates
                 .iter()
-                .any(|candidate| candidate.contains("tree")),
+                .any(|candidate| candidate.text().contains("tree")),
             "got {:?}",
             completion.candidates
         );
@@ -1331,7 +1476,7 @@ mod tests {
             completion
                 .candidates
                 .iter()
-                .all(|candidate| !candidate.contains('/')),
+                .all(|candidate| !candidate.text().contains('/')),
             "got {:?}",
             completion.candidates
         );
@@ -1344,13 +1489,12 @@ mod tests {
         // tests run in the crate's directory, so `Cargo.toml` and `src/` are always there to leak.
         let completion = completer().complete("get ", 4);
         assert!(
-            completion.candidates.contains(&"process".to_owned()),
+            completion.texts().contains(&"process"),
             "got {:?}",
             completion.candidates
         );
         assert!(
-            !completion.candidates.contains(&"Cargo.toml".to_owned())
-                && !completion.candidates.contains(&"src/".to_owned()),
+            !completion.texts().contains(&"Cargo.toml") && !completion.texts().contains(&"src/"),
             "a target position is not a path, got {:?}",
             completion.candidates
         );
@@ -1362,13 +1506,12 @@ mod tests {
         let line = "get process | where ";
         let completion = completer().complete(line, line.len());
         assert!(
-            completion.candidates.contains(&"pid".to_owned()),
+            completion.texts().contains(&"pid"),
             "got {:?}",
             completion.candidates
         );
         assert!(
-            !completion.candidates.contains(&"Cargo.toml".to_owned())
-                && !completion.candidates.contains(&"src/".to_owned()),
+            !completion.texts().contains(&"Cargo.toml") && !completion.texts().contains(&"src/"),
             "a field position is not a path, got {:?}",
             completion.candidates
         );
@@ -1382,8 +1525,8 @@ mod tests {
         for line in ["get process | where cpu ", "get process | where cpu > "] {
             let completion = completer().complete(line, line.len());
             assert!(
-                !completion.candidates.contains(&"Cargo.toml".to_owned())
-                    && !completion.candidates.contains(&"src/".to_owned()),
+                !completion.texts().contains(&"Cargo.toml")
+                    && !completion.texts().contains(&"src/"),
                 "`{line}` is not a path position, got {:?}",
                 completion.candidates
             );
@@ -1395,7 +1538,7 @@ mod tests {
         let line = "get process | where cpu ";
         let completion = completer().complete(line, line.len());
         assert!(
-            completion.candidates.contains(&">=".to_owned()),
+            completion.texts().contains(&">="),
             "issue #134: after a field its comparisons, got {:?}",
             completion.candidates
         );
@@ -1407,7 +1550,7 @@ mod tests {
         let line = "get filesystem | where size>5G";
         let completion = completer().complete(line, line.len());
         assert!(
-            completion.candidates.contains(&"5GiB".to_owned()),
+            completion.texts().contains(&"5GiB"),
             "got {:?}",
             completion.candidates
         );
@@ -1422,12 +1565,9 @@ mod tests {
         let pid = completion
             .candidates
             .iter()
-            .position(|candidate| candidate == "pid")
+            .find(|candidate| candidate.text() == "pid")
             .expect("`pid` is offered");
-        assert_eq!(
-            completion.docs.get(pid).cloned().flatten().as_deref(),
-            Some("The process id.")
-        );
+        assert_eq!(pid.doc(), Some("The process id."));
     }
 
     #[test]
@@ -1435,7 +1575,7 @@ mod tests {
         // `get file` takes a path; the registry declares no word for it, so the disk answers.
         let completion = completer().complete("get file sr", 11);
         assert!(
-            completion.candidates.contains(&"src/".to_owned()),
+            completion.texts().contains(&"src/"),
             "got {:?}",
             completion.candidates
         );
@@ -1557,5 +1697,111 @@ mod tests {
     fn should_leave_a_single_component_alone_however_long_it_is() {
         let long = "/a-directory-with-an-unreasonably-long-single-name";
         assert_eq!(short_path(Path::new(long), None), long);
+    }
+
+    /// The prompt as a person reads it at a terminal of `width` columns, without colour.
+    fn prompt_at(session: &mut crate::session::Session, elevated: bool, width: usize) -> String {
+        super::fit_prompt(
+            super::prompt_segments(session, elevated),
+            super::prompt_budget(width),
+        )
+        .render(
+            &ono_render::Theme::default(),
+            ono_render::Presentation::Pipe,
+        )
+    }
+
+    #[test]
+    fn should_mark_an_elevated_identity() {
+        // v0.7 §11.5: "When Ono knows it is operating with materially elevated privileges, the
+        // prompt SHOULD make that visible without resorting to alarm fatigue" — v0.2's ` root`
+        // segment and `#` terminator, in words, and at every width (ADR-1136 decision 4).
+        let mut session = crate::session::Session::new(false);
+        for width in [20, 40, 80, 120] {
+            let elevated = prompt_at(&mut session, true, width);
+            assert!(
+                elevated.contains(" root") && elevated.ends_with(" # "),
+                "at {width} columns an elevated identity is named and ends in `#`: {elevated:?}"
+            );
+            let ordinary = prompt_at(&mut session, false, width);
+            assert!(
+                !ordinary.contains("root") && ordinary.ends_with(" > "),
+                "an ordinary identity carries neither: {ordinary:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_shorten_the_location_before_it_drops_the_place_or_the_link() {
+        // v0.7 §10.3: the place and path rank below the link identity and above decoration, so
+        // under width pressure they shrink to the component that says where you are.
+        let segments = vec![
+            super::Segment::new("testbox", ono_render::Token::PromptLink, super::Role::Link),
+            super::Segment::new(
+                "/compute/process/nginx",
+                ono_render::Token::PromptContext,
+                super::Role::Place,
+            ),
+            super::Segment::new("://", ono_render::Token::Dim, super::Role::Separator),
+            super::Segment::new(
+                "~/one/two/three/four",
+                ono_render::Token::PromptContext,
+                super::Role::Location,
+            ),
+            super::Segment::new(" git:main", ono_render::Token::Dim, super::Role::Vcs),
+            super::Segment::new(" [PAST?]", ono_render::Token::Warning, super::Role::Marker),
+            super::Segment::new(" > ", ono_render::Token::Dim, super::Role::Terminator),
+        ];
+        let shown = |budget: usize| {
+            super::fit_prompt(segments.clone(), budget).render(
+                &ono_render::Theme::default(),
+                ono_render::Presentation::Pipe,
+            )
+        };
+        assert_eq!(
+            shown(200),
+            "testbox/compute/process/nginx://~/one/two/three/four git:main [PAST?] > "
+        );
+        assert_eq!(
+            shown(70),
+            "testbox/compute/process/nginx://~/one/two/three/four [PAST?] > ",
+            "the decoration goes first"
+        );
+        assert_eq!(
+            shown(49),
+            "testbox/compute/process/nginx://…/four [PAST?] > ",
+            "then the location shrinks to where you are"
+        );
+        assert_eq!(
+            shown(36),
+            "testbox/…/nginx://…/four [PAST?] > ",
+            "then the place does"
+        );
+        assert_eq!(
+            shown(10),
+            "testbox://… [PAST?] > ",
+            "and what cannot shrink further stays, wider than the budget, rather than lose the \
+             link or the marker"
+        );
+    }
+
+    #[cfg(feature = "spatial")]
+    #[tokio::test]
+    async fn should_say_the_neighbourhood_is_pending_while_the_spatial_state_is_busy() {
+        // v0.7 §45.3, ADR-1203 decision 3: while something behind the prompt holds the spatial
+        // state, `enter <Tab>` cannot read the neighbourhood — and says so, marking the set
+        // partial, instead of answering an empty set as if the place had no neighbours (#311).
+        let held = crate::spatial::session::spatial_session().await;
+        let answer = completer().answer("enter ", 6);
+        drop(held);
+        assert!(
+            !answer.complete,
+            "a neighbourhood that could not be read is pending, not empty: {answer:?}"
+        );
+        let free = completer().answer("enter ", 6);
+        assert!(
+            free.complete,
+            "and once the state is free it is read: {free:?}"
+        );
     }
 }

@@ -50,12 +50,15 @@ impl Prompt {
     /// The prompt as the terminal should receive it.
     ///
     /// A destination that takes no colour receives the text and nothing else, which is what
-    /// makes a redirected session byte-for-byte reproducible.
+    /// makes a redirected session byte-for-byte reproducible. No segment is given a theme's
+    /// marker: every one whose meaning matters is already a word — `root`, `[PAST?]`, the host's
+    /// name (v0.5 §45.2, v0.7 §11.3) — and the prompt is exactly as wide as [`Prompt::width`]
+    /// says, which is where the editor puts the cursor (ADR-1200).
     #[must_use]
     pub fn render(&self, theme: &Theme, presentation: Presentation) -> String {
         let mut rendered = String::new();
         for (text, token) in &self.segments {
-            rendered.push_str(&theme.paint(text, *token, presentation));
+            rendered.push_str(&theme.colour(&sanitise(text), *token, presentation));
         }
         rendered
     }

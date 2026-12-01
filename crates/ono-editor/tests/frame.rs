@@ -160,3 +160,21 @@ fn should_paint_the_prompt_segments_with_their_tokens_when_colour_is_allowed() {
     let rich = editor.frame(80, Presentation::Terminal, &theme());
     assert!(rich.lines[0].contains('\u{1b}'), "the prompt is themed");
 }
+
+#[test]
+fn should_place_the_cursor_after_a_prompt_drawn_for_a_reader_without_colour() {
+    // v0.7 §11.3, §29.1: the prompt's segments carry their meaning in words — `root`, `[PAST?]`,
+    // the host's name — so a reader without colour gets those words and nothing beside them, and
+    // the cursor stands where the printed prompt ends. A marker painted in front of a segment the
+    // width did not count put the typed line two cells into the prompt.
+    let prompt = Prompt::plain("local")
+        .segment(" root", Token::PromptRoot)
+        .segment("://~", Token::PromptContext)
+        .segment(" [PAST?]", Token::Warning)
+        .segment(" > ", Token::Dim);
+    let mut editor = Editor::new().with_prompt(prompt);
+    type_text(&mut editor, "echo");
+    let frame = editor.frame(80, Presentation::Plain, &Theme::default());
+    assert_eq!(frame.lines[0], "local root://~ [PAST?] > echo");
+    assert_eq!(frame.cursor_column, frame.lines[0].width());
+}

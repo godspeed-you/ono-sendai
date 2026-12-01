@@ -84,7 +84,7 @@ pub use expr::{
     previous_references, unit_literal, values_equal,
 };
 pub use help::{
-    CommandHelp, HelpPage, ParameterHelp, TargetHelp, TopicHelp, VerbHelp, help, topics,
+    CommandHelp, HelpPage, ParameterHelp, TargetHelp, TopicHelp, VerbHelp, help, synopsis, topics,
 };
 pub use impls::meta::{context_frame_record, ground_frame_record, provenance_value};
 pub use impls::watch::{is_watchable, watch_events};

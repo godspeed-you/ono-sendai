@@ -56,6 +56,7 @@ pub mod context_jobs;
 pub mod eval;
 pub mod expand;
 pub mod explain;
+pub mod guidance;
 pub mod hosts;
 pub mod invocation;
 #[cfg(feature = "kuang")]

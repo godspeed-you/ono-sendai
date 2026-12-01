@@ -196,7 +196,7 @@ pub const CATALOGUE: &[SettingSpec] = &[
     SettingSpec {
         key: "prompt.path",
         ty: SettingType::String,
-        description: "How the prompt shows the working directory (spec §30). Recorded; no prompt style reads it yet.",
+        description: "How the prompt shows the working directory (v0.2 §30, ADR-1200): `smart` shortens the leading components of a long path, `full` shows it whole, `name` shows its last component; home is `~` in each, and any other word reads as `smart`. Width pressure shortens it further (v0.7 §10.3).",
         default: DefaultValue::Str("smart"),
         range: None,
     },
@@ -270,7 +270,7 @@ pub const CATALOGUE: &[SettingSpec] = &[
     SettingSpec {
         key: "completion.guidance",
         ty: SettingType::Bool,
-        description: "Reserved (v0.7 §13, §28.2; ADR-1170): typed, layered and shown by `get config`; the prompt-adjacent guidance it will switch arrives with #232.",
+        description: "Whether the second Tab draws the Guidance Surface — a bounded region of typed candidates and the registry facts about the command being written — at a terminal that can be driven, or v0.6's plain listing; the candidates are the same either way (v0.7 §13, §28.2; ADR-1202).",
         default: DefaultValue::Bool(true),
         range: None,
     },

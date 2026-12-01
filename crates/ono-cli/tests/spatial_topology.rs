@@ -1296,8 +1296,16 @@ fn should_complete_the_relations_available_from_the_current_place_when_tab_follo
     // Both relations are waited for, because the completion table arrives in as many writes as
     // the terminal happens to give it: reading until `parent` is on screen and then asserting on
     // `user` in the same breath fails whenever the rest of the table is still in flight.
-    let listed = wait_for(&mut shell, &mut seen, "parent", Duration::from_secs(8))
-        && wait_for(&mut shell, &mut seen, "user", Duration::from_secs(8));
+    // The listing is the bounded guidance region of v0.7 §12.6, which pages a set taller than it:
+    // Page Down turns to the rest (ADR-1202).
+    let mut listed = wait_for(&mut shell, &mut seen, "parent", Duration::from_secs(8));
+    let mut pages = 0;
+    while listed && !seen.contains("user") && pages < 6 {
+        shell.write_all(b"\x1b[6~").expect("page down");
+        pages += 1;
+        listed = wait_for(&mut shell, &mut seen, "of ", Duration::from_secs(2)) || listed;
+    }
+    let listed = listed && wait_for(&mut shell, &mut seen, "user", Duration::from_secs(8));
     assert!(
         listed,
         "§9.4: `follow <TAB>` lists the relations this place actually has; saw:\n{seen}"

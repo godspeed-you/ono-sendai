@@ -2267,3 +2267,124 @@ impl Runner {
 /// the same way [`AVERAGE_CANDIDATE_BYTES`] is: §21.2 makes value-size estimation deterministic
 /// and approximate, and serializing every answer to count its bytes would measure the counter.
 const TEMPORAL_VALUE_BYTES: f64 = 512.0;
+
+// ------------------------------------------------------------------------------------------
+// v0.7 §30.2's keystroke path: the local edit and guidance update, measured and reported.
+// ------------------------------------------------------------------------------------------
+
+/// §30.2's reference engineering budget for a local edit or guidance update, median.
+pub const EDIT_MEDIAN_TARGET_MS: f64 = 16.0;
+/// §30.2's reference engineering budget for a local edit or guidance update, 95th percentile.
+pub const EDIT_P95_TARGET_MS: f64 = 50.0;
+
+/// What one run of the keystroke-path measurement found, in milliseconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeystrokeLatency {
+    /// Keystrokes that edited the line, each with its frame drawn.
+    pub edits: Vec<f64>,
+    /// Keystrokes that asked for, narrowed, stepped through or dismissed guidance, each with its
+    /// frame drawn.
+    pub guidance: Vec<f64>,
+}
+
+impl KeystrokeLatency {
+    /// The median and 95th percentile of `samples`.
+    #[must_use]
+    pub fn figures(samples: &[f64]) -> (f64, f64) {
+        (round3(median(samples)), round3(percentile(samples, 95.0)))
+    }
+
+    /// The report `perf` prints: each figure beside §30.2's targets, and whether it met them.
+    ///
+    /// §30.2 calls the figures "engineering targets, not protocol guarantees", so a miss is
+    /// reported and not failed (`docs/ACCEPTANCE.md` §4.13.15).
+    #[must_use]
+    pub fn report(&self) -> String {
+        let line = |name: &str, samples: &[f64]| {
+            let (median, p95) = Self::figures(samples);
+            let met = median < EDIT_MEDIAN_TARGET_MS && p95 < EDIT_P95_TARGET_MS;
+            format!(
+                "  {name:<28} median {median:>7.3} ms  p95 {p95:>7.3} ms  over {} keystrokes — \
+                 §30.2 targets median < {EDIT_MEDIAN_TARGET_MS} ms, p95 < {EDIT_P95_TARGET_MS} \
+                 ms: {}",
+                samples.len(),
+                if met {
+                    "met"
+                } else {
+                    "missed (reported, not gated)"
+                }
+            )
+        };
+        format!(
+            "{}\n{}",
+            line("editor.edit_update", &self.edits),
+            line("editor.guidance_update", &self.guidance)
+        )
+    }
+}
+
+/// The lines typed, each as a person would: character by character, asking for guidance where a
+/// person would, narrowing it, stepping through it and dismissing it.
+const KEYSTROKE_SCRIPT: &[&str] = &[
+    "get process | where cpu > 10 | sort memory desc | take 5",
+    "get service | where state == running | select name state",
+    "get socket | where local_port < 1024 | count",
+];
+
+/// Measures §30.2's keystroke path in this process: the line editor the shell installs, with the
+/// completer the shell installs, typing its fixed script of pipelines `rounds` times and drawing
+/// a frame after every key, as the terminal loop does.
+///
+/// Every key is timed from the moment it is fed until its frame is built: the editing, the
+/// highlight, the completion where the key asks for one, and the layout of the guidance region.
+/// Nothing is written to a terminal, so the figure is the shell's and not the terminal's.
+#[must_use]
+pub fn measure_keystrokes(rounds: usize) -> KeystrokeLatency {
+    use ono_editor::{Editor, KeyCode, KeyPress};
+
+    let mut session = ono_cli::session::Session::new(false);
+    let completer = ono_cli::repl::ShellCompleter::for_session(&mut session);
+    let mut editor = Editor::new()
+        .with_highlighter(ono_cli::repl::ParserHighlighter)
+        .with_completer(completer)
+        .with_guidance(true)
+        .with_prompt("local://~ > ");
+    editor.set_height(Some(24));
+    let theme = ono_render::Theme::default();
+    let presentation = ono_render::Presentation::Terminal;
+
+    let mut latency = KeystrokeLatency {
+        edits: Vec::new(),
+        guidance: Vec::new(),
+    };
+    let mut press = |editor: &mut Editor, key: KeyPress, guidance: bool| {
+        let started = std::time::Instant::now();
+        let _ = editor.feed(key);
+        let _ = editor.frame(100, presentation, &theme);
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        if guidance || editor.guidance_visible() {
+            latency.guidance.push(elapsed);
+        } else {
+            latency.edits.push(elapsed);
+        }
+    };
+    for _ in 0..rounds {
+        for line in KEYSTROKE_SCRIPT {
+            for (at, character) in line.char_indices() {
+                press(&mut editor, KeyPress::char(character), false);
+                // After the first letter of every word but the head: ask, narrow, step, dismiss.
+                let word_start = at > 0 && line.as_bytes().get(at - 1) == Some(&b' ');
+                if word_start && at > 4 {
+                    press(&mut editor, KeyPress::key(KeyCode::Tab), true);
+                    press(&mut editor, KeyPress::key(KeyCode::Tab), true);
+                    press(&mut editor, KeyPress::key(KeyCode::Tab), true);
+                    press(&mut editor, KeyPress::key(KeyCode::Esc), true);
+                }
+            }
+            press(&mut editor, KeyPress::ctrl('a'), false);
+            press(&mut editor, KeyPress::ctrl('e'), false);
+            press(&mut editor, KeyPress::ctrl('u'), false);
+        }
+    }
+    latency
+}

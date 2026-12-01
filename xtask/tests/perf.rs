@@ -1475,3 +1475,46 @@ fn should_scale_the_load_allowance_with_the_cores_the_run_had() {
         at(64)
     );
 }
+
+// --- v0.7 §30.2: the keystroke path ----------------------------------------------------------------
+
+#[test]
+fn should_report_edit_and_guidance_latency() {
+    // v0.7 §30.2's reference engineering budget — "median local edit/guidance update < 16 ms,
+    // 95th percentile local update < 50 ms" — measured on the editor and the completer the shell
+    // installs, and reported beside the budget it is held to (docs/ACCEPTANCE.md §4.13.15).
+    let latency = xtask::perf::measure_keystrokes(1);
+    assert!(
+        latency.edits.len() >= 100,
+        "every typed character is an edit update: {} measured",
+        latency.edits.len()
+    );
+    assert!(
+        latency.guidance.len() >= 20,
+        "asking for, stepping through and dismissing guidance is measured too: {} measured",
+        latency.guidance.len()
+    );
+    assert!(
+        latency
+            .edits
+            .iter()
+            .chain(&latency.guidance)
+            .all(|ms| ms.is_finite() && *ms >= 0.0),
+        "every sample is a duration"
+    );
+    let report = latency.report();
+    for needed in [
+        "editor.edit_update",
+        "editor.guidance_update",
+        "median",
+        "p95",
+        "< 16 ms",
+        "< 50 ms",
+    ] {
+        assert!(
+            report.contains(needed),
+            "the report names `{needed}`:\n{report}"
+        );
+    }
+    println!("{report}");
+}

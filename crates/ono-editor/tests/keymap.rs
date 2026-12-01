@@ -62,8 +62,54 @@ fn should_ignore_a_key_that_is_bound_to_nothing_and_prints_nothing() {
     let mut editor = Editor::new();
     type_text(&mut editor, "ls");
     assert_eq!(
-        editor.feed(KeyPress::key(KeyCode::PageDown)),
+        editor.feed(KeyPress::key(KeyCode::Insert)),
         Outcome::Continue
     );
     assert_eq!(editor.line(), "ls");
+}
+
+#[test]
+fn should_bind_guidance_keys_in_the_one_keymap() {
+    // v0.7 §21.3: "Guidance bindings MUST integrate with the existing configurable keymap … v0.7
+    // MUST NOT introduce a separate hard-coded TUI keymap for the ordinary prompt." The guidance
+    // keys are entries of this table like every other, and a user binding moves them.
+    let keymap = Keymap::emacs();
+    assert_eq!(
+        keymap.lookup(KeyPress::key(KeyCode::Esc)),
+        Some(EditAction::Dismiss)
+    );
+    assert_eq!(
+        keymap.lookup(KeyPress::key(KeyCode::Tab)),
+        Some(EditAction::Complete)
+    );
+    for back_tab in [
+        KeyPress::key(KeyCode::BackTab),
+        KeyPress::new(KeyCode::BackTab, Modifiers::SHIFT),
+    ] {
+        assert_eq!(keymap.lookup(back_tab), Some(EditAction::CompletePrevious));
+    }
+    assert_eq!(
+        keymap.lookup(KeyPress::key(KeyCode::PageUp)),
+        Some(EditAction::GuidancePageUp)
+    );
+    assert_eq!(
+        keymap.lookup(KeyPress::key(KeyCode::PageDown)),
+        Some(EditAction::GuidancePageDown)
+    );
+
+    // A configuration that moves Dismiss to Ctrl-G moves it: the guidance is hidden by the new key
+    // and the line is left alone.
+    let mut editor = Editor::new()
+        .with_completer(support::WordCompleter::new(vec!["process", "procfs"]))
+        .with_guidance(true);
+    editor
+        .keymap_mut()
+        .bind(KeyPress::ctrl('g'), EditAction::Dismiss);
+    type_text(&mut editor, "get pro");
+    editor.feed(KeyPress::key(KeyCode::Tab));
+    editor.feed(KeyPress::key(KeyCode::Tab));
+    assert!(editor.guidance_visible());
+    editor.feed(KeyPress::ctrl('g'));
+    assert!(!editor.guidance_visible());
+    assert_eq!(editor.line(), "get proc");
 }
