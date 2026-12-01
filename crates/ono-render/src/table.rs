@@ -129,6 +129,8 @@ impl Column {
 pub struct Cell {
     text: String,
     token: Token,
+    /// The byte ranges of `text` that play a role of their own, in order and disjoint (ADR-1237).
+    roles: Vec<(std::ops::Range<usize>, Token)>,
 }
 
 /// Two cells are the same cell when they show the same text. The token is how it is painted,
@@ -148,6 +150,98 @@ impl Cell {
         Self {
             text: crate::sanitise(&text.into()),
             token: Token::Foreground,
+            roles: Vec::new(),
+        }
+    }
+
+    /// One line made of `segments`, each painted with its own token where colour is allowed and
+    /// nothing anywhere else (v0.7 §7.4, §2 invariant 12; ADR-1237).
+    ///
+    /// A domain view lays its line out itself and names the role each semantic word plays — a
+    /// risk class, a partial protection, an unknown. Every segment passes the sanitiser on its
+    /// own, so a role's range is measured on the text that is drawn.
+    ///
+    /// ```
+    /// use ono_render::{Cell, Token};
+    /// let cell = Cell::styled([("risk  ", Token::Foreground), ("HIGH", Token::Risk)]);
+    /// assert_eq!(cell.text(), "risk  HIGH");
+    /// assert_eq!(cell.roles(), &[(6..10, Token::Risk)]);
+    /// ```
+    #[must_use]
+    pub fn styled<I, S>(segments: I) -> Self
+    where
+        I: IntoIterator<Item = (S, Token)>,
+        S: AsRef<str>,
+    {
+        let mut text = String::new();
+        let mut roles = Vec::new();
+        for (segment, token) in segments {
+            let start = text.len();
+            text.push_str(&crate::sanitise(segment.as_ref()));
+            if token != Token::Foreground && text.len() > start {
+                roles.push((start..text.len(), token));
+            }
+        }
+        Self {
+            text,
+            token: Token::Foreground,
+            roles,
+        }
+    }
+
+    /// The same cell with `prefix` before it, its roles moved along.
+    ///
+    /// ```
+    /// use ono_render::{Cell, Token};
+    /// let cell = Cell::styled([("HIGH", Token::Risk)]).prefixed("  ");
+    /// assert_eq!(cell.text(), "  HIGH");
+    /// assert_eq!(cell.roles(), &[(2..6, Token::Risk)]);
+    /// ```
+    #[must_use]
+    pub fn prefixed(self, prefix: &str) -> Self {
+        let prefix = crate::sanitise(prefix);
+        let shift = prefix.len();
+        Self {
+            text: format!("{prefix}{}", self.text),
+            token: self.token,
+            roles: self
+                .roles
+                .into_iter()
+                .map(|(range, token)| (range.start + shift..range.end + shift, token))
+                .collect(),
+        }
+    }
+
+    /// The ranges of the text that play a role of their own, and the token each plays.
+    #[must_use]
+    pub fn roles(&self) -> &[(std::ops::Range<usize>, Token)] {
+        &self.roles
+    }
+
+    /// The same cell showing `text` instead — its own text shortened, a prefix of it with perhaps
+    /// a truncation marker after. A role keeps the part of its word the shortened text still
+    /// shows; a role past the cut is gone, and the marker plays none.
+    #[must_use]
+    pub fn shortened_to(self, text: String) -> Self {
+        let text = crate::sanitise(&text);
+        let kept = self
+            .text
+            .char_indices()
+            .zip(text.chars())
+            .find(|((_, old), new)| old != new)
+            .map_or_else(|| self.text.len().min(text.len()), |((at, _), _)| at);
+        let roles = self
+            .roles
+            .into_iter()
+            .filter_map(|(range, token)| {
+                let end = range.end.min(kept);
+                (range.start < end).then_some((range.start..end, token))
+            })
+            .collect();
+        Self {
+            text,
+            token: self.token,
+            roles,
         }
     }
 
@@ -559,7 +653,10 @@ impl Layout {
             // reaches a terminal (spec §49).
             Node::Text(lines) => lines
                 .iter()
-                .map(|line| self.paint_full(&crate::sanitise(line.text()), line.token(), paint))
+                .map(|line| match paint {
+                    Some(paint) if !line.roles().is_empty() => roles_painted(line, paint),
+                    _ => self.paint_full(&crate::sanitise(line.text()), line.token(), paint),
+                })
                 .collect(),
             Node::Table(table) => match table.selected() {
                 None => self.render_with(table.table(), paint),
@@ -1452,6 +1549,27 @@ pub enum Detail {
 struct Paint<'a> {
     theme: &'a Theme,
     presentation: Presentation,
+}
+
+/// A line whose words play roles, each coloured in its token where colour is allowed (ADR-1237).
+///
+/// Colour only: the words are the meaning, so no marker is set beside them — a reader without
+/// colour reads the same words, at the same columns, the line's own layout depends on.
+fn roles_painted(line: &Cell, paint: Paint<'_>) -> String {
+    let text = line.text();
+    let mut painted = String::new();
+    let mut at = 0;
+    for (range, token) in line.roles() {
+        let (Some(before), Some(word)) = (text.get(at..range.start), text.get(range.clone()))
+        else {
+            continue;
+        };
+        painted.push_str(before);
+        painted.push_str(&paint.theme.colour(word, *token, paint.presentation));
+        at = range.end;
+    }
+    painted.push_str(text.get(at..).unwrap_or_default());
+    painted
 }
 
 /// The rows with every value cell carrying its token's marker, where the destination has no
