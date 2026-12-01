@@ -178,6 +178,12 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
+- [rfix-v070 | 2026-12-01] Remediation of the independent review R-REV of #230, #236 and #237, and
+  three routed leftovers (one timestamp formatter across DST, the core build's lint,
+  `Layout::render_error`) — branch `implementation-v070-rfix`. Files: `crates/ono-render/`,
+  `crates/ono-cli/src/{progress,terminal,sink,kuang_views,repl}.rs`, `crates/ono-cli/src/change/`,
+  `crates/ono-editor/src/terminal.rs`, `crates/ono-process/src/terminal.rs`,
+  `crates/ono-change-executor/src/execute.rs`, cases 520–525, 548–554, ADR-1244 … ADR-1265.
 - [t2-interaction-v070 | 2026-12-01] v0.7 issues #231 (prompt and context surface) and #232
   (bounded completion and guidance), plus the `@N` expiry follow-up of #233 — branch
   `implementation-v070-interaction`. Files: `crates/ono-editor/`, `crates/ono-cli/src/{repl,complete}.rs`,
