@@ -19,6 +19,14 @@ use crate::presentation::{
 };
 use crate::sink::{Decisions, Fallback, Sink};
 
+/// The command's registry id.
+pub const ID: &str = "ono.presentation.inspect";
+
+/// The argument the evaluator fills with the user's focus — the key the stages before this one
+/// sorted by (ADR-1172, ADR-1271). Nobody types it: the contract declares no such option, so the
+/// binder refuses `--focus`, and only the evaluator supplies it.
+pub const FOCUS: &str = "focus";
+
 /// The schema of the answer (`docs/contracts/schemas/presentation.v1.yaml`).
 const SCHEMA: (&str, u32) = ("ono.presentation", 1);
 
@@ -32,7 +40,7 @@ pub struct InspectPresentation;
 
 impl CommandImpl for InspectPresentation {
     fn id(&self) -> &str {
-        "ono.presentation.inspect"
+        ID
     }
 
     fn invoke(&self, ctx: &mut Invocation<'_>) -> Result<Outcome, ErrorValue> {
@@ -41,9 +49,20 @@ impl CommandImpl for InspectPresentation {
             None | Some(Value::Null) => None,
             Some(value) => Some(requested_view(value.as_str().unwrap_or_default())?),
         };
+        let focus: Vec<String> = arguments
+            .option(FOCUS)
+            .and_then(|value| value.as_list().ok())
+            .map(|fields| {
+                fields
+                    .iter()
+                    .filter_map(|field| field.as_str().ok().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let asked = Asked { view, focus };
         let Some(input) = ctx.take_input() else {
             return Ok(Outcome::Values(ValueStream::from_values([record(
-                None, view,
+                None, &asked,
             )?])));
         };
         // The values are described once they have all arrived, because the descriptor and the
@@ -63,7 +82,7 @@ impl CommandImpl for InspectPresentation {
                         }
                     }
                 }
-                match record(Some(&values), view) {
+                match record(Some(&values), &asked) {
                     Ok(answer) => {
                         let _ = sink.send(answer).await;
                     }
@@ -74,6 +93,13 @@ impl CommandImpl for InspectPresentation {
             },
         )))
     }
+}
+
+/// What the stage was asked beyond its values: the user's view, and the focus the stages before
+/// it gave.
+struct Asked {
+    view: Option<View>,
+    focus: Vec<String>,
 }
 
 /// The built-in view `word` names, or `type.mismatch` naming the six a person can ask for.
@@ -91,7 +117,7 @@ fn requested_view(word: &str) -> Result<View, ErrorValue> {
 
 /// The `ono.presentation/1` record: the profile, and — where `values` were given — what the
 /// session's standard output decides about them.
-fn record(values: Option<&[Value]>, view: Option<View>) -> Result<Value, ErrorValue> {
+fn record(values: Option<&[Value]>, asked: &Asked) -> Result<Value, ErrorValue> {
     let profile = crate::terminal::profile();
     let capabilities = crate::terminal::capabilities();
     let preferences = crate::terminal::preferences_in_force();
@@ -127,7 +153,7 @@ fn record(values: Option<&[Value]>, view: Option<View>) -> Result<Value, ErrorVa
         ("guidance_setting", Value::Bool(preferences.guidance)),
         ("progress", word(progress_word(profile.progress()))),
     ];
-    fields.extend(described(values, view));
+    fields.extend(described(values, asked));
 
     let id = SchemaId::new(SCHEMA.0, SCHEMA.1);
     let schema = ono_value::builtin_schemas().get(&id).ok_or_else(|| {
@@ -144,7 +170,7 @@ fn record(values: Option<&[Value]>, view: Option<View>) -> Result<Value, ErrorVa
 }
 
 /// The value half of the record: null throughout when no values were given.
-fn described(values: Option<&[Value]>, view: Option<View>) -> Vec<(&'static str, Value)> {
+fn described(values: Option<&[Value]>, asked: &Asked) -> Vec<(&'static str, Value)> {
     let names = [
         "values",
         "schema",
@@ -168,11 +194,13 @@ fn described(values: Option<&[Value]>, view: Option<View>) -> Vec<(&'static str,
     let Some(values) = values else {
         return names.iter().map(|name| (*name, Value::Null)).collect();
     };
-    let mut sink = Sink::for_stdout().with_theme(&crate::terminal::theme());
+    let mut sink = Sink::for_stdout()
+        .with_theme(&crate::terminal::theme())
+        .with_focus(asked.focus.clone());
     if let Some(limit) = crate::terminal::table_row_limit() {
         sink = sink.with_max_rows(limit);
     }
-    if let Some(view) = view {
+    if let Some(view) = asked.view {
         sink = sink.with_view(view);
     }
     let Decisions {

@@ -943,3 +943,46 @@ fn should_trace_completion_guidance_and_resize_at_a_terminal() {
         "neither a result, a candidate nor the line reaches the trace: {text}"
     );
 }
+
+#[test]
+fn should_report_the_columns_a_sorted_rich_table_keeps() {
+    // ADR-1172, ADR-1271: the key of a trailing `sort` is the user's focus, which a narrow rich
+    // table keeps after identity and safety state. `inspect presentation` reports the width budget
+    // the drawing uses, so it sees that focus too: at 58 columns both keep `memory`.
+    let dir = scratch();
+    let environment = [
+        ("TERM", "xterm-256color"),
+        ("COLUMNS", "58"),
+        ("NO_COLOR", "1"),
+    ];
+    let mut drawn = at_a_terminal(
+        dir.path(),
+        &["--no-config", "-c", "get process | take 3 | sort memory"],
+        &environment,
+    );
+    let drawn = everything(&mut drawn);
+    assert!(
+        drawn.contains("MEMORY"),
+        "the narrow rich table keeps the sort key: {drawn:?}"
+    );
+    let mut reported = at_a_terminal(
+        dir.path(),
+        &[
+            "--no-config",
+            "-c",
+            "get process | take 3 | sort memory | inspect presentation | select kept dropped_for_tier | to json",
+        ],
+        &environment,
+    );
+    let reported = everything(&mut reported);
+    let kept = reported
+        .split("\"kept\":")
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        kept.contains("\"memory\""),
+        "the report keeps what the drawing keeps: {reported:?}"
+    );
+}
