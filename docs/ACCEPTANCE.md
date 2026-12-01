@@ -3771,12 +3771,14 @@ Conventions this subsection relies on:
       `default_view` or presentation key names a field the schema does not declare is refused by
       `spec-check` with the schema and the field named (§6.3, #226) —
       `xtask/tests/contracts.rs::should_refuse_presentation_metadata_naming_a_missing_field`.
-- [ ] **No synonym, no second mode, no second tree.** No type, module or setting named
+- [x] **No synonym, no second mode, no second tree.** No type, module or setting named
       `SessionEntry`, `ResultReference`, `CompletionCandidate`, `ContextSummary`, `RenderModel`,
       `ConsoleMode`, `Live<…>`, `Observable<…>`, `console.*` or `--console` exists in `crates/`,
-      `docs/contracts/` or the CLI's usage text; a scan states the list and refuses each (§2
-      invariant 1, §50, §51 questions 1–2, #239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
+      `docs/contracts/` or the CLI's usage text; a scan states the list and refuses each, and
+      reports each written into a copy of the tree (§2 invariant 1, §50, §51 questions 1–2,
+      ADR-1276, #239) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`,
+      `xtask/tests/presentation_evidence.rs::should_report_a_forbidden_synonym_in_a_mutated_copy`.
 
 #### 4.13.2 Presentation resolution, the view tree and the plain renderer (§5–§8, §14.1–§14.4, §15, §27; #226 #227)
 
@@ -4364,9 +4366,9 @@ Conventions this subsection relies on:
 
 #### 4.13.16 Acceptance criteria (§46.1–§46.7)
 
-- [ ] **§46.1 No new synonym.** "No new synonym has replaced `Value`, `Stream<T>`, `HistoryEntry`,
+- [x] **§46.1 No new synonym.** "No new synonym has replaced `Value`, `Stream<T>`, `HistoryEntry`,
       `ResultRef` or `ValueRef`." (#225, #239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
+      `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
 - [x] **§46.1 One resolution path.** "Existing schema `default_view`/renderer hints/presentation
       profiles feed one deterministic resolution path." The sink's compiled descriptor is the one
       the renderer draws by, and the user's `format table --columns` is its user projection rather
@@ -4462,9 +4464,9 @@ Conventions this subsection relies on:
 
 - [ ] **§49 item 1.** "earlier presentation contracts have one coherent implementation path": every
       box of §4.13.2 is ticked (#226, #227) — crates/ono-render/tests/descriptor.rs.
-- [ ] **§49 item 2.** "no parallel `SessionEntry`, `ResultReference`, semantic UI-mode enum or
-      second view ontology was introduced" (#239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
+- [x] **§49 item 2.** "no parallel `SessionEntry`, `ResultReference`, semantic UI-mode enum or
+      second view ontology was introduced": §4.1's and §5.2's spellings included (#239) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
 - [x] **§49 item 3.** "schema defaults/render hints/profiles resolve deterministically" (#226) —
       `crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it`.
 - [x] **§49 item 4.** "rich TTY behavior is progressive enhancement of the normal shell" (#230) —
@@ -4480,32 +4482,39 @@ Conventions this subsection relies on:
       case `536-result-reference-survives-the-next-command`, case `553-plugin-lens-rich-plain-no-colour`.
 - [ ] **§49 item 8.** "terminal differences degrade gracefully and safely" (#228, #229) —
       case `504-capabilities-from-the-session-environment`, case `508-hostile-filenames-stay-inert`.
-- [ ] **§49 item 9.** "future Deck Mode can compose these existing contracts rather than forcing a
-      semantic migration": the profile, the capability record, the host tree and `ResultRef` are
-      library types with no dependency on `ono-cli` (#239) —
-      xtask/tests/architecture.rs::should_keep_the_presentation_types_below_the_cli.
-- [ ] **§49 item 10.** "deleting every future Deck-related release would still leave v0.7 as a
+- [x] **§49 item 9.** "future Deck Mode can compose these existing contracts rather than forcing a
+      semantic migration": the profile, the capability record, the host tree, the descriptor,
+      `HistoryEntry` and `ResultRef` are public types of library crates whose dependencies reach
+      neither `ono-cli` nor the line editor, and neither declares one of its own (ADR-1276, #239) —
+      `xtask/tests/architecture.rs::should_keep_the_presentation_types_below_the_cli`,
+      `xtask/tests/architecture.rs::should_report_a_presentation_type_that_moved_up_into_the_cli`.
+- [x] **§49 item 10.** "deleting every future Deck-related release would still leave v0.7 as a
       worthwhile simplification and quality improvement": no v0.7 type names a pane, a focus or a
-      workspace (§2 invariants 22, 24, #239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types.
-- [ ] **§50 Console mode.** Rejected: "a semantic `Console Mode` branch in command execution"
-      (#239) — xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§50 SessionEntry.** Rejected: "`SessionEntry` beside existing `HistoryEntry`" (#233, #239)
-      — xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§50 ResultReference.** Rejected: "`ResultReference` beside existing `ResultRef`" (#233,
-      #239) — xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§50 Value wrapper.** Rejected: "a new semantic-value wrapper around existing `Value` solely
-      for UI": renderers take `Value` (#226, #239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
+      workspace — nor a module, setting, flag, verb or target (§2 invariants 22, 24, ADR-1276,
+      #239) — `xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types`,
+      `xtask/tests/presentation_evidence.rs::should_report_a_deck_concept_in_a_mutated_copy`.
+- [x] **§50 Console mode.** Rejected: "a semantic `Console Mode` branch in command execution"
+      (#239) — `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
+- [x] **§50 SessionEntry.** Rejected: "`SessionEntry` beside existing `HistoryEntry`" (#233, #239)
+      — `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
+- [x] **§50 ResultReference.** Rejected: "`ResultReference` beside existing `ResultRef`" (#233,
+      #239) — `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
+- [x] **§50 Value wrapper.** Rejected: "a new semantic-value wrapper around existing `Value` solely
+      for UI": renderers take `Value` — no presentation crate declares a type named `…Value`, and
+      §5.2's `NewSemanticValue` and the usual wrapper names are refused everywhere (#226, #239) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
 - [x] **§50 Second tree.** Rejected: "a new public render/widget tree beside the v0.2 constrained
       view tree" (#227, #237) —
       `xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged`.
 - [x] **§50 Duplicated registries.** Rejected: "duplicated schema/command registries for
       presentation" (#226) —
       `xtask/tests/presentation_evidence.rs::should_find_no_presentation_table_outside_the_schema_contract`.
-- [ ] **§50 Output types by capability.** Rejected: "changing command output types depending on
-      terminal capabilities" (#228) —
-      crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile.
+- [x] **§50 Output types by capability.** Rejected: "changing command output types depending on
+      terminal capabilities": real commands give the same values, schemas and field types under
+      every profile, and no crate that makes values can name the terminal record (#228, #239) —
+      `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`,
+      `crates/ono-cli/tests/presentation.rs::should_give_a_command_the_same_output_type_under_every_profile`,
+      `xtask/tests/presentation_evidence.rs::should_name_the_terminal_record_only_where_values_are_drawn`.
 - [ ] **§50 Selection in a component.** Rejected: "storing the only semantic copy of
       selection/context inside a visual component" (#230, #231) — `crates/ono-cli/tests/view.rs`,
       case `529-context-inspection-is-not-the-prompt`.
@@ -4514,23 +4523,30 @@ Conventions this subsection relies on:
 - [x] **§50 Alternate screen.** Rejected: "permanent alternate-screen ownership for the ordinary
       shell" (#230) —
       `crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output`.
-- [ ] **§50 Window manager.** Rejected: "a general-purpose pane/window manager" (#239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types.
-- [ ] **§50 Live types.** Rejected: "a new `Live<T>`/`Observable<T>` type system or replacement
+- [x] **§50 Window manager.** Rejected: "a general-purpose pane/window manager" (#239) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types`.
+- [x] **§50 Live types.** Rejected: "a new `Live<T>`/`Observable<T>` type system or replacement
       backpressure model" (#236) —
-      xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§50 Temporal semantics.** Rejected: "redefinition of v0.5 observations/gaps/coverage":
-      the temporal contracts are unchanged by the tranche (#231, #235) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`,
+      `crates/ono-cli/tests/watch_live.rs`.
+- [x] **§50 Temporal semantics.** Rejected: "redefinition of v0.5 observations/gaps/coverage":
+      the temporal contracts are unchanged by the tranche — the registries are v0.6.6's byte for
+      byte and the v0.5 schemas carry v0.6.6's fields (ADR-1276, #231, #235) —
+      `xtask/tests/presentation_evidence.rs::should_find_the_temporal_contracts_unchanged_by_v07`,
+      `xtask/tests/presentation_evidence.rs::should_report_a_temporal_contract_v07_changed_in_a_mutated_copy`,
       `xtask/tests/temporal_contracts.rs`.
 - [x] **§50 Plugin ABI.** Rejected: "a second plugin widget ABI beside KUANG/11's inherited view
       protocol" (#237) — `xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged`.
 - [x] **§50 Theme DSL.** Rejected: "a second theme DSL": themes stay ADR-0332's `[tokens]` files
       (#230) — `crates/ono-render/tests/theme.rs::should_load_every_new_token_from_the_one_theme_format`.
-- [ ] **§50 Dashboard.** Rejected: "a dashboard language" (#239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types.
-- [ ] **§50 Mouse.** Rejected: "mouse dependence": every v0.7 behaviour is reachable by keyboard and
-      no mouse capture is enabled (§36.6, #232, #236) —
-      crates/ono-cli/tests/presentation_pty.rs::should_enable_no_mouse_capture.
+- [x] **§50 Dashboard.** Rejected: "a dashboard language": no dashboard type, verb or target, and
+      no syntax added for presentation (#239) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types`,
+      `xtask/tests/presentation_evidence.rs::should_find_the_grammar_unchanged_by_presentation`.
+- [x] **§50 Mouse.** Rejected: "mouse dependence": every v0.7 behaviour is reachable by keyboard and
+      no mouse capture is enabled (§36.6, #232, #236, #239) —
+      `crates/ono-cli/tests/presentation_pty.rs::should_enable_no_mouse_capture`,
+      `xtask/tests/presentation_evidence.rs::should_spell_no_mouse_capture_in_the_shipped_sources`.
 - [ ] **§50 Safety heuristics.** Rejected: "safety state inferred from presentation heuristics"
       (#235) — crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone.
 - [ ] **§50 Script quality.** Rejected: "sacrificing redirected/script output quality for

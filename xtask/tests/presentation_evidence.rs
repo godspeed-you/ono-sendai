@@ -2736,3 +2736,910 @@ fn should_find_the_grammar_unchanged_by_presentation() {
         );
     }
 }
+
+// --- #239: no synonym, no second mode, no Deck concept and no mouse capture ----------------------
+//
+// v0.7 §50 lists what the tranche MUST reject, §46.1 and §49 item 2 what it MUST NOT introduce, and
+// §2 invariants 22 and 24 with §37.1 what it MUST NOT predefine for the Deck. These scans hold the
+// shipped tree to each list; every one is proven twice — clean against this repository, and
+// reporting a copy with the forbidden thing written into it (ADR-1276).
+
+/// The text files below `relative` under `root` whose extension is one of `extensions`, as
+/// (path below `root`, text), sorted by path. Only a crate's `src/` is product: its `tests/` may
+/// name a forbidden thing to assert that it is absent.
+fn product_files(root: &Path, relative: &str, extensions: &[&str]) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.join(relative)];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path
+                .strip_prefix(root)
+                .expect("under the root")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if path.is_dir() {
+                if !name.ends_with("/tests") && !name.ends_with("/target") {
+                    pending.push(path);
+                }
+            } else if path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extensions.contains(&extension))
+                && (!name.starts_with("crates/") || name.contains("/src/"))
+            {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                found.push((name, text));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The shipped Rust sources and the machine-readable contracts — where a type, a module, a
+/// setting, a flag or a contract could carry a forbidden name.
+fn product_text(root: &Path) -> Vec<(String, String)> {
+    let mut files = product_files(root, "crates", &["rs"]);
+    files.extend(product_files(
+        root,
+        "docs/contracts",
+        &["yaml", "yml", "ebnf", "json"],
+    ));
+    files
+}
+
+/// Whether `character` can continue an identifier.
+fn identifier_character(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
+}
+
+/// The byte offsets at which `name` stands in `text` as a whole identifier.
+fn identifier_at(text: &str, name: &str) -> Vec<usize> {
+    text.match_indices(name)
+        .filter(|(at, _)| {
+            let before = text[..*at].chars().next_back();
+            let after = text[at + name.len()..].chars().next();
+            !before.is_some_and(identifier_character) && !after.is_some_and(identifier_character)
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// The line number, counted from one, of byte `at` in `text`.
+fn line_of(text: &str, at: usize) -> usize {
+    text[..at].matches('\n').count() + 1
+}
+
+/// The names v0.7 forbids for a type, a module, a variant or a constant, each with the passage that
+/// forbids it — §46.1's and §50's own words, §4.1's enum spellings and §5.2's translation layers.
+const FORBIDDEN_NAMES: [(&str, &str); 25] = [
+    (
+        "SessionEntry",
+        "§46.5, §49 item 2, §50: history is `HistoryEntry`",
+    ),
+    (
+        "ResultReference",
+        "§46.5, §49 item 2, §50: a prior result is a `ResultRef`",
+    ),
+    (
+        "CompletionCandidate",
+        "§2 invariant 1, ADR-1127: a candidate is the completion engine's own",
+    ),
+    (
+        "ContextSummary",
+        "§3.8: the context summary is a projection, not a type",
+    ),
+    (
+        "RenderModel",
+        "§5.2: a translation layer between two presentation ontologies",
+    ),
+    (
+        "NewSemanticValue",
+        "§5.2: a translation layer between two presentation ontologies",
+    ),
+    (
+        "UiProcessRow",
+        "§5.2: a command that returns a UI row when the terminal is rich",
+    ),
+    (
+        "ConsoleMode",
+        "§50: a semantic Console Mode branch in command execution",
+    ),
+    (
+        "Console",
+        "§50: a semantic Console Mode branch in command execution",
+    ),
+    (
+        "CONSOLE_INTERACTIVE",
+        "§4.1: a semantic execution-context enum",
+    ),
+    (
+        "ConsoleInteractive",
+        "§4.1: a semantic execution-context enum",
+    ),
+    (
+        "PLAIN_INTERACTIVE",
+        "§4.1: a semantic execution-context enum",
+    ),
+    (
+        "PlainInteractive",
+        "§4.1: a semantic execution-context enum",
+    ),
+    ("MACHINE_OUTPUT", "§4.1: a semantic execution-context enum"),
+    ("MachineOutput", "§4.1: a semantic execution-context enum"),
+    ("Observable", "§50: a `Live<T>`/`Observable<T>` type system"),
+    (
+        "UiValue",
+        "§50: a semantic-value wrapper around `Value` solely for UI",
+    ),
+    (
+        "DisplayValue",
+        "§50: a semantic-value wrapper around `Value` solely for UI",
+    ),
+    (
+        "RenderValue",
+        "§50: a semantic-value wrapper around `Value` solely for UI",
+    ),
+    (
+        "RenderedValue",
+        "§50: a semantic-value wrapper around `Value` solely for UI",
+    ),
+    (
+        "PresentedValue",
+        "§50: a semantic-value wrapper around `Value` solely for UI",
+    ),
+    (
+        "PresentationValue",
+        "§50: a semantic-value wrapper around `Value` solely for UI",
+    ),
+    (
+        "ViewValue",
+        "§50: a semantic-value wrapper around `Value` solely for UI",
+    ),
+    (
+        "RichValue",
+        "§50: a semantic-value wrapper around `Value` solely for UI",
+    ),
+    (
+        "SemanticValue",
+        "§50: a semantic-value wrapper around `Value` solely for UI",
+    ),
+];
+
+/// The generic types §50 forbids by their shape, `Name<…>`.
+const FORBIDDEN_GENERICS: [&str; 2] = ["Live", "Observable"];
+
+/// The crates that draw values for a person. A type they declare whose name ends in `Value` would
+/// be a wrapper around `Value` for the UI's sake (§50, §5.2): a renderer takes `Value` itself.
+const PRESENTATION_CRATES: [&str; 5] = [
+    "crates/ono-render/",
+    "crates/ono-editor/",
+    "crates/ono-change-render/",
+    "crates/ono-spatial-render/",
+    "crates/ono-temporal-render/",
+];
+
+/// The kinds of item a declaration names.
+const ITEM_KINDS: [&str; 6] = ["struct", "enum", "trait", "type", "union", "mod"];
+
+/// The items `text` declares, as (kind, name, byte offset of the declaration).
+fn declarations(text: &str) -> Vec<(&'static str, String, usize)> {
+    let mut found = Vec::new();
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let mut words = line.split_whitespace().peekable();
+        while let Some(word) = words.peek() {
+            if *word == "pub" || word.starts_with("pub(") {
+                words.next();
+            } else {
+                break;
+            }
+        }
+        if let (Some(kind), Some(name)) = (words.next(), words.next())
+            && let Some(kind) = ITEM_KINDS.iter().find(|known| **known == kind)
+        {
+            let name: String = name
+                .chars()
+                .take_while(|c| identifier_character(*c))
+                .collect();
+            if !name.is_empty() {
+                found.push((*kind, name, offset));
+            }
+        }
+        offset += line.len();
+    }
+    found
+}
+
+/// Every forbidden synonym, mode, setting or flag in the tree under `root`, one line each.
+fn forbidden_synonyms(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for (path, text) in product_text(root) {
+        for (name, passage) in FORBIDDEN_NAMES {
+            for at in identifier_at(&text, name) {
+                found.push(format!(
+                    "{path}:{}: `{name}` — {passage}",
+                    line_of(&text, at)
+                ));
+            }
+        }
+        for name in FORBIDDEN_GENERICS {
+            for (at, _) in text.match_indices(name) {
+                let before = text[..at].chars().next_back();
+                let after = text[at + name.len()..].trim_start();
+                if !before.is_some_and(identifier_character) && after.starts_with('<') {
+                    found.push(format!(
+                        "{path}:{}: `{name}<…>` — §50: a new `Live<T>`/`Observable<T>` type system",
+                        line_of(&text, at)
+                    ));
+                }
+            }
+        }
+        // `console.*` and `--console` (§1.3, §39.2, §50): no setting, no flag, no namespace.
+        for (at, _) in text.match_indices("console.") {
+            let before = text[..at].chars().next_back();
+            let after = text[at + "console.".len()..].chars().next();
+            if !before.is_some_and(identifier_character)
+                && after.is_some_and(|c| c.is_ascii_alphabetic() || c == '*')
+            {
+                found.push(format!(
+                    "{path}:{}: a `console.*` setting — §1.3, §50: rich is a profile, not a mode",
+                    line_of(&text, at)
+                ));
+            }
+        }
+        for (at, _) in text.match_indices("--console") {
+            found.push(format!(
+                "{path}:{}: a `--console` flag — §1.3, §50: rich is a profile, not a mode",
+                line_of(&text, at)
+            ));
+        }
+        if PRESENTATION_CRATES
+            .iter()
+            .any(|krate| path.starts_with(krate))
+        {
+            for (kind, name, at) in declarations(&text) {
+                if kind != "mod" && name.ends_with("Value") {
+                    found.push(format!(
+                        "{path}:{}: {kind} `{name}` — §50: a renderer takes `Value`, not a wrapper \
+                         around it",
+                        line_of(&text, at)
+                    ));
+                }
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_find_no_type_named_after_a_forbidden_synonym() {
+    // v0.7 §2 invariant 1, §46.1, §49 item 2, §50: no `SessionEntry`, `ResultReference`, semantic
+    // UI-mode enum, `console.*` setting, `--console` flag, `Live<T>`/`Observable<T>` or UI wrapper
+    // around `Value` exists in the shipped sources or the contracts.
+    let found = forbidden_synonyms(&repo());
+    assert!(
+        found.is_empty(),
+        "v0.7 §46.1, §49 item 2, §50: a forbidden synonym, mode or wrapper is in the tree:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn should_report_a_forbidden_synonym_in_a_mutated_copy() {
+    // The rule bites: real files of the tree, each with one forbidden thing written into it.
+    let root = repo();
+    let tree = scratch();
+    let append = |relative: &str, addition: &str| {
+        let text = std::fs::read_to_string(root.join(relative)).expect("a readable source file");
+        tree.write(relative, format!("{text}\n{addition}\n"));
+    };
+    append(
+        "crates/ono-history/src/entry.rs",
+        "pub struct SessionEntry;",
+    );
+    append(
+        "crates/ono-history/src/results.rs",
+        "pub type ResultReference = ResultRef;",
+    );
+    append(
+        "crates/ono-cli/src/session.rs",
+        "pub enum Mode { PlainInteractive, ConsoleInteractive }",
+    );
+    append("crates/ono-pipeline/src/lib.rs", "pub struct Live <T>(T);");
+    append(
+        "crates/ono-render/src/value.rs",
+        "pub struct DisplayValue(ono_value::Value);",
+    );
+    append(
+        "crates/ono-cli/src/settings.rs",
+        "const CONSOLE: &str = \"console.theme\";",
+    );
+    append(
+        "crates/ono-cli/src/invocation.rs",
+        "const FLAG: &str = \"--console\";",
+    );
+    append(
+        "docs/contracts/schemas/presentation.v1.yaml",
+        "# a field the profile would carry\nrender_model: RenderModel",
+    );
+    let found = forbidden_synonyms(tree.path()).join("\n");
+    for needle in [
+        "crates/ono-history/src/entry.rs:",
+        "`SessionEntry`",
+        "`ResultReference`",
+        "`PlainInteractive`",
+        "`ConsoleInteractive`",
+        "`Live<…>`",
+        "struct `DisplayValue`",
+        "`DisplayValue` — §50",
+        "crates/ono-cli/src/settings.rs:",
+        "a `console.*` setting",
+        "a `--console` flag",
+        "docs/contracts/schemas/presentation.v1.yaml:",
+        "`RenderModel`",
+    ] {
+        assert_reports(&found, needle);
+    }
+    assert!(
+        !found.contains("crates/ono-render/src/value.rs:1:"),
+        "only the line written in is reported, not the real file:\n{found}"
+    );
+}
+
+/// The words of a Deck that v0.7 MUST NOT predefine (§2 invariants 22 and 24, §37.1, §50): panes,
+/// focus, workspaces, region ownership, a terminal lease, a window manager and a dashboard. A type,
+/// trait or module named with one, a setting key or a flag spelling one, or a verb or target of
+/// that name would be the Deck's contract frozen early.
+const DECK_WORDS: [&str; 9] = [
+    "Pane",
+    "Focus",
+    "Workspace",
+    "Deck",
+    "Dashboard",
+    "WindowManager",
+    "TerminalLease",
+    "TerminalOwner",
+    "RegionOwner",
+];
+
+/// Whether `identifier` carries `word` as one of its CamelCase words, or, written in snake case, as
+/// one of its words.
+fn names_word(identifier: &str, word: &str) -> bool {
+    let camel = identifier.match_indices(word).any(|(at, _)| {
+        let rest = &identifier[at + word.len()..];
+        let rest = rest.strip_prefix('s').unwrap_or(rest);
+        rest.chars().next().is_none_or(|next| !next.is_lowercase())
+    });
+    let snake_word: String = word
+        .chars()
+        .enumerate()
+        .flat_map(|(index, character)| {
+            let separator = (index > 0 && character.is_uppercase()).then_some('_');
+            separator.into_iter().chain(character.to_lowercase())
+        })
+        .collect();
+    let lowered = identifier.to_lowercase();
+    let snake = lowered.match_indices(&snake_word).any(|(at, _)| {
+        let before = lowered[..at].chars().next_back();
+        let after = lowered[at + snake_word.len()..].chars().next();
+        before.is_none_or(|c| c == '_' || c == '.' || c == '-')
+            && after.is_none_or(|c| c == '_' || c == '.' || c == '-' || c == 's')
+            && (identifier.contains('_')
+                || identifier.contains('.')
+                || identifier.contains('-')
+                || identifier == lowered)
+    });
+    camel || snake
+}
+
+/// The quoted text of every `key: "…"` in the settings registry.
+fn setting_keys(text: &str) -> Vec<(String, usize)> {
+    text.match_indices("key: \"")
+        .filter_map(|(at, marker)| {
+            let start = at + marker.len();
+            let end = text[start..].find('"')?;
+            Some((text[start..start + end].to_owned(), at))
+        })
+        .collect()
+}
+
+/// Every flag literal `"--…"` in the invocation's sources.
+fn flag_literals(text: &str) -> Vec<(String, usize)> {
+    text.match_indices("\"--")
+        .filter_map(|(at, _)| {
+            let start = at + 1;
+            let end = text[start..].find('"')?;
+            Some((text[start..start + end].to_owned(), at))
+        })
+        .collect()
+}
+
+/// Every Deck concept the tree under `root` names, one line each.
+fn deck_concepts(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for (path, text) in product_files(root, "crates", &["rs"]) {
+        for (kind, name, at) in declarations(&text) {
+            for word in DECK_WORDS {
+                if names_word(&name, word) {
+                    found.push(format!(
+                        "{path}:{}: {kind} `{name}` names a Deck concept ({word}) — §2 invariant 22, \
+                         §37.1",
+                        line_of(&text, at)
+                    ));
+                }
+            }
+        }
+        let mut spelled = Vec::new();
+        if path == "crates/ono-cli/src/settings.rs" {
+            spelled.extend(
+                setting_keys(&text)
+                    .into_iter()
+                    .map(|(key, at)| ("setting", key, at)),
+            );
+        }
+        if path == "crates/ono-cli/src/invocation.rs" {
+            spelled.extend(
+                flag_literals(&text)
+                    .into_iter()
+                    .map(|(flag, at)| ("flag", flag, at)),
+            );
+        }
+        for (what, spelling, at) in spelled {
+            for word in DECK_WORDS {
+                if names_word(&spelling, word) {
+                    found.push(format!(
+                        "{path}:{}: the {what} `{spelling}` names a Deck concept ({word}) — §37.1",
+                        line_of(&text, at)
+                    ));
+                }
+            }
+        }
+    }
+    for registry in ["docs/contracts/verbs.yaml", "docs/contracts/targets.yaml"] {
+        let Ok(text) = std::fs::read_to_string(root.join(registry)) else {
+            continue;
+        };
+        for (at, _) in text.match_indices("- id: ") {
+            let id: String = text[at + "- id: ".len()..]
+                .chars()
+                .take_while(|c| !c.is_whitespace())
+                .collect();
+            let last = id.rsplit('.').next().unwrap_or(&id).to_owned();
+            for word in DECK_WORDS {
+                if names_word(&last, word) {
+                    found.push(format!(
+                        "{registry}:{}: `{id}` names a Deck concept ({word}) — §36.4, §37.1, §50",
+                        line_of(&text, at)
+                    ));
+                }
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_find_no_deck_concept_in_v07_types() {
+    // v0.7 §2 invariant 22: "v0.7 MUST NOT freeze pane, focus or workspace semantics merely to
+    // anticipate v0.8"; §37.1: "v0.7 MUST NOT predefine those pane/focus contracts"; §50: no
+    // general-purpose pane/window manager and no dashboard language. No type, trait, module,
+    // setting, flag, verb or target of the shipped tree names one.
+    let found = deck_concepts(&repo());
+    assert!(
+        found.is_empty(),
+        "v0.7 §2 invariants 22 and 24, §37.1, §50: a Deck concept is in the tree:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn should_report_a_deck_concept_in_a_mutated_copy() {
+    let root = repo();
+    let tree = scratch();
+    let append = |relative: &str, addition: &str| {
+        let text = std::fs::read_to_string(root.join(relative)).expect("a readable file");
+        tree.write(relative, format!("{text}\n{addition}\n"));
+    };
+    append(
+        "crates/ono-render/src/lib.rs",
+        "pub struct PaneLayout;\npub enum FocusTarget { Prompt }",
+    );
+    append(
+        "crates/ono-cli/src/live.rs",
+        "pub(crate) struct TerminalLease;\nmod window_manager {}",
+    );
+    append(
+        "crates/ono-cli/src/repl.rs",
+        "pub trait Dashboard {}\nstruct Panes;",
+    );
+    append(
+        "crates/ono-cli/src/settings.rs",
+        "const S: Setting = Setting { key: \"render.workspace\" };",
+    );
+    append(
+        "crates/ono-cli/src/invocation.rs",
+        "const F: (&str, &str) = (\"--deck\", \"render.tty\");",
+    );
+    let targets =
+        std::fs::read_to_string(root.join("docs/contracts/targets.yaml")).expect("targets");
+    tree.write(
+        "docs/contracts/targets.yaml",
+        format!("{targets}\n  - id: ono.target.dashboard\n"),
+    );
+    // Words that only contain a Deck word are not one.
+    append(
+        "crates/ono-render/src/table.rs",
+        "struct Panel;\nstruct Refocused;",
+    );
+    let found = deck_concepts(tree.path()).join("\n");
+    for needle in [
+        "struct `PaneLayout`",
+        "enum `FocusTarget`",
+        "struct `TerminalLease`",
+        "mod `window_manager`",
+        "trait `Dashboard`",
+        "struct `Panes`",
+        "the setting `render.workspace`",
+        "the flag `--deck`",
+        "`ono.target.dashboard`",
+    ] {
+        assert_reports(&found, needle);
+    }
+    assert!(
+        !found.contains("Panel") && !found.contains("Refocused"),
+        "a word that merely contains a Deck word is not one:\n{found}"
+    );
+}
+
+/// The DEC private modes that make a terminal report the mouse: X10, normal and highlight
+/// tracking, button-event and any-event tracking, and the UTF-8, SGR, urxvt and pixel encodings.
+const MOUSE_MODES: [&str; 8] = [
+    "?9h", "?1000h", "?1001h", "?1002h", "?1003h", "?1005h", "?1006h", "?1015h",
+];
+
+/// Every mouse-capture enable sequence the shipped sources under `root` spell.
+fn mouse_captures(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for (path, text) in product_files(root, "crates", &["rs"]) {
+        for mode in MOUSE_MODES {
+            for (at, _) in text.match_indices(mode) {
+                // `?9h` is X10 mouse only after the control sequence introducer itself.
+                if text[..at].ends_with('[') {
+                    found.push(format!(
+                        "{path}:{}: enables mouse reporting (`{mode}`) — §36.6, §50: no mouse \
+                         dependence",
+                        line_of(&text, at)
+                    ));
+                }
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_spell_no_mouse_capture_in_the_shipped_sources() {
+    // v0.7 §36.6: "v0.7 MUST NOT require a mouse"; §50 rejects mouse dependence. A shell that never
+    // asks the terminal for the mouse cannot depend on it — `presentation_pty.rs`'s
+    // `should_enable_no_mouse_capture` watches the bytes of a real session for the same modes.
+    let found = mouse_captures(&repo());
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    let tree = scratch();
+    tree.write(
+        "crates/ono-editor/src/terminal.rs",
+        "const MOUSE: &str = \"\\x1b[?1000h\\x1b[?1006h\";\nconst OTHER: &str = \"?1000h\";\n",
+    );
+    let mutated = mouse_captures(tree.path()).join("\n");
+    assert_reports(
+        &mutated,
+        "crates/ono-editor/src/terminal.rs:1: enables mouse reporting (`?1000h`)",
+    );
+    assert_reports(&mutated, "(`?1006h`)");
+    assert!(
+        !mutated.contains(":2:"),
+        "a mode number outside a control sequence is not a capture:\n{mutated}"
+    );
+}
+
+// --- #239: the v0.5 observations, gaps and coverage are v0.6.6's ----------------------------------
+
+/// The v0.5 registries under `docs/contracts/temporal/`, each with the SHA-256 of the file v0.6.6
+/// released. v0.7 renders observations, gaps and coverage; it does not redefine them (§50).
+const TEMPORAL_REGISTRIES: [(&str, &str); 6] = [
+    (
+        "causality.yaml",
+        "ce4b071bc84a302a82b5b42739d681c87cf48b3b1a4fe490b2e4fa841ca849e3",
+    ),
+    (
+        "events.yaml",
+        "22fd7c963ac67e455f19225ce16ca1184633c8f6823d7c3697e038d494953cae",
+    ),
+    (
+        "evidence.yaml",
+        "0ff19c0a777a9d9528f78f6efbe4ba65de928b5cb0145cd306aef3950fc15ce8",
+    ),
+    (
+        "recorder.yaml",
+        "ae077233818d57c46089c32fb15c335b4f18e7451037bd1772c7148828d5c4b1",
+    ),
+    (
+        "sources.yaml",
+        "c51c1dbda8d7e895e36f18ecfb1b14952794af4d7bfadde90fe16a4a4a71467d",
+    ),
+    (
+        "temporal.yaml",
+        "87dbc670ef57f9ffab68774f57fe836526c4f7b203347a6472ed501d67cc1c9e",
+    ),
+];
+
+/// The v0.5 schemas, each with the SHA-256 of its semantic part as v0.6.6 released it: the id,
+/// the name, the identity and every field's type, requiredness, nullability and values. What a
+/// schema says about presentation — `default_view`, a field's `annotation`, the prose of `summary`
+/// and `doc` — is v0.7's to add to (§6.5, ADR-1131), so it is left out of the digest.
+const TEMPORAL_SCHEMAS: [(&str, &str); 13] = [
+    (
+        "causal-explanation.v1.yaml",
+        "9b46d6da4a5c3b5683da8c50787fa326487b4456a7531a331a1057c6ad128b3c",
+    ),
+    (
+        "causal-link.v1.yaml",
+        "978da5e56d368b6cbdf5b55699808c91cda1894e4cba9b4f41a5505337fc9745",
+    ),
+    (
+        "recorder-status.v1.yaml",
+        "d10a9177c2b72e785519d2157615fd9b1a22ad242644b5c04aed1e79d5f7d8f3",
+    ),
+    (
+        "temporal-change.v1.yaml",
+        "b519185abbb49a9a628453c39a9529234f2e0943a93a97d0c2e99e7962312cec",
+    ),
+    (
+        "temporal-context.v1.yaml",
+        "798133dde20fc2baf7b57ee68f1c160a8ec97ec0f6970ade16ce656136ce9d81",
+    ),
+    (
+        "temporal-coverage.v1.yaml",
+        "2a71ec92daa7698d21850659ddc7eb10a4a85a39d53cebf3281081ad72f5a8f2",
+    ),
+    (
+        "temporal-event.v1.yaml",
+        "b14c9d4b0654d2036664d54a41fa3158a5b027555389b2a092a8bf318f15b6a4",
+    ),
+    (
+        "temporal-evidence.v1.yaml",
+        "d120f4f0b1867ad2ba572b241d301d2e34a78a83b99494437e4fd151e9fd2a16",
+    ),
+    (
+        "temporal-gap.v1.yaml",
+        "bfb191399d2d136306d86b8f8e9209796219217b911d159f86ab8ca63985cada",
+    ),
+    (
+        "temporal-history.v1.yaml",
+        "3bc99fd1c2068a062ecd7e4ecca844cad31c4ca2c4c9be88a13a98bb01fafaaa",
+    ),
+    (
+        "temporal-landmark.v1.yaml",
+        "fd4c73b66067ca465ed9aa3be950de789498a15eb0142bd7038f581310e86684",
+    ),
+    (
+        "temporal-source.v1.yaml",
+        "1a9f292b4db32924c442ceb4a7a33bd68c496addda63441da5557aebae41af00",
+    ),
+    (
+        "temporal-timeline.v1.yaml",
+        "65f47828c2d3dfc4d60978dcf5d077c2e29f135a5cf25dcd39c5743c2ec5bf64",
+    ),
+];
+
+/// The SHA-256 of `bytes`, in lower-case hex.
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The semantic part of a schema document, as canonical JSON: everything but its presentation.
+fn semantic_part(text: &str) -> Result<String, String> {
+    let mut document: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(text).map_err(|error| error.to_string())?;
+    let mapping = document
+        .as_mapping_mut()
+        .ok_or("the schema is not a mapping")?;
+    for key in ["default_view", "summary", "doc"] {
+        mapping.remove(key);
+    }
+    if let Some(fields) = mapping
+        .get_mut("fields")
+        .and_then(serde_yaml_ng::Value::as_mapping_mut)
+    {
+        for (_, field) in fields.iter_mut() {
+            if let Some(field) = field.as_mapping_mut() {
+                for key in ["annotation", "doc"] {
+                    field.remove(key);
+                }
+            }
+        }
+    }
+    serde_json::to_string(&document).map_err(|error| error.to_string())
+}
+
+/// Every way the v0.5 contracts under `root` differ from the ones v0.6.6 released.
+fn temporal_contract_changes(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, digest) in TEMPORAL_REGISTRIES {
+        let path = format!("docs/contracts/temporal/{name}");
+        match std::fs::read(root.join(&path)) {
+            Ok(bytes) if sha256(&bytes) == digest => {}
+            Ok(_) => found.push(format!("{path}: is not the registry v0.6.6 released")),
+            Err(error) => found.push(format!("{path}: {error}")),
+        }
+    }
+    for (name, digest) in TEMPORAL_SCHEMAS {
+        let path = format!("docs/contracts/schemas/{name}");
+        let semantic = std::fs::read_to_string(root.join(&path))
+            .map_err(|error| error.to_string())
+            .and_then(|text| semantic_part(&text));
+        match semantic {
+            Ok(part) if sha256(part.as_bytes()) == digest => {}
+            Ok(part) => found.push(format!(
+                "{path}: its fields are not the ones v0.6.6 released ({})",
+                sha256(part.as_bytes())
+            )),
+            Err(error) => found.push(format!("{path}: {error}")),
+        }
+    }
+    found
+}
+
+#[test]
+fn should_find_the_temporal_contracts_unchanged_by_v07() {
+    // v0.7 §50 rejects "redefinition of v0.5 observations/gaps/coverage"; §2 invariant 17 inherits
+    // them. The registries under docs/contracts/temporal/ are v0.6.6's byte for byte, and the v0.5
+    // schemas carry v0.6.6's fields; only their presentation metadata grew (ADR-1276).
+    let found = temporal_contract_changes(&repo());
+    assert!(
+        found.is_empty(),
+        "v0.7 §50: the v0.5 contracts changed — a redefinition needs its own release:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn should_report_a_temporal_contract_v07_changed_in_a_mutated_copy() {
+    let root = repo();
+    let tree = scratch();
+    for (name, _) in TEMPORAL_REGISTRIES {
+        let path = format!("docs/contracts/temporal/{name}");
+        tree.write(&path, std::fs::read(root.join(&path)).expect("a registry"));
+    }
+    for (name, _) in TEMPORAL_SCHEMAS {
+        let path = format!("docs/contracts/schemas/{name}");
+        tree.write(&path, std::fs::read(root.join(&path)).expect("a schema"));
+    }
+    assert_clean(
+        &temporal_contract_changes(tree.path()).join("\n"),
+        "an exact copy of the contracts is v0.6.6's",
+    );
+
+    // Presentation metadata may grow: a new default view and a field annotation change nothing.
+    let gap = read("docs/contracts/schemas/temporal-gap.v1.yaml");
+    let presented = gap.replace("  view: gap", "  view: gap\n  density: compact");
+    assert_ne!(presented, gap, "the mutation changed nothing");
+    tree.write("docs/contracts/schemas/temporal-gap.v1.yaml", &presented);
+    assert_clean(
+        &temporal_contract_changes(tree.path()).join("\n"),
+        "a schema's presentation is v0.7's to add to",
+    );
+
+    // A gap that may now be omitted, and a registry with one line more, are redefinitions.
+    let coverage = read("docs/contracts/schemas/temporal-coverage.v1.yaml");
+    let redefined = coverage.replacen("required: true", "required: false", 1);
+    assert_ne!(redefined, coverage, "the mutation changed nothing");
+    tree.write(
+        "docs/contracts/schemas/temporal-coverage.v1.yaml",
+        redefined,
+    );
+    let events = read("docs/contracts/temporal/events.yaml");
+    tree.write(
+        "docs/contracts/temporal/events.yaml",
+        format!("{events}# one more line\n"),
+    );
+    let found = temporal_contract_changes(tree.path()).join("\n");
+    assert_reports(
+        &found,
+        "docs/contracts/schemas/temporal-coverage.v1.yaml: its fields are not",
+    );
+    assert_reports(
+        &found,
+        "docs/contracts/temporal/events.yaml: is not the registry v0.6.6 released",
+    );
+    assert!(
+        !found.contains("temporal-gap"),
+        "the presented schema is not reported:\n{found}"
+    );
+}
+
+// --- #239: no command or provider can see the terminal ----------------------------------------------
+
+/// The names of the terminal's facts, its capability record and the profile derived from them
+/// (v0.7 §20.1, ADR-1128, ADR-1141).
+const TERMINAL_RECORD: [&str; 8] = [
+    "TerminalProfile",
+    "TerminalCapabilities",
+    "TerminalFacts",
+    "ColorDepth",
+    "UnicodeLevel",
+    "Styling",
+    "TtyPreference",
+    "ColorPreference",
+];
+
+/// The crates that may name them: the renderer that owns them, the line editor that draws the
+/// prompt, and the shell that reads the terminal and draws its values. Every other crate is where
+/// a command, a provider or a value is made, and §2 invariant 4 says those never branch on the
+/// profile.
+const DRAWING_CRATES: [&str; 3] = [
+    "crates/ono-render/",
+    "crates/ono-editor/",
+    "crates/ono-cli/",
+];
+
+/// Every place outside the drawing crates that names the terminal record.
+fn terminal_record_outside_the_drawing_crates(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for (path, text) in product_files(root, "crates", &["rs"]) {
+        if DRAWING_CRATES.iter().any(|krate| path.starts_with(krate)) {
+            continue;
+        }
+        for name in TERMINAL_RECORD {
+            for at in identifier_at(&text, name) {
+                found.push(format!(
+                    "{path}:{}: names `{name}` — §2 invariant 4, §50: a command or provider never \
+                     sees the terminal",
+                    line_of(&text, at)
+                ));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_name_the_terminal_record_only_where_values_are_drawn() {
+    // v0.7 §2 invariant 4: "A native command MUST NOT change semantic output because rich TTY
+    // rendering is active"; §50 rejects "changing command output types depending on terminal
+    // capabilities". No crate that makes a command's values can name the terminal's facts, its
+    // capability record or its profile, so none can branch on them; inside the shell,
+    // `presentation.rs`'s `should_give_a_command_the_same_output_type_under_every_profile`
+    // holds real commands to the same values under every profile.
+    let found = terminal_record_outside_the_drawing_crates(&repo());
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    let tree = scratch();
+    let provider = read("crates/ono-provider-linux/src/lib.rs");
+    tree.write(
+        "crates/ono-provider-linux/src/lib.rs",
+        format!(
+            "{provider}\nfn rows(profile: &ono_render::TerminalProfile) -> usize {{\n    \
+             usize::from(profile.styling() == ono_render::Styling::Rich)\n}}\n"
+        ),
+    );
+    tree.write(
+        "crates/ono-render/src/terminal.rs",
+        read("crates/ono-render/src/terminal.rs"),
+    );
+    let mutated = terminal_record_outside_the_drawing_crates(tree.path()).join("\n");
+    assert_reports(&mutated, "crates/ono-provider-linux/src/lib.rs:");
+    assert_reports(&mutated, "names `TerminalProfile`");
+    assert_reports(&mutated, "names `Styling`");
+    assert!(
+        !mutated.contains("crates/ono-render/"),
+        "the renderer owns the record:\n{mutated}"
+    );
+}

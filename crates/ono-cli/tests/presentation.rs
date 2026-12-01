@@ -716,3 +716,40 @@ fn should_show_the_compact_field_set_when_density_is_compact() {
         ["PID", "NAME", "CPU", "MEMORY", "USER"]
     );
 }
+
+#[test]
+fn should_give_a_command_the_same_output_type_under_every_profile() {
+    // v0.7 §2 invariant 4, §50: "changing command output types depending on terminal
+    // capabilities" is rejected. Real commands — a provider's record, a directory listing, a
+    // pipeline stage — produce the same values, schemas and field types at a rich terminal, a dumb
+    // one, a narrow or wide one, without colour and into a pipe; only their drawing differs.
+    let files = scratch();
+    files.write("listed/a.txt", "a");
+    files.write("listed/b.txt", "bb");
+    let listed = files.path().join("listed");
+    for script in [
+        "get user 0 | inspect | select type schema fields | to json".to_owned(),
+        format!(
+            "get dir {} | sort name | inspect | select type schema fields | to json",
+            listed.display()
+        ),
+        "get group 0 | select gid name | to json".to_owned(),
+        "let x = [{a: 1, b: null}, {a: 2, b: \"x\"}]; $x | where a > 1 | inspect | select type fields | to json"
+            .to_owned(),
+    ] {
+        let seen = under_every_profile(&script);
+        let (first_label, first) = &seen[0];
+        assert!(
+            String::from_utf8_lossy(first).contains('['),
+            "`{script}` answered: {:?}",
+            String::from_utf8_lossy(first)
+        );
+        for (label, bytes) in &seen[1..] {
+            assert_eq!(
+                String::from_utf8_lossy(bytes).trim_end(),
+                String::from_utf8_lossy(first).trim_end(),
+                "`{script}` answered other values under {label} than under {first_label}"
+            );
+        }
+    }
+}
