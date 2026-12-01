@@ -788,7 +788,15 @@ fn should_keep_committed_output_and_the_prompt_across_a_resize() {
         WindowSize::new(30, 55),
         "the burst ended at 55 columns by 30 rows"
     );
-    std::thread::sleep(Duration::from_millis(500));
+    // §45.4: the burst is coalesced. The prompt waits on the keyboard and lays nothing out
+    // until a result needs the width, so twenty-one resizes redraw nothing at all — not the
+    // committed table, not the prompt (R-REV item 12).
+    let during_the_burst = support::read_until(&mut shell, "\u{0}", Duration::from_millis(800));
+    assert!(
+        !during_the_burst.contains("> ") && !during_the_burst.contains("PID"),
+        "the resizes redrew something while the prompt waited: {during_the_burst:?}"
+    );
+    seen.push_str(&during_the_burst);
     shell.write_all(b"get process | take 2\r").expect("input");
     shell.write_all(b"echo after-the-resize\r").expect("input");
     seen.push_str(&support::read_until(
@@ -808,8 +816,8 @@ fn should_keep_committed_output_and_the_prompt_across_a_resize() {
         ],
         "one table at 100 columns, then one at 55 — nothing redrawn in between: {seen:?}"
     );
-    // Nothing after the resize moves the cursor above the line it is on, so the committed table
-    // cannot be rewritten: no cursor-up, no absolute positioning, no scroll-region change.
+    // Nothing after the resize can rewrite the committed table: no absolute positioning, no
+    // reverse index, no scroll-region change, no erase of the screen.
     let after = &seen[committed..];
     for forbidden in [
         "\u{1b}[H",
@@ -817,10 +825,27 @@ fn should_keep_committed_output_and_the_prompt_across_a_resize() {
         "\u{1b}[r",
         "\u{1b}[2J",
         "\u{1b}[3J",
+        "\u{1b}M",
     ] {
         assert!(
             !after.contains(forbidden),
             "{forbidden:?} after the resize: {after:?}"
+        );
+    }
+    // The editor redraws the line being edited — at 55 columns the typed line wraps, and moving
+    // up over its own rows is how a wrapped line is redrawn — but the cursor never goes above the
+    // row the prompt stood on when the table was committed, so no committed row is drawn over.
+    // Replayed on a terminal of the new width, character by character (R-REV item 12).
+    let mut screen = ono_testkit::Screen::new(30, 55);
+    screen.feed(&seen[..committed]);
+    let floor = screen.scrollback().len() + screen.cursor_row();
+    let mut buffer = [0u8; 4];
+    for character in after.chars() {
+        screen.feed(character.encode_utf8(&mut buffer));
+        let at = screen.scrollback().len() + screen.cursor_row();
+        assert!(
+            at >= floor,
+            "the cursor moved up into committed output ({at} above {floor}): {after:?}"
         );
     }
     assert!(
