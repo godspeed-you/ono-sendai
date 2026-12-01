@@ -92,12 +92,39 @@ pub fn sections() -> Sections {
 /// does not exist yet, so they are passed in rather than reached for.
 #[must_use]
 pub fn plan_lines(plan: &RecordValue, assets: &[RecordValue], width: usize) -> Vec<String> {
-    let charset = charset();
+    plan_cells(plan, assets, width)
+        .into_iter()
+        .map(|cell| cell.text().to_owned())
+        .collect()
+}
+
+/// [`plan_lines`], with the role each semantic word of the default view plays (v0.7 §14.6,
+/// §14.8, §23.3; ADR-1238). An expanded section is drawn as plain lines.
+#[must_use]
+pub fn plan_cells(
+    plan: &RecordValue,
+    assets: &[RecordValue],
+    width: usize,
+) -> Vec<ono_render::Cell> {
     let asked = sections();
     if !asked.any() {
         let plan = with_outstanding_acknowledgements(plan);
-        return ono_change_render::plan_view(&plan, assets, width, charset);
+        return ono_change_render::plan_view_cells(&plan, assets, width, charset());
     }
+    expanded_lines(plan, assets, width, asked)
+        .into_iter()
+        .map(ono_render::Cell::new)
+        .collect()
+}
+
+/// The sections `inspect plan` asked to expand, one after another.
+fn expanded_lines(
+    plan: &RecordValue,
+    assets: &[RecordValue],
+    width: usize,
+    asked: Sections,
+) -> Vec<String> {
+    let charset = charset();
     let mut lines = Vec::new();
     if asked.actions {
         lines.extend(ono_change_render::collapsed_plan(plan, width, charset));

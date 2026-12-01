@@ -4145,34 +4145,41 @@ Conventions this subsection relies on:
 
 #### 4.13.10 Semantic state in rendered results (§14.5–§14.8, §23, §24.2, §25.2–§25.3; #235)
 
-- [ ] **Plans show risk and partial protection as words.** A sealed plan with moderate risk,
+- [x] **Plans show risk and partial protection as words.** A sealed plan with moderate risk,
       partial protection and an unknown boundary renders `RISK`, `PARTIALLY_PROTECTED` and the
       unknown boundary as text with their roles; a validated recovery asset is shown compactly
-      (§14.6, §23.3, §23.5, §47 Safety, #235) —
-      crates/ono-change-render/tests/presentation.rs::should_render_risk_and_partial_protection_as_words,
-      case 544-plan-risk-and-partial-protection.
-- [ ] **Proposed values carry their confidence class.** Proposed values render as proposed with
-      `GUARANTEED`, `EXPECTED`, `POSSIBLE` or `UNKNOWN` (§14.8, #235) —
-      crates/ono-change-render/tests/presentation.rs::should_mark_every_confidence_class,
-      case 545-proposed-values-carry-confidence.
-- [ ] **Historical values show their time.** A historical value that could pass for present state
-      shows its timestamp or context (§14.7, #235) —
-      crates/ono-temporal-render/tests/presentation.rs::should_show_the_time_of_a_historical_value,
-      case 546-historical-value-shows-its-time.
-- [ ] **A hypothesis never looks like evidence.** A causal hypothesis beside an evidenced edge keeps
-      its confidence and evidence label in text, in every profile (§25.3, #235) —
-      crates/ono-temporal-render/tests/presentation.rs::should_keep_a_hypothesis_apart_from_an_evidenced_edge,
-      case 547-causal-hypothesis-beside-evidence.
-- [ ] **Every label has a source field.** Removing the source field from a semantic object removes
+      (§14.6, §23.3, §23.5, §47 Safety, ADR-1238, #235) —
+      `crates/ono-change-render/tests/presentation.rs::should_render_risk_and_partial_protection_as_words`,
+      `crates/ono-change-render/tests/presentation.rs::should_show_a_validated_recovery_asset_compactly`,
+      case `544-plan-risk-and-partial-protection`.
+- [x] **Proposed values carry their confidence class.** Proposed values render as proposed with
+      `GUARANTEED`, `EXPECTED`, `POSSIBLE` or `UNKNOWN` (§14.8, ADR-1238, #235) —
+      `crates/ono-change-render/tests/presentation.rs::should_mark_every_confidence_class`,
+      case `545-proposed-values-carry-confidence`.
+- [x] **Historical values show their time.** A historical value that could pass for present state
+      shows its timestamp or context (§14.7, ADR-1239, #235) —
+      `crates/ono-temporal-render/tests/presentation.rs::should_show_the_time_of_a_historical_value`,
+      case `546-historical-value-shows-its-time`.
+- [x] **A hypothesis never looks like evidence.** A causal hypothesis beside an evidenced edge keeps
+      its confidence and evidence label in text, in every profile (§25.3, ADR-1239, #235) —
+      `crates/ono-temporal-render/tests/presentation.rs::should_keep_a_hypothesis_apart_from_an_evidenced_edge`,
+      case `547-causal-hypothesis-beside-evidence`.
+- [x] **Every label has a source field.** Removing the source field from a semantic object removes
       its label; no label is inferred from a verb, a name or a colour (§6.5, §23.1, §23.3, #235) —
-      crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone.
-- [ ] **Provenance, scope and relationships stay honest.** Provenance is collapsed but inspectable
+      `crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone`,
+      `crates/ono-temporal-render/tests/presentation.rs::should_drop_the_time_label_whose_field_is_gone`,
+      `crates/ono-spatial-render/tests/presentation.rs::should_draw_no_state_a_link_does_not_carry`.
+- [x] **Provenance, scope and relationships stay honest.** Provenance is collapsed but inspectable
       with a compact indicator where it affects trust; host or link scope appears where ambiguous;
       a relationship renders as a tree or edge list only where that is semantically valid (§14.5,
-      §24.2, §24.4, §25.2, #235) — crates/ono-render/tests/rich_golden.rs::should_keep_provenance_inspectable.
-- [ ] **Semantic state survives `--no-color`.** Every fixture of this subsection reads the same
-      meaning with colour off (§2 invariant 12, §29.1, #235) —
-      crates/ono-change-render/tests/presentation.rs::should_read_the_same_without_colour.
+      §24.2, §24.4, §25.2, ADR-1240, #235) —
+      `crates/ono-render/tests/rich_golden.rs::should_keep_provenance_inspectable`,
+      `crates/ono-render/tests/view_tree.rs::should_not_indent_a_value_without_hierarchy`.
+- [x] **Semantic state survives `--no-color`.** Every fixture of this subsection reads the same
+      meaning with colour off (§2 invariant 12, §29.1, ADR-1237, #235) —
+      `crates/ono-change-render/tests/presentation.rs::should_read_the_same_without_colour`,
+      `crates/ono-render/tests/styled_text.rs::should_read_the_same_words_without_colour`,
+      case `544-plan-risk-and-partial-protection`, case `547-causal-hypothesis-beside-evidence`.
 
 #### 4.13.11 Progress, jobs, live views and external programs (§18, §19, §41.3, §45.8; #236)
 
@@ -4292,9 +4299,9 @@ Conventions this subsection relies on:
       one PTY test each (#228, #230, #232, #233) — `crates/ono-cli/tests/guidance_pty.rs`,
       case `506-bracketed-paste-is-not-enter`, case `523-resize-keeps-scrollback`,
       case `540-history-recall-and-search`.
-- [ ] **§47 Safety.** "risk, partial protection, unknown effect, recovery asset": goldens from
-      semantic fixtures (#235) — crates/ono-change-render/tests/presentation.rs,
-      case 544-plan-risk-and-partial-protection.
+- [x] **§47 Safety.** "risk, partial protection, unknown effect, recovery asset": goldens from
+      semantic fixtures (#235) — `crates/ono-change-render/tests/presentation.rs`,
+      case `544-plan-risk-and-partial-protection`.
 - [ ] **§47 Security.** "embedded CSI/OSC/control chars, hostile labels/filenames": fixtures in
       every profile and the fuzz target (#229) — crates/ono-cli/tests/presentation_security.rs,
       case `508-hostile-filenames-stay-inert`.
@@ -4382,14 +4389,14 @@ Conventions this subsection relies on:
 - [x] **§46.4 Place and remote.** "v0.4 place/remote boundaries are projected without inventing a
       second context record" (#231) — case `526-prompt-names-local-and-remote`,
       case `529-context-inspection-is-not-the-prompt`.
-- [ ] **§46.4 Historical state.** "v0.5 historical/gap/uncertainty state is textually
+- [x] **§46.4 Historical state.** "v0.5 historical/gap/uncertainty state is textually
       distinguishable when relevant" (#231, #235) — case `527-prompt-past-and-past-uncertain`,
-      case 546-historical-value-shows-its-time.
-- [ ] **§46.4 Proposed state.** "v0.6 proposed/protection/risk states are displayed only from
+      case `546-historical-value-shows-its-time`.
+- [x] **§46.4 Proposed state.** "v0.6 proposed/protection/risk states are displayed only from
       semantic facts" (#235) —
-      crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone.
-- [ ] **§46.4 Colour not required.** "color is not required to understand important state" (#230,
-      #235) — crates/ono-change-render/tests/presentation.rs::should_read_the_same_without_colour,
+      `crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone`.
+- [x] **§46.4 Colour not required.** "color is not required to understand important state" (#230,
+      #235) — `crates/ono-change-render/tests/presentation.rs::should_read_the_same_without_colour`,
       case `521-rich-output-in-no-colour-and-ascii`.
 - [x] **§46.5 HistoryEntry.** "implementation uses/evolves `HistoryEntry`, not `SessionEntry`"
       (#233) — `crates/ono-history/tests/history.rs::should_read_every_earlier_history_line_into_a_history_entry`.
@@ -4434,9 +4441,9 @@ Conventions this subsection relies on:
 - [ ] **§49 item 5.** "plain, scripted, redirected and external-command behavior remain excellent":
       every earlier suite and case passes unchanged with the tranche in the tree (#239) —
       case 558-v07-scripts-unchanged.
-- [ ] **§49 item 6.** "v0.4-v0.6 context, uncertainty and safety are visible without being
+- [x] **§49 item 6.** "v0.4-v0.6 context, uncertainty and safety are visible without being
       re-modeled" (#231, #235) — case `527-prompt-past-and-past-uncertain`,
-      case 544-plan-risk-and-partial-protection.
+      case `544-plan-risk-and-partial-protection`.
 - [ ] **§49 item 7.** "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11
       lenses remain valid" (#230, #233, #236, #237) — case `524-selection-is-unchanged`,
       case `536-result-reference-survives-the-next-command`, case `553-plugin-lens-rich-plain-no-colour`.
@@ -4493,8 +4500,8 @@ Conventions this subsection relies on:
 - [ ] **§50 Mouse.** Rejected: "mouse dependence": every v0.7 behaviour is reachable by keyboard and
       no mouse capture is enabled (§36.6, #232, #236) —
       crates/ono-cli/tests/presentation_pty.rs::should_enable_no_mouse_capture.
-- [ ] **§50 Safety heuristics.** Rejected: "safety state inferred from presentation heuristics"
-      (#235) — crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone.
+- [x] **§50 Safety heuristics.** Rejected: "safety state inferred from presentation heuristics"
+      (#235) — `crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone`.
 - [ ] **§50 Script quality.** Rejected: "sacrificing redirected/script output quality for
       interactive cosmetics" (#227, #239) — case 558-v07-scripts-unchanged.
 - [ ] **The version is 0.7.0.** The workspace declares `0.7.0` and the release is tagged `v0.7.0`

@@ -1,0 +1,39 @@
+# Issue #235, v0.7 §14.7, §25.1, §46.4: the earlier side of a change is a value from the past —
+# `running` was the state at 12:17, not now — and the rendering says when that was, with its date,
+# from the change's own `from_time` (annotated `historical` in its contract), in every profile; the
+# instant plays the historical role at a colour terminal (ADR-1239). The fixture is a typed
+# `ono.temporal-change/1` read with `from json`; terminal runs under script(1), TERM stated.
+case: a historical value shows the time it is from
+timeout: 120
+run: |
+  export LANG=C.UTF-8
+  export TZ=UTC
+  unset NO_COLOR
+  scripted() { script -qfec "$1" /tmp/t.ts > /dev/null 2>&1; tr -d '\r' < /tmp/t.ts | sed -e '1{/^S[ck]ript /d}' -e '${/^S[ck]ript /d}'; }
+  sgr() { sed 's/\x1b\[[0-9;]*m//g'; }
+  cat > /tmp/fixture.json <<'JSON'
+  {"$record":{"schema":"ono.temporal-change/1","fields":{"change_id":"c-1","kind":"changed","subject":{"label":"service/backup","object_type":"service"},"from_time":{"$timestamp":"2026-08-31T12:17:00Z"},"to_time":{"$timestamp":"2026-08-31T12:25:00Z"},"field_changes":[{"field":"state","before":"running","after":"failed","certainty":"observed"}],"relation":null,"coverage":{"headline":"complete"},"provenance":{}}}}
+  JSON
+  sed -i 's/^  //' /tmp/fixture.json
+  printf '%s\n' "cat /tmp/fixture.json | from json" > /tmp/show.ono
+  ono --no-config /tmp/show.ono > /tmp/plain.txt 2>&1
+  TERM=xterm-256color scripted "ono --no-config /tmp/show.ono" > /tmp/rich.txt
+  TERM=xterm-256color NO_COLOR=1 scripted "ono --no-config /tmp/show.ono" > /tmp/nocolour.txt
+  for profile in plain nocolour rich; do
+    text=$(sgr < /tmp/$profile.txt)
+    printf '%s\n' "$text" | head -1 | grep -qx 'since 2026-08-31 12:17:00  until 2026-08-31 12:25:00' && echo "PROVED window-first-$profile" || { echo "FAILED window-first-$profile"; printf '%s\n' "$text" | head -3; }
+    printf '%s\n' "$text" | grep -qE '^ +state +running -> failed$' && echo "PROVED before-and-after-$profile" || echo "FAILED before-and-after-$profile"
+    diff <(sgr < /tmp/plain.txt) <(printf '%s\n' "$text") > /dev/null && echo "PROVED same-words-$profile" || echo "FAILED same-words-$profile"
+  done
+  grep -q $'^since \e\\[2;38;5;244m2026-08-31 12:17:00\e\\[0m' /tmp/rich.txt && echo "PROVED historical-role" || { echo "FAILED historical-role"; head -2 /tmp/rich.txt | cat -v; }
+  grep -q $'\e' /tmp/plain.txt /tmp/nocolour.txt && echo "FAILED colour-only-at-a-colour-terminal" || echo "PROVED colour-only-at-a-colour-terminal"
+exit: 0
+stdout-contains: PROVED window-first-plain
+stdout-contains: PROVED window-first-nocolour
+stdout-contains: PROVED window-first-rich
+stdout-contains: PROVED before-and-after-plain
+stdout-contains: PROVED same-words-nocolour
+stdout-contains: PROVED same-words-rich
+stdout-contains: PROVED historical-role
+stdout-contains: PROVED colour-only-at-a-colour-terminal
+stdout-not-contains: FAILED

@@ -1,0 +1,51 @@
+# Issue #235, v0.7 §25.3, §46.4, §2 invariant 12: a cause a rule found with authoritative evidence
+# and a correlation the recorder noticed are drawn side by side, and the correlation keeps its own
+# evidence and strength in words — `correlation only`, `evidence ono.recorder   correlated` — in
+# every profile. At a colour terminal the causal edge plays the observed-edge role and the
+# correlation the inferred one, so a hypothesis is never styled like a proven edge (ADR-1239). The
+# fixture is a typed `ono.causal-explanation/1` read with `from json`; terminal runs under
+# script(1), TERM stated.
+case: a causal hypothesis beside an evidenced edge keeps its confidence and evidence in words
+timeout: 120
+run: |
+  export LANG=C.UTF-8
+  export TZ=UTC
+  unset NO_COLOR
+  scripted() { script -qfec "$1" /tmp/t.ts > /dev/null 2>&1; tr -d '\r' < /tmp/t.ts | sed -e '1{/^S[ck]ript /d}' -e '${/^S[ck]ript /d}'; }
+  sgr() { sed 's/\x1b\[[0-9;]*m//g'; }
+  cat > /tmp/fixture.json <<'JSON'
+  {"$record":{"schema":"ono.causal-explanation/1","fields":{"subject":"id:nginx.service","explained_event":"e0b","state_or_change":"nginx.service failed","at":{"$timestamp":"2026-08-31T14:03:17.004Z"},"cause":{"relation":"caused_by","rule":"ono.systemd-job-result","summary":"process/1827 exited"},"causal_chain":[{"relation":"caused_by","inverse":"caused","is_causal":true,"rule":"ono.systemd-job-result","strength":"authoritative","source":"linux.systemd-dbus","summary":"process/1827 exited","at":{"$timestamp":"2026-08-31T14:03:16.812Z"}}],"correlations":[{"relation":"correlated_with","inverse":"correlated_with","is_causal":false,"rule":"ono.config-change-to-service-failure","strength":"correlated","source":"ono.recorder","summary":"/etc/nginx/nginx.conf changed","at":{"$timestamp":"2026-08-31T14:03:06Z"}}],"preceding":[],"gaps":[],"coverage":{"headline":"partial"},"provenance":{}}}}
+  JSON
+  sed -i 's/^  //' /tmp/fixture.json
+  printf '%s\n' "cat /tmp/fixture.json | from json" > /tmp/show.ono
+  ono --no-config /tmp/show.ono > /tmp/plain.txt 2>&1
+  TERM=xterm-256color scripted "ono --no-config /tmp/show.ono" > /tmp/rich.txt
+  TERM=xterm-256color NO_COLOR=1 scripted "ono --no-config /tmp/show.ono" > /tmp/nocolour.txt
+  for profile in plain nocolour rich; do
+    text=$(sgr < /tmp/$profile.txt)
+    printf '%s\n' "$text" | grep -qE '^ +\| caused  ono.systemd-job-result$' && echo "PROVED causal-edge-$profile" || echo "FAILED causal-edge-$profile"
+    printf '%s\n' "$text" | grep -qx '  linux.systemd-dbus   authoritative' && echo "PROVED edge-evidence-$profile" || echo "FAILED edge-evidence-$profile"
+    printf '%s\n' "$text" | grep -qx '    correlation only  ono.config-change-to-service-failure' && echo "PROVED hypothesis-in-words-$profile" || echo "FAILED hypothesis-in-words-$profile"
+    printf '%s\n' "$text" | grep -qx '    evidence ono.recorder   correlated' && echo "PROVED hypothesis-evidence-$profile" || { echo "FAILED hypothesis-evidence-$profile"; printf '%s\n' "$text" | tail -8; }
+    diff <(sgr < /tmp/plain.txt) <(printf '%s\n' "$text") > /dev/null && echo "PROVED same-words-$profile" || echo "FAILED same-words-$profile"
+  done
+  grep -q $'| \e\\[38;5;38mcaused\e\\[0m' /tmp/rich.txt && echo "PROVED edge-role" || { echo "FAILED edge-role"; grep caused /tmp/rich.txt | cat -v; }
+  grep -q $'\e\\[2;38;5;244mcorrelation only\e\\[0m' /tmp/rich.txt && echo "PROVED inferred-role" || echo "FAILED inferred-role"
+  grep 'correlation only' /tmp/rich.txt | grep -q $'\e\\[38;5;38m' && echo "FAILED hypothesis-styled-as-edge" || echo "PROVED hypothesis-never-styled-as-edge"
+  grep -q $'\e' /tmp/plain.txt /tmp/nocolour.txt && echo "FAILED colour-only-at-a-colour-terminal" || echo "PROVED colour-only-at-a-colour-terminal"
+exit: 0
+stdout-contains: PROVED causal-edge-plain
+stdout-contains: PROVED causal-edge-rich
+stdout-contains: PROVED edge-evidence-plain
+stdout-contains: PROVED hypothesis-in-words-plain
+stdout-contains: PROVED hypothesis-in-words-nocolour
+stdout-contains: PROVED hypothesis-in-words-rich
+stdout-contains: PROVED hypothesis-evidence-plain
+stdout-contains: PROVED hypothesis-evidence-rich
+stdout-contains: PROVED same-words-nocolour
+stdout-contains: PROVED same-words-rich
+stdout-contains: PROVED edge-role
+stdout-contains: PROVED inferred-role
+stdout-contains: PROVED hypothesis-never-styled-as-edge
+stdout-contains: PROVED colour-only-at-a-colour-terminal
+stdout-not-contains: FAILED
