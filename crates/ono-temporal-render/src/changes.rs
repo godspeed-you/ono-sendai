@@ -17,9 +17,11 @@
 
 use ono_value::{RecordValue, Value};
 
+use ono_render::{Cell, Token};
+
 use crate::{
-    Precision, RenderOptions, clock, field, fit, pad, record_instant, record_items, record_text,
-    text, timeline, value_text,
+    Precision, RenderOptions, clock, date_and_clock, field, fit, fit_cell, pad, record_instant,
+    record_items, record_text, text, texts, timeline, value_text,
 };
 
 /// §13.2's five change classes, in the order §13.3 prints them.
@@ -66,8 +68,19 @@ const LABEL_WIDTH: usize = 9;
 /// heading over nothing would say something did.
 #[must_use]
 pub fn changes(records: &[RecordValue], width: usize, options: &RenderOptions) -> Vec<String> {
+    texts(changes_cells(records, width, options))
+}
+
+/// [`changes`], the window's earlier instant playing the role its field is annotated with.
+///
+/// v0.7 §14.7: the `before` of every change is a value from the past, and nothing else on the
+/// page says from when. So the rendering opens with the window — `since` the record's
+/// `from_time`, `until` its `to_time` — with the date, because a window may start on another day
+/// (ADR-1239). A record that carries no `from_time` gets no such line: no instant is invented.
+#[must_use]
+pub fn changes_cells(records: &[RecordValue], width: usize, options: &RenderOptions) -> Vec<Cell> {
     let width = width.max(20);
-    let mut lines = Vec::new();
+    let mut lines: Vec<Cell> = Vec::new();
     for (kind, title) in SECTIONS {
         let members: Vec<&RecordValue> = records
             .iter()
@@ -76,19 +89,48 @@ pub fn changes(records: &[RecordValue], width: usize, options: &RenderOptions) -
         if members.is_empty() {
             continue;
         }
-        if !lines.is_empty() {
-            lines.push(String::new());
+        if lines.is_empty()
+            && let Some(since) = members.first().and_then(|first| window(first, options))
+        {
+            lines.push(fit_cell(since, width));
         }
-        lines.push(fit(title, width));
+        if !lines.is_empty() {
+            lines.push(Cell::new(""));
+        }
+        lines.push(Cell::new(fit(title, width)));
         for (index, change) in members.iter().enumerate() {
             // §13.3 separates one changed object's block from the next; a bare list needs none.
             if index > 0 && !record_items(change, "field_changes").is_empty() {
-                lines.push(String::new());
+                lines.push(Cell::new(""));
             }
-            lines.extend(object_rows(change, width, options));
+            lines.extend(
+                object_rows(change, width, options)
+                    .into_iter()
+                    .map(Cell::new),
+            );
         }
     }
     lines
+}
+
+/// `since 2026-08-31 12:17:00  until 2026-08-31 12:25:00`, from the change's own window.
+fn window(change: &RecordValue, options: &RenderOptions) -> Option<Cell> {
+    let from = record_instant(change, "from_time")?;
+    let token = ono_value::presentation_of(change.schema())
+        .field("from_time")
+        .and_then(ono_value::FieldDef::annotation)
+        .map_or(Token::Foreground, ono_render::annotation_token);
+    let mut segments = vec![
+        ("since ".to_owned(), Token::Foreground),
+        (date_and_clock(from, options), token),
+    ];
+    if let Some(until) = record_instant(change, "to_time") {
+        segments.push((
+            format!("  until {}", date_and_clock(until, options)),
+            Token::Foreground,
+        ));
+    }
+    Some(Cell::styled(segments))
 }
 
 /// One change: the object it is about, and the fields beneath it (§13.3).

@@ -36,8 +36,8 @@ mod changes;
 mod hud;
 mod timeline;
 
-pub use causal::{causal_explanation, causal_graph};
-pub use changes::changes;
+pub use causal::{causal_explanation, causal_explanation_cells, causal_graph};
+pub use changes::{changes, changes_cells};
 pub use hud::{
     gap_frame, past_marker, paused_marker, recorder_status, return_to_now, temporal_hud,
 };
@@ -210,6 +210,47 @@ pub(crate) fn clock(instant: i128, options: &RenderOptions, precision: Precision
             format!("{hour:02}:{minute:02}:{second:02}.{millis:03}")
         }
     }
+}
+
+/// An instant with its date, `2026-08-31 12:17:00`, in the session's zone — for an instant that
+/// may lie on another day than the one a reader assumes (v0.7 §14.7).
+pub(crate) fn date_and_clock(instant: i128, options: &RenderOptions) -> String {
+    let shifted = instant.saturating_add(options.utc_offset.nanoseconds());
+    let days = shifted.div_euclid(86_400 * 1_000_000_000);
+    // Howard Hinnant's civil-from-days: the proleptic Gregorian date of a day count since the
+    // epoch, exact for every instant a timestamp holds.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i128::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {}",
+        clock(instant, options, Precision::Second)
+    )
+}
+
+/// A line whose words play roles, cut to `width` as [`fit`] cuts a plain one (ADR-1237).
+pub(crate) fn fit_cell(cell: ono_render::Cell, width: usize) -> ono_render::Cell {
+    let fitted = fit(cell.text(), width);
+    cell.shortened_to(fitted)
+}
+
+/// The text of each line, for the callers that draw no roles.
+pub(crate) fn texts(cells: Vec<ono_render::Cell>) -> Vec<String> {
+    cells
+        .into_iter()
+        .map(|cell| cell.text().to_owned())
+        .collect()
 }
 
 /// The span between two instants, in the house duration form — `4m 12s`, `843ms`.

@@ -17,11 +17,12 @@
 //! connector labelled `correlated` or `preceded by`. §45.3: "A renderer MUST never use the same
 //! edge style/label for both."
 
+use ono_render::{Cell, Token};
 use ono_value::{Duration, RecordValue, Value};
 
 use crate::{
-    Precision, RenderOptions, clock, field, fit, instant, presentation_instant, record_items,
-    record_text, reference, span, text, timeline,
+    Precision, RenderOptions, clock, field, fit, fit_cell, instant, presentation_instant,
+    record_items, record_text, reference, span, text, texts, timeline,
 };
 
 /// The indent every section body is written at.
@@ -42,10 +43,25 @@ pub fn causal_explanation(
     width: usize,
     options: &RenderOptions,
 ) -> Vec<String> {
+    texts(causal_explanation_cells(explanation, width, options))
+}
+
+/// [`causal_explanation`], with the role each connector and label plays (v0.7 §25.3; ADR-1239).
+///
+/// The role follows the structure the words already follow: a link whose `is_causal` is true
+/// plays the observed-edge role, every association plays the inferred-edge role, an unknown cause
+/// the unknown role and a coverage gap the warning role. A correlation can therefore never be
+/// coloured like a proven edge, and the words without colour say everything the colour does.
+#[must_use]
+pub fn causal_explanation_cells(
+    explanation: &RecordValue,
+    width: usize,
+    options: &RenderOptions,
+) -> Vec<Cell> {
     let width = width.max(20);
     let mut lines = Vec::new();
     for line in heading(explanation, options) {
-        lines.push(fit(&line, width));
+        lines.push(Cell::new(fit(&line, width)));
     }
 
     let cause = explanation.get("cause").filter(|cause| !cause.is_null());
@@ -55,7 +71,7 @@ pub fn causal_explanation(
                 &mut lines,
                 width,
                 "known cause",
-                cause_lines(cause, options),
+                plain(cause_lines(cause, options)),
             );
             section(
                 &mut lines,
@@ -67,7 +83,12 @@ pub fn causal_explanation(
         }
         // §15.7: "cause: unknown" is a valid outcome, and the answer still carries everything
         // that made it unknown.
-        None => section(&mut lines, width, "cause", vec!["unknown".to_owned()]),
+        None => section(
+            &mut lines,
+            width,
+            "cause",
+            vec![Cell::styled([("unknown", Token::Unknown)])],
+        ),
     }
 
     section(
@@ -80,16 +101,29 @@ pub fn causal_explanation(
         &mut lines,
         width,
         "preceded by",
-        preceding_lines(explanation, options),
+        plain(preceding_lines(explanation, options)),
     );
-    section(&mut lines, width, "coverage", coverage_lines(explanation));
+    section(
+        &mut lines,
+        width,
+        "coverage",
+        plain(coverage_lines(explanation)),
+    );
     section(
         &mut lines,
         width,
         "coverage gap",
-        gap_lines(explanation, options),
+        gap_lines(explanation, options)
+            .into_iter()
+            .map(|gap| Cell::styled([(gap, Token::Warning)]))
+            .collect(),
     );
     lines
+}
+
+/// Lines that play no role.
+fn plain(lines: Vec<String>) -> Vec<Cell> {
+    lines.into_iter().map(Cell::new).collect()
 }
 
 /// §45.3's causal graph: a directed connector for a causal edge, a dotted one for everything else.
@@ -124,7 +158,7 @@ pub fn causal_graph(
             lines.push(fit(&node, width));
         }
         for line in connector(step) {
-            lines.push(fit(&line, width));
+            lines.push(fit(line.text(), width));
         }
     }
     if !chain.is_empty() {
@@ -169,14 +203,14 @@ fn anchor(explanation: &RecordValue) -> Option<i128> {
 }
 
 /// Writes a section, unless it has nothing in it.
-fn section(lines: &mut Vec<String>, width: usize, title: &str, body: Vec<String>) {
+fn section(lines: &mut Vec<Cell>, width: usize, title: &str, body: Vec<Cell>) {
     if body.is_empty() {
         return;
     }
-    lines.push(String::new());
-    lines.push(fit(title, width));
+    lines.push(Cell::new(""));
+    lines.push(Cell::new(fit(title, width)));
     for line in body {
-        lines.push(fit(&format!("{INDENT}{line}"), width));
+        lines.push(fit_cell(line.prefixed(INDENT), width));
     }
 }
 
@@ -194,7 +228,7 @@ fn cause_lines(cause: &Value, options: &RenderOptions) -> Vec<String> {
 }
 
 /// §16.5's chain, drawn from the origin down to what is being explained (§16.7).
-fn chain_lines(explanation: &RecordValue, options: &RenderOptions) -> Vec<String> {
+fn chain_lines(explanation: &RecordValue, options: &RenderOptions) -> Vec<Cell> {
     let chain = record_items(explanation, "causal_chain");
     if chain.is_empty() {
         return Vec::new();
@@ -203,22 +237,24 @@ fn chain_lines(explanation: &RecordValue, options: &RenderOptions) -> Vec<String
     for step in chain.iter().rev() {
         let node = node(step, options);
         if !node.is_empty() {
-            lines.push(node);
+            lines.push(Cell::new(node));
         }
         lines.extend(connector(step));
     }
-    lines.push(record_text(explanation, "state_or_change").unwrap_or_default());
+    lines.push(Cell::new(
+        record_text(explanation, "state_or_change").unwrap_or_default(),
+    ));
     lines
 }
 
 /// The evidence behind the chain: the source of each link and the strength it carries (§7.2).
-fn evidence_lines(explanation: &RecordValue) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
+fn evidence_lines(explanation: &RecordValue) -> Vec<Cell> {
+    let mut lines: Vec<Cell> = Vec::new();
     for step in record_items(explanation, "causal_chain") {
         let link = edge(step);
         let source = text(link, "source").unwrap_or_else(|| "unknown".to_owned());
         let strength = text(link, "strength").unwrap_or_else(|| "unknown".to_owned());
-        let line = format!("{source}   {strength}");
+        let line = Cell::new(format!("{source}   {strength}"));
         if !lines.contains(&line) {
             lines.push(line);
         }
@@ -227,7 +263,11 @@ fn evidence_lines(explanation: &RecordValue) -> Vec<String> {
 }
 
 /// §16.6's correlations, kept apart from the chain and rendered without causal language (§15.5).
-fn correlation_lines(explanation: &RecordValue, options: &RenderOptions) -> Vec<String> {
+///
+/// v0.7 §25.3: each states its evidence — the source and the strength the link carries — as the
+/// chain's links do, so a hypothesis and an evidenced edge can be compared in words, and the note
+/// plays the inferred-edge role, never the observed one.
+fn correlation_lines(explanation: &RecordValue, options: &RenderOptions) -> Vec<Cell> {
     let anchor = anchor(explanation);
     let mut lines = Vec::new();
     for association in record_items(explanation, "correlations") {
@@ -235,17 +275,31 @@ fn correlation_lines(explanation: &RecordValue, options: &RenderOptions) -> Vec<
         if node.is_empty() {
             continue;
         }
-        lines.push(node);
+        lines.push(Cell::new(node));
         if let Some(offset) = offset_line(association, anchor) {
-            lines.push(format!("{INDENT}{offset}"));
+            lines.push(Cell::new(format!("{INDENT}{offset}")));
         }
         // §15.5: the association is stated as an association. The rule that found it is named so
         // it can be inspected (§15.8), and the class says how little it claims (§7.2).
-        let mut note = format!("{INDENT}correlation only");
+        let mut note = vec![
+            (INDENT.to_owned(), Token::Foreground),
+            ("correlation only".to_owned(), Token::GraphEdgeInferred),
+        ];
         if let Some(rule) = text(edge(association), "rule") {
-            note.push_str(&format!("  {rule}"));
+            note.push((format!("  {rule}"), Token::Foreground));
         }
-        lines.push(note);
+        lines.push(Cell::styled(note));
+        let link = edge(association);
+        let evidence: Vec<String> = [text(link, "source"), text(link, "strength")]
+            .into_iter()
+            .flatten()
+            .collect();
+        if !evidence.is_empty() {
+            lines.push(Cell::new(format!(
+                "{INDENT}evidence {}",
+                evidence.join("   ")
+            )));
+        }
     }
     lines
 }
@@ -420,19 +474,34 @@ fn is_causal(link: &Value) -> bool {
 ///
 /// A causal edge is directed and labelled with the relation and the rule that emitted it. A
 /// non-causal edge is a dotted, non-directional connector carrying the class's own word, so the
-/// two never look alike in a monochrome terminal, in a pipe or to a screen reader (§45.2).
-fn connector(entry: &Value) -> Vec<String> {
+/// two never look alike in a monochrome terminal, in a pipe or to a screen reader (§45.2). The
+/// label plays the observed-edge role for the first and the inferred-edge role for the second
+/// (v0.7 §25.3).
+fn connector(entry: &Value) -> Vec<Cell> {
     let link = edge(entry);
-    let mut label = edge_label(link);
-    if let Some(rule) = text(link, "rule") {
-        label.push_str(&format!("  {rule}"));
-    }
+    let label = edge_label(link);
+    let rule = text(link, "rule").map(|rule| format!("  {rule}"));
     if is_causal(link) {
+        let mut middle = vec![
+            (format!("{STEM}| "), Token::Foreground),
+            (label, Token::GraphEdge),
+        ];
+        if let Some(rule) = rule {
+            middle.push((rule, Token::Foreground));
+        }
         return vec![
-            format!("{STEM}|"),
-            format!("{STEM}| {label}"),
-            format!("{STEM}v"),
+            Cell::new(format!("{STEM}|")),
+            Cell::styled(middle),
+            Cell::new(format!("{STEM}v")),
         ];
     }
-    vec![format!("{STEM}.... {label} ....")]
+    let mut line = vec![
+        (format!("{STEM}.... "), Token::Foreground),
+        (label, Token::GraphEdgeInferred),
+    ];
+    if let Some(rule) = rule {
+        line.push((rule, Token::Foreground));
+    }
+    line.push((" ....".to_owned(), Token::Foreground));
+    vec![Cell::styled(line)]
 }
