@@ -186,16 +186,21 @@ impl Renderer {
     /// this draws the table every value can be drawn as.
     #[must_use]
     pub fn nodes(&self, values: &[Value], descriptor: &PresentationDescriptor) -> Vec<Node> {
-        self.view_nodes(values, descriptor, false)
+        self.view_nodes(values, descriptor, false, None)
     }
 
     /// The nodes `descriptor` draws `values` as, in its built-in view family (a table where the
     /// family is not a built-in one); `person` draws a hierarchy as one (ADR-0948).
+    ///
+    /// `preview` is the display preview the nodes are drawn under (ADR-1159): a flat table builds
+    /// cells for the values it will show and counts the rest, so a huge result costs what its
+    /// preview costs (v0.7 §30.4, §46.7; ADR-1241).
     pub(crate) fn view_nodes(
         &self,
         values: &[Value],
         descriptor: &PresentationDescriptor,
         person: bool,
+        preview: Option<usize>,
     ) -> Vec<Node> {
         let view = descriptor.view().builtin().unwrap_or(View::Table);
         match view {
@@ -203,7 +208,14 @@ impl Renderer {
                 let (table, rows) = person
                     .then(|| self.hierarchy_rows(values, descriptor))
                     .flatten()
-                    .unwrap_or_else(|| (self.table_for(values, descriptor), values.to_vec()));
+                    .unwrap_or_else(|| {
+                        let shown = preview.map_or(values.len(), |rows| rows.min(values.len()));
+                        (
+                            self.table_for(&values[..shown], descriptor)
+                                .with_withheld(values.len() - shown),
+                            values[..shown].to_vec(),
+                        )
+                    });
                 vec![Node::Table(TableNode::new(table, rows))]
             }
             View::List => {

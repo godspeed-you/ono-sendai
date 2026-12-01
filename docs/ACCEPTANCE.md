@@ -4313,10 +4313,10 @@ Conventions this subsection relies on:
 - [x] **Slow providers cannot freeze input.** A completion provider slower than the hard budget
       leaves keystroke echo within budget (§30.3, #232) —
       `crates/ono-cli/tests/guidance_pty.rs::should_keep_typing_responsive_beside_a_slow_provider`.
-- [ ] **Large results stay within preview and memory bounds.** Rendering a huge result under the
+- [x] **Large results stay within preview and memory bounds.** Rendering a huge result under the
       preview limit allocates in proportion to the preview, not the result, and builds no terminal
-      string for rows it does not show (§30.4, #227, #239) —
-      crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview.
+      string for rows it does not show (§30.4, ADR-1241, #227, #239) —
+      `crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview`.
 - [ ] **Rich initialisation does not slow startup.** `shell.cold_start` with the capability record
       and the rich profile does not regress against the baseline (§30.5, #228, #239) —
       `cargo run -p xtask -- perf`, case `507-startup-is-not-slower`.
@@ -4414,9 +4414,9 @@ Conventions this subsection relies on:
       `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`.
 - [x] **§46.7 Slow providers.** "slow provider-backed completion does not freeze input" (#232) —
       case `532-slow-completion-keeps-typing`.
-- [ ] **§46.7 Large results.** "large human results obey preview/width policies without excessive
+- [x] **§46.7 Large results.** "large human results obey preview/width policies without excessive
       allocation" (#227, #230) —
-      crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview.
+      `crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview`.
 - [x] **§46.7 Startup.** "rich TTY initialization does not materially regress startup" (#228) —
       case `507-startup-is-not-slower`.
 

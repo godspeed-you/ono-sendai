@@ -277,6 +277,9 @@ impl Cell {
 pub struct Table {
     columns: Vec<Column>,
     rows: Vec<Vec<Cell>>,
+    /// Rows of the result left out before they were built, because a display preview does not
+    /// show them (ADR-1241). They count towards the preview note and nothing else.
+    withheld: usize,
 }
 
 impl Table {
@@ -286,7 +289,16 @@ impl Table {
         Self {
             columns,
             rows: Vec::new(),
+            withheld: 0,
         }
+    }
+
+    /// The same table, counting `rows` more that were left out before they were built because a
+    /// display preview does not show them (v0.7 §30.4; ADR-1241). The preview note counts them.
+    #[must_use]
+    pub fn with_withheld(mut self, rows: usize) -> Self {
+        self.withheld = rows;
+        self
     }
 
     /// Appends a row, in builder style.
@@ -491,7 +503,7 @@ impl Layout {
     /// Lays `values` out in one of the built-in views of spec §13.6.
     #[must_use]
     pub fn render_view(&self, renderer: &Renderer, values: &[Value], view: View) -> Vec<String> {
-        self.view_lines(renderer, values, &Self::described(values, view), None)
+        self.view_lines(renderer, values, &Self::described(values, view), None, None)
     }
 
     /// Lays `values` out as `descriptor` — compiled once, by whoever knows the request — says,
@@ -503,7 +515,7 @@ impl Layout {
         values: &[Value],
         descriptor: &PresentationDescriptor,
     ) -> Vec<String> {
-        self.view_lines(renderer, values, descriptor, None)
+        self.view_lines(renderer, values, descriptor, None, None)
     }
 
     /// Lays `values` out as `descriptor` says and paints them: the sink's one resolution path,
@@ -521,7 +533,7 @@ impl Layout {
             theme,
             presentation,
         });
-        let mut lines = self.view_lines(renderer, values, descriptor, paint);
+        let mut lines = self.view_lines(renderer, values, descriptor, paint, self.max_rows);
         // v0.7 §14.5, §24.4: provenance that matters for trust gets one compact line under the
         // rows, where a person reads them; a pipe and a file get the rows alone (ADR-1240).
         if matches!(presentation, Presentation::Terminal | Presentation::Plain)
@@ -555,6 +567,7 @@ impl Layout {
                 theme,
                 presentation,
             }),
+            None,
         )
     }
 
@@ -605,6 +618,7 @@ impl Layout {
         values: &[Value],
         descriptor: &PresentationDescriptor,
         paint: Option<Paint<'_>>,
+        preview: Option<usize>,
     ) -> Vec<String> {
         // A hierarchy is drawn as one for a person reading it; a pipe, a file and a script get
         // the table of what the stream holds, which is deterministic and what every reader of a
@@ -615,7 +629,7 @@ impl Layout {
                 Presentation::Terminal | Presentation::Plain
             )
         });
-        let nodes = renderer.view_nodes(values, descriptor, person);
+        let nodes = renderer.view_nodes(values, descriptor, person, preview);
         self.nodes_with(&nodes, paint)
     }
 
@@ -1121,11 +1135,12 @@ impl Layout {
             return vec![self.paint_line("(no results)", Token::Dim, paint)];
         }
 
+        let total = table.rows.len() + table.withheld;
         let shown = self
             .max_rows
             .unwrap_or(table.rows.len())
             .min(table.rows.len());
-        let omitted = table.rows.len() - shown;
+        let omitted = total - shown;
         // A marker is part of what the cell says, so it is added before the widths are measured
         // and the colour is added after (ADR-0558). Doing it the other way round would let a
         // theme move a column, which is exactly what the escapes-added-last rule prevents.
@@ -1141,7 +1156,7 @@ impl Layout {
         };
 
         if omitted > 0 {
-            lines.push(self.preview_note(shown, table.rows.len(), paint));
+            lines.push(self.preview_note(shown, total, paint));
         }
         lines
     }
@@ -1193,6 +1208,7 @@ impl Layout {
                 .map(|index| table.columns[*index].clone())
                 .collect(),
             rows: Vec::new(),
+            withheld: 0,
         };
         let projected_rows: Vec<Vec<Cell>> = rows
             .iter()

@@ -910,3 +910,99 @@ fn should_keep_provenance_inspectable() {
             .any(|line| line.starts_with("provenance:"))
     );
 }
+
+/// Counts the bytes this thread allocates while [`allocated_by`] runs its closure.
+struct Counting;
+
+thread_local! {
+    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// SAFETY: every call is forwarded to the system allocator unchanged; the counter only reads the
+// requested size, through thread-locals that are const-initialised and so never allocate.
+#[allow(
+    unsafe_code,
+    reason = "a global allocator is the one way to count allocations; test-only (ADR-1241)"
+)]
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        let _ = COUNTING.try_with(|counting| {
+            if counting.get() {
+                let _ = BYTES.try_with(|bytes| bytes.set(bytes.get() + layout.size()));
+            }
+        });
+        // SAFETY: the caller's contract is passed through unchanged.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: the pointer came from `System.alloc` above with this layout.
+        unsafe { std::alloc::System.dealloc(pointer, layout) }
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
+        let _ = COUNTING.try_with(|counting| {
+            if counting.get() {
+                let _ = BYTES.try_with(|bytes| bytes.set(bytes.get() + size));
+            }
+        });
+        // SAFETY: the caller's contract is passed through unchanged.
+        unsafe { std::alloc::System.realloc(pointer, layout, size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// The bytes this thread allocated while `work` ran.
+fn allocated_by(work: impl FnOnce()) -> usize {
+    BYTES.with(|bytes| bytes.set(0));
+    COUNTING.with(|counting| counting.set(true));
+    work();
+    COUNTING.with(|counting| counting.set(false));
+    BYTES.with(std::cell::Cell::get)
+}
+
+#[test]
+fn should_allocate_in_proportion_to_the_preview() {
+    // v0.7 §30.4, §46.7: a huge result under the preview limit is drawn without building cells or
+    // terminal strings for the rows the preview does not show.
+    let rendered = |count: i128| -> (usize, Vec<String>) {
+        let values: Vec<Value> = (0..count)
+            .map(|pid| process(pid, "worker", 1.5, 4_096))
+            .collect();
+        let descriptor = PresentationDescriptor::compile(&values, &Request::new());
+        let mut lines = Vec::new();
+        let bytes = allocated_by(|| {
+            lines = Layout::new(100)
+                .rich(true, Density::Normal)
+                .max_rows(50)
+                .render_described_styled(
+                    &Renderer::in_zone(TimeZone::UTC),
+                    &values,
+                    &descriptor,
+                    &Theme::default(),
+                    Presentation::Terminal,
+                );
+        });
+        (bytes, lines)
+    };
+    let (small, small_lines) = rendered(1_000);
+    let (huge, huge_lines) = rendered(100_000);
+    println!("preview of 50: {small} bytes for 1 000 values, {huge} bytes for 100 000 values");
+    assert_eq!(
+        huge_lines.len(),
+        small_lines.len(),
+        "the same preview is drawn"
+    );
+    assert!(
+        strip(huge_lines.last().expect("a note")).starts_with("showing 50 of 100000 values"),
+        "the note still counts every value: {huge_lines:#?}"
+    );
+    assert!(
+        huge < small * 2,
+        "rendering a hundred times the values under the same preview allocates {huge} bytes \
+         against {small}: allocation must follow the preview, not the result"
+    );
+}
