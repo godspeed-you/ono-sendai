@@ -43,13 +43,32 @@ impl Severity {
 pub struct TableNode {
     table: Table,
     rows: Vec<Value>,
+    selected: Option<usize>,
 }
 
 impl TableNode {
     /// A table whose row `i` was drawn from `rows[i]`.
     #[must_use]
     pub fn new(table: Table, rows: Vec<Value>) -> Self {
-        Self { table, rows }
+        Self {
+            table,
+            rows,
+            selected: None,
+        }
+    }
+
+    /// The same table with row `selected` marked as the one a view's cursor stands on (a
+    /// KUANG/11 `Table`'s `selected`, ADR-1174). The mark is presentation: no value changes.
+    #[must_use]
+    pub fn with_selected(mut self, selected: Option<usize>) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// The row a view's cursor stands on, if any.
+    #[must_use]
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
     }
 
     /// The laid-out cells.
@@ -106,8 +125,15 @@ pub enum Node {
     },
     /// Panes shown together; linear output draws them one after another.
     Split(Vec<Node>),
-    /// Commands on offer.
-    CommandPalette(Vec<String>),
+    /// Commands on offer, filtered by what was typed, one of them perhaps selected.
+    CommandPalette {
+        /// What was typed to filter the entries.
+        query: String,
+        /// The entries on offer.
+        entries: Vec<String>,
+        /// The selected entry.
+        selected: Option<usize>,
+    },
     /// Objects to pick from, one of them perhaps selected.
     ObjectPicker {
         /// The rows on offer.
@@ -179,7 +205,7 @@ impl Node {
             Node::Gauge { .. } => "Gauge",
             Node::Tabs { .. } => "Tabs",
             Node::Split(_) => "Split",
-            Node::CommandPalette(_) => "CommandPalette",
+            Node::CommandPalette { .. } => "CommandPalette",
             Node::ObjectPicker { .. } => "ObjectPicker",
             Node::StatusLine(_) => "StatusLine",
             Node::Timeline(_) => "Timeline",
@@ -219,8 +245,13 @@ impl Node {
 /// terminal might not have.
 const SPARK_LEVELS: &[u8] = b"_.-=+*#";
 
-/// A run of numbers as one line of [`SPARK_LEVELS`].
-pub(crate) fn sparkline(points: &[f64]) -> String {
+/// The block levels a sparkline is drawn with where glyphs beyond ASCII may be drawn.
+const SPARK_BLOCKS: [char; 8] = [
+    '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}',
+];
+
+/// A run of numbers as one line of [`SPARK_LEVELS`], or of block glyphs where `unicode` allows.
+pub(crate) fn sparkline(points: &[f64], unicode: bool) -> String {
     let finite: Vec<f64> = points
         .iter()
         .copied()
@@ -228,7 +259,11 @@ pub(crate) fn sparkline(points: &[f64]) -> String {
         .collect();
     let low = finite.iter().copied().fold(f64::INFINITY, f64::min);
     let high = finite.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let top = SPARK_LEVELS.len() - 1;
+    let top = if unicode {
+        SPARK_BLOCKS.len() - 1
+    } else {
+        SPARK_LEVELS.len() - 1
+    };
     points
         .iter()
         .map(|point| {
@@ -246,28 +281,42 @@ pub(crate) fn sparkline(points: &[f64]) -> String {
                 reason = "the level is rounded and clamped to the table's indices"
             )]
             let index = (level.max(0.0) as usize).min(top);
-            char::from(SPARK_LEVELS[index])
+            if unicode {
+                SPARK_BLOCKS[index]
+            } else {
+                char::from(SPARK_LEVELS[index])
+            }
         })
         .collect()
 }
 
-/// A proportion as a bar of twenty cells and a percentage.
-pub(crate) fn gauge(ratio: f64) -> String {
-    const CELLS: usize = 20;
+/// A proportion as a bar of twenty cells and a percentage; block glyphs where `unicode` allows.
+pub(crate) fn gauge(ratio: f64, unicode: bool) -> String {
+    gauge_of(ratio, unicode, 20)
+}
+
+/// A proportion as a bar of `cells` cells and a percentage.
+pub(crate) fn gauge_of(ratio: f64, unicode: bool, cells: usize) -> String {
+    let cells = cells.max(1);
+    let (full, empty) = if unicode {
+        ("\u{2588}", "\u{2591}")
+    } else {
+        ("#", "-")
+    };
     if !ratio.is_finite() {
-        return format!("[{}] ?", "-".repeat(CELLS));
+        return format!("[{}] ?", empty.repeat(cells));
     }
     let clamped = ratio.clamp(0.0, 1.0);
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "the product is clamped to 0..=CELLS before the cast"
+        reason = "the product is clamped to 0..=cells before the cast"
     )]
-    let filled = ((clamped * CELLS as f64).round() as usize).min(CELLS);
+    let filled = ((clamped * cells as f64).round() as usize).min(cells);
     format!(
         "[{}{}] {:.0}%",
-        "#".repeat(filled),
-        "-".repeat(CELLS - filled),
+        full.repeat(filled),
+        empty.repeat(cells - filled),
         clamped * 100.0
     )
 }

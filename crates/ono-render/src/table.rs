@@ -6,7 +6,10 @@ use crate::theme::{Theme, Token};
 use ono_value::Value;
 
 use crate::view_tree::{self, Node};
-use crate::{Presentation, PresentationDescriptor, Renderer, Request, View, ViewFamily};
+use crate::{
+    Density, Presentation, PresentationDescriptor, Renderer, Request, Styling, TerminalProfile,
+    View, ViewFamily, WidthTier,
+};
 
 /// Cells between two columns.
 const COLUMN_GAP: usize = 2;
@@ -35,6 +38,10 @@ pub enum Align {
 pub struct Column {
     header: String,
     align: Align,
+    rank: usize,
+    protected: bool,
+    identity: bool,
+    labelled: bool,
 }
 
 impl Column {
@@ -48,6 +55,10 @@ impl Column {
         Self {
             header: crate::sanitise(&header.into()),
             align: Align::Left,
+            rank: usize::MAX,
+            protected: false,
+            identity: false,
+            labelled: false,
         }
     }
 
@@ -55,6 +66,45 @@ impl Column {
     #[must_use]
     pub fn align(mut self, align: Align) -> Self {
         self.align = align;
+        self
+    }
+
+    /// Where the column stands when a rich layout chooses which columns to keep: `0` is kept
+    /// longest (v0.7 §15.2, ADR-1171). Columns of equal rank go from the right.
+    #[must_use]
+    pub fn rank(mut self, rank: usize) -> Self {
+        self.rank = rank;
+        self
+    }
+
+    /// Marks the column as one a rich layout never drops: identity or safety state
+    /// (v0.7 §2 invariant 13, ADR-1171).
+    #[must_use]
+    pub fn protected(mut self) -> Self {
+        self.protected = true;
+        self
+    }
+
+    /// Marks the column as one of the object's identity fields: never dropped, and cut only where
+    /// one of its values is wider than half the terminal — a very wide value (v0.7 §15.4) — and
+    /// then never below half the terminal (ADR-1171).
+    #[must_use]
+    pub fn identity(mut self) -> Self {
+        self.protected = true;
+        self.identity = true;
+        self
+    }
+
+    /// Whether the column carries safety or uncertainty state, which is never cut.
+    fn is_safety_state(&self) -> bool {
+        self.protected && !self.identity
+    }
+
+    /// Marks the column as one the schema's labels name: a rich layout cuts it for width rather
+    /// than dropping it (ADR-1171).
+    #[must_use]
+    pub fn labelled(mut self) -> Self {
+        self.labelled = true;
         self
     }
 
@@ -202,17 +252,79 @@ pub struct Layout {
     width: usize,
     max_rows: Option<usize>,
     max_depth: Option<usize>,
+    rich: Option<Rich>,
+}
+
+/// Which columns one pass of the rich fitting may cut.
+#[derive(Debug, Clone, Copy)]
+enum Pass {
+    /// A column wider than half the terminal that is not safety state, down to half.
+    Wide,
+    /// A column that is neither identity nor safety state, down to the readable width.
+    Unprotected,
+    /// Any column, down to the readable width: a single column.
+    Any,
+}
+
+/// What the rich projection may use (v0.7 §9; ADR-1171).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rich {
+    unicode: bool,
+    density: Density,
 }
 
 impl Layout {
-    /// A layout for a terminal `width` cells across.
+    /// A layout for a terminal `width` cells across, drawing the plain projection (v0.7 §8).
     #[must_use]
     pub fn new(width: usize) -> Self {
         Self {
             width: width.max(1),
             max_rows: None,
             max_depth: None,
+            rich: None,
         }
+    }
+
+    /// The layout `profile` asks for: its width, and the rich projection where its styling is
+    /// rich, the plain one where it is not (v0.7 §1.3, §9; ADR-1171). The height is not read:
+    /// committed output is the same at every height, and only transient regions are bounded by
+    /// it (v0.7 §9.5).
+    #[must_use]
+    pub fn for_profile(profile: &TerminalProfile) -> Self {
+        let layout = Self::new(profile.width());
+        match profile.styling() {
+            Styling::Rich => layout.rich(profile.unicode(), profile.density()),
+            Styling::Plain => layout,
+        }
+    }
+
+    /// Draws the rich projection (v0.7 §9, §14, §15; ADR-1171): a table keeps the columns its
+    /// width tier and the descriptor's ranks allow, never dropping identity or safety state; one
+    /// object is a compact record; and `unicode` lets sparklines, gauges, pickers and timelines
+    /// use block and arrow glyphs instead of their ASCII spellings.
+    #[must_use]
+    pub fn rich(mut self, unicode: bool, density: Density) -> Self {
+        self.rich = Some(Rich { unicode, density });
+        self
+    }
+
+    /// The same layout drawing the plain projection: the first step of the fallback chain
+    /// (v0.7 §5.6, ADR-1167).
+    #[must_use]
+    pub fn plain(mut self) -> Self {
+        self.rich = None;
+        self
+    }
+
+    /// Whether this layout draws the rich projection.
+    #[must_use]
+    pub fn is_rich(&self) -> bool {
+        self.rich.is_some()
+    }
+
+    /// Whether glyphs beyond ASCII may be drawn.
+    fn unicode(&self) -> bool {
+        self.rich.is_some_and(|rich| rich.unicode)
     }
 
     /// Shows at most `max_rows` rows or records — a display preview — followed by a note saying
@@ -449,7 +561,10 @@ impl Layout {
                 .iter()
                 .map(|line| self.paint_full(&crate::sanitise(line.text()), line.token(), paint))
                 .collect(),
-            Node::Table(table) => self.render_with(table.table(), paint),
+            Node::Table(table) => match table.selected() {
+                None => self.render_with(table.table(), paint),
+                Some(selected) => self.selected_table(table.table(), selected, paint),
+            },
             Node::Tree(tree) => self.tree_with(tree, paint),
             Node::Graph(trees) => trees
                 .iter()
@@ -461,12 +576,12 @@ impl Layout {
                 .map(|line| self.paint_line(line.text(), line.token(), paint))
                 .collect(),
             Node::Sparkline { label, points } => vec![self.paint_line(
-                &format!("{label} {}", view_tree::sparkline(points)),
+                &format!("{label} {}", view_tree::sparkline(points, self.unicode())),
                 Token::Foreground,
                 paint,
             )],
             Node::Gauge { label, ratio } => vec![self.paint_line(
-                &format!("{label} {}", view_tree::gauge(*ratio)),
+                &format!("{label} {}", view_tree::gauge(*ratio, self.unicode())),
                 Token::Foreground,
                 paint,
             )],
@@ -501,21 +616,26 @@ impl Layout {
                 }
                 lines
             }
-            Node::CommandPalette(entries) => entries
-                .iter()
-                .map(|entry| self.paint_line(entry, Token::Foreground, paint))
-                .collect(),
-            Node::ObjectPicker { rows, selected } => rows
-                .iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    if Some(index) == *selected {
-                        self.paint_line(&format!("> {row}"), Token::Selection, paint)
-                    } else {
-                        self.paint_line(&format!("  {row}"), Token::Foreground, paint)
-                    }
-                })
-                .collect(),
+            Node::CommandPalette {
+                query,
+                entries,
+                selected,
+            } => {
+                let mut lines = Vec::new();
+                if !query.is_empty() {
+                    lines.push(self.paint_line(&format!("filter: {query}"), Token::Accent, paint));
+                }
+                match selected {
+                    None => lines.extend(
+                        entries
+                            .iter()
+                            .map(|entry| self.paint_line(entry, Token::Foreground, paint)),
+                    ),
+                    Some(_) => lines.extend(self.selectable(entries, *selected, paint)),
+                }
+                lines
+            }
+            Node::ObjectPicker { rows, selected } => self.selectable(rows, *selected, paint),
             Node::StatusLine(cell) => vec![self.paint_line(cell.text(), cell.token(), paint)],
             Node::Timeline(entries) => {
                 let at = entries
@@ -523,12 +643,19 @@ impl Layout {
                     .map(|(instant, _)| display_width(instant))
                     .max()
                     .unwrap_or(0);
+                // The rich projection puts a mark between an instant and what happened at it; the
+                // mark is decoration, so the plain one does without (v0.7 §29.4).
+                let mark = match self.rich {
+                    Some(Rich { unicode: true, .. }) => " \u{25cf} ",
+                    Some(_) => " * ",
+                    None => "  ",
+                };
                 entries
                     .iter()
                     .map(|(instant, what)| {
                         let padding = " ".repeat(at.saturating_sub(display_width(instant)));
                         self.paint_line(
-                            &format!("{instant}{padding}  {what}"),
+                            &format!("{instant}{padding}{mark}{what}"),
                             Token::Foreground,
                             paint,
                         )
@@ -569,6 +696,224 @@ impl Layout {
         }
     }
 
+    /// Rows with a cursor before the selected one: `>` (`▶` where Unicode may be drawn), so the
+    /// selection reads without colour (v0.7 §29.4).
+    fn selectable(
+        &self,
+        rows: &[String],
+        selected: Option<usize>,
+        paint: Option<Paint<'_>>,
+    ) -> Vec<String> {
+        rows.iter()
+            .enumerate()
+            .map(|(index, row)| {
+                if Some(index) == selected {
+                    let cursor = if self.unicode() { '\u{25b6}' } else { '>' };
+                    self.paint_line(&format!("{cursor} {row}"), Token::Selection, paint)
+                } else {
+                    self.paint_line(&format!("  {row}"), Token::Foreground, paint)
+                }
+            })
+            .collect()
+    }
+
+    /// A table whose row `selected` carries the cursor, every row indented two cells for it.
+    fn selected_table(
+        &self,
+        table: &Table,
+        selected: usize,
+        paint: Option<Paint<'_>>,
+    ) -> Vec<String> {
+        const GUTTER: usize = 2;
+        let inner = Layout {
+            width: self.width.saturating_sub(GUTTER).max(1),
+            // A cursor needs rows to stand on: one object stays a table row.
+            rich: None,
+            ..self.clone()
+        };
+        let lines = inner.render_with(table, paint);
+        let shown = self.max_rows.unwrap_or(table.len()).min(table.len());
+        // Only a laid-out table has a line per row below its header; stacked records keep no
+        // cursor rather than a wrong one.
+        let tabular = lines.len() == shown + 1 || lines.len() == shown + 2;
+        lines
+            .into_iter()
+            .enumerate()
+            .map(|(at, line)| {
+                if tabular && at == selected + 1 {
+                    let cursor = if self.unicode() { "\u{25b6} " } else { "> " };
+                    format!(
+                        "{}{line}",
+                        self.colour_full(cursor, Token::Selection, paint)
+                    )
+                } else {
+                    format!("{}{line}", " ".repeat(GUTTER))
+                }
+            })
+            .collect()
+    }
+
+    /// Lays `node` out as one full screen `height` rows high — the frame a view host paints on the
+    /// alternate screen (v0.2 §31.27; ADR-1174): every line fitted to the width, a paragraph
+    /// wrapped rather than cut, a log showing its newest lines, a list scrolled to its selection,
+    /// a trailing status line pinned to the last row, and never more rows than the screen has.
+    #[must_use]
+    pub fn frame(
+        &self,
+        node: &Node,
+        height: usize,
+        theme: &Theme,
+        presentation: Presentation,
+    ) -> Vec<String> {
+        let paint = Some(Paint {
+            theme,
+            presentation,
+        });
+        let mut lines = self.frame_with(node, height.max(1), paint);
+        lines.truncate(height.max(1));
+        lines
+    }
+
+    fn frame_with(&self, node: &Node, height: usize, paint: Option<Paint<'_>>) -> Vec<String> {
+        match node {
+            Node::Text(lines) => lines
+                .iter()
+                .flat_map(|line| wrap(&crate::sanitise(line.text()), self.width))
+                .map(|line| self.paint_line(&line, Token::Foreground, paint))
+                .take(height)
+                .collect(),
+            Node::LogStream(lines) => {
+                let skip = lines.len().saturating_sub(height);
+                self.node_with(&Node::LogStream(lines[skip..].to_vec()), paint)
+            }
+            Node::Sparkline { label, points } => {
+                let room = self
+                    .width
+                    .saturating_sub(display_width(&crate::sanitise(label)) + 1)
+                    .max(1);
+                let skip = points.len().saturating_sub(room);
+                self.node_with(
+                    &Node::Sparkline {
+                        label: label.clone(),
+                        points: points[skip..].to_vec(),
+                    },
+                    paint,
+                )
+            }
+            // A gauge's bar takes the room its label leaves, as a screen has no more.
+            Node::Gauge { label, ratio } => {
+                let room = self
+                    .width
+                    .saturating_sub(display_width(&crate::sanitise(label)) + 8)
+                    .max(4);
+                vec![self.paint_line(
+                    &format!(
+                        "{label} {}",
+                        view_tree::gauge_of(*ratio, self.unicode(), room.min(40))
+                    ),
+                    Token::Foreground,
+                    paint,
+                )]
+            }
+            Node::Split(panes) => {
+                let status_last = matches!(panes.last(), Some(Node::StatusLine(_)));
+                let body = if status_last {
+                    &panes[..panes.len() - 1]
+                } else {
+                    &panes[..]
+                };
+                let body_height = if status_last {
+                    height.saturating_sub(1)
+                } else {
+                    height
+                };
+                let mut lines = Vec::new();
+                for pane in body {
+                    let room = body_height.saturating_sub(lines.len());
+                    if room == 0 {
+                        break;
+                    }
+                    let mut drawn = self.frame_with(pane, room, paint);
+                    drawn.truncate(room);
+                    lines.extend(drawn);
+                }
+                if status_last {
+                    while lines.len() < body_height {
+                        lines.push(String::new());
+                    }
+                    if let Some(status) = panes.last() {
+                        lines.extend(self.node_with(status, paint));
+                    }
+                }
+                lines
+            }
+            Node::Tabs {
+                titles,
+                active,
+                body,
+            } => {
+                let mut lines = self.node_with(
+                    &Node::Tabs {
+                        titles: titles.clone(),
+                        active: *active,
+                        body: Box::new(Node::Text(Vec::new())),
+                    },
+                    paint,
+                );
+                lines.extend(self.frame_with(body, height.saturating_sub(1), paint));
+                lines
+            }
+            // A table with a cursor scrolls to keep it on screen, below its header.
+            Node::Table(node) if node.selected().is_some() => {
+                let table = node.table();
+                let room = height.saturating_sub(1).max(1);
+                let (first, shown) = window(table.len(), node.selected(), room);
+                let mut visible = Table::new(table.columns().to_vec());
+                for row in &table.rows()[first..first + shown] {
+                    visible.push_row(row.clone());
+                }
+                self.node_with(
+                    &Node::Table(
+                        crate::TableNode::new(visible, Vec::new())
+                            .with_selected(node.selected().map(|at| at - first)),
+                    ),
+                    paint,
+                )
+            }
+            Node::ObjectPicker { rows, selected } => {
+                let (first, shown) = window(rows.len(), *selected, height);
+                self.node_with(
+                    &Node::ObjectPicker {
+                        rows: rows[first..first + shown].to_vec(),
+                        selected: selected.map(|at| at - first),
+                    },
+                    paint,
+                )
+            }
+            Node::CommandPalette {
+                query,
+                entries,
+                selected,
+            } => {
+                let room = if query.is_empty() {
+                    height
+                } else {
+                    height.saturating_sub(1)
+                };
+                let (first, shown) = window(entries.len(), *selected, room);
+                self.node_with(
+                    &Node::CommandPalette {
+                        query: query.clone(),
+                        entries: entries[first..first + shown].to_vec(),
+                        selected: selected.map(|at| at - first),
+                    },
+                    paint,
+                )
+            }
+            other => self.node_with(other, paint),
+        }
+    }
+
     fn tree_with(&self, tree: &crate::TreeNode, paint: Option<Paint<'_>>) -> Vec<String> {
         match paint {
             Some(paint) => self.render_tree_styled(tree, paint.theme, paint.presentation),
@@ -579,15 +924,22 @@ impl Layout {
     /// One record as labelled lines, the labels padded to the widest (spec §13.2's stacked
     /// record, v0.7 §7.6).
     fn key_values(&self, pairs: &[(String, Cell)], paint: Option<Paint<'_>>) -> Vec<String> {
-        let label_width = pairs
+        // A label is a key from the data — a map's, a package's — so it is made inert before it
+        // is measured, or its escapes would be laid out at the width of nothing (ADR-1149).
+        let labels: Vec<String> = pairs
             .iter()
-            .map(|(label, _)| display_width(label))
+            .map(|(label, _)| crate::sanitise(label))
+            .collect();
+        let label_width = labels
+            .iter()
+            .map(|label| display_width(label))
             .max()
             .unwrap_or(0)
             .min(self.width.saturating_sub(2));
-        pairs
+        labels
             .iter()
-            .map(|(label, cell)| {
+            .zip(pairs)
+            .map(|(label, (_, cell))| {
                 let label = shorten(label, label_width);
                 let padding = label_width.saturating_sub(display_width(&label));
                 let available = self.width.saturating_sub(label_width + 1);
@@ -679,9 +1031,12 @@ impl Layout {
         let marked = marked_rows(&table.rows[..shown], paint);
         let rows = marked.as_deref().unwrap_or(&table.rows[..shown]);
 
-        let mut lines = match self.column_widths(table, rows) {
-            Some(widths) => self.render_table(table, rows, &widths, paint),
-            None => self.render_stacked(table, rows, paint),
+        let mut lines = match self.rich {
+            Some(rich) => self.render_rich(table, rows, omitted, rich, paint),
+            None => match self.column_widths(table, rows) {
+                Some(widths) => self.render_table(table, rows, &widths, paint),
+                None => self.render_stacked(table, rows, paint),
+            },
         };
 
         if omitted > 0 {
@@ -704,6 +1059,240 @@ impl Layout {
             Token::Dim,
             paint,
         )
+    }
+
+    /// The rich projection of a table (v0.7 §14.1, §14.2, §15.2, §15.4; ADR-1171).
+    ///
+    /// One object is a compact record: a label per field, every value on its own line. Otherwise
+    /// the columns are chosen before a single cell is cut: the width tier's field set first
+    /// (§9.4), then, while the natural widths overflow, the lowest-ranked column that is neither
+    /// identity nor safety state goes. What is left is fitted with identity cut last; where even
+    /// that does not fit, the records stack — a vertical layout, never horizontal scrolling.
+    fn render_rich(
+        &self,
+        table: &Table,
+        rows: &[Vec<Cell>],
+        omitted: usize,
+        rich: Rich,
+        paint: Option<Paint<'_>>,
+    ) -> Vec<String> {
+        if rows.len() == 1 && omitted == 0 && table.columns.len() > 1 {
+            let pairs: Vec<(String, Cell)> = table
+                .columns
+                .iter()
+                .map(|column| column.header.to_lowercase())
+                .zip(rows[0].iter().cloned())
+                .collect();
+            return self.rich_record(&pairs, paint);
+        }
+        let kept = self.kept_columns(table, rows, rich);
+        let projected = Table {
+            columns: kept
+                .iter()
+                .map(|index| table.columns[*index].clone())
+                .collect(),
+            rows: Vec::new(),
+        };
+        let projected_rows: Vec<Vec<Cell>> = rows
+            .iter()
+            .map(|row| {
+                kept.iter()
+                    .map(|index| row.get(*index).cloned().unwrap_or_else(|| Cell::new("")))
+                    .collect()
+            })
+            .collect();
+        match self.rich_widths(&projected, &projected_rows) {
+            Some(widths) => self.render_table(&projected, &projected_rows, &widths, paint),
+            None => {
+                let mut lines = Vec::new();
+                for row in &projected_rows {
+                    if !lines.is_empty() {
+                        lines.push(String::new());
+                    }
+                    let pairs: Vec<(String, Cell)> = projected
+                        .columns
+                        .iter()
+                        .map(|column| column.header.to_lowercase())
+                        .zip(row.iter().cloned())
+                        .collect();
+                    lines.extend(self.rich_record(&pairs, paint));
+                }
+                lines
+            }
+        }
+    }
+
+    /// One record as labelled lines (v0.7 §14.2, §15.4): a value too wide to stand beside its
+    /// label goes on the line below it, indented, rather than being cut beside it.
+    fn rich_record(&self, pairs: &[(String, Cell)], paint: Option<Paint<'_>>) -> Vec<String> {
+        const INDENT: usize = 2;
+        let label_width = pairs
+            .iter()
+            .map(|(label, _)| display_width(label))
+            .max()
+            .unwrap_or(0)
+            .min(self.width.saturating_sub(2));
+        let mut lines = Vec::new();
+        for (label, cell) in pairs {
+            let label = shorten(label, label_width);
+            let padding = label_width.saturating_sub(display_width(&label));
+            let beside = self.width.saturating_sub(label_width + 1);
+            if cell.width() <= beside || beside >= self.width.saturating_sub(INDENT) {
+                let value = shorten(cell.text(), beside);
+                lines.push(format!(
+                    "{}{} {}",
+                    self.colour_full(&label, Token::TableKey, paint),
+                    " ".repeat(padding),
+                    self.colour_full(&value, cell.token(), paint)
+                ));
+            } else {
+                lines.push(self.colour_full(&label, Token::TableKey, paint));
+                let value = shorten(cell.text(), self.width.saturating_sub(INDENT));
+                lines.push(format!(
+                    "{}{}",
+                    " ".repeat(INDENT),
+                    self.colour_full(&value, cell.token(), paint)
+                ));
+            }
+        }
+        lines
+    }
+
+    /// The indices of the columns a rich table keeps, in their own order.
+    fn kept_columns(&self, table: &Table, rows: &[Vec<Cell>], rich: Rich) -> Vec<usize> {
+        let mut by_importance: Vec<usize> = (0..table.columns.len()).collect();
+        by_importance.sort_by_key(|index| (table.columns[*index].rank, *index));
+        let protected = |index: usize| table.columns[index].protected;
+        // The width tier's field set (§9.4): identity and safety state always, then the best
+        // ranked of the rest while the set has room.
+        let room = WidthTier::of(self.width, rich.density).fields();
+        let held = by_importance
+            .iter()
+            .filter(|index| protected(**index))
+            .count();
+        let mut free = room.map_or(usize::MAX, |room| room.saturating_sub(held));
+        let mut kept: Vec<usize> = Vec::new();
+        for index in by_importance {
+            if protected(index) {
+                kept.push(index);
+            } else if free > 0 {
+                free -= 1;
+                kept.push(index);
+            }
+        }
+        // Then the width itself: the lowest-ranked droppable column goes while what the kept
+        // columns need overflows (§2 invariant 13).
+        let half = self.wide_floor();
+        let natural = |index: usize| {
+            let widest = rows
+                .iter()
+                .filter_map(|row| row.get(index))
+                .map(Cell::width)
+                .max()
+                .unwrap_or(0);
+            let natural = display_width(&table.columns[index].header).max(widest);
+            let column = &table.columns[index];
+            // Safety state is never cut. A very wide value is cut at half the terminal rather
+            // than taking every other column with it (§15.4), and a column that is neither
+            // identity, safety state nor named by the labels may give up half of what it would
+            // take, down to the readable width, before a whole column goes.
+            if column.is_safety_state() {
+                natural
+            } else if column.protected || column.labelled {
+                natural.min(half)
+            } else {
+                natural
+                    .min(half)
+                    .div_ceil(2)
+                    .max(READABLE_COLUMN_WIDTH)
+                    .min(natural)
+            }
+        };
+        loop {
+            let needed: usize = kept.iter().map(|index| natural(*index)).sum::<usize>()
+                + COLUMN_GAP * kept.len().saturating_sub(1);
+            if needed <= self.width || kept.len() <= 1 {
+                break;
+            }
+            // A field the schema's labels name is how the row is recognised: it is cut, never
+            // dropped, for width — only the width tier's field set may leave it out.
+            let Some(at) = kept
+                .iter()
+                .rposition(|index| !protected(*index) && !table.columns[*index].labelled)
+            else {
+                break;
+            };
+            kept.remove(at);
+        }
+        kept.sort_unstable();
+        kept
+    }
+
+    /// The width of each kept column, cutting the other columns before identity and safety state;
+    /// `None` when even that does not fit and the records stack instead.
+    fn rich_widths(&self, table: &Table, rows: &[Vec<Cell>]) -> Option<Vec<usize>> {
+        let count = table.columns.len();
+        let mut widths: Vec<usize> = table
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| {
+                let widest_value = rows
+                    .iter()
+                    .filter_map(|row| row.get(index))
+                    .map(Cell::width)
+                    .max()
+                    .unwrap_or(0);
+                display_width(&column.header).max(widest_value)
+            })
+            .collect();
+        let gaps = COLUMN_GAP * count.saturating_sub(1);
+        if gaps + MIN_COLUMN_WIDTH * count > self.width {
+            return None;
+        }
+        let budget = self.width - gaps;
+        let floor = if count > 1 {
+            READABLE_COLUMN_WIDTH
+        } else {
+            MIN_COLUMN_WIDTH
+        };
+        // Identity and safety state are never cut while another column can give way, and a table
+        // whose protected columns do not fit stacks instead (§2 invariant 13).
+        let half = self.wide_floor();
+        // First a very wide value gives up what lies beyond half the terminal (§15.4), then
+        // the unprotected columns give way down to the readable width; a single column has
+        // nothing to stack against, so it is cut further.
+        let passes: &[Pass] = if count == 1 {
+            &[Pass::Wide, Pass::Unprotected, Pass::Any]
+        } else {
+            &[Pass::Wide, Pass::Unprotected]
+        };
+        for pass in passes {
+            while widths.iter().sum::<usize>() > budget {
+                let Some((widest, _)) = widths
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, width)| {
+                        let column = &table.columns[*index];
+                        match pass {
+                            Pass::Wide => !column.is_safety_state() && **width > half,
+                            Pass::Unprotected => !column.protected && **width > floor,
+                            Pass::Any => **width > floor,
+                        }
+                    })
+                    .max_by_key(|(index, width)| (**width, std::cmp::Reverse(*index)))
+                else {
+                    break;
+                };
+                widths[widest] -= 1;
+            }
+        }
+        (widths.iter().sum::<usize>() <= budget).then_some(widths)
+    }
+
+    /// The narrowest a very wide value's column is cut to: half the terminal.
+    fn wide_floor(&self) -> usize {
+        (self.width / 2).max(READABLE_COLUMN_WIDTH)
     }
 
     /// The width to give each column, or `None` when even the minimum does not fit.
@@ -917,6 +1506,38 @@ pub(crate) fn hex_dump(bytes: &[u8]) -> Vec<String> {
             format!("{:08x}  {hex:<47}  |{text}|", row * 16)
         })
         .collect()
+}
+
+/// The first row and the number of rows of a list `len` long shown in `room` rows, scrolled so
+/// that `selected` is among them.
+fn window(len: usize, selected: Option<usize>, room: usize) -> (usize, usize) {
+    let room = room.max(1);
+    let first = selected
+        .filter(|at| *at < len)
+        .map_or(0, |at| at.saturating_sub(room - 1));
+    (first, room.min(len - first.min(len)))
+}
+
+/// `text` broken at spaces into lines of at most `width` cells; a word wider than the width is
+/// cut with the marker.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ').filter(|word| !word.is_empty()) {
+        let next = if line.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{line} {word}")
+        };
+        if display_width(&next) > width && !line.is_empty() {
+            lines.push(std::mem::take(&mut line));
+            line = word.to_owned();
+        } else {
+            line = next;
+        }
+    }
+    lines.push(shorten(&line, width));
+    lines
 }
 
 /// Shortens `text` to at most `width` terminal cells, marking that it was cut.

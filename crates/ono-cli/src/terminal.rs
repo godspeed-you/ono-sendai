@@ -12,7 +12,7 @@
 //! from an empty environment.
 
 use std::io::IsTerminal;
-use std::sync::{OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use ono_render::{
     ColorPreference, Density, Preferences, ProgressPreference, TerminalCapabilities, TerminalFacts,
@@ -28,7 +28,9 @@ use crate::settings::Settings;
 struct Published {
     capabilities: TerminalCapabilities,
     preferences: Preferences,
-    theme: Theme,
+    /// Shared, not copied: every profile read — one per keystroke at the prompt — clones the
+    /// published state, and a theme is two dozen styles.
+    theme: Arc<Theme>,
 }
 
 fn published() -> &'static RwLock<Option<Published>> {
@@ -114,7 +116,7 @@ pub fn preferences(settings: &Settings) -> Preferences {
 pub fn install(session: &Session) {
     let capabilities = detect(session);
     let preferences = preferences(session.settings());
-    let theme = Theme::clone(session.theme());
+    let theme = Arc::clone(session.theme());
     *published().write().unwrap_or_else(PoisonError::into_inner) = Some(Published {
         capabilities,
         preferences,
@@ -133,8 +135,8 @@ pub fn publish(session: &mut Session) {
     }
     .unwrap_or_else(|| detect(session));
     let depth = TerminalProfile::derive(&capabilities, &preferences).color_depth();
-    let theme = Theme::clone(session.theme()).with_depth(depth);
-    session.set_theme(theme.clone());
+    session.set_theme(Theme::clone(session.theme()).with_depth(depth));
+    let theme = Arc::clone(session.theme());
     *published().write().unwrap_or_else(PoisonError::into_inner) = Some(Published {
         capabilities,
         preferences,
@@ -161,7 +163,7 @@ fn current() -> Published {
     Published {
         capabilities: TerminalCapabilities::detect(facts(false), &borrowed),
         preferences: Preferences::default(),
-        theme: Theme::default(),
+        theme: Arc::new(Theme::default()),
     }
 }
 
@@ -178,9 +180,21 @@ pub fn profile() -> TerminalProfile {
     TerminalProfile::derive(&held.capabilities.resized(measured()), &held.preferences)
 }
 
+/// The size a full-screen view is drawn at, columns by rows: the terminal's own, recorded as the
+/// size the view was drawn at so a later resize is noticed (issue #6); where the terminal answers
+/// nothing a view can use — no size, or one too small for a frame — the assumed size of the
+/// capability layer (ADR-1141 decision 6).
+#[must_use]
+pub fn view_size() -> (usize, usize) {
+    match ono_editor::terminal_size() {
+        Ok((columns, rows)) if columns >= 4 && rows >= 2 => (columns, rows),
+        _ => (ono_render::ASSUMED_WIDTH, ono_render::ASSUMED_HEIGHT),
+    }
+}
+
 /// The theme every renderer paints with, at the depth the profile allows.
 #[must_use]
-pub fn theme() -> Theme {
+pub fn theme() -> Arc<Theme> {
     current().theme
 }
 

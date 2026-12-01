@@ -38,7 +38,10 @@ run: |
   if [ "$default" = "$neon" ]; then echo "THEMES-IDENTICAL"; else echo "themes differ"; fi
 
   echo "== a theme file the user wrote is loaded =="
-  write_theme lab 'extends = "ono"' '[tokens]' '"ui.table.header" = { color = 201, bold = true }'
+  # One setting is one object, drawn at a terminal as a compact record whose labels are
+  # `ui.table.key` (v0.7 §14.2, ADR-1171); a table's header is `ui.table.header`. The theme
+  # styles both, so either reaches the terminal in the colour the user chose.
+  write_theme lab 'extends = "ono"' '[tokens]' '"ui.table.header" = { color = 201, bold = true }' '"ui.table.key" = { color = 201 }'
   printf 'set config theme.name = "lab"\n' > "$ONO_CONFIG_DIR/config.ono"
   if painted 'get config theme.name' | grep -q '38;5;201'; then
     echo "user theme reached the terminal"

@@ -161,7 +161,8 @@ fn ready_key() -> Option<Key> {
 /// Whether the full-screen view may take this terminal (§23.3, §29.1, §47's `spatial.map.mode`).
 ///
 /// Four things must hold: the shell is interactive at a terminal, the evaluator says this
-/// stage's values are being shown rather than consumed, the terminal can be driven at all, and
+/// stage's values are being shown rather than consumed, the terminal can be driven at all —
+/// even `spatial.map.mode = "fullscreen"` does not open it at a dumb terminal (ADR-1176) — and
 /// the user has not asked for the text map with `spatial.map.mode = "text"`.
 pub fn may_open(ctx: &Invocation<'_>) -> bool {
     // §29.1 holds whatever the mode says: values that are about to be consumed, redirected or
@@ -171,8 +172,9 @@ pub fn may_open(ctx: &Invocation<'_>) -> bool {
     }
     match map_mode().as_str() {
         "text" => false,
-        // The user asked for the view outright, so the `TERM` guess is not consulted.
-        "fullscreen" => true,
+        // The user asked for the view outright, which `--plain` does not overrule; a terminal
+        // that cannot be driven at all — dumb, or unknown — does (v0.7 §4.8, ADR-1176).
+        "fullscreen" => crate::terminal::profile().line_editing(),
         // `auto`, and anything a future version spells that this one does not know.
         _ => !terminal_is_dumb(),
     }
@@ -215,7 +217,7 @@ pub async fn run_map_view(
     let mut request = request;
     let mut center = center;
 
-    let (columns, rows) = ono_editor::terminal_size().unwrap_or((80, 24));
+    let (columns, rows) = crate::terminal::view_size();
     let keymap = configured_keymap();
 
     // Both guards, and in this order: the screen is given back before the line discipline, so a

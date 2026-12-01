@@ -1,0 +1,82 @@
+# Issue #237, v0.7 §35.1, §35.2, §2 invariant 18, §47 "Plugin regression": the example package's
+# lens is still drawn by the host — parsed into the host view tree and drawn by the one renderer —
+# under the rich, the no-colour and the plain policy, with its lifecycle unchanged: it mounts,
+# hears the keys, and the package's result is printed when it closes (ADR-1174). Rich and
+# no-colour take the alternate screen; plain appends each frame and switches no screen
+# (ADR-1165, ADR-1166). Under script(1), TERM stated.
+case: the example lens renders host-owned under rich, no-colour and plain policies
+timeout: 240
+run: |
+  home=$(mktemp -d)
+  export ONO_PLUGIN_PATH="$home/plugins"
+  export XDG_STATE_HOME="$home/state"
+  export XDG_CONFIG_HOME="$home/config"
+  export HOME="$home"
+  mkdir -p "$home/plugins/dev.example.echo/runtime"
+  cp /usr/local/bin/kuang-example-plugin "$home/plugins/dev.example.echo/runtime/echo"
+  cat > "$home/plugins/dev.example.echo/manifest.yaml" <<'MANIFEST'
+  format: kuang-package/1
+  package:
+    id: dev.example.echo
+    name: echo
+    version: 0.1.0
+    description: Emits what it is asked to emit.
+    publisher: dev.example
+    license: MIT
+  compatibility:
+    kuang_api: ">=11.1 <12"
+    ono_language: ">=0.2"
+    platforms: [linux-amd64, linux-arm64]
+  runtime:
+    kind: native-process
+    entry: runtime/echo
+    memory_max: 64MiB
+    cpu_budget: interactive
+    startup: lazy
+  roles: [provider]
+  capabilities:
+    optional:
+      - ui.view
+  network:
+    outbound: none
+  MANIFEST
+
+  drive() {
+    ( printf 'grant capability ui.view --plugin dev.example.echo | count; load plugin dev.example.echo\r'
+      sleep 4; printf 'echo:browse --count 3\r'; sleep 3; printf '\033[B'; sleep 2; printf 'q'; sleep 2
+      printf 'exit\r' ) | script -qfc "stty cols 100 rows 30; $1" "$2" > /dev/null 2>&1 || true
+  }
+  between() { LC_ALL=C awk 'index($0, "\033[?1049h") {on=1} on {print} index($0, "\033[?1049l") {on=0}' "$1"; }
+  export LANG=C.UTF-8
+  unset NO_COLOR
+  TERM=xterm-256color drive "ono --no-config" /tmp/rich.ts
+  TERM=xterm-256color NO_COLOR=1 drive "ono --no-config" /tmp/nocolour.ts
+  TERM=xterm-256color drive "ono --no-config --plain" /tmp/plain.ts
+  for profile in rich nocolour plain; do
+    ts=/tmp/$profile.ts
+    text=$(LC_ALL=C tr -d '\r' < "$ts")
+    printf '%s' "$text" | grep -q 'item 3' && echo "PROVED drawn-$profile" || { echo "FAILED drawn-$profile"; LC_ALL=C cat -v "$ts" | tail -c 1500; }
+    printf '%s' "$text" | grep -q '2/3' && echo "PROVED key-reached-the-package-$profile" || echo "FAILED key-reached-the-package-$profile"
+    printf '%s' "$text" | grep -q 'selected: item 2' && echo "PROVED lifecycle-ends-as-before-$profile" || echo "FAILED lifecycle-ends-as-before-$profile"
+  done
+  LC_ALL=C grep -q $'\e\[?1049h' /tmp/rich.ts && echo "PROVED rich-takes-the-screen" || echo "FAILED rich-takes-the-screen"
+  between /tmp/rich.ts | LC_ALL=C grep -q $'\e\[[0-9;]*38;5;[0-9]*m' && echo "PROVED rich-is-coloured" || echo "FAILED rich-is-coloured"
+  LC_ALL=C grep -q $'\e\[?1049h' /tmp/nocolour.ts && echo "PROVED no-colour-takes-the-screen" || echo "FAILED no-colour-takes-the-screen"
+  between /tmp/nocolour.ts | LC_ALL=C grep -q $'\e\[[0-9;]*m' && echo "FAILED no-colour-is-uncoloured" || echo "PROVED no-colour-is-uncoloured"
+  LC_ALL=C grep -q $'\e\[?1049h' /tmp/plain.ts && echo "FAILED plain-switches-no-screen" || echo "PROVED plain-switches-no-screen"
+exit: 0
+stdout-contains: PROVED drawn-rich
+stdout-contains: PROVED drawn-nocolour
+stdout-contains: PROVED drawn-plain
+stdout-contains: PROVED key-reached-the-package-rich
+stdout-contains: PROVED key-reached-the-package-nocolour
+stdout-contains: PROVED key-reached-the-package-plain
+stdout-contains: PROVED lifecycle-ends-as-before-rich
+stdout-contains: PROVED lifecycle-ends-as-before-nocolour
+stdout-contains: PROVED lifecycle-ends-as-before-plain
+stdout-contains: PROVED rich-takes-the-screen
+stdout-contains: PROVED rich-is-coloured
+stdout-contains: PROVED no-colour-takes-the-screen
+stdout-contains: PROVED no-colour-is-uncoloured
+stdout-contains: PROVED plain-switches-no-screen
+stdout-not-contains: FAILED

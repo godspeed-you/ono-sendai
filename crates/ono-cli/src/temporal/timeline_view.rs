@@ -89,7 +89,7 @@ pub async fn drive(
     request: TimelineRequest,
     context: Arc<TemporalContext>,
 ) -> Result<(), ErrorValue> {
-    let (columns, rows) = ono_editor::terminal_size().unwrap_or((80, 24));
+    let (columns, rows) = crate::terminal::view_size();
     let mut view = View::open(request, context, columns, rows).await?;
     view.run().await
 }

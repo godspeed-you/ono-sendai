@@ -684,3 +684,181 @@ fn should_ask_the_terminal_at_most_once_with_a_bounded_wait() {
         "a session whose output is redirected asked the terminal: {terminal:?} / {written:?}"
     );
 }
+
+/// `seen` without escape sequences and carriage returns: the lines a person reads.
+fn readable(seen: &str) -> Vec<String> {
+    let mut out = String::new();
+    let mut characters = seen.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' {
+            if characters.peek() == Some(&'[') {
+                characters.next();
+                for next in characters.by_ref() {
+                    if next.is_ascii_alphabetic() || next == '~' {
+                        break;
+                    }
+                }
+            }
+        } else if character != '\r' {
+            out.push(character);
+        }
+    }
+    out.lines().map(str::to_owned).collect()
+}
+
+/// The header words of every process table in `seen`, in the order they were written.
+fn process_headers(seen: &str) -> Vec<Vec<String>> {
+    readable(seen)
+        .iter()
+        .filter(|line| line.trim_start().starts_with("PID ") && line.contains("NAME"))
+        .map(|line| line.split_whitespace().map(str::to_owned).collect())
+        .collect()
+}
+
+#[test]
+fn should_never_enter_the_alternate_screen_for_ordinary_output() {
+    // v0.7 §2 invariant 8, §4.5, §36.10: "Committed command text and ordinary final results MUST
+    // become stable scrollback content." A rich session that runs ordinary commands — a table, a
+    // record, an error, a long result — never takes the alternate screen.
+    let dir = scratch();
+    let mut shell = at_a_terminal(dir.path(), &["--no-config"], &[("TERM", "xterm-256color")]);
+    let mut seen = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    for line in [
+        "get process | take 3",
+        "get process 1",
+        "get nothing-is-called-this",
+        "get process",
+        "echo done-with-ordinary-output",
+    ] {
+        shell
+            .write_all(format!("{line}\r").as_bytes())
+            .expect("input");
+    }
+    seen.push_str(&support::read_until(
+        &mut shell,
+        "\r\ndone-with-ordinary-output",
+        Duration::from_secs(30),
+    ));
+    shell.write_all(b"exit\r").expect("input");
+    seen.push_str(&everything(&mut shell));
+    assert!(
+        readable(&seen)
+            .iter()
+            .any(|line| line == "done-with-ordinary-output"),
+        "the session ran its commands: {seen:?}"
+    );
+    assert!(
+        !seen.contains("\u{1b}[?1049h") && !seen.contains("\u{1b}[?47h"),
+        "ordinary output took the alternate screen: {seen:?}"
+    );
+}
+
+#[test]
+fn should_keep_committed_output_and_the_prompt_across_a_resize() {
+    // v0.7 §9.6: "Already committed ordinary scrollback output MUST NOT be retrospectively
+    // rewritten"; §45.4: a resize storm is coalesced; §46.2: "Resize does not corrupt the prompt
+    // or committed output." A table is committed at 100 columns; twenty resizes arrive while the
+    // prompt waits, ending at 55; the next table is laid out at 55, once, and the prompt that
+    // follows still runs what is typed.
+    let dir = scratch();
+    let mut shell = at_a_terminal(dir.path(), &["--no-config"], &[("TERM", "xterm-256color")]);
+    let mut seen = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    shell.write_all(b"get process | take 2\r").expect("input");
+    seen.push_str(&support::read_until(
+        &mut shell,
+        "USER",
+        Duration::from_secs(20),
+    ));
+    seen.push_str(&support::read_until(
+        &mut shell,
+        "> ",
+        Duration::from_secs(10),
+    ));
+    let committed = seen.len();
+    for columns in (0..20).map(|step| if step % 2 == 0 { 70 } else { 40 }) {
+        shell
+            .resize(WindowSize::new(30, columns))
+            .expect("the terminal resizes");
+    }
+    shell
+        .resize(WindowSize::new(30, 55))
+        .expect("the last size");
+    assert_eq!(
+        shell.window_size().expect("the terminal reports its size"),
+        WindowSize::new(30, 55),
+        "the burst ended at 55 columns by 30 rows"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    shell.write_all(b"get process | take 2\r").expect("input");
+    shell.write_all(b"echo after-the-resize\r").expect("input");
+    seen.push_str(&support::read_until(
+        &mut shell,
+        "\r\nafter-the-resize",
+        Duration::from_secs(20),
+    ));
+    shell.write_all(b"exit\r").expect("input");
+    seen.push_str(&everything(&mut shell));
+
+    let headers = process_headers(&seen);
+    assert_eq!(
+        headers,
+        [
+            vec!["PID", "NAME", "CPU", "MEMORY", "USER"],
+            vec!["PID", "NAME", "CPU"],
+        ],
+        "one table at 100 columns, then one at 55 — nothing redrawn in between: {seen:?}"
+    );
+    // Nothing after the resize moves the cursor above the line it is on, so the committed table
+    // cannot be rewritten: no cursor-up, no absolute positioning, no scroll-region change.
+    let after = &seen[committed..];
+    for forbidden in [
+        "\u{1b}[H",
+        "\u{1b}[?1049h",
+        "\u{1b}[r",
+        "\u{1b}[2J",
+        "\u{1b}[3J",
+    ] {
+        assert!(
+            !after.contains(forbidden),
+            "{forbidden:?} after the resize: {after:?}"
+        );
+    }
+    assert!(
+        readable(&seen)
+            .iter()
+            .any(|line| line == "after-the-resize"),
+        "the prompt after the resize runs what is typed: {seen:?}"
+    );
+}
+
+#[test]
+fn should_open_no_full_screen_map_at_a_dumb_terminal_even_when_asked() {
+    // v0.7 §4.8 is a MUST: "For TERM=dumb, Ono MUST use a plain, line-oriented presentation and
+    // MUST NOT emit color or cursor movement." `spatial.map.mode = fullscreen` asks for the
+    // full-screen map; a dumb terminal cannot be driven, so it gets §23.2's text map, which every
+    // terminal has (ADR-1176, superseding ADR-1144 decision 4's override for this case).
+    let dir = scratch();
+    // The spatial settings are read when the session starts (§47), so the configuration says it.
+    dir.write(
+        "ono/config.ono",
+        "set config spatial.map.mode = fullscreen\n",
+    );
+    let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "dumb")]);
+    let prompt = support::read_until(&mut shell, "> ", Duration::from_secs(30));
+    shell.write_all(b"map\n").expect("input");
+    let shown = support::read_until(&mut shell, "more not drawn", Duration::from_secs(60));
+    shell.write_all(b"exit\n").expect("input");
+    let seen = format!("{prompt}{shown}{}", everything(&mut shell));
+    assert!(
+        !seen.contains("\u{1b}[?1049h"),
+        "a dumb terminal was switched to the alternate screen: {seen:?}"
+    );
+    assert!(
+        !seen.contains('\u{1b}'),
+        "a dumb terminal received an escape sequence: {seen:?}"
+    );
+    assert!(
+        seen.contains("+- COMPUTE"),
+        "the text map is drawn instead: {seen:?}"
+    );
+}

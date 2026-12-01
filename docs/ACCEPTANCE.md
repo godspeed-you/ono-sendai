@@ -3802,11 +3802,11 @@ Conventions this subsection relies on:
       ADR-1127 appendix part c is migrated onto the descriptor and the host view tree, or
       legitimised by the ADR of the increment that keeps it (§48.2 exit criterion, #226) —
       `xtask/tests/presentation_evidence.rs::should_find_no_ad_hoc_column_layout_outside_the_renderer`.
-- [ ] **One host view tree.** `ono-render`'s host node enum carries the fourteen KUANG/11 component
+- [x] **One host view tree.** `ono-render`'s host node enum carries the fourteen KUANG/11 component
       names plus host-only `List`, `Notice` and `Progress`; ordinary results and plugin lenses
       render through it, and the KUANG/11 JSON is parsed into it rather than interpreted beside it
-      (ADR-1130, §7.1–§7.3, #227) — crates/ono-render/tests/view_tree.rs::should_render_every_contract_component_and_every_host_form,
-      crates/ono-cli/tests/kuang_views.rs::should_parse_a_package_tree_into_the_host_tree.
+      (ADR-1130, §7.1–§7.3, #227) — `crates/ono-render/tests/view_tree.rs::should_render_every_contract_component_and_every_host_form`,
+      `crates/ono-cli/tests/kuang_views.rs::should_parse_a_package_tree_into_the_host_tree`.
 - [x] **A table is a projection, a tree is semantic.** Table rows reference the underlying values,
       so drill-down acts on the value rather than on the cells; tree indentation appears only where
       the value has a hierarchy (§7.5, §7.7, #227) — `crates/ono-render/tests/view_tree.rs::should_keep_the_value_behind_each_table_row`,
@@ -3962,50 +3962,50 @@ Conventions this subsection relies on:
 
 #### 4.13.5 The rich TTY renderer (§9, §14, §15, §29, §44, §45.1–§45.2; #230)
 
-- [ ] **Rich output is materially better and still the same command.** At a capable terminal a
+- [x] **Rich output is materially better and still the same command.** At a capable terminal a
       table uses importance-driven column budgeting, semantic roles and compact record layout; the
       command, its values and its exit status are those of plain output (§1.3, §9.1, §14.1, §14.2,
-      #230) — crates/ono-render/tests/rich_golden.rs::should_render_the_same_values_richer_at_a_capable_terminal,
-      case 520-rich-table-at-every-width.
-- [ ] **Width loss removes decoration before meaning.** Golden tests at 40, 59, 60, 79, 80, 120 and
+      #230) — `crates/ono-render/tests/rich_golden.rs::should_render_the_same_values_richer_at_a_capable_terminal`,
+      case `520-rich-table-at-every-width`.
+- [x] **Width loss removes decoration before meaning.** Golden tests at 40, 59, 60, 79, 80, 120 and
       200 columns show identity fields and safety-critical state kept while secondary columns go,
       with very wide records switching to a vertical layout rather than horizontal scrolling
-      (§2 invariant 13, §15.2, §15.4, #230) — crates/ono-render/tests/rich_golden.rs::should_drop_secondary_columns_before_identity,
-      case 520-rich-table-at-every-width.
-- [ ] **Truncation is always visible.** A shortened value carries the one truncation marker in
+      (§2 invariant 13, §15.2, §15.4, #230) — `crates/ono-render/tests/rich_golden.rs::should_drop_secondary_columns_before_identity`,
+      case `520-rich-table-at-every-width`.
+- [x] **Truncation is always visible.** A shortened value carries the one truncation marker in
       every renderer and view, and no view clips silently (§15.3, #230) —
-      crates/ono-render/tests/rich_golden.rs::should_mark_every_truncated_value,
-      case 525-truncation-is-visible.
-- [ ] **Colour depths degrade.** Golden tests in no colour, 16 colours, 256 colours and truecolor
+      `crates/ono-render/tests/rich_golden.rs::should_mark_every_truncated_value`,
+      case `525-truncation-is-visible`.
+- [x] **Colour depths degrade.** Golden tests in no colour, 16 colours, 256 colours and truecolor
       show the same text and the same markers, with roles mapped through the theme's tokens
-      (§9.2, §9.3, §47 Color, #230) — crates/ono-render/tests/rich_golden.rs::should_render_one_text_at_every_colour_depth.
-- [ ] **No-colour and ASCII-safe paths are usable.** With colour off and Unicode off, every rich
+      (§9.2, §9.3, §47 Color, #230) — `crates/ono-render/tests/rich_golden.rs::should_render_one_text_at_every_colour_depth`.
+- [x] **No-colour and ASCII-safe paths are usable.** With colour off and Unicode off, every rich
       view keeps its meaning through text and ASCII glyphs; no symbol or colour is the only carrier
       of a meaning (§9.2, §29.1, §29.4, #230) —
-      crates/ono-render/tests/rich_golden.rs::should_keep_every_meaning_without_colour_or_unicode,
-      case 521-rich-output-in-no-colour-and-ascii.
-- [ ] **A renderer failure falls back to plain.** An injected rich-renderer failure produces plain
+      `crates/ono-render/tests/rich_golden.rs::should_keep_every_meaning_without_colour_or_unicode`,
+      case `521-rich-output-in-no-colour-and-ascii`.
+- [x] **A renderer failure falls back to plain.** An injected rich-renderer failure produces plain
       output and a presentation diagnostic, and the command's exit status is unchanged (§5.6, §45.2,
-      #230) — crates/ono-cli/tests/presentation.rs::should_fall_back_to_plain_when_the_rich_renderer_fails,
-      case 522-renderer-failure-falls-back-to-plain.
-- [ ] **Committed output stays scrollback.** Ordinary results are written once into the terminal's
+      #230) — `crates/ono-cli/tests/presentation.rs::should_fall_back_to_plain_when_the_rich_renderer_fails`,
+      case `522-renderer-failure-falls-back-to-plain`.
+- [x] **Committed output stays scrollback.** Ordinary results are written once into the terminal's
       scrollback; the ordinary shell never enters the alternate screen (§2 invariant 8, §4.5, §36.10,
-      #230) — crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output.
-- [ ] **Resize never rewrites committed output.** A PTY resized while the prompt is shown and after
+      #230) — `crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output`.
+- [x] **Resize never rewrites committed output.** A PTY resized while the prompt is shown and after
       output has been committed keeps the committed lines intact and redraws a correct prompt; a
       burst of resizes is coalesced (§9.6, §45.4, §46.2, #230) —
-      crates/ono-cli/tests/presentation_pty.rs::should_keep_committed_output_and_the_prompt_across_a_resize,
-      case 523-resize-keeps-scrollback.
+      `crates/ono-cli/tests/presentation_pty.rs::should_keep_committed_output_and_the_prompt_across_a_resize`,
+      case `523-resize-keeps-scrollback`.
 - [ ] **Height bounds every transient region.** At 10, 24 and 50 or more rows, no transient region
       takes the whole screen by default (§9.5, §47 Height, #230) —
       crates/ono-cli/tests/presentation_pty.rs::should_bound_transient_regions_by_the_terminal_height.
-- [ ] **Selection keeps its v0.2 semantics.** `view table` and `view tree` pick, drill down and set
+- [x] **Selection keeps its v0.2 semantics.** `view table` and `view tree` pick, drill down and set
       `@` exactly as before, and the existing selection tests pass unchanged (§3.11, §46.2, #230) —
-      `crates/ono-cli/tests/view.rs`, case 524-selection-is-unchanged.
-- [ ] **Quiet by default.** A routine successful command shows no emphasis; strong emphasis appears
+      `crates/ono-cli/tests/view.rs`, case `524-selection-is-unchanged`.
+- [x] **Quiet by default.** A routine successful command shows no emphasis; strong emphasis appears
       only for risk, error, unknown state, historical or proposed context, a degraded link or user
       focus; a user who knows the command meets no extra ceremony (§44.1, §44.2, §44.5, #230) —
-      crates/ono-render/tests/rich_golden.rs::should_emphasise_only_what_section_44_reserves_emphasis_for.
+      `crates/ono-render/tests/rich_golden.rs::should_emphasise_only_what_section_44_reserves_emphasis_for`.
 
 #### 4.13.6 Prompt and context surface (§10, §11, §24, §25.1; #231)
 
@@ -4252,18 +4252,18 @@ Conventions this subsection relies on:
 
 #### 4.13.12 KUANG/11 lenses (§35; #237)
 
-- [ ] **The example plugin lens renders host-owned in every profile.** The existing example lens
+- [x] **The example plugin lens renders host-owned in every profile.** The existing example lens
       renders through the host view tree under rich, plain and no-colour policies, with its
       lifecycle unchanged (§35.1, §35.2, #237) —
-      crates/ono-cli/tests/kuang_views.rs::should_render_the_example_lens_in_every_profile,
-      case 553-plugin-lens-rich-plain-no-colour.
-- [ ] **Plugin strings are untrusted value text.** A plugin tree whose labels, keys and values
+      `crates/ono-cli/tests/kuang_views.rs::should_render_the_example_lens_in_every_profile`,
+      case `553-plugin-lens-rich-plain-no-colour`.
+- [x] **Plugin strings are untrusted value text.** A plugin tree whose labels, keys and values
       carry control sequences renders sanitised, headers included (§32.1, §35.2, #237) —
-      crates/ono-cli/tests/kuang_views.rs::should_render_a_hostile_plugin_tree_sanitised,
-      case 554-hostile-plugin-lens.
-- [ ] **No new plugin UI surface.** The KUANG/11 contract files gain no component, message or
+      `crates/ono-cli/tests/kuang_views.rs::should_render_a_hostile_plugin_tree_sanitised`,
+      case `554-hostile-plugin-lens`.
+- [x] **No new plugin UI surface.** The KUANG/11 contract files gain no component, message or
       capability for v0.7, and any clarification is recorded by ADR (§35.3, §36.8, ADR-1130, #237)
-      — xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged.
+      — `xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged`.
 
 #### 4.13.13 Presentation introspection and tracing (§5.8, §34, §39.2–§39.3; #238)
 
@@ -4289,19 +4289,19 @@ Conventions this subsection relies on:
 
 #### 4.13.14 The required test matrix (§47)
 
-- [ ] **§47 Human sink.** "rich TTY, plain TTY, `TERM=dumb`": the same results rendered in each,
+- [x] **§47 Human sink.** "rich TTY, plain TTY, `TERM=dumb`": the same results rendered in each,
       with the dumb terminal free of colour and cursor movement (#228, #230) —
-      crates/ono-cli/tests/presentation_pty.rs, case `500-term-dumb-is-plain-and-still`,
-      case 520-rich-table-at-every-width.
+      `crates/ono-cli/tests/presentation_pty.rs`, case `500-term-dumb-is-plain-and-still`,
+      case `520-rich-table-at-every-width`.
 - [x] **§47 Non-human sink.** "redirect, script/`-c`, typed pipeline, explicit serializer": each
       ANSI-clean, value-based and independent of the profile (#227) —
       `crates/ono-cli/tests/presentation.rs`, case `517-redirected-output-is-ansi-clean`.
-- [ ] **§47 Width.** "40, 59, 60, 79, 80, 120, 200 columns": rich goldens at each width (#230) —
-      crates/ono-render/tests/rich_golden.rs, case 520-rich-table-at-every-width.
+- [x] **§47 Width.** "40, 59, 60, 79, 80, 120, 200 columns": rich goldens at each width (#230) —
+      `crates/ono-render/tests/rich_golden.rs`, case `520-rich-table-at-every-width`.
 - [ ] **§47 Height.** "10, 24, 50+ rows": transient regions bounded at each height (#230, #232) —
       crates/ono-cli/tests/presentation_pty.rs, `crates/ono-cli/tests/guidance_pty.rs`.
-- [ ] **§47 Color.** "none, 16, 256, truecolor where supported": one text at every depth (#228,
-      #230) — crates/ono-render/tests/rich_golden.rs, case `501-no-color-keeps-the-layout`.
+- [x] **§47 Color.** "none, 16, 256, truecolor where supported": one text at every depth (#228,
+      #230) — `crates/ono-render/tests/rich_golden.rs`, case `501-no-color-keeps-the-layout`.
 - [ ] **§47 Unicode.** "ASCII, Latin accents, CJK, combining marks, emoji": one width function
       across renderers, editor and carets (#228, #234) — crates/ono-render/tests/width.rs,
       case `505-unicode-width-matrix`.
@@ -4323,7 +4323,7 @@ Conventions this subsection relies on:
       case `548-editor-and-pager-get-the-terminal`.
 - [ ] **§47 Interaction.** "completion, inherited selection, cancel, resize, paste, history search":
       one PTY test each (#228, #230, #232, #233) — `crates/ono-cli/tests/guidance_pty.rs`,
-      case `506-bracketed-paste-is-not-enter`, case 523-resize-keeps-scrollback,
+      case `506-bracketed-paste-is-not-enter`, case `523-resize-keeps-scrollback`,
       case `540-history-recall-and-search`.
 - [ ] **§47 Safety.** "risk, partial protection, unknown effect, recovery asset": goldens from
       semantic fixtures (#235) — crates/ono-change-render/tests/presentation.rs,
@@ -4331,9 +4331,9 @@ Conventions this subsection relies on:
 - [ ] **§47 Security.** "embedded CSI/OSC/control chars, hostile labels/filenames": fixtures in
       every profile and the fuzz target (#229) — crates/ono-cli/tests/presentation_security.rs,
       case `508-hostile-filenames-stay-inert`.
-- [ ] **§47 Plugin regression.** "existing constrained KUANG/11 lens still host-rendered safely":
+- [x] **§47 Plugin regression.** "existing constrained KUANG/11 lens still host-rendered safely":
       the example lens in every profile and a hostile one (#237) —
-      crates/ono-cli/tests/kuang_views.rs, case 553-plugin-lens-rich-plain-no-colour.
+      `crates/ono-cli/tests/kuang_views.rs`, case `553-plugin-lens-rich-plain-no-colour`.
 
 #### 4.13.15 Performance (§30, §46.7)
 
@@ -4383,19 +4383,19 @@ Conventions this subsection relies on:
 - [x] **§46.1 Serialisation apart.** "Machine serialization remains value-based and separate from
       human presentation." (#227) —
       `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.
-- [ ] **§46.2 Better without a mode.** "A capable TTY receives materially better adaptive human
+- [x] **§46.2 Better without a mode.** "A capable TTY receives materially better adaptive human
       output without entering a different semantic mode." (#230) —
-      crates/ono-render/tests/rich_golden.rs::should_render_the_same_values_richer_at_a_capable_terminal.
-- [ ] **§46.2 Clean degradation.** "A low-capability TTY degrades cleanly to plain output."
+      `crates/ono-render/tests/rich_golden.rs::should_render_the_same_values_richer_at_a_capable_terminal`.
+- [x] **§46.2 Clean degradation.** "A low-capability TTY degrades cleanly to plain output."
       (#228, #230) — case `500-term-dumb-is-plain-and-still`.
-- [ ] **§46.2 Scrollback.** "Ordinary committed output preserves terminal scrollback." (#230) —
-      crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output.
+- [x] **§46.2 Scrollback.** "Ordinary committed output preserves terminal scrollback." (#230) —
+      `crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output`.
 - [x] **§46.2 Guidance clears.** "Prompt-adjacent guidance clears safely on commit/cancel." (#232)
       — case `530-guidance-appears-and-clears`, case `531-guidance-escape-and-ctrl-c`.
-- [ ] **§46.2 Resize.** "Resize does not corrupt the prompt or committed output." (#230) —
-      case 523-resize-keeps-scrollback.
-- [ ] **§46.2 Selection.** "Existing v0.2 interactive selection behavior remains semantically
-      unchanged." (#230) — `crates/ono-cli/tests/view.rs`, case 524-selection-is-unchanged.
+- [x] **§46.2 Resize.** "Resize does not corrupt the prompt or committed output." (#230) —
+      case `523-resize-keeps-scrollback`.
+- [x] **§46.2 Selection.** "Existing v0.2 interactive selection behavior remains semantically
+      unchanged." (#230) — `crates/ono-cli/tests/view.rs`, case `524-selection-is-unchanged`.
 - [x] **§46.3 Redirect is clean.** "redirected `ono -c` output is ANSI-clean by default" (#227) —
       case `517-redirected-output-is-ansi-clean`.
 - [x] **§46.3 Terminal ownership.** "external interactive editors/TUIs retain expected terminal
@@ -4423,7 +4423,7 @@ Conventions this subsection relies on:
       crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone.
 - [ ] **§46.4 Colour not required.** "color is not required to understand important state" (#230,
       #235) — crates/ono-change-render/tests/presentation.rs::should_read_the_same_without_colour,
-      case 521-rich-output-in-no-colour-and-ascii.
+      case `521-rich-output-in-no-colour-and-ascii`.
 - [x] **§46.5 HistoryEntry.** "implementation uses/evolves `HistoryEntry`, not `SessionEntry`"
       (#233) — `crates/ono-history/tests/history.rs::should_read_every_earlier_history_line_into_a_history_entry`.
 - [x] **§46.5 ResultRef.** "implementation uses `ResultRef`, not a new reference type" (#233) —
@@ -4436,11 +4436,11 @@ Conventions this subsection relies on:
       — case `540-history-recall-and-search`.
 - [ ] **§46.6 No injection.** "terminal control injection from value text is prevented" (#229) —
       case `508-hostile-filenames-stay-inert`, case `509-hostile-process-and-label-text`.
-- [ ] **§46.6 No-colour and ASCII.** "no-color and ASCII-safe paths are usable" (#230) —
-      case 521-rich-output-in-no-colour-and-ascii.
-- [ ] **§46.6 Not by symbol or colour alone.** "important meaning is not encoded solely by
+- [x] **§46.6 No-colour and ASCII.** "no-color and ASCII-safe paths are usable" (#230) —
+      case `521-rich-output-in-no-colour-and-ascii`.
+- [x] **§46.6 Not by symbol or colour alone.** "important meaning is not encoded solely by
       symbol/color" (#230, #235) —
-      crates/ono-render/tests/rich_golden.rs::should_keep_every_meaning_without_colour_or_unicode.
+      `crates/ono-render/tests/rich_golden.rs::should_keep_every_meaning_without_colour_or_unicode`.
 - [x] **§46.6 Reduced motion.** "reduced-motion/static progress is possible" (#236) —
       case `550-progress-is-counted-never-a-percentage`.
 - [x] **§46.7 Responsive editing.** "editing and cached local guidance remain responsive" (#232) —
@@ -4462,8 +4462,8 @@ Conventions this subsection relies on:
       xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
 - [x] **§49 item 3.** "schema defaults/render hints/profiles resolve deterministically" (#226) —
       `crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it`.
-- [ ] **§49 item 4.** "rich TTY behavior is progressive enhancement of the normal shell" (#230) —
-      case 522-renderer-failure-falls-back-to-plain.
+- [x] **§49 item 4.** "rich TTY behavior is progressive enhancement of the normal shell" (#230) —
+      case `522-renderer-failure-falls-back-to-plain`.
 - [ ] **§49 item 5.** "plain, scripted, redirected and external-command behavior remain excellent":
       every earlier suite and case passes unchanged with the tranche in the tree (#239) —
       case 558-v07-scripts-unchanged.
@@ -4471,8 +4471,8 @@ Conventions this subsection relies on:
       re-modeled" (#231, #235) — case `527-prompt-past-and-past-uncertain`,
       case 544-plan-risk-and-partial-protection.
 - [ ] **§49 item 7.** "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11
-      lenses remain valid" (#230, #233, #236, #237) — case 524-selection-is-unchanged,
-      case `536-result-reference-survives-the-next-command`, case 553-plugin-lens-rich-plain-no-colour.
+      lenses remain valid" (#230, #233, #236, #237) — case `524-selection-is-unchanged`,
+      case `536-result-reference-survives-the-next-command`, case `553-plugin-lens-rich-plain-no-colour`.
 - [ ] **§49 item 8.** "terminal differences degrade gracefully and safely" (#228, #229) —
       case `504-capabilities-from-the-session-environment`, case `508-hostile-filenames-stay-inert`.
 - [ ] **§49 item 9.** "future Deck Mode can compose these existing contracts rather than forcing a
@@ -4492,9 +4492,9 @@ Conventions this subsection relies on:
 - [ ] **§50 Value wrapper.** Rejected: "a new semantic-value wrapper around existing `Value` solely
       for UI": renderers take `Value` (#226, #239) —
       xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§50 Second tree.** Rejected: "a new public render/widget tree beside the v0.2 constrained
+- [x] **§50 Second tree.** Rejected: "a new public render/widget tree beside the v0.2 constrained
       view tree" (#227, #237) —
-      xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged.
+      `xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged`.
 - [x] **§50 Duplicated registries.** Rejected: "duplicated schema/command registries for
       presentation" (#226) —
       `xtask/tests/presentation_evidence.rs::should_find_no_presentation_table_outside_the_schema_contract`.
@@ -4506,9 +4506,9 @@ Conventions this subsection relies on:
       case `529-context-inspection-is-not-the-prompt`.
 - [x] **§50 Fake structure.** Rejected: "converting arbitrary external output into fake native
       structure" (#236) — `crates/ono-cli/tests/handoff_pty.rs::should_pass_external_output_through_unwrapped`.
-- [ ] **§50 Alternate screen.** Rejected: "permanent alternate-screen ownership for the ordinary
+- [x] **§50 Alternate screen.** Rejected: "permanent alternate-screen ownership for the ordinary
       shell" (#230) —
-      crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output.
+      `crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output`.
 - [ ] **§50 Window manager.** Rejected: "a general-purpose pane/window manager" (#239) —
       xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types.
 - [ ] **§50 Live types.** Rejected: "a new `Live<T>`/`Observable<T>` type system or replacement
@@ -4517,10 +4517,10 @@ Conventions this subsection relies on:
 - [ ] **§50 Temporal semantics.** Rejected: "redefinition of v0.5 observations/gaps/coverage":
       the temporal contracts are unchanged by the tranche (#231, #235) —
       `xtask/tests/temporal_contracts.rs`.
-- [ ] **§50 Plugin ABI.** Rejected: "a second plugin widget ABI beside KUANG/11's inherited view
-      protocol" (#237) — xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged.
-- [ ] **§50 Theme DSL.** Rejected: "a second theme DSL": themes stay ADR-0332's `[tokens]` files
-      (#230) — crates/ono-render/tests/theme.rs::should_load_every_new_token_from_the_one_theme_format.
+- [x] **§50 Plugin ABI.** Rejected: "a second plugin widget ABI beside KUANG/11's inherited view
+      protocol" (#237) — `xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged`.
+- [x] **§50 Theme DSL.** Rejected: "a second theme DSL": themes stay ADR-0332's `[tokens]` files
+      (#230) — `crates/ono-render/tests/theme.rs::should_load_every_new_token_from_the_one_theme_format`.
 - [ ] **§50 Dashboard.** Rejected: "a dashboard language" (#239) —
       xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types.
 - [ ] **§50 Mouse.** Rejected: "mouse dependence": every v0.7 behaviour is reachable by keyboard and

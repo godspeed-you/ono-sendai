@@ -1,0 +1,37 @@
+# Issue #230, v0.7 §5.6, §45.2, §43.2, §49 item 4: a renderer failure degrades, it does not
+# corrupt. With the rich renderer made to fail (`ONO_TEST_RENDER_FAILURE`, read by the release
+# binary, ADR-1173), the plain renderer draws the result — every default column, no colour — a
+# presentation diagnostic says so, and the status is the command's. With every renderer failing,
+# nothing is drawn, the diagnostic says the result is unchanged, and the status still stands.
+case: a failing rich renderer falls back to plain and keeps the exit status
+timeout: 120
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8 COLUMNS=58
+  unset NO_COLOR
+  at_terminal() { script -qfec "$1" /tmp/t.typescript > /dev/null 2>&1; status=$?; tr -d '\r' < /tmp/t.typescript > /tmp/t.txt; return $status; }
+  ONO_TEST_RENDER_FAILURE=styled at_terminal "ono --no-config -c 'get process | take 2'"; status=$?
+  [ "$status" = 0 ] && echo "PROVED status-kept-on-success" || echo "FAILED status-kept-on-success ($status)"
+  h=$(grep -m1 '^ *PID ' /tmp/t.txt | tr -s ' ' | sed 's/^ //;s/ $//')
+  [ "$h" = "PID NAME CPU MEMORY USER" ] && echo "PROVED plain-drew-the-result" || echo "FAILED plain-drew-the-result ($h)"
+  grep -A2 '^ *PID ' /tmp/t.txt | grep -q $'\e\[[0-9;]*m' && echo "FAILED plain-is-uncoloured" || echo "PROVED plain-is-uncoloured"
+  grep -q 'presentation: the styled rendering failed' /tmp/t.txt && echo "PROVED diagnostic-says-so" || echo "FAILED diagnostic-says-so"
+  grep -q 'panicked' /tmp/t.txt && echo "FAILED no-crash-report" || echo "PROVED no-crash-report"
+  ONO_TEST_RENDER_FAILURE=styled at_terminal "ono --no-config -c 'get file /no/such/file'"; status=$?
+  [ "$status" = 1 ] && echo "PROVED status-kept-on-failure" || echo "FAILED status-kept-on-failure ($status)"
+  ONO_TEST_RENDER_FAILURE=always at_terminal "ono --no-config -c 'get process | take 2'"; status=$?
+  [ "$status" = 0 ] && echo "PROVED status-kept-when-nothing-draws" || echo "FAILED status-kept-when-nothing-draws ($status)"
+  grep -q 'the result could not be rendered; it is unchanged' /tmp/t.txt && echo "PROVED unchanged-result-said" || echo "FAILED unchanged-result-said"
+  at_terminal "ono --no-config -c 'get process | take 2'"
+  h=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/t.txt | grep -m1 '^ *PID ' | tr -s ' ' | sed 's/^ //;s/ $//')
+  [ "$h" = "PID NAME CPU" ] && echo "PROVED rich-without-the-failure" || echo "FAILED rich-without-the-failure ($h)"
+exit: 0
+stdout-contains: PROVED status-kept-on-success
+stdout-contains: PROVED plain-drew-the-result
+stdout-contains: PROVED plain-is-uncoloured
+stdout-contains: PROVED diagnostic-says-so
+stdout-contains: PROVED no-crash-report
+stdout-contains: PROVED status-kept-on-failure
+stdout-contains: PROVED status-kept-when-nothing-draws
+stdout-contains: PROVED unchanged-result-said
+stdout-contains: PROVED rich-without-the-failure
+stdout-not-contains: FAILED

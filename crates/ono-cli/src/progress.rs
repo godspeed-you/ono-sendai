@@ -45,7 +45,7 @@ struct Shared {
     mode: Progress,
     started: Instant,
     layout: Layout,
-    theme: Theme,
+    theme: Arc<Theme>,
     presentation: Presentation,
     state: Mutex<State>,
 }

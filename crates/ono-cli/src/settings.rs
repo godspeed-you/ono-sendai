@@ -249,7 +249,7 @@ pub const CATALOGUE: &[SettingSpec] = &[
     SettingSpec {
         key: "render.density",
         ty: SettingType::String,
-        description: "Reserved (v0.7 §9.4, §28.2; ADR-1170): `normal` or `compact`, typed, layered and shown by `get config`; no view reads it yet — the rich renderer and guidance will (#230, #232).",
+        description: "How much a rich terminal puts on one screen (v0.7 §9.4, §28.2; ADR-1175): `normal`, or `compact`, which shows a rich table's compact field set — identity, safety state and the best-ranked fields, four at most — at any width. Plain output, pipes and files are not affected.",
         default: DefaultValue::Str("normal"),
         range: None,
     },

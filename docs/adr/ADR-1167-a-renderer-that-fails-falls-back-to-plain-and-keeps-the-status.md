@@ -1,6 +1,6 @@
 # ADR-1167: A renderer that fails falls back to plain and keeps the command's status
 
-- Status: accepted
+- Status: superseded by ADR-1173 (in part: decision 4, that only a debug build reads the stand-in for a renderer failure)
 - Date: 2026-11-30
 - Spec refs: v0.7 §5.6, §43.2, §45.2, §46.1
 - Issues: #227

@@ -18,7 +18,7 @@ use std::time::Duration;
 use ono_testkit::{Scratch, scratch};
 
 mod support;
-use support::{ono_with_plugins, read_until};
+use support::{ono_with_plugins, read_until, view_plugin_home as plugin_home};
 
 /// Starts `ono` interactively on a pseudo-terminal, with the package directory of `home`.
 fn interactive_shell_with_plugins(home: &Scratch) -> ono_testkit::Guarded<ono_process::PtySession> {
@@ -48,45 +48,6 @@ fn interactive_shell_with_plugins(home: &Scratch) -> ono_testkit::Guarded<ono_pr
 
 const ALTERNATE_SCREEN: &str = "\x1b[?1049h";
 const MAIN_SCREEN: &str = "\x1b[?1049l";
-
-/// The example package, installed under `<scratch>/plugins`, requesting `ui.view`.
-fn plugin_home(home: &Scratch) {
-    home.write(
-        "plugins/dev.example.echo/manifest.yaml",
-        r#"format: kuang-package/1
-package:
-  id: dev.example.echo
-  name: echo
-  version: 0.1.0
-  description: Emits what it is asked to emit.
-  publisher: dev.example
-  license: MIT
-compatibility:
-  kuang_api: ">=11.1 <12"
-  ono_language: ">=0.2"
-  platforms: [linux-amd64, linux-arm64]
-runtime:
-  kind: native-process
-  entry: runtime/echo
-  memory_max: 64MiB
-  cpu_budget: interactive
-  startup: lazy
-roles: [provider]
-capabilities:
-  optional:
-    - ui.view
-network:
-  outbound: none
-"#,
-    );
-    let binary = ono_testkit::ono_binary()
-        .parent()
-        .expect("the target directory")
-        .join("kuang-example-plugin");
-    let entry = home.path().join("plugins/dev.example.echo/runtime/echo");
-    std::fs::create_dir_all(entry.parent().expect("a parent")).expect("the runtime directory");
-    ono_testkit::executable_copy(&binary, &entry);
-}
 
 #[test]
 fn should_emit_the_declared_fallback_when_output_is_redirected() {

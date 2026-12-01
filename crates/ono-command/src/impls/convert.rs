@@ -17,10 +17,11 @@ use ono_value::{ErrorValue, Value};
 
 use crate::invoke::{CommandImpl, Invocation, Outcome};
 
-/// The width a redirected rendering is laid out at.
+/// The width a rendering a command returns is laid out at.
 ///
 /// Spec §50 requires behaviour to be deterministic when output is redirected, and a width read
-/// from the terminal is the opposite of that. A pipe gets 80 columns, every time.
+/// from the terminal is the opposite of that. The rendering is a value, so not even a stated
+/// `COLUMNS` changes it: 80 columns, every time (v0.7 §2 invariant 4, ADR-1177).
 const REDIRECTED_WIDTH: usize = 80;
 
 /// Which side of the boundary a command is on.

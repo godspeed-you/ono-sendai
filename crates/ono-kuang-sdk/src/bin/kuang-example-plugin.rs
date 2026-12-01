@@ -2204,7 +2204,11 @@ fn honest_at_most(at_once: u32) -> Plugin {
             // that way and leaves the view for the host to close, which is what a package that
             // forgets its views does — the host closes them with *its* invocation (spec §31.28).
             let end = text_argument(ctx, "end", "");
-            let items: Vec<String> = (1..=count).map(|at| format!("item {at}")).collect();
+            // `--label`: what each item and the table's column are called. A test passes text
+            // a host must treat as untrusted — escape sequences, controls — to see it drawn
+            // inert (v0.7 §32.1, §35.2).
+            let label = text_argument(ctx, "label", "item");
+            let items: Vec<String> = (1..=count).map(|at| format!("{label} {at}")).collect();
             if let Some(claim) = ctx.arguments().get("invocation").cloned() {
                 // A package that names the owning invocation itself — another one, or none at
                 // all (`null`) — as a package without this SDK might (ADR-0991).
@@ -2240,7 +2244,7 @@ fn honest_at_most(at_once: u32) -> Plugin {
                 let tree = if broken {
                     json!({"component": "Marquee", "text": "not a component"})
                 } else {
-                    items_tree(&items, selected, inspecting, size)
+                    items_tree(&label, &items, selected, inspecting, size)
                 };
                 if let Err(error) = ctx.submit_view(opened.handle, tree) {
                     return Outcome::Failed(error);
@@ -2658,6 +2662,7 @@ fn emit_parts(ctx: &mut Ctx<'_>, answer: &serde_json::Value) {
 
 /// The items as a table with a cursor, a status line, and an inspection pane when asked.
 fn items_tree(
+    label: &str,
     items: &[String],
     selected: usize,
     inspecting: bool,
@@ -2665,7 +2670,7 @@ fn items_tree(
 ) -> serde_json::Value {
     let mut panes = vec![json!({
         "component": "Table",
-        "columns": ["item"],
+        "columns": [label],
         "rows": items.iter().map(|item| json!([item])).collect::<Vec<_>>(),
         "selected": selected,
     })];
@@ -2673,7 +2678,7 @@ fn items_tree(
         panes.push(json!({
             "component": "KeyValue",
             "title": "inspect",
-            "pairs": [["item", items[selected]], ["position", format!("{}/{}", selected + 1, items.len())]],
+            "pairs": [[label, items[selected]], ["position", format!("{}/{}", selected + 1, items.len())]],
         }));
     }
     let geometry = size.map_or_else(String::new, |size| {

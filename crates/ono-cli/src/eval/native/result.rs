@@ -117,7 +117,8 @@ pub(super) fn deliver_segment(
     let serialised = final_contract.is_some_and(|contract| {
         produces_bytes(contract) || (admits_bytes(contract) && wrote_text(&values))
     });
-    let written = write_result(session, stage, &values, serialised, delivery.source)?;
+    let focus = sort_focus(delivery.bound);
+    let written = write_result(session, stage, &values, serialised, delivery.source, focus)?;
     Ok((
         None,
         if written.is_success() {
@@ -466,6 +467,7 @@ pub(super) fn write_result(
     values: &[Value],
     serialised: bool,
     source: &str,
+    focus: Vec<String>,
 ) -> Eval<ExitStatus> {
     let destination = crate::eval::output_destination(session, stage, source)?;
     // A pipeline run for its value hands on what it would have shown instead of showing it
@@ -509,7 +511,9 @@ pub(super) fn write_result(
             Ok(ExitStatus::SUCCESS)
         }
         None => {
-            let mut sink = Sink::for_stdout().with_theme(session.theme());
+            let mut sink = Sink::for_stdout()
+                .with_theme(session.theme())
+                .with_focus(focus);
             if let Some(limit) = table_row_limit(session) {
                 sink = sink.with_max_rows(limit);
             }
@@ -520,6 +524,25 @@ pub(super) fn write_result(
             Ok(ExitStatus::SUCCESS)
         }
     }
+}
+
+/// The field the values were last ordered by — the user's focus a narrow rich layout keeps
+/// (v0.7 §38.2, §44.2; ADR-1172): the key of a trailing `sort <field>` after which only `where`,
+/// `take` and `skip` ran, which keep both the order and the fields. Anything else gives none.
+fn sort_focus(bound: &[(&'static CommandContract, BoundArguments)]) -> Vec<String> {
+    for (contract, arguments) in bound.iter().rev() {
+        match contract.id() {
+            "ono.data.where" | "ono.data.take" | "ono.data.skip" => {}
+            "ono.data.sort" => {
+                return match arguments.selector_expression("key") {
+                    Some(ono_parser::Expr::Path(path)) => vec![path.name.clone()],
+                    _ => Vec::new(),
+                };
+            }
+            _ => return Vec::new(),
+        }
+    }
+    Vec::new()
 }
 
 /// The retained-result footer of ADR-1196 — `2 Process values  result 17 (@-1)` — or `None` where

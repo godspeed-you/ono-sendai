@@ -294,35 +294,30 @@ gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
 
+**Found by the `plugin_concurrency` hang investigation (2026-12-01, `implementation-v070-rich`).**
+
+- **Every `get plugin` hashes every installed package's whole artifact.** `plugin_record`
+  (`crates/ono-cli/src/kuang_host.rs`) fills `integrity` with `integrity_of` →
+  `content_digest`, so one `get plugin` over the 19 MB debug example plugin costs about two
+  CPU-seconds in a debug build (unoptimised `sha2`), and a script polling `get plugin` samples
+  once per hash. That made the test fixed in 55f70cd7 hang; the cost in a release build, and with
+  many or large packages, is unmeasured. Exit: a measurement of `get plugin` over a large package
+  in a release build, and the digest kept per artifact (or `sha2` optimised in the dev profile, as
+  ADR-0927 does for Cranelift) if it shows.
+
 **Left open by the review remediation of #226–#229 (2026-12-01, `implementation-v070-fix1`).**
 The F1-ARC and F1-SEC findings fixed there are in the commits and ADR-1163 … ADR-1170; what they
 did not close:
 
-- **`spatial.map.mode = fullscreen` still opens the alternate screen at `TERM=dumb`.** ADR-1144
-  decision 4 kept it as an explicit v0.4 request; v0.7 §4.8 is a MUST and ADR-1165 lets a dumb
-  terminal win over every `render.*` override, not this one. Exit: the map's own mode refused or
-  ignored at a dumb terminal, with a PTY test that sees no `ESC[?1049h`.
 - **`set env`'s contract promises a value the builtin never gives.** `docs/contracts/commands/identity.yaml`
   declares `ono.env.set` with `output: ono.action-result/1`; the builtin answers no value and
   refuses to be a pipeline stage (`set env X 1 | to json` → `type.mismatch … cannot be a pipeline
   stage`). Found by #236 while registering `set terminal sane` (`output: "null"`, ADR-1190). Exit:
   the contract says `"null"`, or the builtin answers the action result, with a contract test.
-- **Settings reserved, not wired** (ADR-1170): `render.density` (#230/#232),
-  `completion.guidance` (#232). `render.progress` and `render.reduced_motion` are read by the
-  progress line since ADR-1186.
 - **The sanitiser's shown form is not injective** (F1-SEC N1): a literal `\u{1b}` reads like an
   escaped ESC. Escaping `\` waits until a cell is sanitised once (F1-ARC N1, three to four passes
   today, each allocating); ADR-1169 says why. Exit: sanitise once at `Cell`, then escape the
   backslash before `u{`.
-- **The session theme is cloned on every profile read** (F1-ARC S1/N1 perf; `terminal::current`,
-  per keystroke in `repl.rs`). Exit: an `Arc<Theme>` in the published state, with the
-  `xtask perf` keystroke figures before and after.
-- **`format table` lays out at a fixed 80 columns** (`REDIRECTED_WIDTH`, `ono-command`), not at a
-  stated `COLUMNS` as ADR-0979 says every view does — a width question, not the preview bound
-  ADR-1163 fixed. Exit: an ADR on whether a rendering value may depend on `COLUMNS`.
-- **Size probes outside the capability layer** (F1-ARC N4): `kuang_views.rs`,
-  `spatial/interactive.rs`, `temporal/timeline_view.rs` call `terminal_size()` with a literal
-  `(80, 24)`; ADR-1141 names `ASSUMED_*` as the one home.
 
 **Left open by the review remediation of #231–#233 (2026-12-01, `implementation-v070-tfix`).**
 T-REV's blocking and should-fix findings are fixed in the commits and ADR-1207 … ADR-1210,

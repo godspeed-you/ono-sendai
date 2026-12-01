@@ -1185,3 +1185,42 @@ pub fn json_lines(run: &ono_testkit::Run) -> Vec<serde_json::Value> {
         .filter(serde_json::Value::is_object)
         .collect()
 }
+
+/// The example package, installed under `<scratch>/plugins`, requesting `ui.view`.
+pub fn view_plugin_home(home: &Scratch) {
+    home.write(
+        "plugins/dev.example.echo/manifest.yaml",
+        r#"format: kuang-package/1
+package:
+  id: dev.example.echo
+  name: echo
+  version: 0.1.0
+  description: Emits what it is asked to emit.
+  publisher: dev.example
+  license: MIT
+compatibility:
+  kuang_api: ">=11.1 <12"
+  ono_language: ">=0.2"
+  platforms: [linux-amd64, linux-arm64]
+runtime:
+  kind: native-process
+  entry: runtime/echo
+  memory_max: 64MiB
+  cpu_budget: interactive
+  startup: lazy
+roles: [provider]
+capabilities:
+  optional:
+    - ui.view
+network:
+  outbound: none
+"#,
+    );
+    let binary = ono_testkit::ono_binary()
+        .parent()
+        .expect("the target directory")
+        .join("kuang-example-plugin");
+    let entry = home.path().join("plugins/dev.example.echo/runtime/echo");
+    std::fs::create_dir_all(entry.parent().expect("a parent")).expect("the runtime directory");
+    ono_testkit::executable_copy(&binary, &entry);
+}
