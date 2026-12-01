@@ -2332,8 +2332,8 @@ const KEYSTROKE_SCRIPT: &[&str] = &[
 ];
 
 /// Measures §30.2's keystroke path in this process: the line editor the shell installs, with the
-/// completer the shell installs, typing [`KEYSTROKE_SCRIPT`] `rounds` times and drawing a frame
-/// after every key, as the terminal loop does.
+/// completer the shell installs, typing its fixed script of pipelines `rounds` times and drawing
+/// a frame after every key, as the terminal loop does.
 ///
 /// Every key is timed from the moment it is fed until its frame is built: the editing, the
 /// highlight, the completion where the key asks for one, and the layout of the guidance region.
