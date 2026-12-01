@@ -484,3 +484,75 @@ fn should_leave_no_guidance_row_in_scrollback_when_the_terminal_shrinks_under_it
     );
     terminal.leave();
 }
+
+#[test]
+fn should_hold_guidance_beside_a_slow_provider_without_a_stale_candidate() {
+    // §12.5, §40.5, §45.3, ADR-1203 (T-REV S10): the held path. The region is up while the
+    // provider has not answered; a key typed into it echoes promptly — measured there, not after
+    // the line was cleared — and once the answer lands, Tab completes the newer text and no
+    // candidate for older text is ever shown below the line: never `alpha` for `be`.
+    let home = scratch_outside_any_checkout();
+    std::fs::create_dir_all(home.path().join(".ssh")).expect("a .ssh directory");
+    let fifo = home.path().join(".ssh/config");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success(), "a pipe stands in for the slow source");
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], &[("NO_COLOR", "1")]);
+    assert!(terminal.wait_for(PATIENCE, |screen| screen.cursor_line().ends_with('>')));
+    terminal.settle(Duration::from_millis(300));
+
+    type_and_settle(&mut terminal, "get host b");
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    let pending = below_cursor(&terminal);
+    assert!(
+        pending.iter().any(|row| row == "…"),
+        "the region is up and says its set is not whole yet; region {pending:#?}"
+    );
+    let sent = Instant::now();
+    terminal.send("e");
+    assert!(
+        terminal.wait_for(PATIENCE, |screen| screen
+            .cursor_line()
+            .ends_with("get host be")),
+        "the key typed into the held region is echoed; row {:?}",
+        terminal.screen().cursor_line()
+    );
+    let echoed = sent.elapsed();
+    assert!(
+        echoed < ono_testkit::under_load(Duration::from_millis(250)),
+        "a key typed while the region waits on a provider echoed in {echoed:?}"
+    );
+
+    let writer = std::thread::spawn(move || {
+        std::fs::write(
+            &fifo,
+            "Host alpha\n    HostName 192.0.2.1\nHost beta\n    HostName 192.0.2.2\n",
+        )
+    });
+    let deadline = Instant::now() + ono_testkit::under_load(Duration::from_secs(5));
+    let mut stale = None;
+    while Instant::now() < deadline && !terminal.screen().cursor_line().ends_with("get host beta") {
+        terminal.send(TAB);
+        terminal.settle(Duration::from_millis(300));
+        if below_cursor(&terminal)
+            .iter()
+            .any(|row| row.contains("alpha"))
+        {
+            stale = Some(below_cursor(&terminal));
+        }
+    }
+    let _ = writer.join();
+    assert_eq!(
+        stale, None,
+        "no candidate for older text was ever shown for `be`"
+    );
+    assert!(
+        terminal.screen().cursor_line().ends_with("get host beta"),
+        "once the provider answered, Tab completed the newer text; row {:?}",
+        terminal.screen().cursor_line()
+    );
+    terminal.leave();
+}
