@@ -1,6 +1,6 @@
 # ADR-1202: The Guidance Surface is the second Tab's region, bounded, navigable and transient
 
-- Status: superseded by ADR-1209 (in part: decision 2's `mutation` fact read from `verbs.yaml`)
+- Status: superseded by ADR-1209 (in part: decision 2's `mutation` fact read from `verbs.yaml`) and ADR-1228 (in part: decision 5's narrowing of the set in hand after Backspace and over a partial set)
 - Date: 2026-11-30
 - Spec refs: v0.7 §3.7, §10.1, §10.5, §12.4–§12.6, §13.1–§13.5, §21.1–§21.3, §22.2, §23.2–§23.4,
   §30.2, §40.4, §40.5, §41.2, §44.1–§44.5

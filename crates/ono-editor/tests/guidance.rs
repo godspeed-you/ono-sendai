@@ -67,7 +67,7 @@ fn frame_lines(editor: &Editor) -> Vec<String> {
         .lines
 }
 
-fn guided(completer: Guided) -> Editor {
+fn guided(completer: impl Completer + 'static) -> Editor {
     let mut editor = Editor::new()
         .with_prompt("> ")
         .with_completer(completer)
@@ -378,4 +378,130 @@ fn should_show_every_candidate_that_fits_before_the_facts() {
         "nothing is paged: {lines:#?}"
     );
     assert!(lines.iter().any(|line| line.starts_with("usage")));
+}
+
+/// A completer over `values` that answers at most `cap` of the ones matching the word, and says
+/// the set is partial when it cut some off — as a provider's bounded answer does (§12.6, §36.2).
+struct Capped {
+    values: Vec<&'static str>,
+    cap: usize,
+}
+
+impl Completer for Capped {
+    fn complete(&self, line: &str, cursor: usize) -> Completion {
+        let start = line[..cursor].rfind(' ').map_or(0, |index| index + 1);
+        let prefix = &line[start..cursor];
+        let matching: Vec<Candidate> = self
+            .values
+            .iter()
+            .filter(|value| value.starts_with(prefix))
+            .map(|value| Candidate::value(*value))
+            .collect();
+        let incomplete = matching.len() > self.cap;
+        Completion::of(
+            Span::new(start as u32, cursor as u32),
+            matching.into_iter().take(self.cap).collect(),
+        )
+        .incomplete(incomplete)
+    }
+}
+
+/// A completer over a small tree of paths: a word ending in `/` lists what is inside.
+struct Tree;
+
+impl Completer for Tree {
+    fn complete(&self, line: &str, cursor: usize) -> Completion {
+        let start = line[..cursor].rfind(' ').map_or(0, |index| index + 1);
+        let prefix = &line[start..cursor];
+        let entries = if prefix.starts_with("src/") {
+            vec!["src/lib.rs", "src/main.rs"]
+        } else {
+            vec!["src/", "srv/"]
+        };
+        let matching = entries
+            .into_iter()
+            .filter(|entry| entry.starts_with(prefix))
+            .map(Candidate::value)
+            .collect();
+        Completion::of(Span::new(start as u32, cursor as u32), matching)
+    }
+}
+
+fn shown_rows(editor: &Editor) -> Vec<String> {
+    frame_lines(editor).into_iter().skip(1).collect()
+}
+
+#[test]
+fn should_ask_again_when_backspace_widens_the_word() {
+    // v0.7 §40.5, ADR-1228: the set in hand answered a longer word; after Backspace it is not the
+    // answer for the shorter one, and narrowing it would hide candidates the word now matches.
+    let mut editor = guided(Guided {
+        candidates: vec![
+            Candidate::field("cpu"),
+            Candidate::field("cpx"),
+            Candidate::field("cwd"),
+            Candidate::field("command"),
+        ],
+        facts: Vec::new(),
+    });
+    type_text(&mut editor, "where cp");
+    ask(&mut editor);
+    assert!(editor.guidance_visible());
+    editor.feed(key(KeyCode::Backspace));
+    assert_eq!(editor.line(), "where c");
+    let rows = shown_rows(&editor);
+    assert!(
+        editor.guidance_visible()
+            && rows.iter().any(|row| row.contains("cwd"))
+            && rows.iter().any(|row| row.contains("command")),
+        "the region shows what `c` completes to now, not what `cp` did: {rows:#?}"
+    );
+}
+
+#[test]
+fn should_descend_when_tab_meets_a_word_that_is_already_its_lone_candidate() {
+    // ADR-1228: `src/` typed in full is a directory to go into, not a candidate to highlight.
+    let mut editor = guided(Tree);
+    type_text(&mut editor, "ls s");
+    ask(&mut editor);
+    type_text(&mut editor, "c/");
+    assert_eq!(editor.line(), "ls src/");
+    editor.feed(key(KeyCode::Tab));
+    let rows = shown_rows(&editor);
+    assert!(
+        rows.iter().any(|row| row.contains("src/main.rs"))
+            && rows.iter().any(|row| row.contains("src/lib.rs")),
+        "Tab went into `src/` and shows what is inside: {rows:#?}"
+    );
+    assert!(
+        !rows.iter().any(|row| row.starts_with("> ")),
+        "nothing was highlighted instead: {rows:#?}"
+    );
+    assert_eq!(editor.line(), "ls src/");
+}
+
+#[test]
+fn should_never_insert_a_lone_visible_candidate_of_a_partial_set() {
+    // v0.4.1 §36.2, ADR-1228: the set was cut at its cap, so the one candidate left visible after
+    // narrowing is not the only one the word matches — `141` is beyond the cap. Tab must not put
+    // `140` on a `stop process` line.
+    let mut editor = guided(Capped {
+        values: vec!["120", "130", "140", "141"],
+        cap: 3,
+    });
+    type_text(&mut editor, "stop process 1");
+    ask(&mut editor);
+    assert!(editor.guidance_visible());
+    type_text(&mut editor, "4");
+    editor.feed(key(KeyCode::Tab));
+    assert_ne!(
+        editor.line(),
+        "stop process 140",
+        "a lone visible candidate of a partial set is never taken"
+    );
+    let rows = shown_rows(&editor);
+    assert!(
+        rows.iter().any(|row| row.contains("141")),
+        "the word asks again and sees `141`: {rows:#?}"
+    );
 }

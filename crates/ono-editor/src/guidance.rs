@@ -11,8 +11,10 @@
 //! ```
 //!
 //! Typing stays primary: a character that keeps the word being completed narrows the candidates
-//! already in hand — no completer is asked, so nothing is planned or queried per keystroke
-//! (v0.7 §30.2) — and anything that leaves the word makes the guidance stale and hides it. A
+//! already in hand when they are the whole set — no completer is asked, so nothing is planned or
+//! queried per keystroke (v0.7 §30.2). Backspace, or a character typed over a partial set, asks
+//! the completer again, because the set in hand is not the answer for that word (ADR-1228); and
+//! anything that leaves the word makes the guidance stale and hides it. A
 //! candidate is inserted only when it is accepted explicitly; dismissing leaves the line exactly
 //! as it was (§21.2).
 
@@ -140,6 +142,34 @@ impl Guidance {
         }
     }
 
+    /// Whether the guidance still describes the word under `cursor`: the line before the word is
+    /// unchanged, the cursor is inside it, and it has not ended (v0.7 §40.5, §41.2).
+    pub(crate) fn describes(&self, line: &str, cursor: usize) -> bool {
+        if cursor < self.start || line.get(..self.start) != Some(self.head.as_str()) {
+            return false;
+        }
+        line.get(self.start..cursor)
+            .is_some_and(|word| !word.contains(|c: char| c.is_whitespace() || c == '|' || c == ';'))
+    }
+
+    /// Whether the candidates in hand are a partial set, cut off at a cap (v0.4.1 §36.2).
+    pub(crate) fn is_incomplete(&self) -> bool {
+        self.incomplete
+    }
+
+    /// Whether the word under `cursor` is already the one candidate the whole set offers for it:
+    /// Tab then goes into it (`src/`) rather than highlighting it (ADR-1228).
+    pub(crate) fn is_lone_match(&self, line: &str, cursor: usize) -> bool {
+        let Some(word) = line.get(self.start..cursor) else {
+            return false;
+        };
+        !self.incomplete
+            && matches!(self.shown.as_slice(), [only] if self
+                .candidates
+                .get(*only)
+                .is_some_and(|candidate| candidate.text() == word))
+    }
+
     /// Narrows the candidates to those the word now being typed could still become.
     ///
     /// Returns `false` when the guidance has gone stale — the line before the word changed, the
@@ -190,7 +220,9 @@ impl Guidance {
     /// longest prefix the candidates it matches share, when that is longer than the word.
     /// `None` when Tab should step instead.
     pub(crate) fn tab_completion(&self, line: &str, cursor: usize) -> Option<(String, bool)> {
-        if self.selected.is_some() {
+        // A partial set's agreement is not the agreement of every candidate the word matches: one
+        // beyond the cap may differ, so nothing is inserted from it (v0.4.1 §36.2, ADR-1228).
+        if self.selected.is_some() || self.incomplete {
             return None;
         }
         let word = line.get(self.start..cursor)?;
