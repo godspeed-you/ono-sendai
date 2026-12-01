@@ -448,17 +448,35 @@ fn should_keep_a_full_screen_childs_screen_out_of_history() {
     .expect("the fixture is written");
     let mut shell = Shell::start(home.path(), &[], &[("TERM", "xterm-256color")]);
     shell.run(&format!("sh {}", script.display()), "SCREEN-ONLY-TEXT");
-    shell.run("echo after-fullscreen", "\nafter-fullscreen");
+    shell.run("get process 1", "\npid");
     shell.leave();
     let history = std::fs::read_to_string(home.path().join("state/ono/history.jsonl"))
         .expect("the history file");
-    let entry = history
-        .lines()
-        .find(|line| line.contains("fullscreen.sh"))
-        .unwrap_or_else(|| panic!("the statement is in history: {history}"));
+    let entry = |what: &str| -> serde_json::Value {
+        let line = history
+            .lines()
+            .find(|line| line.contains(what))
+            .unwrap_or_else(|| panic!("`{what}` is in history: {history}"));
+        serde_json::from_str(line).expect("a history entry is JSON")
+    };
     assert!(
         !history.contains("SCREEN-ONLY-TEXT"),
-        "no screen the program drew is in history: {entry}"
+        "no screen the program drew is in history: {history}"
+    );
+    // R-REV note (the box "Foreign bytes stay foreign"): the entry of the full-screen program
+    // records what ran and how it ended, and no structured result — no result reference, no
+    // result summary — while a native command's entry beside it carries both (ADR-1194), so the
+    // check would see one taken from the program's screen.
+    let program = entry("fullscreen.sh");
+    assert_eq!(program["status"], 0, "{program}");
+    assert!(
+        program.get("result_ref").is_none() && program.get("result_summary").is_none(),
+        "a full-screen program's screen became a structured result: {program}"
+    );
+    let native = entry("get process 1");
+    assert!(
+        native.get("result_ref").is_some() && native.get("result_summary").is_some(),
+        "a native result is retained, so the absence above means something: {native}"
     );
 }
 

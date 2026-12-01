@@ -755,6 +755,23 @@ fn should_keep_every_meaning_without_colour_or_unicode() {
             "state".to_owned(),
             ono_render::Cell::new("failed").with_token(Token::Danger),
         )]),
+        // And the rest of the host view tree, so "every rich view" is every view.
+        Node::CommandPalette {
+            query: "re".to_owned(),
+            entries: vec!["restart".to_owned(), "reload".to_owned()],
+            selected: Some(1),
+        },
+        Node::LogStream(vec![
+            ono_render::Cell::new("disk full").with_token(Token::Danger),
+        ]),
+        Node::Progress {
+            label: "Applying".to_owned(),
+            done: 1,
+            total: Some(3),
+            elapsed: None,
+        },
+        Node::Split(vec![Node::text(["left pane"]), Node::text(["right pane"])]),
+        Node::StatusLine(ono_render::Cell::new("2 of 9")),
     ];
     let drawn = layout.render_nodes_styled(&nodes, &theme, Presentation::Plain);
     for line in lines.iter().chain(drawn.iter()) {
@@ -777,6 +794,13 @@ fn should_keep_every_meaning_without_colour_or_unicode() {
         "summary  [events]",
         "the events tab",
         "state !! failed",
+        "filter: re",
+        "> reload",
+        "!! disk full",
+        "Applying  1/3",
+        "left pane",
+        "right pane",
+        "2 of 9",
     ] {
         assert!(drawn.contains(meaning), "`{meaning}` is lost:\n{drawn}");
     }
