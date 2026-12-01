@@ -1178,7 +1178,7 @@ fn branch_of(git: &std::path::Path) -> Option<String> {
     let directory = if metadata.is_dir() {
         git.to_path_buf()
     } else {
-        let pointer = std::fs::read_to_string(git).ok()?;
+        let pointer = read_small_file(git)?;
         let target = pointer.trim().strip_prefix("gitdir:")?.trim();
         let target = std::path::Path::new(target);
         if target.is_absolute() {
@@ -1187,7 +1187,7 @@ fn branch_of(git: &std::path::Path) -> Option<String> {
             git.parent()?.join(target)
         }
     };
-    let head = std::fs::read_to_string(directory.join("HEAD")).ok()?;
+    let head = read_small_file(&directory.join("HEAD"))?;
     let head = head.trim();
     match head.strip_prefix("ref: refs/heads/") {
         // A detached HEAD is a commit, and forty hex characters in a prompt is a wall: the
@@ -1199,6 +1199,37 @@ fn branch_of(git: &std::path::Path) -> Option<String> {
             .filter(|short| short.len() == 7),
         Some(branch) => (!branch.is_empty()).then(|| branch.to_owned()),
     }
+}
+
+/// The most a checkout file the prompt reads may hold: a `HEAD` or a `gitdir:` pointer is one
+/// short line, and anything larger is not one.
+const CHECKOUT_FILE_LIMIT: u64 = 4096;
+
+/// `path` as text, when it is a regular file of at most [`CHECKOUT_FILE_LIMIT`] bytes.
+///
+/// The prompt reads these before every line, and an untrusted checkout decides what they are: a
+/// FIFO blocked the open and the read for ever, and a `HEAD` that is `/dev/zero` read without end
+/// (T-REV S1, ADR-1226). The file is opened without blocking, its type is checked on the open
+/// descriptor — so nothing can be swapped in between — and the read stops at the limit.
+fn read_small_file(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(nix::libc::O_NONBLOCK);
+    let file = options.open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > CHECKOUT_FILE_LIMIT {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(CHECKOUT_FILE_LIMIT + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (u64::try_from(text.len()).ok()? <= CHECKOUT_FILE_LIMIT).then_some(text)
 }
 
 /// What the current spatial place adds to the link segment already painted (spec v0.4 §21.2).
