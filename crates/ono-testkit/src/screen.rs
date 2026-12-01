@@ -5,8 +5,10 @@
 //! whether the rows a listing occupied were cleared before the command's output arrived, or whether
 //! a line was overwritten. Those are facts about the screen, so this replays the bytes onto one.
 //! It knows the sequences the shell's editor and renderers use — cursor movement, line and region
-//! clears, carriage return, line feed with scrolling, and auto-wrap — and ignores colour, modes and
-//! operating-system commands, which change nothing a person reads.
+//! clears, carriage return, line feed with scrolling, and auto-wrap — and the ones a multiplexer
+//! redraws with — a scroll region, scrolling within it, inserting and deleting lines and cells, a
+//! saved cursor and reverse index — and ignores colour, modes and operating-system commands, which
+//! change nothing a person reads.
 
 use unicode_width::UnicodeWidthChar;
 
@@ -23,6 +25,11 @@ pub struct Screen {
     scrollback: Vec<String>,
     /// Bytes of an escape sequence not complete yet, carried into the next `feed`.
     partial: String,
+    /// The scroll region's first and last row (`ESC [ top ; bottom r`), the whole screen by default.
+    top: usize,
+    bottom: usize,
+    /// The cursor `ESC 7` saved, for `ESC 8`.
+    saved: (usize, usize),
 }
 
 /// A cell nobody has written, or one a clear emptied.
@@ -43,6 +50,9 @@ impl Screen {
             pending_wrap: false,
             scrollback: Vec::new(),
             partial: String::new(),
+            top: 0,
+            bottom: rows.max(1) - 1,
+            saved: (0, 0),
         }
     }
 
@@ -113,6 +123,8 @@ impl Screen {
         self.columns = columns;
         self.column = self.column.min(columns - 1);
         self.pending_wrap = false;
+        self.top = 0;
+        self.bottom = rows - 1;
     }
 
     /// The visible rows, trailing blanks trimmed, trailing empty rows dropped.
@@ -185,13 +197,32 @@ impl Screen {
 
     fn line_feed(&mut self) {
         self.pending_wrap = false;
-        if self.row + 1 < self.rows {
+        if self.row == self.bottom {
+            self.scroll_up(1);
+        } else if self.row + 1 < self.rows {
             self.row += 1;
-            return;
         }
-        let top = self.cells.remove(0);
-        self.scrollback.push(render(&top));
-        self.cells.push(vec![BLANK; self.columns]);
+    }
+
+    /// Scrolls the region up by `count` lines: its top rows leave it — into the scrollback when the
+    /// region starts at the top of the screen, as a terminal keeps them — and blank rows enter at
+    /// its bottom.
+    fn scroll_up(&mut self, count: usize) {
+        for _ in 0..count.min(self.bottom + 1 - self.top) {
+            let gone = self.cells.remove(self.top);
+            if self.top == 0 {
+                self.scrollback.push(render(&gone));
+            }
+            self.cells.insert(self.bottom, vec![BLANK; self.columns]);
+        }
+    }
+
+    /// Scrolls the region down by `count` lines: blank rows enter at its top.
+    fn scroll_down(&mut self, count: usize) {
+        for _ in 0..count.min(self.bottom + 1 - self.top) {
+            self.cells.remove(self.bottom);
+            self.cells.insert(self.top, vec![BLANK; self.columns]);
+        }
     }
 
     /// Interprets the escape sequence at the start of `chars`; its length, or `None` when it is
@@ -226,6 +257,33 @@ impl Screen {
                 None
             }
             '(' | ')' => chars.get(2).map(|_| 3),
+            '7' => {
+                self.saved = (self.row, self.column);
+                Some(2)
+            }
+            '8' => {
+                (self.row, self.column) = self.saved;
+                self.pending_wrap = false;
+                Some(2)
+            }
+            'M' => {
+                // Reverse index: up a row, or the region down one at its top.
+                if self.row == self.top {
+                    self.scroll_down(1);
+                } else {
+                    self.row = self.row.saturating_sub(1);
+                }
+                Some(2)
+            }
+            'D' => {
+                self.line_feed();
+                Some(2)
+            }
+            'E' => {
+                self.column = 0;
+                self.line_feed();
+                Some(2)
+            }
             _ => Some(2),
         }
     }
@@ -293,6 +351,57 @@ impl Screen {
             'n' if first == 6 => {
                 answers.push_str(&format!("\u{1b}[{};{}R", self.row + 1, self.column + 1));
             }
+            'd' => self.row = (count - 1).min(self.rows - 1),
+            'r' => {
+                let bottom = numbers.get(1).copied().filter(|row| *row > 0);
+                let bottom = bottom.unwrap_or(self.rows).min(self.rows) - 1;
+                let top = count - 1;
+                if top < bottom {
+                    self.top = top;
+                    self.bottom = bottom;
+                } else {
+                    self.top = 0;
+                    self.bottom = self.rows - 1;
+                }
+                self.row = 0;
+                self.column = 0;
+            }
+            'S' => self.scroll_up(count),
+            'T' => self.scroll_down(count),
+            'L' | 'M' if (self.top..=self.bottom).contains(&self.row) => {
+                // Insert or delete lines at the cursor: the rows between it and the region's
+                // bottom move down or up.
+                for _ in 0..count.min(self.bottom + 1 - self.row) {
+                    if command == 'L' {
+                        self.cells.remove(self.bottom);
+                        self.cells.insert(self.row, vec![BLANK; self.columns]);
+                    } else {
+                        self.cells.remove(self.row);
+                        self.cells.insert(self.bottom, vec![BLANK; self.columns]);
+                    }
+                }
+                self.column = 0;
+            }
+            '@' => {
+                let row = &mut self.cells[self.row];
+                for _ in 0..count.min(self.columns - self.column) {
+                    row.pop();
+                    row.insert(self.column, BLANK);
+                }
+            }
+            'P' => {
+                let row = &mut self.cells[self.row];
+                for _ in 0..count.min(self.columns - self.column) {
+                    row.remove(self.column);
+                    row.push(BLANK);
+                }
+            }
+            'X' => {
+                let end = (self.column + count).min(self.columns);
+                for cell in &mut self.cells[self.row][self.column..end] {
+                    *cell = BLANK;
+                }
+            }
             _ => {}
         }
     }
@@ -333,6 +442,48 @@ mod tests {
     fn should_answer_a_cursor_position_question() {
         let mut screen = Screen::new(5, 20);
         assert_eq!(screen.feed("ab\u{1b}[6n"), "\u{1b}[1;3R");
+    }
+
+    #[test]
+    fn should_scroll_only_the_region_a_multiplexer_sets() {
+        // tmux clears below a line by scrolling a region up rather than erasing it.
+        let mut screen = Screen::new(5, 20);
+        screen.feed("> line\r\none\r\ntwo\r\nthree\r\nstatus");
+        screen.feed("\u{1b}[2;4r\u{1b}[3S\u{1b}[1;5r\u{1b}[1;7H");
+        assert_eq!(
+            screen.lines(),
+            vec![
+                "> line".to_owned(),
+                String::new(),
+                String::new(),
+                String::new(),
+                "status".to_owned()
+            ]
+        );
+        assert!(
+            screen.scrollback().is_empty(),
+            "a region below the top keeps nothing"
+        );
+    }
+
+    #[test]
+    fn should_insert_and_delete_lines_and_cells_where_the_cursor_stands() {
+        let mut screen = Screen::new(4, 10);
+        screen.feed("a\r\nb\r\nc\r\nd\u{1b}[2;1H\u{1b}[L");
+        assert_eq!(screen.lines(), vec!["a", "", "b", "c"]);
+        screen.feed("\u{1b}[M\u{1b}[M");
+        assert_eq!(screen.lines(), vec!["a", "c"]);
+        screen.feed("\u{1b}[1;1Hxyz\u{1b}[1;2H\u{1b}[P");
+        assert_eq!(screen.lines()[0], "xz");
+        screen.feed("\u{1b}[@\u{1b}[1X");
+        assert_eq!(screen.lines()[0], "x z");
+    }
+
+    #[test]
+    fn should_return_to_the_saved_cursor_and_index_in_reverse() {
+        let mut screen = Screen::new(3, 10);
+        screen.feed("one\u{1b}7\r\ntwo\u{1b}8!\u{1b}[1;1H\u{1b}Mtop");
+        assert_eq!(screen.lines(), vec!["top", "one!", "two"]);
     }
 
     #[test]
