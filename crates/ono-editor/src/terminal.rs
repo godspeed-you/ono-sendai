@@ -79,6 +79,8 @@ pub enum Input {
     Key(KeyPress),
     /// Text the terminal says was pasted rather than typed.
     Paste(String),
+    /// The terminal changed size: the frame is drawn again for the size it is now (ADR-1233).
+    Resize,
 }
 
 /// Blocks until the terminal reports a key the editor can use, or a bracketed paste.
@@ -95,6 +97,7 @@ pub fn read_input() -> io::Result<Input> {
                 }
             }
             Event::Paste(text) => return Ok(Input::Paste(text)),
+            Event::Resize(..) => return Ok(Input::Resize),
             _ => {}
         }
     }

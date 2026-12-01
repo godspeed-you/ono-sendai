@@ -88,6 +88,33 @@ impl Screen {
         answers
     }
 
+    /// Resizes the screen as a terminal does when its window changes, without reflowing text: a
+    /// screen that gets shorter keeps the cursor's row on it by moving the rows above into the
+    /// scrollback, and drops the rows below the cursor that no longer fit; a narrower one cuts
+    /// every row at its new width.
+    pub fn resize(&mut self, rows: usize, columns: usize) {
+        let rows = rows.max(1);
+        let columns = columns.max(1);
+        if self.row >= rows {
+            let lost = self.row + 1 - rows;
+            for top in self.cells.drain(..lost) {
+                self.scrollback.push(render(&top));
+            }
+            self.row -= lost;
+        }
+        self.cells.truncate(rows);
+        while self.cells.len() < rows {
+            self.cells.push(vec![BLANK; columns]);
+        }
+        for row in &mut self.cells {
+            row.resize(columns, BLANK);
+        }
+        self.rows = rows;
+        self.columns = columns;
+        self.column = self.column.min(columns - 1);
+        self.pending_wrap = false;
+    }
+
     /// The visible rows, trailing blanks trimmed, trailing empty rows dropped.
     #[must_use]
     pub fn lines(&self) -> Vec<String> {

@@ -806,13 +806,32 @@ fn read_line(
     *cursor_reports &= column.is_some();
     let _ = renderer.start_prompt(column);
 
+    // The size the last frame was drawn for, and whether the next input needs a frame at all.
+    let mut drawn_for = None;
+    let mut resized = false;
     loop {
-        let frame = editor.frame(terminal_width(), presentation, theme);
-        let _ = renderer.draw(&frame);
+        // The region is bounded by the terminal as it is now, not as it was when the prompt was
+        // drawn: one sized for a taller window would scroll its own rows, and the line, into the
+        // scrollback (v0.7 §10.5, §45.4; ADR-1233).
+        let size = (terminal_width(), crate::terminal::profile().height());
+        // A resize the frame already fits — one a view handled before the prompt came back —
+        // draws nothing again.
+        if !resized || drawn_for != Some(size) {
+            editor.set_height(size.1);
+            let frame = editor.frame(size.0, presentation, theme);
+            let _ = renderer.draw(&frame);
+            drawn_for = Some(size);
+        }
+        resized = false;
 
         let outcome = match ono_editor::read_input().ok()? {
             ono_editor::Input::Key(key) => editor.feed(key),
             ono_editor::Input::Paste(text) => editor.paste(&text),
+            // Drawn again at the top of the loop, for the size the terminal has now.
+            ono_editor::Input::Resize => {
+                resized = true;
+                continue;
+            }
         };
         match outcome {
             Outcome::Submit(line) => {

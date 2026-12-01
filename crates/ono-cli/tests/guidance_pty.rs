@@ -451,3 +451,36 @@ fn should_state_the_facts_of_what_an_alias_or_a_function_resolves_to() {
     );
     terminal.leave();
 }
+
+#[test]
+fn should_leave_no_guidance_row_in_scrollback_when_the_terminal_shrinks_under_it() {
+    // v0.7 §10.5, §45.4, ADR-1233: the region is bounded by the terminal it is drawn on, and that
+    // is the terminal as it is now — a region sized for thirty rows drawn on ten scrolls its own
+    // rows, and the line being edited, into the scrollback.
+    let (_home, mut terminal) = shell(30, &[]);
+    type_and_settle(&mut terminal, "get process | sort ");
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    assert!(
+        below_cursor(&terminal).len() > 10,
+        "a region taller than the screen will be: {:#?}",
+        below_cursor(&terminal)
+    );
+    terminal.resize(10, 100);
+    terminal.settle(Duration::from_millis(300));
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, ESCAPE);
+    let mark = terminal.mark();
+    terminal.send("\u{15}echo resized\r");
+    assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.ends_with('>')));
+    terminal.settle(Duration::from_millis(200));
+    let history = terminal.screen().history();
+    assert!(
+        !history
+            .iter()
+            .any(|row| row.contains(" field ") || row.contains(" of ") || row.contains("| sort")),
+        "no guidance row and no copy of the edited line is left in scrollback: {history:#?}"
+    );
+    terminal.leave();
+}

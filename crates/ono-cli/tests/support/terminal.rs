@@ -141,6 +141,14 @@ impl Terminal {
         }
     }
 
+    /// Resizes the terminal: the window the program is told about and the screen it draws on.
+    pub fn resize(&mut self, rows: u16, columns: u16) {
+        self.session
+            .resize(WindowSize::new(rows, columns))
+            .expect("the pseudo-terminal resizes");
+        self.screen.resize(usize::from(rows), usize::from(columns));
+    }
+
     /// Sends `bytes` as typed.
     pub fn send(&mut self, bytes: &str) {
         self.session.write_all(bytes.as_bytes()).expect("input");
