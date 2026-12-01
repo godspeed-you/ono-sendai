@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use ono_pipeline::{StreamEvent, ValueStream};
 use ono_render::{
-    Layout, Node, Presentation, PresentationDescriptor, Renderer, Request, Theme, View, ViewFamily,
+    Layout, Node, Presentation, PresentationDescriptor, Renderer, Request, Theme, Token, View,
+    ViewFamily,
 };
 #[cfg(feature = "change")]
 use ono_value::RecordValue;
@@ -122,6 +123,30 @@ impl Sink {
         if lines.is_empty() {
             return;
         }
+        let mut out = std::io::stdout().lock();
+        for line in lines {
+            let _ = writeln!(out, "{line}");
+        }
+        let _ = out.flush();
+    }
+
+    /// Writes one line of presentation metadata after the rows — the retained-result footer of
+    /// ADR-1196 — as the host view tree's status line (ADR-1158), and only at a terminal.
+    ///
+    /// It is never a column and never a value (v0.7 §6.6): a pipe, a file and a script get the
+    /// rows and nothing else (ADR-1159).
+    pub fn write_footer(&self, text: &str) {
+        if !matches!(
+            self.presentation,
+            Presentation::Terminal | Presentation::Plain
+        ) {
+            return;
+        }
+        let lines = Layout::new(self.width).render_nodes_styled(
+            &[Node::status(text, Token::Dim)],
+            &self.theme,
+            self.presentation,
+        );
         let mut out = std::io::stdout().lock();
         for line in lines {
             let _ = writeln!(out, "{line}");

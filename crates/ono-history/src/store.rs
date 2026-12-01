@@ -5,8 +5,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use crate::cursor::Cursor;
-use crate::entry::{Entry, Outcome};
+use crate::entry::{HistoryEntry, Outcome};
 use crate::id::IdSource;
 use crate::policy::Policy;
 
@@ -27,6 +26,12 @@ impl HistoryError {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The kind of I/O failure behind it, so a caller can report it with the matching code.
+    #[must_use]
+    pub fn kind(&self) -> std::io::ErrorKind {
+        self.cause.kind()
     }
 }
 
@@ -53,12 +58,14 @@ impl std::error::Error for HistoryError {
 pub struct History {
     path: PathBuf,
     policy: Policy,
-    entries: Vec<Entry>,
+    entries: Vec<HistoryEntry>,
     ids: IdSource,
     /// How many entries the file already holds, so an ordinary flush appends one line.
     persisted: usize,
     /// Set when trimming dropped an entry the file still holds, forcing a rewrite.
     stale: bool,
+    /// How many lines of the file could not be read when it was opened (v0.7 §42.3).
+    unreadable: usize,
 }
 
 impl History {
@@ -93,14 +100,16 @@ impl History {
         }
 
         let mut entries = Vec::new();
+        let mut unreadable = 0;
         match File::open(path) {
             Ok(file) => {
                 for line in BufReader::new(file).lines().map_while(Result::ok) {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    if let Ok(entry) = serde_json::from_str::<Entry>(&line) {
-                        entries.push(entry);
+                    match serde_json::from_str::<HistoryEntry>(&line) {
+                        Ok(entry) => entries.push(entry),
+                        Err(_) => unreadable += 1,
                     }
                 }
             }
@@ -121,6 +130,7 @@ impl History {
             entries,
             ids: IdSource::new(),
             stale,
+            unreadable,
         })
     }
 
@@ -133,13 +143,13 @@ impl History {
             return None;
         }
         let text = self.policy.redact(command);
-        let previous = self.entries.last().map(Entry::command_text);
+        let previous = self.entries.last().map(HistoryEntry::command_text);
         if self.policy.collapses(previous, &text) {
             return None;
         }
 
         let id = self.ids.next_id();
-        self.entries.push(Entry::new(
+        self.entries.push(HistoryEntry::new(
             id.clone(),
             self.ids.session().to_owned(),
             text,
@@ -164,7 +174,7 @@ impl History {
         duration: Option<std::time::Duration>,
     ) -> String {
         let id = self.ids.next_id();
-        self.entries.push(Entry::attributed(
+        self.entries.push(HistoryEntry::attributed(
             id.clone(),
             self.ids.session().to_owned(),
             package,
@@ -205,8 +215,10 @@ impl History {
         if self.stale {
             let temporary = self.path.with_extension("jsonl.new");
             let mut file = private_file(&temporary).map_err(|cause| fail("write", cause))?;
+            // A rewrite is where the file migrates forward (ADR-1194): every line is written in
+            // the current format, or in its own where a later build wrote it.
             for entry in &self.entries {
-                write_entry(&mut file, entry).map_err(|cause| fail("write", cause))?;
+                write_entry(&mut file, &entry.migrated()).map_err(|cause| fail("write", cause))?;
             }
             file.sync_all().map_err(|cause| fail("write", cause))?;
             drop(file);
@@ -233,25 +245,17 @@ impl History {
 
     /// Everything remembered, oldest first.
     #[must_use]
-    pub fn entries(&self) -> &[Entry] {
+    pub fn entries(&self) -> &[HistoryEntry] {
         &self.entries
     }
 
-    /// A cursor positioned on the line being typed.
-    #[must_use]
-    pub fn cursor(&self) -> Cursor<'_> {
-        Cursor::new(&self.entries)
-    }
-
-    /// The index of the newest entry containing `needle` strictly before `before`.
+    /// How many lines of the file could not be read and were skipped when it was opened.
     ///
-    /// `None` for `before` searches from the newest entry. This is what Ctrl-R repeats against.
+    /// A torn write costs one entry, not the history — and the shell says so rather than losing
+    /// it silently (v0.7 §42.3, §45.6, ADR-1195).
     #[must_use]
-    pub fn search_before(&self, needle: &str, before: Option<usize>) -> Option<usize> {
-        let upper = before.unwrap_or(self.entries.len()).min(self.entries.len());
-        self.entries[..upper]
-            .iter()
-            .rposition(|entry| entry.command_text().contains(needle))
+    pub const fn unreadable(&self) -> usize {
+        self.unreadable
     }
 
     /// The policy in force.
@@ -299,7 +303,7 @@ fn private_directory(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)
 }
 
-fn write_entry(file: &mut File, entry: &Entry) -> std::io::Result<()> {
+fn write_entry(file: &mut File, entry: &HistoryEntry) -> std::io::Result<()> {
     let line = serde_json::to_string(entry)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     file.write_all(line.as_bytes())?;

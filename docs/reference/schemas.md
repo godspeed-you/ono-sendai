@@ -764,6 +764,32 @@ Default view: `count`, `clustered`, `aggregated`
 | `clustered` | `int` | — | required | How many of those a cluster stands for (§8.2). |
 | `aggregated` | `int` | — | required | How many were folded into a coarser node by the zoom level (§8.1). |
 
+## HistoryEntry — `ono.history-entry/1`
+
+One command the shell ran, where it ran, how it ended and what it left — never what it printed.
+
+Identity: `id`
+
+Default view: `at`, `command`, `status`, `duration_ms`
+
+| field | type | unit | presence | meaning |
+|---|---|---|---|---|
+| `format` | `int` | — | nullable | The line format (ADR-1194). Absent on every line written before formats existed, which is format 1; 2 since v0.7. A line of a later format is read as far as it is understood and written back with every key it carried. |
+| `id` | `string` | — | required | A time-ordered UUIDv7, stable across sessions, so a note or a result can refer to the entry. |
+| `at` | `timestamp` | — | required | When the command ran (v0.2 `timestamp`). |
+| `command` | `string` | — | required | The command text as it will be recalled — after the history policy redacted it, never before (spec §17.5, ADR-0262). v0.2 `command_text`. |
+| `cwd` | `path` | — | nullable | Where it ran. Absent for an entry a KUANG/11 package wrote (ADR-1015). |
+| `status` | `int` | — | nullable | The exit status, when the shell waited for the command (v0.2 `exit_status`). |
+| `duration_ms` | `int` | — | nullable | How long it took, in milliseconds (v0.2 `duration`). |
+| `session` | `string` | — | required | The shell session that ran it; with `result_ref` it names a result for good. |
+| `adapters` | `list<string>` | — | nullable | The adapters that shaped its programs, by full id (spec v0.3 §1.62). |
+| `plans` | `list<string>` | — | nullable | The argv each adapter ran, in the order of `adapters`. |
+| `package` | `string` | — | nullable | The KUANG/11 package that wrote the entry, set by the host (ADR-1015); absent for the operator's own. |
+| `context` | `record` | — | nullable | Format 2. A projection of the context the command ran in, never a context record of its own (v0.7 §3.8): `link` (the linked host; absent locally), `place` (the spatial place path, v0.4 §21.1) and `at` (the historical instant the session read, v0.5 §4.6; absent in the present). |
+| `result_ref` | `int` | — | nullable | Format 2. The number of the `ResultRef` the command's last retained result received (ADR-1191). It names a result of `session` and resolves only while that session retains it. |
+| `result_summary` | `record` | — | nullable | Format 2. v0.7 §16.3's `ResultSummary`: `type`, `schema` where the values share one, `count` and `truncated_for_history` (v0.4.1 §24.3). Never a value and never an escape sequence. |
+| `mutations` | `list<record>` | — | nullable | Format 2. v0.2's mutation summary: per operation the command's `ono.action-result/1` records reported, its `operation`, `targets`, `changed` and `failed` counts. |
+
 ## HostEvent — `ono.host-event/1`
 
 One change to one known host, as a live stream emits it.

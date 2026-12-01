@@ -31,15 +31,16 @@
 
 #![forbid(unsafe_code)]
 
-mod cursor;
 mod entry;
 mod id;
 mod policy;
 mod results;
 mod store;
 
-pub use cursor::{Cursor, Direction};
-pub use entry::{Entry, Outcome};
+pub use entry::{ContextSnapshot, HistoryEntry, MutationSummary, Outcome};
 pub use policy::Policy;
-pub use results::{ResultHistory, Retained, RetentionLimits, StoppedBy, value_size};
+pub use results::{
+    Expiry, ResultHistory, ResultRef, ResultState, ResultSummary, Retained, RetentionLimits,
+    Secrecy, SensitiveResults, StoppedBy, Unavailable, value_size,
+};
 pub use store::{History, HistoryError};

@@ -1812,12 +1812,14 @@ const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 /// call in its body through which value text reaches the stream — or, where the boundary is empty,
 /// why no value text does (ADR-1150, ADR-1155). A function missing here, or one that stops making
 /// its call, is a render path around the sanitiser.
-const TERMINAL_WRITERS: [(&str, &str, &str); 33] = [
+const TERMINAL_WRITERS: [(&str, &str, &str); 35] = [
     // The structured diagnostics, notes and notices of the shell (ADR-0015 T1).
     ("crates/ono-cli/src/report.rs", "note", "sanitise("),
     ("crates/ono-cli/src/report.rs", "error", "sanitise("),
     ("crates/ono-cli/src/report.rs", "notice", "sanitise("),
     ("crates/ono-cli/src/report.rs", "diagnostic", "sanitise("),
+    // A warning the shell carries on through (v0.7 §45.6, ADR-1195).
+    ("crates/ono-cli/src/report.rs", "warning", "sanitise("),
     (
         "crates/ono-cli/src/eval/native/external.rs",
         "report_fallback",
@@ -1832,6 +1834,12 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 33] = [
     // (ADR-1150 S6–S8, ADR-1158).
     ("crates/ono-cli/src/sink.rs", "write", "self.render("),
     ("crates/ono-cli/src/sink.rs", "write_text", "Node::text("),
+    // The retained-result footer, a status node of the host view tree (ADR-1196).
+    (
+        "crates/ono-cli/src/sink.rs",
+        "write_footer",
+        "Node::status(",
+    ),
     (
         "crates/ono-cli/src/live.rs",
         "repaint",

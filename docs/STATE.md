@@ -178,13 +178,15 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [t1-history-v070 | 2026-11-30] v0.7 issue #233 (`HistoryEntry` and `ResultRef`: retained
-  results, expiry, summaries) — branch `implementation-v070-history`. Files: `crates/ono-history/`,
-  `crates/ono-command/src/expr.rs`, `crates/ono-cli/src/eval/`, `crates/ono-cli/src/repl.rs`
-  (history open/flush), `docs/contracts/errors.yaml`, `docs/contracts/schemas/history-entry.v1.yaml`,
-  cases 536–541, ADR-1191 … ADR-1200.
-- [perf-274-v070 | 2026-11-30] v0.7: acceptance case 274 (`timeline small`) over its 100 ms budget
-  after #226–#229 — investigation on branch `implementation-v070-render`.
+- [t2-interaction-v070 | 2026-12-01] v0.7 issues #231 (prompt and context surface) and #232
+  (bounded completion and guidance), plus the `@N` expiry follow-up of #233 — branch
+  `implementation-v070-interaction`. Files: `crates/ono-editor/`, `crates/ono-cli/src/{repl,complete}.rs`,
+  `crates/ono-command/src/complete.rs`, `crates/ono-cli/src/spatial/complete.rs`,
+  `crates/ono-cli/src/temporal/session.rs`, cases 526–535, ADR-1199 … ADR-1210.
+- [r-rich-v070 | 2026-12-01] v0.7 issues #230 (rich TTY renderer), #234 (diagnostics), #235
+  (semantic state in results), #237 (KUANG/11 lenses) — branch `implementation-v070-rich`. Files:
+  `crates/ono-render/`, `crates/ono-cli/src/{sink,report,kuang_views}.rs`, the domain render crates,
+  cases 520–525, 542–547, 553–554, ADR-1171 … ADR-1190.
 
 ## What is left, and why
 

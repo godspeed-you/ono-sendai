@@ -1,0 +1,29 @@
+# v0.7 §17.3, §45.7, §46.5 (ADR-1192): an evicted result reference fails with its own error —
+# `result.expired` — as a pipeline source and inside a stage, never as `null` and never as
+# `resolve.target_not_found`, and nothing runs again to answer it. A reference past everything the
+# session produced is `result.not_retained`.
+case: an expired result reference fails explicitly and runs nothing
+timeout: 90
+run: |
+  cd "$(mktemp -d)"
+  produce() { printf "exec:sh -c 'echo ran >> runs.log; echo [%s]' | from json" "$1"; }
+  ono -c "set config limits.history_results = 1; $(produce 1); $(produce 2); @-2 | to json" > source.txt 2>&1
+  [ $? -ne 0 ] && echo "PROVED the source path fails"
+  ono -c "set config limits.history_results = 1; $(produce 3); $(produce 4); let seven = [7]; \$seven | where @-2 == null | to json" > stage.txt 2>&1
+  [ $? -ne 0 ] && echo "PROVED the stage path fails"
+  ono -c "$(produce 5); @-9 | to json" > never.txt 2>&1
+  [ $? -ne 0 ] && echo "PROVED the never-produced reference fails"
+  grep -q 'result.expired' source.txt && echo "PROVED the source path fails result.expired"
+  grep -q 'result.expired' stage.txt && ! grep -q '\[7\]' stage.txt && echo "PROVED the stage path fails result.expired, not null"
+  grep -q 'result.not_retained' never.txt && echo "PROVED a never-produced reference is result.not_retained"
+  if grep -q 'target_not_found' source.txt stage.txt never.txt; then echo "FAILED a lookup miss"; fi
+  [ "$(wc -l < runs.log)" -eq 5 ] && echo "PROVED nothing ran again: five producers, five runs"
+exit: 0
+stdout-contains: PROVED the source path fails
+stdout-contains: PROVED the stage path fails
+stdout-contains: PROVED the never-produced reference fails
+stdout-contains: PROVED the source path fails result.expired
+stdout-contains: PROVED the stage path fails result.expired, not null
+stdout-contains: PROVED a never-produced reference is result.not_retained
+stdout-contains: PROVED nothing ran again
+stdout-not-contains: FAILED

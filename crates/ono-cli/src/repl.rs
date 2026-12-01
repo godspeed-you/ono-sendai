@@ -476,7 +476,12 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     // read the way the terminal's own line discipline reads it, and nothing but the prompt's text
     // is written (v0.7 §4.8, ADR-1144); the loop below asks at every prompt.
 
-    let mut history = open_history(session, options);
+    let mut history = match open_history(session, options, reporter) {
+        Ok(history) => history,
+        Err(status) => return status,
+    };
+    // A flush that failed is reported once, not after every command (ADR-1195).
+    let mut flush_failing = false;
     let mut editor = Editor::new()
         .with_highlighter(ParserHighlighter)
         .with_completer(ShellCompleter::for_session(session));
@@ -577,6 +582,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
 
         let started = std::time::Instant::now();
         let _ = session.take_adaptations();
+        let newest_before = session.result_history().newest();
         let status = run_source(session, &line, reporter);
         // §34.1: "Expensive discovery SHOULD occur asynchronously after prompt availability."
         // The command may have moved the place; what is in the collection it now stands in is
@@ -586,12 +592,27 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
             session.take_adaptations().into_iter().unzip();
 
         if let Some(history) = history.as_mut() {
-            history.record(
-                &line,
-                session.cwd(),
-                HistoryOutcome::new(status, started.elapsed()).adapted_by(adapters, plans),
-            );
-            let _ = history.flush();
+            let outcome = HistoryOutcome::new(status, started.elapsed())
+                .adapted_by(adapters, plans)
+                .with_context(context_snapshot(session));
+            let outcome = with_result(session, newest_before, outcome);
+            history.record(&line, session.cwd(), outcome);
+            match history.flush() {
+                Ok(()) => flush_failing = false,
+                Err(error) => {
+                    if strict_durability(session) {
+                        reporter.error(&history_failure(&error));
+                        return ExitStatus::from_code(EX_IOERR);
+                    }
+                    if !flush_failing {
+                        reporter.warning(&format!(
+                            "{error}; this command was not saved to history, and the shell keeps \
+                             running (v0.7 §45.6)"
+                        ));
+                    }
+                    flush_failing = true;
+                }
+            }
             editor.push_history(line.clone());
         }
 
@@ -1039,17 +1060,131 @@ fn print_startup_horizon(session: &mut Session, reporter: &Reporter) {
     // not answered inside §34's startup target is drawn as still being read, and its answer
     // reaches the session when it arrives (ADR-0982).
     crate::spatial::set_horizon_patience(Some(HORIZON_PATIENCE));
+    // The horizon is the shell's own output, not a command anyone typed: it is retained as `look`
+    // always was, and it carries no footer (ADR-1196).
+    session.set_footer_quiet(true);
     let _ = run_source(session, "look", reporter);
+    session.set_footer_quiet(false);
     crate::spatial::set_horizon_patience(None);
     session.set_status(before);
 }
 
-fn open_history(session: &Session, options: &Options) -> Option<History> {
+/// `EX_IOERR` of `sysexits.h`: what the shell leaves with when history it was told must be durable
+/// cannot be kept (ADR-1195).
+const EX_IOERR: u8 = 74;
+
+/// Whether the user's policy makes a history failure fatal (v0.7 §45.6, ADR-1195).
+fn strict_durability(session: &Session) -> bool {
+    session.settings().flag("history.strict_durability") == Some(true)
+}
+
+/// A history failure as the structured error a strict policy reports it as.
+fn history_failure(error: &ono_history::HistoryError) -> ono_value::ErrorValue {
+    let code = match error.kind() {
+        std::io::ErrorKind::NotFound => ono_core::ErrorCode::IoNotFound,
+        std::io::ErrorKind::NotADirectory | std::io::ErrorKind::IsADirectory => {
+            ono_core::ErrorCode::IoNotDirectory
+        }
+        _ => ono_core::ErrorCode::IoPermissionDenied,
+    };
+    ono_value::ErrorValue::new(code, error.to_string()).with_help(
+        "`history.strict_durability` is on, so the shell does not run commands it cannot record \
+         (v0.7 §45.6, ADR-1195)",
+    )
+}
+
+/// Opens the persistent history, saying what went wrong rather than losing it silently (v0.7
+/// §42.3, §45.6, ADR-1195): unreadable entries are skipped with a warning, and a history that
+/// cannot be opened leaves the session without one — or, under `history.strict_durability`, ends
+/// it with `EX_IOERR`.
+fn open_history(
+    session: &Session,
+    options: &Options,
+    reporter: &Reporter,
+) -> Result<Option<History>, ExitStatus> {
     if options.no_config {
-        return None;
+        return Ok(None);
     }
-    let path = config::history_path(session)?;
-    History::open(&path, Policy::default()).ok()
+    let Some(path) = config::history_path(session) else {
+        return Ok(None);
+    };
+    match History::open(&path, Policy::default()) {
+        Ok(history) => {
+            let skipped = history.unreadable();
+            if skipped > 0 {
+                reporter.warning(&format!(
+                    "{skipped} history {} in {} could not be read and {} skipped; the rest of the \
+                     history is intact",
+                    if skipped == 1 { "entry" } else { "entries" },
+                    path.display(),
+                    if skipped == 1 { "was" } else { "were" },
+                ));
+            }
+            Ok(Some(history))
+        }
+        Err(error) if strict_durability(session) => {
+            reporter.error(&history_failure(&error));
+            Err(ExitStatus::from_code(EX_IOERR))
+        }
+        Err(error) => {
+            reporter.warning(&format!(
+                "{error}; this session's commands will not be remembered (v0.7 §45.6)"
+            ));
+            Ok(None)
+        }
+    }
+}
+
+/// The context the command ran in, projected onto the history entry (v0.2 §20.1, ADR-1194): the
+/// link, the spatial place and the historical instant the prompt shows — the same sources, never a
+/// second context record (v0.7 §3.8).
+fn context_snapshot(session: &Session) -> ono_history::ContextSnapshot {
+    let mut context = ono_history::ContextSnapshot::default();
+    let linked = session.frames().iter().rev().find_map(|frame| {
+        matches!(frame.frame.kind(), ono_command::FrameKind::Link)
+            .then(|| frame.frame.identity().to_string())
+    });
+    #[cfg(feature = "spatial")]
+    let linked = linked.or_else(crate::spatial::host_segment);
+    if let Some(link) = linked {
+        context = context.with_link(link);
+    }
+    if session.settings().flag("spatial.enabled") != Some(false)
+        && let Some(place) = crate::spatial::place_segment()
+    {
+        context = context.with_place(place);
+    }
+    if let Some(at) = crate::temporal::historical_instant() {
+        context = context.with_at(at);
+    }
+    context
+}
+
+/// The reference, summary and mutation summary of the last result the command retained, if it
+/// retained one (ADR-1194). A summary and counts — never a value (v0.7 §16.5).
+fn with_result(
+    session: &Session,
+    newest_before: Option<ono_history::ResultRef>,
+    outcome: HistoryOutcome,
+) -> HistoryOutcome {
+    let results = session.result_history();
+    let Some(reference) = results
+        .newest()
+        .filter(|newest| Some(*newest) != newest_before)
+    else {
+        return outcome;
+    };
+    let state = results.inspect(reference);
+    let Some(summary) = state.summary() else {
+        return outcome;
+    };
+    let mutations = results
+        .resolve(reference)
+        .map(|values| ono_history::MutationSummary::of(values))
+        .unwrap_or_default();
+    outcome
+        .with_result(reference, summary.clone())
+        .with_mutations(mutations)
 }
 
 mod config {

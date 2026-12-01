@@ -786,7 +786,7 @@ impl HostServices for ShellHost {
                 entries.extend(history.entries().iter().cloned());
             }
         }
-        entries.sort_by_key(ono_history::Entry::at);
+        entries.sort_by_key(ono_history::HistoryEntry::at);
         let since = window
             .as_deref()
             .and_then(|window| window.parse::<jiff::SignedDuration>().ok())

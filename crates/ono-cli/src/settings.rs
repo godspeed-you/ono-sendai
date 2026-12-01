@@ -275,6 +275,13 @@ pub const CATALOGUE: &[SettingSpec] = &[
         range: None,
     },
     SettingSpec {
+        key: "render.result_footer",
+        ty: SettingType::Bool,
+        description: "Whether the interactive shell ends a retained result of records with one dim line naming it — `2 Process values  result 17 (@-1)` — at a terminal only; a pipe, a file and a script never get it (v0.7 §38.1, ADR-1196).",
+        default: DefaultValue::Bool(true),
+        range: None,
+    },
+    SettingSpec {
         key: "safety.confirm.remote_destructive",
         ty: SettingType::Bool,
         description: "Whether a destructive command inside a link frame asks first (spec §17.4, §30). Recorded; confirmation is not interactive yet.",
@@ -436,6 +443,20 @@ pub const CATALOGUE: &[SettingSpec] = &[
     // become unlimited because a value failed to parse. `docs/contracts/hardening/limits.yaml` holds
     // the same thirteen rows, and `resource_limits.rs` compares the two in both directions.
     SettingSpec {
+        key: "history.exclude_sensitive_results",
+        ty: SettingType::Bool,
+        description: "Whether a result holding a secret the history policy names is left out of result retention, so `@-N` answers `result.not_retained` for it, rather than kept with the secret redacted (v0.7 §17.4, ADR-1193).",
+        default: DefaultValue::Bool(false),
+        range: None,
+    },
+    SettingSpec {
+        key: "history.strict_durability",
+        ty: SettingType::Bool,
+        description: "Whether a command history that cannot be opened or written ends the interactive shell with status 74 instead of a warning (v0.7 §45.6, ADR-1195).",
+        default: DefaultValue::Bool(false),
+        range: None,
+    },
+    SettingSpec {
         key: "limits.materialize_items",
         ty: SettingType::Int,
         description: "How many values one global operation may hold at once (v0.4.1 §22.2, Appendix A). Zero permits none; it is not unlimited.",
@@ -500,6 +521,16 @@ pub const CATALOGUE: &[SettingSpec] = &[
         range: Some(Range {
             min: 0,
             max: 274877906944,
+        }),
+    },
+    SettingSpec {
+        key: "limits.history_result_age_ms",
+        ty: SettingType::Int,
+        description: "How old a retained result may grow, in milliseconds, before `@-N` answers `result.expired` for it (v0.7 §31.1, ADR-1191). Zero keeps nothing reusable.",
+        default: DefaultValue::Int(86_400_000),
+        range: Some(Range {
+            min: 0,
+            max: 2_592_000_000,
         }),
     },
     SettingSpec {

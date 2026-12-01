@@ -1,0 +1,38 @@
+# v0.7 §42.3, §16.5 (ADR-1194): a history file written before formats existed is read whole, and
+# when the shell next rewrites it — trimming it to its 20 000-entry bound — every line is written
+# forward in format 2 with what it said intact. The new entry carries a result summary and none of
+# the result's values.
+case: an unversioned history file is read and migrated forward, and keeps no result payload
+timeout: 150
+env: TERM=xterm
+env: NO_COLOR=1
+run: |
+  cd "$(mktemp -d)"
+  export XDG_STATE_HOME="$PWD/state"
+  mkdir -p state/ono
+  for i in $(seq 1 20000); do
+    printf '{"id":"h%s","at":"2026-08-27T10:00:00Z","command":"echo old-%s","cwd":"/srv","status":0,"session":"s1"}\n' "$i" "$i"
+  done > state/ono/history.jsonl
+  printf '[{"marker":"PAYLOAD-7f3a"}]' > data.json
+  {
+    sleep 3
+    printf 'exec:cat data.json | from json\n'; sleep 2
+    printf 'exit\n';                       sleep 1
+  } | script --quiet --return --command 'stty rows 30 cols 120 2>/dev/null; ono' /dev/null > terminal.txt 2>&1
+  file=state/ono/history.jsonl
+  [ "$(wc -l < "$file")" -eq 20000 ] && echo "PROVED the file kept its bound"
+  [ "$(grep -c '"format":2' "$file")" -eq 20000 ] && echo "PROVED every line was migrated to format 2"
+  grep -q '"id":"h3",.*"command":"echo old-3","cwd":"/srv","status":0' "$file" && echo "PROVED an old entry kept what it said"
+  # Two new entries — the command and `exit` — so the two oldest were trimmed.
+  ! grep -qE '"id":"h(1|2)"' "$file" && echo "PROVED the oldest entries were the ones trimmed"
+  grep 'from json' "$file" | grep -q '"result_summary":{"type":"map","count":1}' && echo "PROVED the new entry carries a result summary"
+  grep -q 'PAYLOAD-7f3a' "$file" && echo "FAILED a result payload was persisted"
+  grep -q 'PAYLOAD-7f3a' terminal.txt && echo "PROVED the command did show its result"
+exit: 0
+stdout-contains: PROVED the file kept its bound
+stdout-contains: PROVED every line was migrated to format 2
+stdout-contains: PROVED an old entry kept what it said
+stdout-contains: PROVED the oldest entries were the ones trimmed
+stdout-contains: PROVED the new entry carries a result summary
+stdout-contains: PROVED the command did show its result
+stdout-not-contains: FAILED

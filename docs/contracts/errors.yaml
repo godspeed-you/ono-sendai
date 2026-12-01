@@ -1197,6 +1197,28 @@ errors:
       v0.6 §2.11 and §27.2: a plan involving a filesystem, a service manager and a remote call is
       a ChangeSet, not a transaction, even where each domain has recovery actions. §27.3 makes
       generic distributed two-phase commit an explicit non-goal.
+  # --- result references, v0.7 §17.3 and §45.7 (ADR-1132, ADR-1192) ------------------------
+  # A `ResultRef` that no longer answers fails explicitly: never `null`, never another result's
+  # values, never a re-run of the command that produced it. E20 is the lowest free family.
+  - code: Ono-Sendai-E2001
+    name: result.expired
+    kind: resolution
+    summary: The result this reference names was retained once and has expired.
+    help: >-
+      Result history is a bounded cache (v0.4.1 §24.2): a result leaves it when
+      `limits.history_results`, `limits.history_bytes_total` or `limits.history_result_age_ms` is
+      reached, and the metadata names which. Nothing was run again to answer it (v0.7 §17.3) —
+      run the command again yourself if you want its current answer, or raise the limit
+      deliberately for next time.
+  - code: Ono-Sendai-E2002
+    name: result.not_retained
+    kind: resolution
+    summary: No retained result answers to this reference.
+    help: >-
+      Either no command of this session produced a result that far back, or the result was
+      withheld from retention because it held a secret the history policy names
+      (`history.exclude_sensitive_results` is `true`, v0.7 §17.4); the metadata says which. `@-1` is
+      the newest result that had values.
   # --- KUANG/11, spec §31.79 (folded into the global model by ADR-0108) ---------------------
   - code: Ono-Sendai-K11001
     name: package.invalid

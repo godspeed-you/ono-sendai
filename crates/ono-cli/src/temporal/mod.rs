@@ -20,7 +20,7 @@ pub mod session;
 pub mod views;
 
 pub use events::{ActionLifecycle, ingest_changes, ingest_provider_events};
-pub use prompt::{marker_segments, temporal_segments};
+pub use prompt::{historical_instant, marker_segments, temporal_segments};
 pub use recorder::{GetRecorder, RemoveTemporalHistory, StartRecorder, StopRecorder};
 pub use session::{TemporalState, TemporalStep, temporal_session};
 pub use views::{Changes, FindEvent, InspectEvent, Timeline, Why};

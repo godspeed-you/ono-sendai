@@ -624,7 +624,8 @@ fn should_stop_retaining_a_result_at_its_configured_byte_ceiling() {
 #[test]
 fn should_evict_the_oldest_retained_result_when_the_total_history_ceiling_is_reached() {
     // §24.2 rule 4, from outside: with two slots and three results, `@-3` is gone and `@-1` is
-    // the newest. History evicting is never an error, so the run succeeds throughout.
+    // the newest. History evicting is never an error, so the run succeeds throughout; reaching
+    // for the evicted result is, and v0.7 §17.3 makes it the expiry error (ADR-1192).
     let dir = scratch();
     dir.write("ono/config.ono", "set config limits.history_results = 2\n");
     let run = run(
@@ -642,8 +643,9 @@ fn should_evict_the_oldest_retained_result_when_the_total_history_ceiling_is_rea
         "`@-1` is the newest of the two retained results: {printed:?}"
     );
     assert!(
-        printed.contains("resolve.target_not_found"),
-        "§24.2: the oldest was evicted, so `@-3` names nothing: {printed:?}"
+        printed.contains("result.expired"),
+        "§24.2: the oldest was evicted, so `@-3` has expired — and says so (v0.7 §17.3, \
+         ADR-1192): {printed:?}"
     );
 }
 

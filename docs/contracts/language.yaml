@@ -231,7 +231,7 @@ variables:
       order is fixed and inspectable through `explain` (ADR-0009).
 current_value:
   - {token: "@",   doc: "The item bound by the enclosing block (spec §19.4), or the interactive selection at the prompt (spec §6.4)."}
-  - {token: "@-N", doc: "The Nth previous pipeline result. `@-1` is the previous one."}
+  - {token: "@-N", doc: "The Nth previous retained pipeline result, resolved to its result reference when evaluated (ADR-1132). `@-1` is the previous one. A result that has expired fails `result.expired`; one withheld as sensitive or never produced fails `result.not_retained` — never `null`, and nothing runs again (v0.7 §17.3, ADR-1192)."}
   - {token: "@N",  doc: "Item N of the current result."}
 
 namespaces:

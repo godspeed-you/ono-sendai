@@ -38,6 +38,13 @@ pub fn marker_segments() -> Option<(String, String)> {
     temporal_segments()
 }
 
+/// The historical instant the session reads, or `None` in the present (v0.5 §4.6) — what a history
+/// entry's context projection records (ADR-1194).
+#[must_use]
+pub fn historical_instant() -> Option<jiff::Timestamp> {
+    super::session::coordinate().instant()
+}
+
 /// `@12:07:14` — the wall clock of the coordinate, in the session's zone (§25.3).
 fn clock_of(instant: jiff::Timestamp) -> String {
     let zoned = jiff::Zoned::new(instant, TimeZone::system());

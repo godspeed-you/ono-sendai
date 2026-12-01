@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use ono_core::ExitStatus;
-use ono_history::{Direction, History, Outcome, Policy};
+use ono_history::{History, Outcome, Policy};
 use ono_testkit::scratch;
 
 fn history_at(path: &Path) -> History {
@@ -199,57 +199,6 @@ fn should_keep_the_file_bounded_and_keep_the_newest_when_it_reaches_its_limit() 
     assert_eq!(reopened.entries().len(), 10);
     assert_eq!(reopened.entries()[9].command_text(), "echo 99");
     assert_eq!(reopened.entries()[0].command_text(), "echo 90");
-}
-
-#[test]
-fn should_walk_backwards_and_forwards_through_what_was_run_when_recalled() {
-    let dir = scratch();
-    let mut history = history_at(&dir.path().join("history.jsonl"));
-    for text in ["one", "two", "three"] {
-        record(&mut history, text);
-    }
-    let mut cursor = history.cursor();
-    assert_eq!(cursor.step(Direction::Older), Some("three"));
-    assert_eq!(cursor.step(Direction::Older), Some("two"));
-    assert_eq!(cursor.step(Direction::Older), Some("one"));
-    assert_eq!(
-        cursor.step(Direction::Older),
-        None,
-        "the start is not a wrap"
-    );
-    assert_eq!(cursor.step(Direction::Newer), Some("two"));
-    assert_eq!(cursor.step(Direction::Newer), Some("three"));
-    assert_eq!(
-        cursor.step(Direction::Newer),
-        None,
-        "past the newest is the live line"
-    );
-}
-
-#[test]
-fn should_recall_only_what_starts_with_the_typed_prefix_when_one_is_given() {
-    let dir = scratch();
-    let mut history = history_at(&dir.path().join("history.jsonl"));
-    for text in ["get process", "cd /etc", "get service nginx", "ls"] {
-        record(&mut history, text);
-    }
-    let mut cursor = history.cursor().with_prefix("get ");
-    assert_eq!(cursor.step(Direction::Older), Some("get service nginx"));
-    assert_eq!(cursor.step(Direction::Older), Some("get process"));
-    assert_eq!(cursor.step(Direction::Older), None);
-}
-
-#[test]
-fn should_find_the_most_recent_match_anywhere_in_the_line_when_searched() {
-    let dir = scratch();
-    let mut history = history_at(&dir.path().join("history.jsonl"));
-    for text in ["get process", "systemctl status nginx", "get service nginx"] {
-        record(&mut history, text);
-    }
-    assert_eq!(history.search_before("nginx", None), Some(2));
-    assert_eq!(history.search_before("nginx", Some(2)), Some(1));
-    assert_eq!(history.search_before("nginx", Some(1)), None);
-    assert_eq!(history.search_before("no-such-thing", None), None);
 }
 
 #[test]
@@ -472,4 +421,200 @@ fn should_redact_a_packages_entry_before_writing_it() {
     let written = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(!written.contains("hunter2"), "{written:?}");
     assert!(written.contains("prod"), "the rest survives: {written:?}");
+}
+
+// --- format 2: the additive, versioned fields of v0.7 §16.2 and §42.3 (ADR-1194) --------------
+
+/// Every shape a line has had since phase A, none of them carrying a format version.
+const FORMAT_ONE: &str = concat!(
+    "{\"id\":\"h1\",\"at\":\"2026-08-27T10:00:00Z\",\"command\":\"ls\",\"session\":\"s1\"}\n",
+    "{\"id\":\"h2\",\"at\":\"2026-08-28T10:00:00Z\",\"command\":\"get process\",\"cwd\":\"/srv\",",
+    "\"status\":0,\"duration_ms\":12,\"session\":\"s1\"}\n",
+    "{\"id\":\"h3\",\"at\":\"2026-08-29T10:00:00Z\",\"command\":\"ip addr\",\"cwd\":\"/\",",
+    "\"status\":0,\"duration_ms\":3,\"session\":\"s2\",\"adapters\":[\"ono.iproute2.addr\"],",
+    "\"plans\":[\"ip -json addr\"]}\n",
+    "{\"id\":\"h4\",\"at\":\"2026-09-03T10:00:00Z\",\"command\":\"note\",\"status\":0,",
+    "\"session\":\"s3\",\"package\":\"dev.example.echo\"}\n",
+);
+
+#[test]
+fn should_read_every_earlier_history_line_into_a_history_entry() {
+    // v0.7 §3.9, §16.1, §42.3: the record evolves; every line an earlier build wrote reads as a
+    // `HistoryEntry` with what it said intact and the additive fields absent.
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    std::fs::write(&path, FORMAT_ONE).expect("an earlier build's file");
+    let history = history_at(&path);
+    let entries: Vec<&ono_history::HistoryEntry> = history.entries().iter().collect();
+    assert_eq!(entries.len(), 4, "every earlier line is read");
+    assert!(
+        entries.iter().all(|entry| entry.format() == 1),
+        "a line without a version is format 1"
+    );
+    assert_eq!(entries[1].cwd(), Some(Path::new("/srv")));
+    assert_eq!(entries[1].exit_status(), Some(ExitStatus::SUCCESS));
+    assert_eq!(entries[1].duration(), Some(Duration::from_millis(12)));
+    assert_eq!(entries[2].adapters(), ["ono.iproute2.addr".to_owned()]);
+    assert_eq!(entries[3].package(), Some("dev.example.echo"));
+    for entry in entries {
+        assert!(entry.context().is_none() && entry.result_ref().is_none());
+        assert!(entry.result_summary().is_none() && entry.mutations().is_empty());
+    }
+}
+
+#[test]
+fn should_migrate_an_unversioned_history_file() {
+    // §42.3: forward-migratable. Reading is the migration; a rewrite writes every line in the
+    // current format and loses nothing an earlier line said.
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    std::fs::write(&path, FORMAT_ONE).expect("an earlier build's file");
+    let mut history = History::open(&path, Policy::default().max_entries(4)).expect("open");
+    record(&mut history, "get service");
+    history.flush().expect("a trimmed history is rewritten");
+
+    let text = std::fs::read_to_string(&path).expect("read");
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("every line is JSON"))
+        .collect();
+    assert_eq!(lines.len(), 4, "trimmed to the limit");
+    assert!(
+        lines.iter().all(|line| line["format"] == 2),
+        "every rewritten line carries the current format: {text}"
+    );
+    assert_eq!(
+        lines[0]["id"], "h2",
+        "the oldest went, the rest kept their identity"
+    );
+    assert_eq!(lines[0]["duration_ms"], 12);
+    assert_eq!(lines[1]["plans"][0], "ip -json addr");
+    assert_eq!(lines[2]["package"], "dev.example.echo");
+    assert_eq!(lines[3]["command"], "get service");
+}
+
+#[test]
+fn should_keep_a_newer_format_s_keys_when_rewriting() {
+    // A later build's line is read as far as this one understands it, and written back whole:
+    // a downgrade never strips what a later build recorded (ADR-1194).
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    std::fs::write(
+        &path,
+        "{\"id\":\"h0\",\"at\":\"2026-01-01T10:00:00Z\",\"command\":\"old\",\"session\":\"s0\"}\n\
+         {\"format\":9,\"id\":\"h9\",\"at\":\"2027-01-01T10:00:00Z\",\"command\":\"ls\",\
+         \"session\":\"s9\",\"diagnostics\":[{\"code\":\"x\"}]}\n",
+    )
+    .expect("an earlier line and a later build's line");
+    let mut history = History::open(&path, Policy::default().max_entries(3)).expect("open");
+    assert_eq!(history.entries()[1].command_text(), "ls");
+    record(&mut history, "one");
+    record(&mut history, "two");
+    history.flush().expect("a trim rewrites the file");
+
+    let text = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        !text.contains("\"h0\""),
+        "the oldest entry was trimmed: {text}"
+    );
+    let kept = text
+        .lines()
+        .find(|line| line.contains("\"h9\""))
+        .expect("the later build's entry survives the rewrite");
+    let kept: serde_json::Value = serde_json::from_str(kept).expect("JSON");
+    assert_eq!(kept["format"], 9, "its format is not downgraded");
+    assert_eq!(
+        kept["diagnostics"][0]["code"], "x",
+        "a key this build does not know is written back unchanged"
+    );
+}
+
+#[test]
+fn should_record_the_context_result_and_mutations_of_a_command() {
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    let reference = ono_history::ResultRef::from_number(17).expect("a result number");
+    let summary = {
+        let mut results = ono_history::ResultHistory::new(ono_history::RetentionLimits::default());
+        let retained = results.retain(&[ono_value::Value::Int(1), ono_value::Value::Int(2)]);
+        results
+            .inspect(retained.reference().expect("numbered"))
+            .summary()
+            .cloned()
+            .expect("a summary")
+    };
+    {
+        let mut history = history_at(&path);
+        history.record(
+            "get process | where cpu > 20",
+            Path::new("/srv"),
+            Outcome::new(ExitStatus::SUCCESS, Duration::from_millis(3))
+                .with_context(
+                    ono_history::ContextSnapshot::default()
+                        .with_link("prod-eu-1")
+                        .with_place("prod-eu-1/service/nginx"),
+                )
+                .with_result(reference, summary)
+                .with_mutations(vec![ono_history::MutationSummary::new(
+                    "ono.service.restart",
+                    2,
+                    1,
+                    0,
+                )]),
+        );
+        history.flush().expect("write");
+    }
+    let reopened = history_at(&path);
+    let entry = &reopened.entries()[0];
+    assert_eq!(
+        entry.format(),
+        2,
+        "a new entry is written in the current format"
+    );
+    let context = entry.context().expect("the context projection");
+    assert_eq!(context.link(), Some("prod-eu-1"));
+    assert_eq!(context.place(), Some("prod-eu-1/service/nginx"));
+    assert_eq!(context.at(), None, "the present has no historical marker");
+    assert_eq!(entry.result_ref(), Some(reference));
+    let summary = entry.result_summary().expect("the result summary");
+    assert_eq!((summary.type_name(), summary.count()), ("int", Some(2)));
+    assert_eq!(entry.mutations()[0].operation(), "ono.service.restart");
+    assert_eq!(entry.mutations()[0].changed(), 1);
+}
+
+#[test]
+fn should_keep_an_entry_whose_optional_field_is_corrupt() {
+    // §42.3: a corrupt optional field costs the field, not the command.
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    std::fs::write(
+        &path,
+        "{\"format\":2,\"id\":\"h1\",\"at\":\"2026-11-30T10:00:00Z\",\"command\":\"ls\",\
+         \"session\":\"s1\",\"result_summary\":5,\"context\":[1],\"result_ref\":\"x\",\
+         \"mutations\":{}}\n",
+    )
+    .expect("a line with corrupt optional fields");
+    let history = history_at(&path);
+    assert_eq!(history.unreadable(), 0, "the line was read");
+    let entry = &history.entries()[0];
+    assert_eq!(entry.command_text(), "ls");
+    assert!(entry.result_summary().is_none() && entry.context().is_none());
+    assert!(entry.result_ref().is_none() && entry.mutations().is_empty());
+}
+
+#[test]
+fn should_count_the_lines_it_could_not_read() {
+    // v0.7 §42.3 and §45.6: the shell warns about what it skipped, so it has to know.
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    std::fs::write(
+        &path,
+        "{\"id\":\"h1\",\"at\":\"2026-11-30T10:00:00Z\",\"command\":\"ls\",\"session\":\"s\"}\n\
+         {\"this is not\": \n\
+         not json at all\n",
+    )
+    .expect("a torn file");
+    let history = history_at(&path);
+    assert_eq!(history.entries().len(), 1);
+    assert_eq!(history.unreadable(), 2);
 }

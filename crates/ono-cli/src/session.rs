@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use ono_core::ExitStatus;
+use ono_core::{ErrorCode, ExitStatus};
 use ono_pipeline::Budget;
 use ono_process::Executor;
 use ono_provider_api::ProviderRegistry;
@@ -137,6 +137,7 @@ impl JobSnapshot {
             presentation: PresentationState {
                 settings: self.settings,
                 theme: self.theme,
+                footer_quiet: false,
             },
         }
     }
@@ -191,14 +192,6 @@ pub enum Definition {
 /// for it forever.
 #[cfg(feature = "remote")]
 pub(crate) const AGENT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// The deepest `@-N` the language admits, whatever the configured retention is.
-///
-/// v0.4.1 §55.1 makes the retained count configurable through `limits.history_results`, so the
-/// number of slots is no longer a constant. This one bounds how far a *reference* may reach when
-/// the scope is built, which has to be a compile-time figure and is the largest the setting's
-/// range permits nothing beyond: a `@-N` past what is retained answers nothing, as it always did.
-pub const DEEPEST_REFERENCE: u32 = 4096;
 
 /// Everything a running shell knows.
 /// Everything a running shell knows.
@@ -367,6 +360,9 @@ struct PresentationState {
     /// The theme every renderer paints with, resolved once configuration has been read
     /// (spec §44, §30; ADR-0332).
     theme: std::sync::Arc<ono_render::Theme>,
+    /// Set while the shell draws output of its own — the startup horizon — that no user typed, so
+    /// the retained-result footer stays off it (v0.7 §44.2, ADR-1196).
+    footer_quiet: bool,
 }
 
 /// One remote link the session knows: a definition, established or not (spec §21.1, ADR-0103).
@@ -861,13 +857,15 @@ impl ResultHistoryState {
         // out of history is the one that keeps it out of what `@-1` replays, or the shell would
         // redact the command that read a token and keep the token (spec §17.5, ADR-0262). It runs
         // inside retention, so only what is kept pays for it.
-        let policy = redaction_policy();
-        self.results.retain_mapped(values, |value| {
-            value.map_text(&|text| {
-                let redacted = policy.redact(text);
-                (redacted != text).then(|| std::sync::Arc::from(redacted.as_str()))
-            })
-        })
+        // v0.7 §17.4, ADR-1193: under `history.exclude_sensitive_results` a result holding a
+        // secret the policy names is withheld rather than kept redacted.
+        let sensitive = if settings.flag("history.exclude_sensitive_results") == Some(true) {
+            ono_history::SensitiveResults::Exclude
+        } else {
+            ono_history::SensitiveResults::Redact
+        };
+        self.results
+            .retain_with(values, redaction_policy(), sensitive)
     }
 
     /// Narrows the four retention dimensions to what the settings declare (v0.4.1 §24.1, §55.1).
@@ -878,6 +876,7 @@ impl ResultHistoryState {
             items_per_result: limits.items_per_result,
             bytes_per_result: limits.bytes_per_result,
             bytes_total: limits.bytes_total,
+            max_age: limits.max_age,
         });
     }
 }
@@ -974,6 +973,7 @@ impl Session {
             presentation: PresentationState {
                 settings: crate::settings::Settings::new(),
                 theme: std::sync::Arc::new(ono_render::Theme::default()),
+                footer_quiet: false,
             },
         }
     }
@@ -1087,6 +1087,18 @@ impl Session {
     /// The configuration settings, for a layer that sets one.
     pub fn settings_mut(&mut self) -> &mut crate::settings::Settings {
         &mut self.presentation.settings
+    }
+
+    /// Keeps the retained-result footer off output the shell draws of its own accord, such as the
+    /// startup horizon (v0.7 §44.2, ADR-1196).
+    pub fn set_footer_quiet(&mut self, quiet: bool) {
+        self.presentation.footer_quiet = quiet;
+    }
+
+    /// Whether the retained-result footer is held back right now.
+    #[must_use]
+    pub const fn footer_quiet(&self) -> bool {
+        self.presentation.footer_quiet
     }
 
     /// The theme every renderer paints with (spec §44).
@@ -1730,17 +1742,55 @@ impl Session {
         self.history.retain(values, &self.presentation.settings)
     }
 
+    /// The values `@-back` names, resolved to the `ResultRef` it stands for (ADR-1132, ADR-1192):
+    /// the retained values, shared rather than copied, or the error that says why there are none.
+    ///
+    /// # Errors
+    ///
+    /// `result.expired` for a result that was retained and has gone, `result.not_retained` for
+    /// one that was withheld or never produced. Nothing is run again to answer (v0.7 §17.3).
+    pub fn resolve_previous(&self, back: u32) -> Result<std::sync::Arc<[Value]>, ErrorValue> {
+        let results = &self.history.results;
+        let written = format!("@-{back}");
+        let Some(reference) = results.relative(back) else {
+            let produced = results.newest().map_or(0, ono_history::ResultRef::number);
+            let message = if produced == 0 {
+                format!("`{written}` names no result: this session has retained none yet")
+            } else {
+                format!(
+                    "`{written}` names no result: this session has produced {produced} \
+                     result{}",
+                    if produced == 1 { "" } else { "s" }
+                )
+            };
+            return Err(ErrorValue::new(ErrorCode::ResultNotRetained, message)
+                .with_help("`@-1` is the newest result that had values (v0.2 §20.2, ADR-1192)")
+                .with_metadata("written", Value::string(&written))
+                .with_metadata("reason", Value::string("never_produced")));
+        };
+        results
+            .resolve(reference)
+            .map(std::sync::Arc::clone)
+            .map_err(|unavailable| unavailable_result(&written, &unavailable))
+    }
+
     /// The `n`th previous result, `1` for the most recent (spec §6.4 `@-1`).
     #[must_use]
     pub fn previous_result(&self, n: u32) -> Option<&[Value]> {
-        self.history.results.previous(n)
+        let reference = self.history.results.relative(n)?;
+        self.history
+            .results
+            .resolve(reference)
+            .ok()
+            .map(|values| &values[..])
     }
 
     /// What retaining the `n`th previous result did, so an inspection can say it is partial
     /// (v0.4.1 §24.3).
     #[must_use]
     pub fn previous_result_retention(&self, n: u32) -> Option<ono_history::Retained> {
-        self.history.results.retention_of(n)
+        let reference = self.history.results.relative(n)?;
+        self.history.results.retention_of(reference)
     }
 
     /// The retained result history, for a diagnostic that reports what it holds.
@@ -2531,6 +2581,97 @@ pub fn probe_version(executable: &std::path::Path, argv: &[String]) -> Option<St
 fn redaction_policy() -> &'static ono_history::Policy {
     static POLICY: std::sync::OnceLock<ono_history::Policy> = std::sync::OnceLock::new();
     POLICY.get_or_init(ono_history::Policy::default)
+}
+
+/// The error for a reference that does not answer (v0.7 §17.3, §45.7, ADR-1192): which result it
+/// named, what it was where that is remembered, and why it is gone — never a value it held.
+fn unavailable_result(written: &str, unavailable: &ono_history::Unavailable) -> ErrorValue {
+    use ono_history::{Expiry, Unavailable};
+    let described = |reference: ono_history::ResultRef,
+                     summary: Option<&ono_history::ResultSummary>| match summary
+        .and_then(|summary| Some((summary.count()?, summary.type_name())))
+    {
+        Some((count, type_name)) => format!(
+            "{reference} ({count} {type_name} value{})",
+            if count == 1 { "" } else { "s" }
+        ),
+        None => reference.to_string(),
+    };
+    let with_summary = |error: ErrorValue,
+                        reference: ono_history::ResultRef,
+                        summary: Option<&ono_history::ResultSummary>| {
+        let mut error = error
+            .with_metadata("written", Value::string(written))
+            .with_metadata("reference", Value::Int(i128::from(reference.number())));
+        if let Some(summary) = summary {
+            error = error.with_metadata("type", Value::string(summary.type_name()));
+            if let Some(count) = summary.count() {
+                error = error.with_metadata("count", Value::Int(i128::from(count)));
+            }
+        }
+        error
+    };
+    match unavailable {
+        Unavailable::Expired {
+            reference,
+            expiry,
+            summary,
+        } => {
+            let (reason, because) = match expiry {
+                Expiry::Count => ("count", "evicted to keep `limits.history_results`"),
+                Expiry::Bytes => ("bytes", "evicted to keep `limits.history_bytes_total`"),
+                Expiry::Age => ("age", "older than `limits.history_result_age_ms`"),
+                Expiry::Forgotten => ("forgotten", "evicted from result history"),
+            };
+            let mut error = with_summary(
+                ErrorValue::new(
+                    ErrorCode::ResultExpired,
+                    format!(
+                        "`{written}` names {}, which has expired: {because}",
+                        described(*reference, summary.as_ref())
+                    ),
+                ),
+                *reference,
+                summary.as_ref(),
+            )
+            .with_metadata("reason", Value::string(reason))
+            .with_help(
+                "nothing was run again to answer it (v0.7 §17.3); run the command again for its \
+                 current answer, or raise the limit deliberately",
+            );
+            if let Some(setting) = expiry.setting() {
+                error = error.with_metadata("setting", Value::string(setting));
+            }
+            error
+        }
+        Unavailable::Withheld { reference, summary } => with_summary(
+            ErrorValue::new(
+                ErrorCode::ResultNotRetained,
+                format!(
+                    "`{written}` names {}, which was withheld from result history because it \
+                     holds a secret the history policy names",
+                    described(*reference, Some(summary))
+                ),
+            ),
+            *reference,
+            Some(summary),
+        )
+        .with_metadata("reason", Value::string("withheld"))
+        .with_metadata(
+            "setting",
+            Value::string("history.exclude_sensitive_results"),
+        )
+        .with_help("`history.exclude_sensitive_results` is `true` (v0.7 §17.4, ADR-1193)"),
+        Unavailable::NeverRetained { reference } => with_summary(
+            ErrorValue::new(
+                ErrorCode::ResultNotRetained,
+                format!("`{written}` names {reference}, which no command has produced"),
+            ),
+            *reference,
+            None,
+        )
+        .with_metadata("reason", Value::string("never_produced")),
+    }
 }
 
 /// Records the kind of *place* a contributed target answers with (spec v0.4 §36.1, ADR-0584).

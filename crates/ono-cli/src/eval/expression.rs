@@ -143,21 +143,12 @@ pub fn eval_expr(session: &mut Session, expression: &Expr, source: &str) -> Eval
             // Spec §20.2: previous structured results are reusable without screen scraping. A
             // list splices when it starts a pipeline (ADR-0019), so `@-1 | where …` streams the
             // retained rows.
+            // A reference that does not answer fails with its own error — expired, withheld or
+            // never produced — and nothing runs again to answer it (v0.7 §17.3, ADR-1192).
             ono_parser::CurrentSelector::Previous(n) => session
-                .previous_result(n)
-                .map(|values| Value::list(values.to_vec()))
-                .ok_or_else(|| {
-                    Flow::Failed(
-                        ErrorValue::new(
-                            ErrorCode::ResolveTargetNotFound,
-                            format!("no result to reuse at {}", current.span),
-                        )
-                        .with_help(
-                            "`@-1` names the previous pipeline's values (spec §20.2), \
-                                    and nothing has produced any yet",
-                        ),
-                    )
-                }),
+                .resolve_previous(n)
+                .map(Value::List)
+                .map_err(Flow::Failed),
             ono_parser::CurrentSelector::Item(n) => session
                 .previous_result(1)
                 .and_then(|values| values.get(n.checked_sub(1)? as usize))

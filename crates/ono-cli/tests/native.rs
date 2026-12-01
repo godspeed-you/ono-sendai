@@ -466,8 +466,9 @@ fn should_evict_the_oldest_retained_result_when_the_seventeenth_arrives() {
         evicted.output()
     );
     assert!(
-        evicted.stderr().contains("Ono-Sendai-E0102"),
-        "spec §43: a result that is no longer retained is a structured refusal, got {:?}",
+        evicted.stderr().contains("Ono-Sendai-E2001"),
+        "spec §43: a result that is no longer retained is a structured refusal — v0.7 §17.3's \
+         explicit expiry error, `result.expired` (ADR-1192) — got {:?}",
         evicted.stderr()
     );
 }
