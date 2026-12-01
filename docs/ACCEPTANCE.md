@@ -3992,73 +3992,75 @@ Conventions this subsection relies on:
 
 - [ ] **Local and remote are told apart.** The prompt distinguishes a linked host from local
       operation with and without colour; the full identity is one inspection away (§11.6, §24.4,
-      §47 Context, #231) — crates/ono-cli/tests/prompt_context.rs::should_tell_a_remote_link_from_local_without_colour,
-      case 526-prompt-names-local-and-remote.
+      §47 Context, #231) — `crates/ono-cli/tests/prompt_context.rs::should_tell_a_remote_link_from_local_without_colour`,
+      case `526-prompt-names-local-and-remote`.
 - [ ] **`[PAST]` and `[PAST?]` stay distinct.** In historical context the prompt shows the v0.5
       marker taken from `TemporalContext::prompt_marker()` for as long as the context is active,
       never collapses `[PAST?]` into `[PAST]`, and reads a poisoned temporal lock as `[PAST?]`,
       never as the present (§11.3, §25.1, ADR-1136, #231) —
-      crates/ono-cli/tests/prompt_context.rs::should_keep_past_uncertain_distinct_from_past,
-      case 527-prompt-past-and-past-uncertain.
+      `crates/ono-cli/tests/prompt_context.rs::should_keep_past_uncertain_distinct_from_past`,
+      `crates/ono-cli/src/temporal/session.rs::should_read_a_poisoned_coordinate_as_uncertain_never_as_the_present`,
+      case `527-prompt-past-and-past-uncertain`.
 - [ ] **Spatial place, trail and jobs are projected, bounded.** The place appears as v0.4 spells it,
       a trail only if it stays bounded, and `+N` counts every job including native background
       pipelines (§10.3, §18.6, §24.1, §24.3, ADR-1136, #231) —
-      crates/ono-cli/tests/prompt_context.rs::should_count_every_job_in_the_prompt.
+      `crates/ono-cli/tests/prompt_context.rs::should_count_every_job_in_the_prompt`.
 - [ ] **The change context is projected only from semantic facts.** In a session that has planned
       a change, the prompt shows no plan marker, because v0.6 defines no session plan context; plan
       and risk visibility comes from results and guidance (§11.4, ADR-1136, #231) —
-      crates/ono-cli/tests/prompt_context.rs::should_show_no_plan_marker_v06_does_not_define.
+      `crates/ono-cli/tests/prompt_context.rs::should_show_no_plan_marker_v06_does_not_define`.
 - [ ] **Privilege is visible without alarm.** An elevated identity keeps the ` root` segment and the
-      `#` terminator (§11.5, #231) — crates/ono-cli/tests/prompt_context.rs::should_mark_an_elevated_identity.
+      `#` terminator (§11.5, #231) — `crates/ono-cli/src/repl.rs::should_mark_an_elevated_identity`
+      (the composition, below the terminal: the test host cannot become root, ADR-1200).
 - [ ] **The prompt budget drops decoration first.** At narrow widths a non-local link identity and
       an exceptional-context marker are never dropped before lower-priority decoration (§10.3,
-      §44.1, #231) — crates/ono-cli/tests/prompt_context.rs::should_keep_the_link_identity_at_every_width,
-      case 528-prompt-under-width-pressure.
+      §44.1, #231) — `crates/ono-cli/tests/prompt_context.rs::should_keep_the_link_identity_at_every_width`,
+      case `528-prompt-under-width-pressure`.
 - [ ] **Context inspection is not the prompt.** `get context` and the temporal and spatial
       inspection commands return their semantic records, identical whatever the prompt shows, and no
       `ContextSummary` record exists (§3.8, §46.4, #231) —
-      crates/ono-cli/tests/prompt_context.rs::should_inspect_context_independently_of_the_prompt,
-      case 529-context-inspection-is-not-the-prompt.
+      `crates/ono-cli/tests/prompt_context.rs::should_inspect_context_independently_of_the_prompt`,
+      case `529-context-inspection-is-not-the-prompt`.
 - [ ] **Long and multiline commands never corrupt scrollback.** A command longer than the terminal
       width and a multiline command are edited and committed without overwriting earlier output
-      (§10.4, §10.5, #231) — crates/ono-cli/tests/presentation_pty.rs::should_commit_a_wrapped_multiline_command_intact.
+      (§10.4, §10.5, #231) — `crates/ono-cli/tests/prompt_context.rs::should_commit_a_wrapped_multiline_command_intact`.
 
 #### 4.13.7 Completion and guidance (§12, §13, §21, §22, §45.3; #232)
 
 - [ ] **Guidance appears, navigates, accepts and clears.** A PTY test shows the transient region
       appear while typing, candidate navigation, explicit accept, and a clean clear on commit with
       nothing left in scrollback (§3.7, §10.5, §12.6, §41.2, #232) —
-      crates/ono-cli/tests/guidance_pty.rs::should_show_navigate_accept_and_clear_guidance,
-      case 530-guidance-appears-and-clears.
+      `crates/ono-cli/tests/guidance_pty.rs::should_show_navigate_accept_and_clear_guidance`,
+      case `530-guidance-appears-and-clears`.
 - [ ] **Dismissing never edits and never executes.** Escape dismisses guidance with the buffer
       unchanged; Ctrl-C keeps its cancel-input meaning; no interrupt or dismiss key executes a
-      highlighted candidate (§21.2, #232) — crates/ono-cli/tests/guidance_pty.rs::should_leave_the_buffer_unchanged_on_escape,
-      case 531-guidance-escape-and-ctrl-c.
+      highlighted candidate (§21.2, #232) — `crates/ono-cli/tests/guidance_pty.rs::should_leave_the_buffer_unchanged_on_escape`,
+      case `531-guidance-escape-and-ctrl-c`.
 - [ ] **Slow completion never freezes typing.** With a provider fixture slower than the hard budget,
       keystrokes keep echoing within budget and stale candidates are never shown for newer text
-      (§12.5, §30.3, §40.5, §45.3, #232) — crates/ono-cli/tests/guidance_pty.rs::should_keep_typing_responsive_beside_a_slow_provider,
-      case 532-slow-completion-keeps-typing.
+      (§12.5, §30.3, §40.5, §45.3, #232) — `crates/ono-cli/tests/guidance_pty.rs::should_keep_typing_responsive_beside_a_slow_provider`,
+      case `532-slow-completion-keeps-typing`.
 - [ ] **Guidance changes no candidate.** The candidate set and its order are identical with
       `completion.guidance` on and off, and the candidate reaches the editor as
       `ono_command::complete::Candidate` without a lossy reshape (§12.1, §12.2, ADR-1137, #232) —
-      crates/ono-cli/tests/guidance.rs::should_offer_the_same_candidates_with_guidance_on_and_off,
-      case 533-guidance-does-not-change-candidates.
+      `crates/ono-cli/tests/guidance.rs::should_offer_the_same_candidates_with_guidance_on_and_off`,
+      case `533-guidance-does-not-change-candidates`.
 - [ ] **Large candidate sets are paged, not dumped.** A set taller than the region is filtered and
-      paged inside it (§12.6, §9.5, #232) — crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set.
+      paged inside it (§12.6, §9.5, #232) — `crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set`.
 - [ ] **Guidance is registry metadata, never invented.** Synopsis, missing required arguments,
       input and output types and mutation or risk facts come from the command and schema registries
       and v0.6; an opaque external command gets no fabricated schema or type; a route to `help`,
       `explain` and `inspect` is offered (§13.1–§13.5, §22.2, §22.3, §23.2, #232) —
-      crates/ono-cli/tests/guidance.rs::should_fabricate_nothing_for_an_opaque_command,
-      case 534-opaque-command-gets-no-schema, case 535-guidance-shows-mutation-from-metadata.
+      `crates/ono-cli/tests/guidance.rs::should_fabricate_nothing_for_an_opaque_command`,
+      case `534-opaque-command-gets-no-schema`, case `535-guidance-shows-mutation-from-metadata`.
 - [ ] **Guidance keys live in the editor's binding table.** The guidance bindings are entries of
       `ono-editor`'s keymap; no second hard-coded keymap exists (§21.3, ADR-1129, #232) —
-      crates/ono-editor/tests/keymap.rs::should_bind_guidance_keys_in_the_one_keymap.
+      `crates/ono-editor/tests/keymap.rs::should_bind_guidance_keys_in_the_one_keymap`.
 - [ ] **No safety theatre.** No mutating command gains a confirmation because guidance exists
-      (§23.4, #232) — crates/ono-cli/tests/guidance.rs::should_add_no_confirmation_to_a_mutating_command.
+      (§23.4, #232) — `crates/ono-cli/tests/guidance.rs::should_add_no_confirmation_to_a_mutating_command`.
 - [ ] **Edit and guidance latency is reported.** `cargo run -p xtask -- perf` measures the local
       edit and guidance update and reports median and 95th percentile against §30.2's 16 ms and
-      50 ms (#232) — xtask/tests/perf.rs::should_report_edit_and_guidance_latency.
+      50 ms (#232) — `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`.
 
 #### 4.13.8 HistoryEntry and ResultRef (§16, §17, §31, §42, §45.6–§45.7; #233)
 
@@ -4234,15 +4236,15 @@ Conventions this subsection relies on:
 - [ ] **§47 Width.** "40, 59, 60, 79, 80, 120, 200 columns": rich goldens at each width (#230) —
       crates/ono-render/tests/rich_golden.rs, case 520-rich-table-at-every-width.
 - [ ] **§47 Height.** "10, 24, 50+ rows": transient regions bounded at each height (#230, #232) —
-      crates/ono-cli/tests/presentation_pty.rs, crates/ono-cli/tests/guidance_pty.rs.
+      crates/ono-cli/tests/presentation_pty.rs, `crates/ono-cli/tests/guidance_pty.rs`.
 - [ ] **§47 Color.** "none, 16, 256, truecolor where supported": one text at every depth (#228,
       #230) — crates/ono-render/tests/rich_golden.rs, case `501-no-color-keeps-the-layout`.
 - [ ] **§47 Unicode.** "ASCII, Latin accents, CJK, combining marks, emoji": one width function
       across renderers, editor and carets (#228, #234) — crates/ono-render/tests/width.rs,
       case `505-unicode-width-matrix`.
 - [ ] **§47 Context.** "local, remote, spatial, historical, proposed/change": prompt PTY tests with
-      and without colour (#231) — crates/ono-cli/tests/prompt_context.rs,
-      case 526-prompt-names-local-and-remote, case 527-prompt-past-and-past-uncertain.
+      and without colour (#231) — `crates/ono-cli/tests/prompt_context.rs`,
+      case `526-prompt-names-local-and-remote`, case `527-prompt-past-and-past-uncertain`.
 - [ ] **§47 Results.** "scalar, record, list, empty, huge list, null/unknown-heavy": plain and rich
       goldens for each shape (#227, #230) — crates/ono-render/tests/plain_golden.rs,
       case `516-plain-results-matrix`.
@@ -4256,7 +4258,7 @@ Conventions this subsection relies on:
       PTY handoff tests (#236) — crates/ono-cli/tests/handoff_pty.rs,
       case 548-editor-and-pager-get-the-terminal.
 - [ ] **§47 Interaction.** "completion, inherited selection, cancel, resize, paste, history search":
-      one PTY test each (#228, #230, #232, #233) — crates/ono-cli/tests/guidance_pty.rs,
+      one PTY test each (#228, #230, #232, #233) — `crates/ono-cli/tests/guidance_pty.rs`,
       case `506-bracketed-paste-is-not-enter`, case 523-resize-keeps-scrollback,
       case `540-history-recall-and-search`.
 - [ ] **§47 Safety.** "risk, partial protection, unknown effect, recovery asset": goldens from
@@ -4276,10 +4278,10 @@ Conventions this subsection relies on:
       percentile beside §30.2's 16 ms and 50 ms; a figure that regresses against the one recorded
       in `docs/contracts/hardening/performance_baseline.json` fails, as for every earlier benchmark;
       missing §30.2's figures on a reference host is reported, not failed, because §30.2 calls them
-      engineering targets (#232, #239) — xtask/tests/perf.rs::should_report_edit_and_guidance_latency.
+      engineering targets (#232, #239) — `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`.
 - [ ] **Slow providers cannot freeze input.** A completion provider slower than the hard budget
       leaves keystroke echo within budget (§30.3, #232) —
-      crates/ono-cli/tests/guidance_pty.rs::should_keep_typing_responsive_beside_a_slow_provider.
+      `crates/ono-cli/tests/guidance_pty.rs::should_keep_typing_responsive_beside_a_slow_provider`.
 - [ ] **Large results stay within preview and memory bounds.** Rendering a huge result under the
       preview limit allocates in proportion to the preview, not the result, and builds no terminal
       string for rows it does not show (§30.4, #227, #239) —
@@ -4316,7 +4318,7 @@ Conventions this subsection relies on:
 - [ ] **§46.2 Scrollback.** "Ordinary committed output preserves terminal scrollback." (#230) —
       crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output.
 - [ ] **§46.2 Guidance clears.** "Prompt-adjacent guidance clears safely on commit/cancel." (#232)
-      — case 530-guidance-appears-and-clears, case 531-guidance-escape-and-ctrl-c.
+      — case `530-guidance-appears-and-clears`, case `531-guidance-escape-and-ctrl-c`.
 - [ ] **§46.2 Resize.** "Resize does not corrupt the prompt or committed output." (#230) —
       case 523-resize-keeps-scrollback.
 - [ ] **§46.2 Selection.** "Existing v0.2 interactive selection behavior remains semantically
@@ -4337,10 +4339,10 @@ Conventions this subsection relies on:
 - [ ] **§46.3 Live views.** "existing `watch`/live-view behavior is not regressed" (#236) —
       `crates/ono-cli/tests/watch.rs`, case 549-watch-redirected-has-no-cursor-codes.
 - [ ] **§46.4 Place and remote.** "v0.4 place/remote boundaries are projected without inventing a
-      second context record" (#231) — case 526-prompt-names-local-and-remote,
-      case 529-context-inspection-is-not-the-prompt.
+      second context record" (#231) — case `526-prompt-names-local-and-remote`,
+      case `529-context-inspection-is-not-the-prompt`.
 - [ ] **§46.4 Historical state.** "v0.5 historical/gap/uncertainty state is textually
-      distinguishable when relevant" (#231, #235) — case 527-prompt-past-and-past-uncertain,
+      distinguishable when relevant" (#231, #235) — case `527-prompt-past-and-past-uncertain`,
       case 546-historical-value-shows-its-time.
 - [ ] **§46.4 Proposed state.** "v0.6 proposed/protection/risk states are displayed only from
       semantic facts" (#235) —
@@ -4368,9 +4370,9 @@ Conventions this subsection relies on:
 - [ ] **§46.6 Reduced motion.** "reduced-motion/static progress is possible" (#236) —
       case 550-progress-without-a-total.
 - [ ] **§46.7 Responsive editing.** "editing and cached local guidance remain responsive" (#232) —
-      xtask/tests/perf.rs::should_report_edit_and_guidance_latency.
+      `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`.
 - [ ] **§46.7 Slow providers.** "slow provider-backed completion does not freeze input" (#232) —
-      case 532-slow-completion-keeps-typing.
+      case `532-slow-completion-keeps-typing`.
 - [ ] **§46.7 Large results.** "large human results obey preview/width policies without excessive
       allocation" (#227, #230) —
       crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview.
@@ -4392,7 +4394,7 @@ Conventions this subsection relies on:
       every earlier suite and case passes unchanged with the tranche in the tree (#239) —
       case 558-v07-scripts-unchanged.
 - [ ] **§49 item 6.** "v0.4-v0.6 context, uncertainty and safety are visible without being
-      re-modeled" (#231, #235) — case 527-prompt-past-and-past-uncertain,
+      re-modeled" (#231, #235) — case `527-prompt-past-and-past-uncertain`,
       case 544-plan-risk-and-partial-protection.
 - [ ] **§49 item 7.** "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11
       lenses remain valid" (#230, #233, #236, #237) — case 524-selection-is-unchanged,
@@ -4427,7 +4429,7 @@ Conventions this subsection relies on:
       crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile.
 - [ ] **§50 Selection in a component.** Rejected: "storing the only semantic copy of
       selection/context inside a visual component" (#230, #231) — `crates/ono-cli/tests/view.rs`,
-      case 529-context-inspection-is-not-the-prompt.
+      case `529-context-inspection-is-not-the-prompt`.
 - [ ] **§50 Fake structure.** Rejected: "converting arbitrary external output into fake native
       structure" (#236) — crates/ono-cli/tests/handoff_pty.rs::should_pass_external_output_through_unwrapped.
 - [ ] **§50 Alternate screen.** Rejected: "permanent alternate-screen ownership for the ordinary

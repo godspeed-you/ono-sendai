@@ -1,0 +1,35 @@
+# Issue #232, v0.7 §3.7, §10.5, §12.3, §13, §41.2, §46.2: at a real terminal, two Tabs after a
+# field prefix show the Guidance Surface — candidates with their kind and declared type, and the
+# facts the registries hold about the command — Tab highlights a candidate, Enter inserts it and
+# runs nothing, and when a line is committed with the region on the screen the region is cleared
+# before the output starts, so it never reaches scrollback (ADR-1202).
+case: guidance appears, navigates, accepts explicitly and clears on commit
+timeout: 120
+run: |
+  lines() { tr -d '\r' < "$1" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g'; }
+  mkdir -p work && cd work && touch alpha-one.txt alpha-two.txt
+  export TERM=xterm-256color NO_COLOR=1
+  ( sleep 5; printf 'get process | where cp'; sleep 1; printf '\t'; sleep 1; printf '\t'; sleep 1
+    cp /tmp/g.typescript /tmp/region.typescript
+    printf '\t'; sleep 1; cp /tmp/g.typescript /tmp/highlight.typescript
+    printf '\r'; sleep 1; cp /tmp/g.typescript /tmp/accepted.typescript
+    printf '\025echo alpha'; sleep 1; printf '\t'; sleep 1; printf '\t'; sleep 1
+    cp /tmp/g.typescript /tmp/before-commit.typescript
+    printf '\r'; sleep 2; printf '\025exit\r' ) | script -qfc ono /tmp/g.typescript > /dev/null 2>&1
+  lines /tmp/region.typescript | grep -q '^  cpu .*field.*float' && echo "PROVED the region shows the candidate, its kind and its declared type" || { echo "FAILED region row"; lines /tmp/region.typescript | tail -8; }
+  lines /tmp/region.typescript | grep -q '^piped .*ono.process/1' && echo "PROVED the facts say what the stage reads" || echo "FAILED facts"
+  lines /tmp/highlight.typescript | grep -q '^> cpu' && echo "PROVED Tab highlights a candidate, in text" || echo "FAILED highlight"
+  lines /tmp/accepted.typescript | tail -3 | grep -q 'where cpu$' && echo "PROVED Enter inserted the candidate" || echo "FAILED accept"
+  lines /tmp/accepted.typescript | grep -q 'where: \|resolve\.\|expected a boolean' && echo "FAILED Enter ran the line" || echo "PROVED accepting ran nothing"
+  lines /tmp/before-commit.typescript | grep -q 'alpha-one.txt' && echo "PROVED the region was on the screen at commit" || echo "FAILED no region before commit"
+  n=$(lines /tmp/g.typescript | grep -an '> echo alpha-$' | tail -1 | cut -d: -f1)
+  lines /tmp/g.typescript | sed -n "$((n+1))p" | grep -qx 'alpha-' && echo "PROVED the output follows the committed line directly" || { echo "FAILED output placement"; lines /tmp/g.typescript | sed -n "$((n-2)),$((n+3))p"; }
+  grep -aq $'\e\[J' /tmp/g.typescript && echo "PROVED the region is cleared with an erase, not left for the output to overwrite" || echo "FAILED no erase"
+exit: 0
+stdout-contains: PROVED the region shows the candidate, its kind and its declared type
+stdout-contains: PROVED the facts say what the stage reads
+stdout-contains: PROVED Tab highlights a candidate, in text
+stdout-contains: PROVED Enter inserted the candidate
+stdout-contains: PROVED accepting ran nothing
+stdout-contains: PROVED the output follows the committed line directly
+stdout-not-contains: FAILED

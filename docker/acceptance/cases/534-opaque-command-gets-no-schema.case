@@ -1,0 +1,29 @@
+# Issue #232, v0.7 §13.4: "For external commands without a trusted adapter/metadata contract,
+# guidance MUST remain honest about the opaque boundary. Ono MAY still provide generic
+# executable/path completion but MUST NOT fabricate argument schemas or result types." A program
+# no contract describes is offered by name and kind, a path may follow it, and none of them
+# carries a type or a registry source; at the terminal the region names the boundary instead of
+# inventing a synopsis (ADR-1201, ADR-1202).
+case: an opaque external command gets no fabricated schema or type
+timeout: 90
+run: |
+  lines() { tr -d '\r' < "$1" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g'; }
+  mkdir -p bin work && printf '#!/bin/sh\nexit 0\n' > bin/opaque-frobnicator && chmod +x bin/opaque-frobnicator
+  cd work && touch some-file.txt some-other.txt
+  export PATH="$HOME/bin:$PATH"
+  ono --complete 'opaque-frob' > /tmp/head.json
+  grep -q '"text":"opaque-frobnicator","kind":"program","doc":null}' /tmp/head.json && echo "PROVED the program is offered by name and kind, and nothing more" || { echo "FAILED program candidate"; cat /tmp/head.json; }
+  ono --complete 'opaque-frobnicator some' > /tmp/args.json
+  grep -q '"kind":"path"' /tmp/args.json && echo "PROVED a path may follow it" || echo "FAILED no path"
+  grep -q 'expected_type\|result_type\|"source"' /tmp/head.json /tmp/args.json && echo "FAILED a type or source was invented" || echo "PROVED no type or registry source is invented"
+  export TERM=xterm-256color NO_COLOR=1
+  ( sleep 5; printf 'opaque-frobnicator some'; sleep 1; printf '\t'; sleep 1; printf '\t'; sleep 1
+    printf '\025exit\r' ) | script -qfc ono /tmp/o.typescript > /dev/null 2>&1
+  lines /tmp/o.typescript | grep -q '^program .*opaque: no contract describes its arguments or its output' && echo "PROVED the region names the opaque boundary" || { echo "FAILED region"; lines /tmp/o.typescript | tail -6; }
+  lines /tmp/o.typescript | grep -q '^usage\|^types' && echo "FAILED the region invented a synopsis" || echo "PROVED the region invents no synopsis or types"
+exit: 0
+stdout-contains: PROVED the program is offered by name and kind, and nothing more
+stdout-contains: PROVED no type or registry source is invented
+stdout-contains: PROVED the region names the opaque boundary
+stdout-contains: PROVED the region invents no synopsis or types
+stdout-not-contains: FAILED

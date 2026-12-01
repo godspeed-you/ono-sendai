@@ -1,0 +1,28 @@
+# Issue #232, v0.7 §12.5, §30.3, §40.5, §45.3, §46.7: a completion source that does not answer —
+# here `~/.ssh/config` is a pipe nobody writes yet, so the host provider's read blocks — cannot
+# freeze the line. Tabs at it answer "pending" at once and start no second read; typing goes on;
+# and once the source answers, a completion for newer text offers only what matches the newer text
+# (ADR-1203).
+case: a slow completion source never freezes typing and never shows stale candidates
+timeout: 120
+run: |
+  lines() { tr -d '\r' < "$1" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g'; }
+  mkdir -p ~/.ssh && rm -f ~/.ssh/config && mkfifo ~/.ssh/config
+  mkdir -p work && cd work
+  export TERM=xterm-256color NO_COLOR=1
+  ( sleep 5; printf 'get host '; sleep 1
+    for i in 1 2 3 4 5 6 7 8; do printf '\t'; sleep 0.1; done
+    printf '\025echo typed-while-pending\r'; sleep 2
+    cp /tmp/s.typescript /tmp/pending.typescript
+    printf 'Host alpha\n  HostName 192.0.2.1\nHost beta\n  HostName 192.0.2.2\n' > ~/.ssh/config &
+    sleep 2; printf 'get host b'; sleep 1; printf '\t'; sleep 2; printf '\t'; sleep 2
+    cp /tmp/s.typescript /tmp/answered.typescript
+    printf '\025exit\r' ) | script -qfc ono /tmp/s.typescript > /dev/null 2>&1
+  lines /tmp/pending.typescript | grep -qx 'typed-while-pending' && echo "PROVED typing and running went on beside a source that never answered" || { echo "FAILED typing froze"; lines /tmp/pending.typescript | tail -5; }
+  lines /tmp/answered.typescript | tail -4 | grep -q 'get host beta' && echo "PROVED the answer completes the newer text" || { echo "FAILED newer text"; lines /tmp/answered.typescript | tail -6; }
+  sed -n '/get host b/,$p' /tmp/answered.typescript | grep -aq alpha && echo "FAILED a candidate for the older text was shown" || echo "PROVED nothing for the older text was shown for the newer"
+exit: 0
+stdout-contains: PROVED typing and running went on beside a source that never answered
+stdout-contains: PROVED the answer completes the newer text
+stdout-contains: PROVED nothing for the older text was shown for the newer
+stdout-not-contains: FAILED

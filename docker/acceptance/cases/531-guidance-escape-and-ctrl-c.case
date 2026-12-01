@@ -1,0 +1,25 @@
+# Issue #232, v0.7 §21.2, §46.2: Escape dismisses the guidance region and leaves the line exactly
+# as it was, even with a candidate highlighted; Ctrl-C keeps its cancel-input meaning; neither key
+# ever runs or inserts the highlighted candidate (ADR-1202).
+case: Escape and Ctrl-C dismiss guidance without editing or running anything
+timeout: 120
+run: |
+  lines() { tr -d '\r' < "$1" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g'; }
+  mkdir -p work && cd work && touch alpha-one.txt alpha-two.txt bravo-one.txt bravo-two.txt
+  export TERM=xterm-256color NO_COLOR=1
+  ( sleep 5; printf 'echo alpha'; sleep 1; printf '\t'; sleep 1; printf '\t'; sleep 1; printf '\t'; sleep 1
+    printf '\033'; sleep 1; printf '\r'; sleep 2
+    printf 'echo bravo'; sleep 1; printf '\t'; sleep 1; printf '\t'; sleep 1; printf '\t'; sleep 1
+    printf '\003'; sleep 1; printf 'echo after-cancel\r'; sleep 2; printf 'exit\r' ) \
+    | script -qfc ono /tmp/k.typescript > /dev/null 2>&1
+  out=$(lines /tmp/k.typescript)
+  printf '%s\n' "$out" | grep -qx 'alpha-' && echo "PROVED Escape left the line as typed, and Enter ran exactly that" || { echo "FAILED escape"; printf '%s\n' "$out" | tail -12; }
+  printf '%s\n' "$out" | grep -qx 'alpha-one.txt' && echo "FAILED Escape inserted the highlighted candidate" || echo "PROVED Escape inserted nothing"
+  printf '%s\n' "$out" | grep -qx 'after-cancel' && echo "PROVED after Ctrl-C the shell takes the next line" || echo "FAILED after ctrl-c"
+  printf '%s\n' "$out" | grep -qx 'bravo-\|bravo-one.txt' && echo "FAILED Ctrl-C ran the line or the candidate" || echo "PROVED Ctrl-C ran nothing"
+exit: 0
+stdout-contains: PROVED Escape left the line as typed, and Enter ran exactly that
+stdout-contains: PROVED Escape inserted nothing
+stdout-contains: PROVED after Ctrl-C the shell takes the next line
+stdout-contains: PROVED Ctrl-C ran nothing
+stdout-not-contains: FAILED

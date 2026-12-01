@@ -1,0 +1,22 @@
+# Issue #231, v0.7 §3.8, §46.4, §50: "If a structured `context` inspection command exists, that
+# command returns the inherited semantic context representation, not the formatted prompt
+# summary." `get context` is the same record whatever the prompt is told to show and however wide
+# the terminal is, and no `ContextSummary` record or command exists (ADR-1136, ADR-1200).
+case: get context returns the semantic frames, independent of how the prompt is drawn
+timeout: 90
+run: |
+  mkdir -p deep/er && cd deep/er
+  ctx='link host testbox --transport local; enter link testbox; get context | to json'
+  ono -c "$ctx" > /tmp/plain.json 2>&1
+  NO_COLOR=1 COLUMNS=40 ono -c "set config prompt.path = \"full\"; set config prompt.vcs = false; $ctx" > /tmp/restyled.json 2>&1
+  cmp -s /tmp/plain.json /tmp/restyled.json && echo "PROVED the record does not depend on the prompt's settings or width" || { echo "FAILED the record changed"; diff /tmp/plain.json /tmp/restyled.json | head -5; }
+  grep -q '"identity":"testbox"' /tmp/plain.json && echo "PROVED the link frame carries its identity" || echo "FAILED link identity"
+  grep -q '://' /tmp/plain.json && echo "FAILED the record carries the prompt's spelling" || echo "PROVED the record is not the prompt's spelling"
+  ono -c 'help context-summary' > /tmp/help.out 2>&1; ono -c 'get context-summary' > /tmp/get.out 2>&1
+  grep -qi 'ContextSummary' /tmp/help.out /tmp/get.out && echo "FAILED a ContextSummary surface exists" || echo "PROVED no ContextSummary record or command exists"
+exit: 0
+stdout-contains: PROVED the record does not depend on the prompt's settings or width
+stdout-contains: PROVED the link frame carries its identity
+stdout-contains: PROVED the record is not the prompt's spelling
+stdout-contains: PROVED no ContextSummary record or command exists
+stdout-not-contains: FAILED
