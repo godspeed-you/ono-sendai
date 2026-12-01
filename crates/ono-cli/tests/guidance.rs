@@ -41,21 +41,79 @@ fn text(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
+/// The labels of the facts the guidance region shows above its candidates.
+const FACT_LABELS: &[&str] = &[
+    "usage", "types", "piped", "mutation", "missing", "more", "verb", "builtin", "program",
+];
+
+/// The candidates the terminal shows below the line after typing `typed`, pressing Tab twice and
+/// then typing `after`, with `completion.guidance` on or off — what a person sees, read off the
+/// screen (ADR-1229).
+fn candidates_shown(guidance: bool, typed: &str, after: &str) -> Vec<String> {
+    let home = ono_testkit::scratch_outside_any_checkout();
+    let setting = if guidance { "true" } else { "false" };
+    let mut terminal = terminal::Terminal::start(
+        home.path(),
+        40,
+        120,
+        &[],
+        &[("NO_COLOR", "1"), ("ONO_COMPLETION_GUIDANCE", setting)],
+    );
+    assert!(terminal.wait_for(Duration::from_secs(20), |screen| {
+        screen.cursor_line().ends_with('>')
+    }));
+    terminal.settle(Duration::from_millis(300));
+    for keys in [typed, "\t", "\t", after] {
+        if !keys.is_empty() {
+            terminal.send(keys);
+            terminal.settle(Duration::from_millis(300));
+        }
+    }
+    let screen = terminal.screen();
+    let below = screen
+        .lines()
+        .get(screen.cursor_row() + 1..)
+        .unwrap_or_default()
+        .to_vec();
+    terminal.leave();
+    let mut shown = Vec::new();
+    for row in below {
+        let row = row.trim_start_matches("> ").trim();
+        let first = row.split_whitespace().next().unwrap_or_default();
+        // A page footer (`1-10 of 19`) and a partial set's `…` are not candidates; neither is a
+        // fact above the candidates.
+        let footer = first.starts_with(|c: char| c.is_ascii_digit()) && row.contains(" of ");
+        if first.is_empty() || footer || first == "…" || FACT_LABELS.contains(&first) {
+            continue;
+        }
+        // One candidate a row either way: its text first, then — with guidance — its kind and
+        // type, or — without — its doc.
+        shown.push(first.to_owned());
+    }
+    shown
+}
+
 #[test]
 fn should_offer_the_same_candidates_with_guidance_on_and_off() {
-    // v0.7 §12.1, ADR-1137 decision 4: guidance changes how candidates are shown, never which or
-    // in what order.
-    let home = scratch();
-    for line in [
-        "get pro",
-        "get process | where c",
-        "get process | sort ",
-        "stop ",
+    // v0.7 §12.1, ADR-1137 decision 4, ADR-1229: guidance changes how candidates are shown, never
+    // which. Driven through the interactive path both ways — `ono --complete` never reads the
+    // setting, so comparing it with itself could not fail. With guidance on, the region is also
+    // reached by narrowing and by Backspace (ADR-1228); each must show what guidance off lists for
+    // the same line.
+    for (typed, after, line) in [
+        ("get process | where c", "", "get process | where c"),
+        ("get process | where c", "p", "get process | where cp"),
+        ("get process | where co", "\u{7f}", "get process | where c"),
+        ("get f", "", "get f"),
     ] {
-        let on = complete(home.path(), line, &[("ONO_COMPLETION_GUIDANCE", "true")]);
-        let off = complete(home.path(), line, &[("ONO_COMPLETION_GUIDANCE", "false")]);
-        assert_eq!(on, off, "`{line}`: the same candidates, the same order");
-        assert!(!candidates(&on).is_empty(), "`{line}` offers something");
+        let on = candidates_shown(true, typed, after);
+        let off = candidates_shown(false, line, "");
+        assert!(!on.is_empty(), "`{typed}` then {after:?} shows candidates");
+        assert_eq!(
+            on, off,
+            "`{typed}` then {after:?}: guidance shows what the listing shows for `{line}`, in the \
+             same order"
+        );
     }
 }
 
