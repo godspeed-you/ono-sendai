@@ -207,6 +207,30 @@ impl Guidance {
         self.facts.len().min(MOST_FACTS).min(room)
     }
 
+    /// The `room` facts shown when not all fit: the safety facts first — a mutation, a missing
+    /// requirement, the ones a registry or v0.6 establishes — then the others in their order, and
+    /// all of them shown in the order they came (v0.7 §23.2, §23.3, ADR-1232).
+    fn kept_facts(&self, room: usize) -> Vec<&Fact> {
+        let safety = self.facts.iter().filter(|fact| fact.emphasis).count();
+        let mut others = room.saturating_sub(safety);
+        let mut safe = room;
+        self.facts
+            .iter()
+            .filter(|fact| {
+                let keep = if fact.emphasis { safe > 0 } else { others > 0 };
+                if keep {
+                    if fact.emphasis {
+                        safe -= 1;
+                    } else {
+                        others -= 1;
+                    }
+                }
+                keep
+            })
+            .take(room)
+            .collect()
+    }
+
     /// How many candidate rows fit `rows` once the facts — and a footer, where the candidates do
     /// not all fit or are a partial set — have theirs.
     pub(crate) fn page(&self, rows: usize) -> usize {
@@ -262,7 +286,7 @@ impl Guidance {
         presentation: Presentation,
     ) -> Vec<String> {
         let mut lines = Vec::new();
-        let facts: Vec<&Fact> = self.facts.iter().take(self.fact_rows(rows)).collect();
+        let facts = self.kept_facts(self.fact_rows(rows));
         let label_width = facts
             .iter()
             .map(|fact| cell_width(&fact.label))

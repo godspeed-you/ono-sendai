@@ -533,3 +533,52 @@ fn should_show_why_a_partial_set_offers_nothing_yet() {
     );
     assert_eq!(editor.line(), "get user ro", "and inserts nothing");
 }
+
+#[test]
+fn should_keep_the_safety_facts_when_rows_run_short() {
+    // v0.7 §23.2, §23.3, ADR-1232: under row pressure the facts that are dropped are the ones
+    // that are not about safety — a mutation and a missing requirement are the last to go.
+    let mut editor = guided(Guided {
+        candidates: (0..20)
+            .map(|index| Candidate::value(format!("item{index:02}")))
+            .collect(),
+        facts: vec![
+            Fact::new("usage", "stop process [pid]"),
+            Fact::new(
+                "types",
+                "stream<ono.process/1> → stream<ono.action-result/1>",
+            ),
+            Fact::new("piped", "stream<ono.process/1> from the stages before"),
+            Fact::emphasised("mutation", "yes · risk mutate"),
+            Fact::emphasised(
+                "missing",
+                "--confirm, which this command requires on every run",
+            ),
+            Fact::new("more", "help stop process"),
+        ],
+    });
+    editor.set_height(Some(24));
+    type_text(&mut editor, "stop process item");
+    ask(&mut editor);
+    let rows = shown_rows(&editor);
+    assert!(
+        rows.iter().any(|row| row.starts_with("mutation"))
+            && rows.iter().any(|row| row.starts_with("missing")),
+        "the safety facts are shown however short the rows: {rows:#?}"
+    );
+    let labels: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| row.split_whitespace().next())
+        .filter(|label| ["usage", "types", "piped", "mutation", "missing", "more"].contains(label))
+        .collect();
+    let mut ordered = labels.clone();
+    ordered.sort_by_key(|label| {
+        ["usage", "types", "piped", "mutation", "missing", "more"]
+            .iter()
+            .position(|known| known == label)
+    });
+    assert_eq!(
+        labels, ordered,
+        "the facts kept stay in their order: {rows:#?}"
+    );
+}
