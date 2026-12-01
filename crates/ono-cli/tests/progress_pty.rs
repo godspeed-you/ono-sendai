@@ -420,3 +420,58 @@ fn should_never_draw_a_background_jobs_progress_over_the_line_being_edited() {
         "a background job drew progress: {after:?}"
     );
 }
+
+#[test]
+fn should_write_a_bounded_number_of_static_lines_however_many_actions_there_are() {
+    // v0.7 §18.3: "a bounded transient progress line/region"; §29.3's static alternative. R-REV
+    // item 2: under reduced motion every count change was a permanent line — about two lines per
+    // action in scrollback. The static form writes a phase's start and its end, so a plan of
+    // three actions leaves as many lines as a plan of one (ADR-1249).
+    let home = build_disk_home("progress-pty");
+    let directory = home.path().join("many");
+    std::fs::create_dir_all(&directory).expect("a directory");
+    for name in ["a.conf", "b.conf", "c.conf"] {
+        std::fs::write(directory.join(name), "x\n").expect("a file");
+    }
+    let planned = ono_at(
+        home.path(),
+        &format!(
+            "get file {}/*.conf | plan remove file | to json",
+            directory.display()
+        ),
+    );
+    planned.assert_success();
+    let id = plan_id(&planned);
+    let seen = at_the_prompt(
+        home.path(),
+        &format!("apply {}", &id[..8]),
+        "PREPARE",
+        &[
+            ("TERM", "xterm-256color"),
+            ("ONO_RENDER_REDUCED_MOTION", "true"),
+        ],
+    );
+    let lines: Vec<&str> = seen.split("\r\n").collect();
+    assert!(
+        lines.contains(&"Applying  0/3") && lines.contains(&"Applying  3/3"),
+        "the phase's start and end are lines of their own: {seen:?}"
+    );
+    for between in ["Applying  1/3", "Applying  2/3"] {
+        assert!(
+            !lines.contains(&between),
+            "`{between}` is a step inside the phase, not a boundary: {seen:?}"
+        );
+    }
+    let progress = lines
+        .iter()
+        .filter(|line| {
+            ["Preparing protection  ", "Applying  ", "Verifying  "]
+                .iter()
+                .any(|label| line.starts_with(label))
+        })
+        .count();
+    assert!(
+        progress <= 6,
+        "at most a start and an end for each of the three phases: {progress} lines in {seen:?}"
+    );
+}

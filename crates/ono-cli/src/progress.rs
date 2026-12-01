@@ -6,9 +6,9 @@
 //! host view tree's `Progress` node: `Preparing protection  2/3  00:01.8` (§38.7), a count and
 //! the time since the operation began, never a percentage. Where it goes is the profile's
 //! (`TerminalProfile::progress`): redrawn in place on standard error at a terminal that may be
-//! driven, written once per change as plain lines under reduced motion or `render.progress = on`
-//! at a terminal that may not (v0.7 §29.3), and nowhere at all when standard error is not a
-//! terminal (§18.5).
+//! driven, written as plain lines — a phase's start and its end — under reduced motion or
+//! `render.progress = on` at a terminal that may not (v0.7 §29.3; ADR-1249), and nowhere at all
+//! when standard error is not a terminal (§18.5) or the session is a script (§4.3; ADR-1247).
 //!
 //! A program that inherits the terminal while the line is up suspends it first (§19.4, §41.3):
 //! the line is cleared and stays down for the rest of the operation, because the program's output
@@ -78,8 +78,12 @@ impl Shared {
                 draw(self, report, true);
                 state.drawn = true;
             }
+            // A phase's start and its end, and nothing between: at most two lines a phase,
+            // however many steps it counts (§18.3 "bounded"; ADR-1249).
             Progress::Static => {
-                if state.written != Some(report) {
+                let (label, done, total) = report;
+                let starts = state.written.is_none_or(|(written, ..)| written != label);
+                if (starts || done == total) && state.written != Some(report) {
                     draw(self, report, false);
                     state.written = Some(report);
                 }

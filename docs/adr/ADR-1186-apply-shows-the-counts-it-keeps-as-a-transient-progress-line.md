@@ -1,6 +1,6 @@
 # ADR-1186: `apply` shows the counts it keeps as a transient progress line
 
-- Status: accepted — amended by ADR-1247 (no progress for a script unless it asks) and ADR-1248 (only the foreground operation has a line)
+- Status: accepted — amended by ADR-1247 (no progress for a script unless it asks), ADR-1248 (only the foreground operation has a line) and ADR-1249 (the static form writes a phase's start and end)
 - Date: 2026-12-01
 - Spec refs: v0.7 §2 (invariants 7, 9, 17, 19), §7.9, §18.1, §18.3, §18.5, §19.4, §28.2, §29.3,
   §36.3, §38.7, §41.3, §46.6; v0.6 §4.5–§4.8, Appendix E.4
