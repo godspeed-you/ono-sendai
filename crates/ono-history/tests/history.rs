@@ -739,3 +739,34 @@ fn should_not_keep_the_value_of_a_secret_named_variable_that_expansion_put_in_a_
         "a variable whose name names no secret is not treated as one: {written}"
     );
 }
+
+#[test]
+fn should_skip_a_line_that_is_not_utf8_and_keep_every_line_after_it() {
+    // v0.7 §42.3, §45.6 (T-REV S12): a line of bytes that are not text costs that line. Reading
+    // stopped at it, so every later entry was invisible — and a trim would then have rewritten the
+    // file without them.
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    let mut bytes = b"{\"id\":\"h1\",\"at\":\"2026-11-30T10:00:00Z\",\"command\":\"echo h1\",\"session\":\"s\"}\n".to_vec();
+    bytes.extend_from_slice(b"\xff\xfe not text\n");
+    bytes.extend_from_slice(
+        b"{\"id\":\"h3\",\"at\":\"2026-11-30T10:00:02Z\",\"command\":\"echo h3\",\"session\":\"s\"}\n",
+    );
+    std::fs::write(&path, bytes).expect("a history file with a line that is not UTF-8");
+    let history = history_at(&path);
+    let commands: Vec<&str> = history
+        .entries()
+        .iter()
+        .map(ono_history::HistoryEntry::command_text)
+        .collect();
+    assert_eq!(
+        commands,
+        ["echo h1", "echo h3"],
+        "the entry after the bad line is read"
+    );
+    assert_eq!(
+        history.unreadable(),
+        1,
+        "the bad line is counted, so the shell can say so"
+    );
+}

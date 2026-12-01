@@ -103,11 +103,19 @@ impl History {
         let mut unreadable = 0;
         match File::open(path) {
             Ok(file) => {
-                for line in BufReader::new(file).lines().map_while(Result::ok) {
+                // Split on newlines as bytes: a line that is not UTF-8 costs that line and is
+                // counted, rather than ending the read and hiding every entry after it (v0.7
+                // §42.3; T-REV S12).
+                for line in BufReader::new(file).split(b'\n') {
+                    let line = line.map_err(|cause| fail("read", cause))?;
+                    let Ok(line) = std::str::from_utf8(&line) else {
+                        unreadable += 1;
+                        continue;
+                    };
                     if line.trim().is_empty() {
                         continue;
                     }
-                    match serde_json::from_str::<HistoryEntry>(&line) {
+                    match serde_json::from_str::<HistoryEntry>(line) {
                         Ok(entry) => entries.push(entry),
                         Err(_) => unreadable += 1,
                     }

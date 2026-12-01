@@ -1,6 +1,7 @@
 # v0.7 §42.3, §45.6 (ADR-1195): a history file with a torn line and a line whose optional field is
 # corrupt does not stop the shell. It starts, says on standard error how many entries it could not
-# read, recalls everything it could, and keeps the file as it was.
+# read, recalls everything it could, and keeps the file as it was. A line that is not even UTF-8
+# costs that line too, and the entries after it are still recalled (T-REV S12).
 case: a corrupt history entry does not stop the shell, and the shell says so
 timeout: 120
 env: TERM=xterm
@@ -12,6 +13,7 @@ run: |
   {
     printf '%s\n' '{"id":"h1","at":"2026-11-30T10:00:00Z","command":"echo kept-entry","session":"s"}'
     printf '%s\n' '{"this is not": '
+    printf '\377\376 not text\n'
     printf '%s\n' '{"format":2,"id":"h2","at":"2026-11-30T10:01:00Z","command":"echo odd-field","session":"s","result_summary":5}'
   } > state/ono/history.jsonl
   {
@@ -23,13 +25,13 @@ run: |
   } | script --quiet --return --command 'stty rows 30 cols 120 2>/dev/null; ono' /dev/null > terminal.txt 2>&1
   echo "status=$?"
   seen=$(cat -v terminal.txt)
-  [[ "$seen" == *"warning: 1 history entry"* ]] && echo "PROVED the shell warned about the unreadable entry"
+  [[ "$seen" == *"warning: 2 history entries"* ]] && echo "PROVED the shell warned about the unreadable entries"
   [[ "$seen" == *"still-running"* ]] && echo "PROVED the shell started and ran a command"
-  [[ "$seen" == *"echo odd-field"* ]] && echo "PROVED an entry with a corrupt optional field is recalled"
-  grep -q '"this is not"' state/ono/history.jsonl && echo "PROVED the file was not rewritten to hide it"
+  [[ "$seen" == *"echo odd-field"* ]] && echo "PROVED an entry with a corrupt optional field, after a line that is not text, is recalled"
+  grep -aq '"this is not"' state/ono/history.jsonl && echo "PROVED the file was not rewritten to hide it"
 exit: 0
 stdout-contains: status=0
-stdout-contains: PROVED the shell warned about the unreadable entry
+stdout-contains: PROVED the shell warned about the unreadable entries
 stdout-contains: PROVED the shell started and ran a command
-stdout-contains: PROVED an entry with a corrupt optional field is recalled
+stdout-contains: PROVED an entry with a corrupt optional field, after a line that is not text, is recalled
 stdout-contains: PROVED the file was not rewritten to hide it
