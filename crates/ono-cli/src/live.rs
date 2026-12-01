@@ -151,7 +151,7 @@ pub async fn append(stream: ValueStream, width: usize, theme: &Theme) -> Vec<Err
 
 /// What changed since the last appended frame.
 #[derive(Default)]
-struct Frame {
+pub(crate) struct Frame {
     /// Added or changed rows, by object identity; a value without one gets a key of its own.
     rows: BTreeMap<String, Value>,
     /// The identities of rows that left, in the order they left.
@@ -198,8 +198,34 @@ impl Frame {
         }
     }
 
+    /// Takes in a table's state as a whole — a foregrounded job's rows by identity — against the
+    /// state last `shown`: a row new or different since is a row of this frame, a row gone since
+    /// is one `removed` line (ADR-1166, ADR-1188).
+    pub(crate) fn compare(
+        &mut self,
+        shown: &mut BTreeMap<String, Value>,
+        now: &BTreeMap<String, Value>,
+    ) {
+        for (key, value) in now {
+            if shown.get(key) != Some(value) {
+                shown.insert(key.clone(), value.clone());
+                self.rows.insert(key.clone(), value.clone());
+            }
+        }
+        let gone: Vec<String> = shown
+            .keys()
+            .filter(|key| !now.contains_key(*key))
+            .cloned()
+            .collect();
+        for key in gone {
+            shown.remove(&key);
+            self.rows.remove(&key);
+            self.removed.push(key);
+        }
+    }
+
     /// Writes the frame below the last one and empties it; nothing when nothing changed.
-    fn write(&mut self, layout: &Layout, renderer: &Renderer, theme: &Theme) {
+    pub(crate) fn write(&mut self, layout: &Layout, renderer: &Renderer, theme: &Theme) {
         if self.rows.is_empty() && self.removed.is_empty() {
             return;
         }

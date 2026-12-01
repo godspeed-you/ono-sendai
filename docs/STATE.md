@@ -306,9 +306,6 @@ did not close:
   decision 4 kept it as an explicit v0.4 request; v0.7 §4.8 is a MUST and ADR-1165 lets a dumb
   terminal win over every `render.*` override, not this one. Exit: the map's own mode refused or
   ignored at a dumb terminal, with a PTY test that sees no `ESC[?1049h`.
-- **`fg` of a live job at a terminal whose output may not be repainted shows nothing until the
-  job ends.** ADR-1166 appends a foreground stream's frames; `context_jobs::attach` still only
-  repaints where the cursor may move. Exit: the same appended frames, with a PTY test (#236).
 - **Settings reserved, not wired** (ADR-1170): `render.density` (#230/#232),
   `completion.guidance` (#232). `render.progress` and `render.reduced_motion` are read by the
   progress line since ADR-1186.

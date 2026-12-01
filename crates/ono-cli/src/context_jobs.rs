@@ -55,8 +55,13 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
     };
 
     // The table repaints in place only where the cursor may be moved (v0.7 §4.8, ADR-1141): the
-    // profile hands out the region, or none.
-    let mut region = crate::live::Region::at(&crate::terminal::profile());
+    // profile hands out the region, or none. A terminal without one gets the frames appended
+    // (ADR-1166, ADR-1188); a standard output that is no terminal gets the job's values once.
+    let profile = crate::terminal::profile();
+    let mut region = crate::live::Region::at(&profile);
+    let appending = region.is_none() && profile.stdout() != ono_render::Presentation::Pipe;
+    let mut appended = std::collections::BTreeMap::new();
+    let mut frame = crate::live::Frame::default();
     let renderer = Renderer::new();
     let theme = Theme::clone(session.theme());
     let (width, height) = crate::eval::native::live_geometry();
@@ -78,12 +83,16 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
         }
         // A live table is a presentation over the job's rows (ADR-0024): repainted at most once
         // a frame, and only where a terminal shows it.
-        if let Some(region) = region.as_mut()
-            && std::time::Instant::now() >= next_frame
-        {
+        if (region.is_some() || appending) && std::time::Instant::now() >= next_frame {
             let rows = rows_of(&job.model);
             if !rows.is_empty() && shown.as_ref() != Some(&rows) {
-                repaint(&layout, &renderer, &theme, &rows, region);
+                match region.as_mut() {
+                    Some(region) => repaint(&layout, &renderer, &theme, &rows, region),
+                    None => {
+                        frame.compare(&mut appended, &table_of(&job.model));
+                        frame.write(&layout, &renderer, &theme);
+                    }
+                }
                 shown = Some(rows);
             }
             next_frame = std::time::Instant::now() + std::time::Duration::from_millis(250);
@@ -100,11 +109,14 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
 
     // The table's last state, where it was not already on the screen.
     let rows = rows_of(&job.model);
-    if let Some(region) = region.as_mut()
-        && !rows.is_empty()
-        && shown.as_ref() != Some(&rows)
-    {
-        repaint(&layout, &renderer, &theme, &rows, region);
+    if (region.is_some() || appending) && !rows.is_empty() && shown.as_ref() != Some(&rows) {
+        match region.as_mut() {
+            Some(region) => repaint(&layout, &renderer, &theme, &rows, region),
+            None => {
+                frame.compare(&mut appended, &table_of(&job.model));
+                frame.write(&layout, &renderer, &theme);
+            }
+        }
         shown = Some(rows.clone());
     }
     let mut values = std::mem::take(
@@ -138,6 +150,14 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
     } else {
         ExitStatus::FAILURE
     }))
+}
+
+/// The job's table, by identity.
+fn table_of(model: &crate::session::LiveModel) -> std::collections::BTreeMap<String, Value> {
+    model
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// The job's table rows, in identity order.
