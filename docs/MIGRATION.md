@@ -76,7 +76,7 @@ you type it rather than quietly widened later. `get client-key` lists what is au
 migration is also recoverable from the error message:
 
 ```text
-ono: Ono-Sendai-E1202 remote.unauthorized the client sha256:… is authenticated and is not
+ono: error: Ono-Sendai-E1202 remote.unauthorized the client sha256:… is authenticated and is not
 authorized on this host, where no client is authorized yet
 ```
 
@@ -119,7 +119,7 @@ What changes is what happens when a confinement control cannot be installed. In 
 refuses the launch, and the diagnostic names the control:
 
 ```text
-ono: Ono-Sendai-K11803 plugin.no_new_privs_failed dev.example.thing was not started because
+ono: error: Ono-Sendai-K11803 plugin.no_new_privs_failed dev.example.thing was not started because
 no_new_privs could not be installed: Operation not permitted
 ```
 

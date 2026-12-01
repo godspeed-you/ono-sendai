@@ -61,9 +61,9 @@ run: |
   echo "== with --confirm it runs =="
   ono -c "remove echo-record --confirm | to json; $wiped" 2>&1 | sed 's/^/confirmed: /'
 exit: 0
-stdout-contains: bare: ono: Ono-Sendai-E0701 safety.confirmation_required
+stdout-contains: bare: ono: error: Ono-Sendai-E0701 safety.confirmation_required
 stdout-contains: bare: [0]
-stdout-contains: qualified: ono: Ono-Sendai-E0701 safety.confirmation_required
+stdout-contains: qualified: ono: error: Ono-Sendai-E0701 safety.confirmation_required
 stdout-contains: qualified: [0]
 stdout-contains: confirmed: ["wiped"]
 stdout-contains: confirmed: [1]

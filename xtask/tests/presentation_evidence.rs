@@ -1816,11 +1816,17 @@ const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 /// why no value text does (ADR-1150, ADR-1155). A function missing here, or one that stops making
 /// its call, is a render path around the sanitiser.
 const TERMINAL_WRITERS: [(&str, &str, &str); 39] = [
-    // The structured diagnostics, notes and notices of the shell (ADR-0015 T1).
+    // The notes and notices of the shell (ADR-0015 T1).
     ("crates/ono-cli/src/report.rs", "note", "sanitise("),
-    ("crates/ono-cli/src/report.rs", "error", "sanitise("),
     ("crates/ono-cli/src/report.rs", "notice", "sanitise("),
-    ("crates/ono-cli/src/report.rs", "diagnostic", "sanitise("),
+    // A structured error and a parse diagnostic: lines whose every value-borne part passed the
+    // sanitiser as they were composed, colour added after it (v0.7 §26, ADR-1236).
+    ("crates/ono-cli/src/report.rs", "error", "self.error_lines("),
+    (
+        "crates/ono-cli/src/report.rs",
+        "diagnostic",
+        "self.diagnostic_lines(",
+    ),
     // A warning the shell carries on through (v0.7 §45.6, ADR-1195).
     ("crates/ono-cli/src/report.rs", "warning", "sanitise("),
     (
@@ -1952,7 +1958,7 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 39] = [
 /// Expressions a writer statement interpolates without the boundary because they can only hold
 /// the shell's own words: a constant, a count, a status, an enum's fixed spelling, a duration, a
 /// fingerprint (ADR-1155). Keyed by file, because `name` in one file is not `name` in another.
-const OWN_WORDS: [(&str, &str); 45] = [
+const OWN_WORDS: [(&str, &str); 48] = [
     // The numbered picker's counts and row numbers (ADR-1166).
     (
         "crates/ono-cli/src/spatial/interactive.rs",
@@ -1990,17 +1996,31 @@ const OWN_WORDS: [(&str, &str); 45] = [
     // The reporter paints with the theme what already passed the boundary, or what the error
     // contract and the refusal census spell (`explained` sanitises each value it shows).
     ("crates/ono-cli/src/report.rs", "label"),
-    ("crates/ono-cli/src/report.rs", "code"),
-    ("crates/ono-cli/src/report.rs", "rest"),
-    ("crates/ono-cli/src/report.rs", "key"),
     ("crates/ono-cli/src/report.rs", "value"),
-    ("crates/ono-cli/src/report.rs", "hint"),
     ("crates/ono-cli/src/report.rs", "body"),
     ("crates/ono-cli/src/report.rs", "line_number"),
     ("crates/ono-cli/src/report.rs", "column"),
+    ("crates/ono-cli/src/report.rs", "rest"),
+    ("crates/ono-cli/src/report.rs", "key"),
+    // The severity word, a code and its dotted name, both painted (ADR-1135, ADR-1236), and the
+    // indentation of a cause.
+    ("crates/ono-cli/src/report.rs", "self.severity()"),
     (
         "crates/ono-cli/src/report.rs",
-        "marker( &shown, column.saturating_sub(shift), diagnostic.span().len() )",
+        "self.identity(error.code())",
+    ),
+    (
+        "crates/ono-cli/src/report.rs",
+        "self.identity(cause.code())",
+    ),
+    (
+        "crates/ono-cli/src/report.rs",
+        "self.identity(diagnostic.code())",
+    ),
+    ("crates/ono-cli/src/report.rs", "pad"),
+    (
+        "crates/ono-cli/src/report.rs",
+        "marker(&shown, column.saturating_sub(shift), covered)",
     ),
     // A plan's short id and its risk class.
     ("crates/ono-cli/src/change/gates.rs", "plan.id().short()"),
@@ -2163,6 +2183,19 @@ fn enclosing_item(lines: &[String], at: usize) -> Option<(String, usize)> {
         floor = indent(line);
     }
     None
+}
+
+/// The line a function named `name` is declared on, where `lines` declare one.
+fn item_start(lines: &[String], name: &str) -> Option<usize> {
+    let declaration = format!("fn {name}(");
+    lines.iter().position(|line| {
+        let code = line.trim_start();
+        code.find(&declaration).is_some_and(|at| {
+            code[..at]
+                .split_whitespace()
+                .all(|word| ["pub", "pub(crate)", "pub(super)", "const"].contains(&word))
+        })
+    })
 }
 
 /// The text of the item that starts on line `start`, to the brace that closes it.
@@ -2430,6 +2463,29 @@ fn render_paths_around_the_sanitiser(root: &Path) -> Vec<String> {
                                 &mut words_seen,
                             );
                         }
+                    }
+                }
+            }
+            // A writer whose boundary is a composer of its own file — `self.error_lines(` — writes
+            // what that composer formatted, so every line the composer formats is held to the
+            // statement rule (ADR-1236).
+            if let Some(composer) = boundary
+                .strip_prefix("self.")
+                .and_then(|call| call.strip_suffix('('))
+                && let Some(composed) = item_start(&lines, composer)
+            {
+                let body = item_body(&lines, composed);
+                for (offset, arguments) in invocations(&body, "format!(") {
+                    if let Some((format, values)) = arguments.split_first() {
+                        check_statement(
+                            &relative,
+                            composed + line_of(&body, offset) + 1,
+                            "format!(",
+                            format,
+                            values,
+                            &mut found,
+                            &mut words_seen,
+                        );
                     }
                 }
             }

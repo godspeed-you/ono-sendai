@@ -49,3 +49,25 @@ Output to a pipe or a file, and every `ono -c` run that is not writing to a term
 colour, cursor or OSC bytes. Byte sizes, durations and percentages read in their units (`1.20 GiB`,
 `4d 03h`, `24.8%`); `to json`, `to yaml`, `to csv` and `to jsonl` write the typed values themselves,
 byte for byte the same whatever the terminal, width, theme or `render.*` setting.
+
+## Reading a diagnostic
+
+Something that went wrong is reported on standard error, one headline and then only the lines the
+error carries (v0.7 §26, ADR-1236):
+
+```text
+ono: error: Ono-Sendai-E0201 type.mismatch `a` holds a map and CSV cannot nest
+  caused by: Ono-Sendai-E0201 type.mismatch a map has no single text form
+  help: use `to json`, or `select` the leaf fields you want as columns
+```
+
+- `error` is the severity, as a word; colour, where there is any, only repeats it.
+- `Ono-Sendai-E0201` is the stable code and `type.mismatch` the name a script catches by
+  (`catch e { $e.name }`).
+- `target:` names the object the error is about, `caused by:` each error it was raised from
+  (outermost first), and `help:` what to do about it — each only where the error has one. Nothing
+  is made up to fill a gap: an error without help shows no help line.
+- A parse error shows the line and a caret under the part it is about, measured in display cells,
+  so it lines up after wide (CJK) and combining characters.
+
+The text is the same at a colour terminal, at a terminal with `NO_COLOR`, and in a file.

@@ -61,29 +61,38 @@ impl Reporter {
         let _ = out.flush();
     }
 
-    /// Reports a structured error in its terse form (spec §16.2).
+    /// Reports a structured error in its terse form (spec §16.2), as [`error_lines`] draws it.
     ///
-    /// The message is sanitised, not merely the code and the hint. An error message is where
-    /// attacker-controlled text most reliably reaches a terminal — a path, a process name, a
-    /// command that was not found — and `cd` into a directory whose name carries an OSC sequence
-    /// would otherwise retitle the window (ADR-0015 T1).
+    /// [`error_lines`]: Self::error_lines
     pub fn error(&self, error: &ErrorValue) {
         let mut out = std::io::stderr().lock();
+        for line in self.error_lines(error) {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+
+    /// The lines a structured error reads as (v0.7 §26.2, §7.8; ADR-1236): its severity as a word,
+    /// its stable code and name, its message, the candidates and boundary metadata a refusal
+    /// lists, the object it is about, every error it was raised from, and its help — each only
+    /// where the error carries it. Colour supplements the words and never replaces one.
+    ///
+    /// Every part that came from a value passes the one sanitisation boundary. An error message is
+    /// where attacker-controlled text most reliably reaches a terminal — a path, a process name, a
+    /// command that was not found — and `cd` into a directory whose name carries an OSC sequence
+    /// would otherwise retitle the window (ADR-0015 T1).
+    #[must_use]
+    pub fn error_lines(&self, error: &ErrorValue) -> Vec<String> {
         // Both halves of the identity spec §43 gives an error are shown: the stable code a
         // report quotes, and the dotted name a script catches by (`catch e { $e.name }`). v0.4
         // §40 names its fourteen conditions in that vocabulary — `spatial.no_relation` — and a
         // condition a user can act on must be readable where the refusal appears (ADR-0148).
-        let code = self.theme.paint(
-            &format!("{} {}", error.code().code(), error.code().name()),
-            Token::ErrorCode,
-            self.presentation,
-        );
-        let _ = writeln!(
-            out,
-            "{}: {code} {}",
+        let mut lines = vec![format!(
+            "{}: {}: {} {}",
             ono_core::SHORT_NAME,
+            self.severity(),
+            self.identity(error.code()),
             ono_render::sanitise(error.message())
-        );
+        )];
         // §29.3's refusals list what they could not choose between, and a list is lines. The
         // *shell* decided there are several of them, so the structure is carried as data —
         // `details` — instead of as newlines inside the message, where the render boundary
@@ -91,29 +100,72 @@ impl Reporter {
         // Each entry is still sanitised on its own, so a name cannot forge a line of its own.
         let listed = details(error);
         for line in listed.iter().take(SHOWN_DETAILS) {
-            let _ = writeln!(out, "  {}", ono_render::sanitise(line));
+            lines.push(format!("  {}", ono_render::sanitise(line)));
         }
         if let Some(rest) = listed
             .len()
             .checked_sub(SHOWN_DETAILS)
             .filter(|rest| *rest > 0)
         {
-            let _ = writeln!(out, "  ... {rest} more");
+            lines.push(format!("  ... {rest} more"));
         }
         // v0.4.1 §54.1: a refusal tells the user which boundary decided. The census in
         // `docs/contracts/hardening/refusals.yaml` declares, per error, the metadata that says so,
         // and that declaration — not a list kept here — decides what is shown (ADR-0938).
         for (key, value) in explained(error) {
-            let _ = writeln!(out, "  {key}: {value}");
+            lines.push(format!("  {key}: {value}"));
+        }
+        // v0.7 §26.2's related reference and causes: the object the error is about, then the
+        // errors it was raised from, outermost first, each indented under the one it caused.
+        if let Some(target) = error.target() {
+            lines.push(format!(
+                "  target: {}",
+                ono_render::sanitise(&target.to_string())
+            ));
+        }
+        for (depth, cause) in error.chain().skip(1).take(SHOWN_CAUSES).enumerate() {
+            let pad = "  ".repeat(depth + 1);
+            lines.push(format!(
+                "{pad}caused by: {} {}",
+                self.identity(cause.code()),
+                ono_render::sanitise(cause.message())
+            ));
+            if let Some(target) = cause.target() {
+                lines.push(format!(
+                    "{pad}  target: {}",
+                    ono_render::sanitise(&target.to_string())
+                ));
+            }
         }
         if let Some(help) = error.help() {
-            let hint = self.theme.paint(
-                &ono_render::sanitise(help),
-                Token::ErrorHint,
-                self.presentation,
-            );
-            let _ = writeln!(out, "  {hint}");
+            lines.push(self.help(help));
         }
+        lines
+    }
+
+    /// The severity of an error or a parse diagnostic, which ADR-1135 makes `error` by type: the
+    /// word is the signal, so colour is added and no marker beside it (v0.7 §7.8).
+    fn severity(&self) -> String {
+        self.theme.colour("error", Token::Danger, self.presentation)
+    }
+
+    /// The stable code and the dotted name of an error, painted as the code token.
+    fn identity(&self, code: ono_core::ErrorCode) -> String {
+        self.theme.paint(
+            &format!("{} {}", code.code(), code.name()),
+            Token::ErrorCode,
+            self.presentation,
+        )
+    }
+
+    /// The help line: what to do about it, named after the field it comes from.
+    fn help(&self, help: &str) -> String {
+        let hint = self.theme.paint(
+            &ono_render::sanitise(help),
+            Token::ErrorHint,
+            self.presentation,
+        );
+        format!("  help: {hint}")
     }
 
     /// Reports something the shell did, rather than something that went wrong.
@@ -128,45 +180,55 @@ impl Reporter {
         let _ = writeln!(out, "{}: {body}", ono_core::SHORT_NAME);
     }
 
-    /// Reports a parse diagnostic, showing the line and marking the span (spec §16.3).
+    /// Reports a parse diagnostic, showing the line and marking the span (spec §16.3), as
+    /// [`diagnostic_lines`] draws it.
+    ///
+    /// [`diagnostic_lines`]: Self::diagnostic_lines
     pub fn diagnostic(&self, source: &str, diagnostic: &Diagnostic) {
         let mut out = std::io::stderr().lock();
-        let code = self.theme.paint(
-            diagnostic.code().code(),
-            Token::ErrorCode,
-            self.presentation,
-        );
+        for line in self.diagnostic_lines(source, diagnostic) {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+
+    /// The lines a parse diagnostic reads as: its severity, code, name and message with the place
+    /// it points at, the source line with a caret run under the span — measured with the
+    /// renderers' one display width (v0.7 §10.6, §26.3; ADR-1143) — and its help, where it has one.
+    #[must_use]
+    pub fn diagnostic_lines(&self, source: &str, diagnostic: &Diagnostic) -> Vec<String> {
         let (line_number, column) = diagnostic.span().line_column(source);
         // The message quotes the offending token, so it carries whatever was typed — sanitised
         // for the same reason the echoed line below it is (ADR-0015 T1).
-        let _ = writeln!(
-            out,
-            "{}: {code} {} (line {line_number}, column {column})",
+        let mut lines = vec![format!(
+            "{}: {}: {} {} (line {line_number}, column {column})",
             ono_core::SHORT_NAME,
+            self.severity(),
+            self.identity(diagnostic.code()),
             ono_render::sanitise(diagnostic.message())
-        );
+        )];
 
         if let Some(line) = source.lines().nth(line_number as usize - 1) {
+            // A span counts bytes and the window counts characters: the run is the characters
+            // the span covers on this line, however many bytes each of them takes.
+            let covered = diagnostic
+                .span()
+                .of(source)
+                .split('\n')
+                .next()
+                .unwrap_or("")
+                .chars()
+                .count();
             let (shown, shift) = window(line, column);
-            let _ = writeln!(out, "  {}", ono_render::sanitise(&shown));
-            let _ = writeln!(
-                out,
+            lines.push(format!("  {}", ono_render::sanitise(&shown)));
+            lines.push(format!(
                 "  {}",
-                marker(
-                    &shown,
-                    column.saturating_sub(shift),
-                    diagnostic.span().len()
-                )
-            );
+                marker(&shown, column.saturating_sub(shift), covered)
+            ));
         }
         if let Some(help) = diagnostic.help() {
-            let hint = self.theme.paint(
-                &ono_render::sanitise(help),
-                Token::ErrorHint,
-                self.presentation,
-            );
-            let _ = writeln!(out, "  {hint}");
+            lines.push(self.help(help));
         }
+        lines
     }
 }
 
@@ -216,6 +278,12 @@ fn details(error: &ErrorValue) -> Vec<String> {
 /// Read only when an error is reported, never at startup, so it is parsed on first use rather than
 /// transcoded at build time — the same trade `ono-command` makes for `language.yaml` (ADR-0571).
 const REFUSALS_FILE: &str = include_str!("../../../docs/contracts/hardening/refusals.yaml");
+
+/// How many errors of a cause chain reach the terminal under the one reported.
+///
+/// The chain stays whole on the error value (`$e.source.source`); this bounds what is painted, as
+/// [`SHOWN_DETAILS`] does for a refusal's candidates.
+const SHOWN_CAUSES: usize = 8;
 
 /// The longest metadata value a refusal shows, in characters.
 ///
@@ -319,17 +387,13 @@ fn window(line: &str, column: u32) -> (String, u32) {
 
 /// A caret run under the offending text, measured in display cells so it lines up.
 ///
-/// `column` counts characters, as a span does; what the caret needs is cells, by the renderers'
+/// `column` and `covered` count characters; what the caret needs is cells, by the renderers'
 /// one display width — a CJK character before the error is two of them, a combining accent none
 /// (v0.7 §10.6, ADR-1143).
-fn marker(shown: &str, column: u32, width: u32) -> String {
+fn marker(shown: &str, column: u32, covered: usize) -> String {
     let start = column.saturating_sub(1) as usize;
     let before: String = shown.chars().take(start).collect();
-    let under: String = shown
-        .chars()
-        .skip(start)
-        .take(width.max(1) as usize)
-        .collect();
+    let under: String = shown.chars().skip(start).take(covered.max(1)).collect();
     let indent = ono_render::display_width(&ono_render::sanitise(&before));
     let run = ono_render::display_width(&ono_render::sanitise(&under)).max(1);
     format!("{}{}", " ".repeat(indent), "^".repeat(run))

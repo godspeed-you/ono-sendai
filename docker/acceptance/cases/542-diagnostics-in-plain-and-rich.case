@@ -1,0 +1,64 @@
+# Issue #234, v0.7 §7.8, §26.1, §26.2, §26.4, §26.5: a parse, a type, an execution and a refusal
+# diagnostic read the same words at a colour terminal (rich), at a terminal without colour, and
+# with standard error redirected (plain) — the severity as the word `error`, the stable code and its
+# dotted name, the message, the caret under the span, the object an error is about, the error it
+# was raised from and the help, each only where the diagnostic carries one. Colour is added at the
+# colour terminal and only there (ADR-1135, ADR-1236). Each terminal run is under script(1) with
+# TERM stated.
+case: diagnostics say error, code, span, target, cause and help in words in every profile
+timeout: 120
+run: |
+  export LANG=C.UTF-8
+  unset NO_COLOR
+  scripted() { script -qfec "$1" /tmp/t.ts > /dev/null 2>&1; tr -d '\r' < /tmp/t.ts | sed -e '1{/^S[ck]ript /d}' -e '${/^S[ck]ript /d}'; }
+  sgr() { sed 's/\x1b\[[0-9;]*m//g'; }
+  cat > /tmp/kinds.sh <<'KINDS'
+  ono --no-config -c 'get process | where cpu >'
+  ono --no-config -c 'echo (1 + "a")'
+  ono --no-config -c 'get file /nonexistent-542'
+  ono --no-config -c "echo '[{\"a\":{\"b\":1}}]' | from json | to csv"
+  KINDS
+  sed -i 's/^  //' /tmp/kinds.sh
+  bash /tmp/kinds.sh > /tmp/plain.txt 2>&1
+  TERM=xterm-256color scripted "bash /tmp/kinds.sh" > /tmp/rich.txt
+  TERM=xterm-256color NO_COLOR=1 scripted "bash /tmp/kinds.sh" > /tmp/nocolour.txt
+  for profile in plain nocolour rich; do
+    text=$(sgr < /tmp/$profile.txt)
+    printf '%s\n' "$text" | grep -q '^ono: error: Ono-Sendai-E0002 parse.incomplete expected a value' && echo "PROVED parse-headline-$profile" || echo "FAILED parse-headline-$profile"
+    printf '%s\n' "$text" | grep -qx '                           ^' && echo "PROVED caret-$profile" || echo "FAILED caret-$profile"
+    printf '%s\n' "$text" | grep -qx 'ono: error: Ono-Sendai-E0201 type.mismatch cannot add int and string' && echo "PROVED type-headline-$profile" || echo "FAILED type-headline-$profile"
+    printf '%s\n' "$text" | grep -q '^  caused by: Ono-Sendai-E0201 type.mismatch ' && echo "PROVED cause-$profile" || echo "FAILED cause-$profile"
+    printf '%s\n' "$text" | grep -q '^  help: use `to json`' && echo "PROVED help-$profile" || echo "FAILED help-$profile"
+    printf '%s\n' "$text" | grep -qx '  target: /nonexistent-542' && echo "PROVED target-$profile" || echo "FAILED target-$profile"
+    printf '%s\n' "$text" | grep -q '^ono: error: Ono-Sendai-E' && echo "PROVED severity-is-a-word-$profile" || echo "FAILED severity-is-a-word-$profile"
+    diff <(sgr < /tmp/plain.txt) <(printf '%s\n' "$text") > /dev/null && echo "PROVED same-words-$profile" || { echo "FAILED same-words-$profile"; diff <(sgr < /tmp/plain.txt) <(printf '%s\n' "$text") | head -5; }
+  done
+  # Missing stays missing: the parse error and the file error carry no help, and none is shown;
+  # the line after the file error's target is the next diagnostic.
+  sed -n '/parse.incomplete/,/^ono: /p' /tmp/plain.txt | grep -q 'help:' && echo "FAILED no-invented-help" || echo "PROVED no-invented-help"
+  grep -A1 '^  target: /nonexistent-542' /tmp/plain.txt | tail -1 | grep -q '^ono: error: ' && echo "PROVED no-invented-fields" || echo "FAILED no-invented-fields"
+  grep -q $'\e' /tmp/plain.txt && echo "FAILED plain-has-no-escape" || echo "PROVED plain-has-no-escape"
+  grep -q $'\e' /tmp/nocolour.txt && echo "FAILED nocolour-has-no-escape" || echo "PROVED nocolour-has-no-escape"
+  grep -q $'ono: \e\\[[0-9;]*merror\e\\[0m: ' /tmp/rich.txt && echo "PROVED rich-colours-the-word" || { echo "FAILED rich-colours-the-word"; head -2 /tmp/rich.txt | cat -v; }
+exit: 0
+stdout-contains: PROVED parse-headline-plain
+stdout-contains: PROVED parse-headline-nocolour
+stdout-contains: PROVED parse-headline-rich
+stdout-contains: PROVED caret-plain
+stdout-contains: PROVED caret-rich
+stdout-contains: PROVED type-headline-rich
+stdout-contains: PROVED cause-plain
+stdout-contains: PROVED cause-nocolour
+stdout-contains: PROVED cause-rich
+stdout-contains: PROVED help-rich
+stdout-contains: PROVED target-plain
+stdout-contains: PROVED target-rich
+stdout-contains: PROVED severity-is-a-word-nocolour
+stdout-contains: PROVED same-words-nocolour
+stdout-contains: PROVED same-words-rich
+stdout-contains: PROVED no-invented-help
+stdout-contains: PROVED no-invented-fields
+stdout-contains: PROVED plain-has-no-escape
+stdout-contains: PROVED nocolour-has-no-escape
+stdout-contains: PROVED rich-colours-the-word
+stdout-not-contains: FAILED

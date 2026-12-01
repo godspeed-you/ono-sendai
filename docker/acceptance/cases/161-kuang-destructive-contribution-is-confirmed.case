@@ -82,9 +82,9 @@ stdout-contains: --confirm
 stdout-contains: safety.confirmation_required `remove echo-record` is destructive and was not confirmed
 stdout-contains: nothing was changed. Write `remove echo-record --confirm` to act (spec §17.4)
 stdout-contains: bare: [0]
-stdout-contains: qualified: ono: Ono-Sendai-E0701 safety.confirmation_required
+stdout-contains: qualified: ono: error: Ono-Sendai-E0701 safety.confirmation_required
 stdout-contains: qualified: [0]
-stdout-contains: job: ono: Ono-Sendai-E0701 safety.confirmation_required
+stdout-contains: job: ono: error: Ono-Sendai-E0701 safety.confirmation_required
 stdout-contains: job: [0]
 stdout-contains: confirmed: ["recorded"]
 stdout-contains: confirmed: [1]

@@ -183,10 +183,11 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   `implementation-v070-interaction`. Files: `crates/ono-editor/`, `crates/ono-cli/src/{repl,complete}.rs`,
   `crates/ono-command/src/complete.rs`, `crates/ono-cli/src/spatial/complete.rs`,
   `crates/ono-cli/src/temporal/session.rs`, cases 526–535, ADR-1199 … ADR-1210.
-- [r-rich-v070 | 2026-12-01] v0.7 issues #230 (rich TTY renderer), #234 (diagnostics), #235
-  (semantic state in results), #237 (KUANG/11 lenses) — branch `implementation-v070-rich`. Files:
-  `crates/ono-render/`, `crates/ono-cli/src/{sink,report,kuang_views}.rs`, the domain render crates,
-  cases 520–525, 542–547, 553–554, ADR-1171 … ADR-1190.
+- [r2-semantic-v070 | 2026-12-01] v0.7 issues #234 (diagnostics presentation) and #235 (semantic
+  state in rendered results), plus §46.7's large-result allocation — branch
+  `implementation-v070-semantic`. Files: `crates/ono-cli/src/{report,sink,change/render}.rs`,
+  `crates/ono-render/`, `crates/ono-change-render/`, `crates/ono-temporal-render/` (not `hud.rs`),
+  the v0.6 schema contracts' `roles`, cases 542–547, ADR-1236 … ADR-1250.
 
 ## What is left, and why
 

@@ -4126,21 +4126,22 @@ Conventions this subsection relies on:
 
 #### 4.13.9 Diagnostics (§26, §10.6; #234)
 
-- [ ] **Each diagnostic kind renders in rich, plain and no-colour output.** Golden tests cover
+- [x] **Each diagnostic kind renders in rich, plain and no-colour output.** Golden tests cover
       parse, type, provider and execution diagnostics with severity as text, stable code, message,
       span, causes, hints and related references wherever the diagnostic carries them (§7.8, §26.1,
-      §26.2, ADR-1135, #234) — crates/ono-cli/tests/diagnostics_golden.rs::should_render_every_diagnostic_kind_in_every_profile,
-      case 542-diagnostics-in-plain-and-rich.
-- [ ] **The caret lands under the span.** Caret alignment uses the shared display width over CJK
+      §26.2, ADR-1135, ADR-1236, #234) —
+      `crates/ono-cli/tests/diagnostics_golden.rs::should_render_every_diagnostic_kind_in_every_profile`,
+      case `542-diagnostics-in-plain-and-rich`.
+- [x] **The caret lands under the span.** Caret alignment uses the shared display width over CJK
       and combining-mark input, with a plain textual form (§10.6, §26.3, #234) —
-      crates/ono-cli/tests/diagnostics_golden.rs::should_place_the_caret_under_wide_and_combining_text,
-      case 543-caret-under-wide-text.
-- [ ] **Several diagnostics keep their order.** A fixture with several diagnostics renders them in
+      `crates/ono-cli/tests/diagnostics_golden.rs::should_place_the_caret_under_wide_and_combining_text`,
+      case `543-caret-under-wide-text`.
+- [x] **Several diagnostics keep their order.** A fixture with several diagnostics renders them in
       the order their producer defines (§26.5, #234) —
-      crates/ono-cli/tests/diagnostics_golden.rs::should_keep_the_order_of_several_diagnostics.
-- [ ] **Missing stays missing.** A diagnostic without a hint renders no hint text, and no field is
+      `crates/ono-cli/tests/diagnostics_golden.rs::should_keep_the_order_of_several_diagnostics`.
+- [x] **Missing stays missing.** A diagnostic without a hint renders no hint text, and no field is
       synthesised for symmetry (§26.2, §26.4, #234) —
-      crates/ono-cli/tests/diagnostics_golden.rs::should_render_no_hint_where_none_exists.
+      `crates/ono-cli/tests/diagnostics_golden.rs::should_render_no_hint_where_none_exists`.
 
 #### 4.13.10 Semantic state in rendered results (§14.5–§14.8, §23, §24.2, §25.2–§25.3; #235)
 
@@ -4266,9 +4267,11 @@ Conventions this subsection relies on:
       crates/ono-cli/tests/presentation_pty.rs, `crates/ono-cli/tests/guidance_pty.rs`.
 - [x] **§47 Color.** "none, 16, 256, truecolor where supported": one text at every depth (#228,
       #230) — `crates/ono-render/tests/rich_golden.rs`, case `501-no-color-keeps-the-layout`.
-- [ ] **§47 Unicode.** "ASCII, Latin accents, CJK, combining marks, emoji": one width function
-      across renderers, editor and carets (#228, #234) — crates/ono-render/tests/width.rs,
-      case `505-unicode-width-matrix`.
+- [x] **§47 Unicode.** "ASCII, Latin accents, CJK, combining marks, emoji": one width function
+      across renderers, editor and carets (#228, #234) — `crates/ono-render/tests/width.rs`,
+      `crates/ono-editor/tests/graphemes_and_paste.rs::should_place_the_caret_by_the_renderers_display_width`,
+      `crates/ono-cli/tests/diagnostics_golden.rs::should_place_the_caret_under_wide_and_combining_text`,
+      case `505-unicode-width-matrix`, case `543-caret-under-wide-text`.
 - [x] **§47 Context.** "local, remote, spatial, historical, proposed/change": prompt PTY tests with
       and without colour (#231) — `crates/ono-cli/tests/prompt_context.rs`,
       case `526-prompt-names-local-and-remote`, case `527-prompt-past-and-past-uncertain`.
