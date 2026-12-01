@@ -525,3 +525,24 @@ fn should_draw_a_graph_as_the_trees_its_edges_make_in_the_order_given() {
         ]
     );
 }
+
+#[test]
+fn should_parse_a_large_graph_frame_in_time_linear_in_its_edges() {
+    // R-REV item 10: every edge searched every name, and every name filtered every edge — about
+    // 10^9 comparisons for a 1 MiB frame on the thread that reads Esc and Ctrl-C (ADR-0572: "the
+    // host owns the exits"). Forty thousand edges between forty thousand nodes parse at once.
+    let edges: Vec<serde_json::Value> = (0..40_000)
+        .map(|at| json!({"from": format!("n{at}"), "to": format!("n{}", (at + 1) % 40_000)}))
+        .collect();
+    let graph = json!({"component": "Graph", "nodes": [], "edges": edges});
+    let started = std::time::Instant::now();
+    let ono_render::Node::Graph(trees) = node(&graph) else {
+        panic!("a graph");
+    };
+    let took = started.elapsed();
+    assert_eq!(trees.len(), 40_000);
+    assert!(
+        took < ono_testkit::under_load(std::time::Duration::from_secs(2)),
+        "40 000 edges took {took:?}"
+    );
+}

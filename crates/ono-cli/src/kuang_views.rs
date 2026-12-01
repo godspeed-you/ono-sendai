@@ -582,24 +582,33 @@ fn graph(tree: &Json) -> Node {
         .flatten()
         .map(|edge| (text(edge, "from"), text(edge, "to"), text(edge, "label")))
         .collect();
+    // One pass over the names and one over the edges: the frame is parsed on the thread that
+    // reads Esc and Ctrl-C (ADR-0572), so its cost is linear in its size (R-REV item 10).
     let mut names = strings(tree, "nodes");
-    for (from, _, _) in &edges {
-        if !names.contains(from) {
+    let mut known: std::collections::HashSet<String> = names.iter().cloned().collect();
+    let mut outgoing: std::collections::HashMap<&str, Vec<(&str, &str)>> =
+        std::collections::HashMap::new();
+    for (from, to, label) in &edges {
+        if known.insert(from.clone()) {
             names.push(from.clone());
         }
+        outgoing
+            .entry(from.as_str())
+            .or_default()
+            .push((to.as_str(), label.as_str()));
     }
     Node::Graph(
         names
             .iter()
             .map(|name| {
-                edges.iter().filter(|(from, _, _)| from == name).fold(
+                outgoing.get(name.as_str()).into_iter().flatten().fold(
                     TreeNode::new(name.clone()),
-                    |parent, (_, to, label)| {
-                        let child = TreeNode::new(to.clone());
+                    |parent, (to, label)| {
+                        let child = TreeNode::new(*to);
                         parent.with_child(if label.is_empty() {
                             child
                         } else {
-                            child.relation(label.clone())
+                            child.relation(*label)
                         })
                     },
                 )
