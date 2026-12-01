@@ -183,11 +183,6 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   `implementation-v070-interaction`. Files: `crates/ono-editor/`, `crates/ono-cli/src/{repl,complete}.rs`,
   `crates/ono-command/src/complete.rs`, `crates/ono-cli/src/spatial/complete.rs`,
   `crates/ono-cli/src/temporal/session.rs`, cases 526–535, ADR-1199 … ADR-1210.
-- [r2-semantic-v070 | 2026-12-01] v0.7 issues #234 (diagnostics presentation) and #235 (semantic
-  state in rendered results), plus §46.7's large-result allocation — branch
-  `implementation-v070-semantic`. Files: `crates/ono-cli/src/{report,sink,change/render}.rs`,
-  `crates/ono-render/`, `crates/ono-change-render/`, `crates/ono-temporal-render/` (not `hud.rs`),
-  the v0.6 schema contracts' `roles`, cases 542–547, ADR-1236 … ADR-1250.
 
 ## What is left, and why
 
@@ -294,6 +289,27 @@ gh issue list --limit 100        # the backlog
 gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
+
+**Found by #234 and #235 (2026-12-01, `implementation-v070-semantic`).**
+
+- **`Layout::render_error` is a second error renderer with no production caller.**
+  `crates/ono-render/src/table.rs` (`render_error`, `Detail::Terse`/`Full`) draws an `ErrorValue`
+  as `ErrorValue::render_terse`/`render_full` do, and only tests call it; every reported error goes
+  through `Reporter::error_lines` (ADR-1236). Exit: removed with its tests, or made the one path
+  `inspect @error` draws through, with a test.
+- **Two timestamp formatters remain.** `ono_render::Renderer::timestamp` formats in the system
+  zone; `ono-temporal-render` formats at a fixed UTC offset the sink computes once at "now"
+  (`sink.rs::temporal_options`), which is wrong across a DST change inside one window (ADR-1127
+  part f, routed to #235; ADR-1243 leaves it open). Exit: one formatter given the zone, and a test
+  with a window that crosses a DST boundary.
+- **A census key named `help` or `target` would read as the reporter's own label.** The reporter
+  writes a refusal's census metadata as `key: value` lines and an error's `help`/`target` fields
+  with the same shape (ADR-1236); no census key uses either name today. Exit: `spec-check` refuses
+  those two names in `refusals.yaml` `explains`.
+- **The core build warns about an unused `say!` macro.** `cargo clippy -p ono-cli
+  --no-default-features --features core -- -D warnings` fails on `crates/ono-cli/src/report.rs`
+  `say` (pre-existing; the gate lints `--all-features` only). Exit: the macro gated with the
+  features that use it.
 
 **Found by the `plugin_concurrency` hang investigation (2026-12-01, `implementation-v070-rich`).**
 
