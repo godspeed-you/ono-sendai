@@ -288,6 +288,17 @@ pub(crate) fn set_window_size(fd: BorrowedFd<'_>, size: WindowSize) -> Result<()
     Ok(())
 }
 
+/// Whether standard input is a terminal whose foreground process group is not this process's —
+/// a shell started in the background of another, which may not change that terminal (ADR-1251).
+#[must_use]
+pub fn terminal_held_elsewhere() -> bool {
+    let stdin = std::io::stdin();
+    match tcgetpgrp(&stdin) {
+        Ok(foreground) => foreground != nix::unistd::getpgrp(),
+        Err(_) => false,
+    }
+}
+
 /// Puts `saved` back on standard input's terminal, if this process's group is that terminal's
 /// foreground group — a shell in a background group does not touch the terminal at all, and is
 /// never stopped for it (ADR-0959, review B3).

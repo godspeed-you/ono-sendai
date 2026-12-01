@@ -1,8 +1,8 @@
 # Issue #236, v0.7 §41.3, §45.8 (ADR-1189, ADR-1190): a program killed with the terminal raw, on the
 # alternate screen, its cursor hidden and mouse reporting on, gives the shell back a terminal whose
 # attributes and safe modes the shell restores itself before the next prompt; `set terminal sane`,
-# the documented recovery command, restores the rest — the main screen — and writes no byte where
-# there is no terminal. `help` and completion know it from the registry.
+# the documented recovery command, restores more — the main screen, the character set, insert mode
+# and the scroll region (ADR-1251) — and writes no byte where there is no terminal. `help` and completion know it from the registry.
 case: the shell restores what a crashed program left behind, and set terminal sane the rest
 timeout: 120
 run: |
@@ -33,6 +33,8 @@ run: |
     "grep -aq \$'\e\\[?25h' /tmp/after.part && grep -aq \$'\e\\[?1000l' /tmp/after.part"
   prove r4 "set terminal sane leaves the alternate screen and succeeds (§45.8)" \
     "tail -c +$(stat -c %s /tmp/after-crash.typescript) /tmp/r.typescript | grep -aq \$'\e\\[?1049l' && grep -aq 'sane-0' /tmp/r.typescript"
+  prove r7 "set terminal sane resets the character set, insert mode and the scroll region (ADR-1251)" \
+    "tail -c +$(stat -c %s /tmp/after-crash.typescript) /tmp/r.typescript | grep -aq \$'\e(B\x0f\e\\[4l\e\\[?5l\e7\e\\[r\e8'"
   ono -c 'set terminal sane' > /tmp/pipe.out 2>&1; status=$?
   prove r5 "with no terminal it writes no byte and succeeds" "test $status -eq 0 && test ! -s /tmp/pipe.out"
   prove r6 "help and completion know it from the registry" \
@@ -44,4 +46,5 @@ stdout-contains: PROVED r3
 stdout-contains: PROVED r4
 stdout-contains: PROVED r5
 stdout-contains: PROVED r6
+stdout-contains: PROVED r7
 stdout-not-contains: FAILED

@@ -93,4 +93,5 @@ pub use signals::{
 };
 pub use terminal::{
     Terminal, WindowSize, note_terminal_shared, restore_if_foreground, take_handover,
+    terminal_held_elsewhere,
 };

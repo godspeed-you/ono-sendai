@@ -171,11 +171,15 @@ pub const fn modes_after_child() -> &'static str {
 }
 
 /// The switches `set terminal sane` writes beyond [`modes_after_child`]: the main screen, bracketed
-/// paste off, autowrap on and attributes reset (v0.7 §45.8; ADR-1190). Asked for by a person who
-/// sees the terminal is wrong, so leaving an alternate screen nobody entered is theirs to risk.
+/// paste off, autowrap on, attributes reset, the G0 character set ASCII and shifted in (what a
+/// `cat` of a binary leaves), insert mode off, the screen not reversed, and the scroll region the
+/// whole screen with the cursor kept where it is (v0.7 §45.8; ADR-1190, ADR-1251). Asked for by a
+/// person who sees the terminal is wrong, so leaving an alternate screen nobody entered is theirs
+/// to risk. Tab stops, the G1 to G3 designations and the palette are not reset: `reset(1)` does
+/// that, and clears the screen to do it.
 #[must_use]
 pub const fn modes_to_recover() -> &'static str {
-    "\x1b[?1049l\x1b[?2004l\x1b[?7h\x1b[0m"
+    "\x1b[?1049l\x1b[?2004l\x1b[?7h\x1b[0m\x1b(B\x0f\x1b[4l\x1b[?5l\x1b7\x1b[r\x1b8"
 }
 
 /// The terminal's size in columns and rows.

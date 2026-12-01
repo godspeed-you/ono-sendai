@@ -276,11 +276,61 @@ fn should_recover_the_terminal_after_a_child_left_it_raw() {
         ("\u{1b}[?1049l", "the main screen is back"),
         ("\u{1b}[?25h", "the cursor is shown"),
         ("\u{1b}[?1000l", "mouse reporting is off"),
+        // R-REV item 5: what `cat` of a binary leaves behind, and what the contract now names.
+        ("\u{1b}(B", "the G0 character set is ASCII again"),
+        ("\u{f}", "G0 is shifted in"),
+        ("\u{1b}[4l", "insert mode is off"),
+        ("\u{1b}[?5l", "the screen is not reversed"),
+        (
+            "\u{1b}7\u{1b}[r\u{1b}8",
+            "the scroll region is the whole screen, the cursor kept",
+        ),
     ] {
         assert!(sane.contains(mode), "{what}: {sane:?}");
     }
     assert_eq!(shell.stty(), before, "the attributes are the shell's again");
     shell.leave();
+}
+
+#[test]
+fn should_fail_set_terminal_sane_when_the_terminal_belongs_to_another_group() {
+    // R-REV item 5: a shell that is not the terminal's foreground process group cannot put the
+    // attributes back, and said it had (`$?` was 0). It writes nothing and fails with
+    // `io.busy`, naming who holds the terminal (ADR-1251).
+    let home = scratch();
+    let script = format!(
+        "set -m; {} --no-config -c 'set terminal sane' & wait $!; echo \"status-$?\"",
+        ono_testkit::ono_binary().display()
+    );
+    let command = Command::new("/bin/sh")
+        .args(["-c", &script])
+        .env("HOME", home.path().display().to_string())
+        .env("TERM", "xterm-256color")
+        .env("LANG", "C.UTF-8")
+        .env("NO_COLOR", "1");
+    let mut session = Executor::detached()
+        .run_pty(&command, WindowSize::new(24, 100))
+        .map(|session| ono_testkit::Guarded::new(session, PtySession::pid))
+        .expect("a pseudo-terminal");
+    let deadline = Instant::now() + ono_testkit::under_load(STEP);
+    let mut seen = String::new();
+    let mut buffer = [0u8; 4096];
+    while Instant::now() < deadline && !seen.contains("status-") {
+        match session.read_timeout(&mut buffer, Duration::from_millis(50)) {
+            Ok(Some(0)) | Err(_) => break,
+            Ok(Some(count)) => seen.push_str(&String::from_utf8_lossy(&buffer[..count])),
+            Ok(None) => {}
+        }
+    }
+    let _ = session.read_timeout(&mut buffer, Duration::from_millis(200));
+    assert!(
+        seen.contains("io.busy") && !seen.contains("status-0"),
+        "a background shell's `set terminal sane` fails and says why: {seen:?}"
+    );
+    assert!(
+        !seen.contains("\u{1b}[?1049l"),
+        "and writes no mode switch onto a terminal it does not hold: {seen:?}"
+    );
 }
 
 #[test]

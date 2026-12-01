@@ -1,6 +1,6 @@
 # ADR-1190: `set terminal sane` is the documented recovery command
 
-- Status: accepted
+- Status: accepted — amended by ADR-1251 (what it restores, listed; `io.busy` where the terminal belongs to another group)
 - Date: 2026-12-01
 - Spec refs: v0.7 §2 (invariants 8, 10), §4.8, §19.1, §39.2, §43.1, §43.4, §45.8; v0.2 §7, §27,
   §40.1
