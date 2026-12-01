@@ -1160,6 +1160,12 @@ impl Layout {
 
     /// The indices of the columns a rich table keeps, in their own order.
     fn kept_columns(&self, table: &Table, rows: &[Vec<Cell>], rich: Rich) -> Vec<usize> {
+        self.column_budget(table, rows, rich).kept
+    }
+
+    /// The columns a rich table keeps, in their own order, and why each of the others went: the
+    /// width tier's field set, or the width (ADR-1171, ADR-1267).
+    fn column_budget(&self, table: &Table, rows: &[Vec<Cell>], rich: Rich) -> ColumnBudget {
         let mut by_importance: Vec<usize> = (0..table.columns.len()).collect();
         by_importance.sort_by_key(|index| (table.columns[*index].rank, *index));
         let protected = |index: usize| table.columns[index].protected;
@@ -1172,12 +1178,15 @@ impl Layout {
             .count();
         let mut free = room.map_or(usize::MAX, |room| room.saturating_sub(held));
         let mut kept: Vec<usize> = Vec::new();
+        let mut for_tier: Vec<usize> = Vec::new();
         for index in by_importance {
             if protected(index) {
                 kept.push(index);
             } else if free > 0 {
                 free -= 1;
                 kept.push(index);
+            } else {
+                for_tier.push(index);
             }
         }
         // Then the width itself: the lowest-ranked droppable column goes while what the kept
@@ -1208,6 +1217,7 @@ impl Layout {
                     .min(natural)
             }
         };
+        let mut for_width: Vec<usize> = Vec::new();
         loop {
             let needed: usize = kept.iter().map(|index| natural(*index)).sum::<usize>()
                 + COLUMN_GAP * kept.len().saturating_sub(1);
@@ -1222,10 +1232,16 @@ impl Layout {
             else {
                 break;
             };
-            kept.remove(at);
+            for_width.push(kept.remove(at));
         }
         kept.sort_unstable();
-        kept
+        for_tier.sort_unstable();
+        for_width.sort_unstable();
+        ColumnBudget {
+            kept,
+            for_tier,
+            for_width,
+        }
     }
 
     /// The width of each kept column, cutting the other columns before identity and safety state;
@@ -1538,6 +1554,206 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     }
     lines.push(shorten(&line, width));
     lines
+}
+
+/// The columns a rich table keeps and why the others went, by column index.
+struct ColumnBudget {
+    kept: Vec<usize>,
+    for_tier: Vec<usize>,
+    for_width: Vec<usize>,
+}
+
+impl Layout {
+    /// What this layout decides when it draws `values` as `descriptor` says at `presentation`
+    /// (v0.7 §5.8, §9.4, §14.2, §15.2–§15.4; ADR-1267): the arrangement, the columns kept, those
+    /// the width tier's field set or the width dropped, and those cut.
+    ///
+    /// It runs the drawing's own steps — the same view nodes, display preview, markers and column
+    /// choices — so it reports what [`render_described_styled`](Self::render_described_styled)
+    /// does, never a prediction of it. Columns are named by the descriptor's field names.
+    #[must_use]
+    pub fn budget(
+        &self,
+        renderer: &Renderer,
+        values: &[Value],
+        descriptor: &PresentationDescriptor,
+        theme: &Theme,
+        presentation: Presentation,
+    ) -> WidthBudget {
+        let paint = Some(Paint {
+            theme,
+            presentation,
+        });
+        let person = matches!(presentation, Presentation::Terminal | Presentation::Plain);
+        let nodes = renderer.view_nodes(values, descriptor, person);
+        let table = match nodes.as_slice() {
+            [Node::Table(node)] => node.table(),
+            _ => return WidthBudget::of(Arrangement::Lines, Vec::new()),
+        };
+        if table.columns.is_empty() || table.rows.is_empty() {
+            return WidthBudget::of(Arrangement::Lines, Vec::new());
+        }
+        let name = |index: usize| {
+            let header = &table.columns[index].header;
+            descriptor
+                .field_order()
+                .iter()
+                .find(|field| {
+                    descriptor
+                        .field(field)
+                        .is_some_and(|f| f.header() == header)
+                })
+                .cloned()
+                .unwrap_or_else(|| header.to_lowercase())
+        };
+        let names = |indices: &[usize]| indices.iter().map(|index| name(*index)).collect();
+        let shown = self
+            .max_rows
+            .unwrap_or(table.rows.len())
+            .min(table.rows.len());
+        let omitted = table.rows.len() - shown;
+        let marked = marked_rows(&table.rows[..shown], paint);
+        let rows = marked.as_deref().unwrap_or(&table.rows[..shown]);
+        let natural = |columns: &[usize], index: usize| {
+            let column = columns[index];
+            let widest = rows
+                .iter()
+                .filter_map(|row| row.get(column))
+                .map(Cell::width)
+                .max()
+                .unwrap_or(0);
+            display_width(&table.columns[column].header).max(widest)
+        };
+        let every: Vec<usize> = (0..table.columns.len()).collect();
+        let Some(rich) = self.rich else {
+            return match self.column_widths(table, rows) {
+                Some(widths) => {
+                    let cut: Vec<usize> = (0..widths.len())
+                        .filter(|index| widths[*index] < natural(&every, *index))
+                        .collect();
+                    let mut budget = WidthBudget::of(Arrangement::Table, names(&every));
+                    budget.cut = names(&cut);
+                    budget
+                }
+                None => WidthBudget::of(Arrangement::Stacked, names(&every)),
+            };
+        };
+        if rows.len() == 1 && omitted == 0 && table.columns.len() > 1 {
+            return WidthBudget::of(Arrangement::Record, names(&every));
+        }
+        let decided = self.column_budget(table, rows, rich);
+        let projected = Table::new(
+            decided
+                .kept
+                .iter()
+                .map(|index| table.columns[*index].clone())
+                .collect(),
+        );
+        let projected_rows: Vec<Vec<Cell>> = rows
+            .iter()
+            .map(|row| {
+                decided
+                    .kept
+                    .iter()
+                    .map(|index| row.get(*index).cloned().unwrap_or_else(|| Cell::new("")))
+                    .collect()
+            })
+            .collect();
+        let mut budget = match self.rich_widths(&projected, &projected_rows) {
+            Some(widths) => {
+                let cut: Vec<usize> = (0..widths.len())
+                    .filter(|index| widths[*index] < natural(&decided.kept, *index))
+                    .map(|index| decided.kept[index])
+                    .collect();
+                let mut budget = WidthBudget::of(Arrangement::Table, names(&decided.kept));
+                budget.cut = names(&cut);
+                budget
+            }
+            None => WidthBudget::of(Arrangement::Stacked, names(&decided.kept)),
+        };
+        budget.dropped_for_tier = names(&decided.for_tier);
+        budget.dropped_for_width = names(&decided.for_width);
+        budget
+    }
+}
+
+/// How a layout arranges values at its width (v0.7 §14.2, §15.4; ADR-1267).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Arrangement {
+    /// A column per field, a row per value.
+    Table,
+    /// One object as a compact record, a label per field (§14.2).
+    Record,
+    /// Records as labelled lines, because no table fits the width (§15.4, ADR-0073).
+    Stacked,
+    /// Lines a view draws without a table: a list, a tree, raw text, a domain view.
+    Lines,
+}
+
+impl Arrangement {
+    /// The arrangement's word.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Arrangement::Table => "table",
+            Arrangement::Record => "record",
+            Arrangement::Stacked => "stacked",
+            Arrangement::Lines => "lines",
+        }
+    }
+}
+
+/// What a layout decided about the width: the arrangement, the columns it kept, those the width
+/// tier's field set or the width dropped, and those it cut with the marker (v0.7 §5.8; ADR-1267).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidthBudget {
+    arrangement: Arrangement,
+    kept: Vec<String>,
+    dropped_for_tier: Vec<String>,
+    dropped_for_width: Vec<String>,
+    cut: Vec<String>,
+}
+
+impl WidthBudget {
+    fn of(arrangement: Arrangement, kept: Vec<String>) -> Self {
+        Self {
+            arrangement,
+            kept,
+            dropped_for_tier: Vec::new(),
+            dropped_for_width: Vec::new(),
+            cut: Vec::new(),
+        }
+    }
+
+    /// How the values are arranged.
+    #[must_use]
+    pub const fn arrangement(&self) -> Arrangement {
+        self.arrangement
+    }
+
+    /// The columns kept, in their order.
+    #[must_use]
+    pub fn kept(&self) -> &[String] {
+        &self.kept
+    }
+
+    /// The columns the width tier's field set left out (§9.4).
+    #[must_use]
+    pub fn dropped_for_tier(&self) -> &[String] {
+        &self.dropped_for_tier
+    }
+
+    /// The columns given up because the kept columns overflowed the width (§15.2).
+    #[must_use]
+    pub fn dropped_for_width(&self) -> &[String] {
+        &self.dropped_for_width
+    }
+
+    /// The kept columns shortened, with the marker, to fit (§15.3).
+    #[must_use]
+    pub fn cut(&self) -> &[String] {
+        &self.cut
+    }
 }
 
 /// Shortens `text` to at most `width` terminal cells, marking that it was cut.

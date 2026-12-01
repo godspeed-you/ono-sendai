@@ -255,6 +255,12 @@ impl Request {
     pub fn requested_view(&self) -> Option<ViewFamily> {
         self.view
     }
+
+    /// The view family the producing command hinted, if any (v0.7 §5.5's second tier).
+    #[must_use]
+    pub fn hinted_view(&self) -> Option<ViewFamily> {
+        self.hint
+    }
 }
 
 /// The compiled answer to every presentation question about a run of values (v0.7 §6.2).

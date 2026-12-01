@@ -53,7 +53,7 @@ pub use descriptor::{
 pub use family::ViewFamily;
 pub use presentation::Presentation;
 pub use sanitise::sanitise;
-pub use table::{Align, Cell, Column, Detail, Layout, Table};
+pub use table::{Align, Arrangement, Cell, Column, Detail, Layout, Table, WidthBudget};
 pub use terminal::{
     ASSUMED_HEIGHT, ASSUMED_WIDTH, ColorDepth, ColorPreference, Density, NARROWEST_USABLE_WIDTH,
     Preferences, Progress, ProgressPreference, Styling, TerminalCapabilities, TerminalFacts,
