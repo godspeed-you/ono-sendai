@@ -50,7 +50,8 @@ pub fn run(session: &mut Session, name: &str, values: Vec<Value>) -> Eval<ExitSt
         return Ok(ExitStatus::SUCCESS);
     };
 
-    let selected = browse(&values, tree, profile.stdout(), region).map_err(|error| {
+    // The browser reads keys, so the terminal is raw while it draws.
+    let selected = browse(&values, tree, profile.stdout(), region.raw()).map_err(|error| {
         Flow::Failed(ErrorValue::new(
             ErrorCode::IoPermissionDenied,
             format!("the terminal refused the view: {error}"),

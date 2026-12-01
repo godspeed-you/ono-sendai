@@ -167,3 +167,46 @@ fn should_open_the_tree_view_over_a_graph_and_leave_the_pick_behind() {
     shell.write_all(b"exit\n").expect("input");
     let _ = shell.wait();
 }
+
+#[test]
+fn should_draw_every_line_of_the_view_from_the_first_column() {
+    // ADR-1127 part g: `view` wrote `\n` while the terminal was raw, where a line feed does not
+    // return the carriage, so each line started where the one above it ended. Read through a
+    // screen model, every line of the browser starts in the first columns (§18.4, ADR-1188).
+    let mut shell = interactive_shell();
+    let mut screen = ono_testkit::Screen::new(30, 100);
+    let mut buffer = [0u8; 8192];
+    let mut pump = |shell: &mut PtySession, screen: &mut ono_testkit::Screen, until: &str| {
+        let deadline = Instant::now() + ono_testkit::under_load(Duration::from_secs(10));
+        while Instant::now() < deadline && !screen.text().contains(until) {
+            if let Ok(Some(count)) = shell.read_timeout(&mut buffer, Duration::from_millis(100)) {
+                let answers = screen.feed(&String::from_utf8_lossy(&buffer[..count]));
+                if !answers.is_empty() {
+                    let _ = shell.write_all(answers.as_bytes());
+                }
+            }
+        }
+    };
+    pump(&mut shell, &mut screen, ">");
+    shell
+        .write_all(b"let xs = [\"alpha\", \"beta\", \"gamma\"]; $xs | view table\r")
+        .expect("the terminal accepts the view");
+    pump(&mut shell, &mut screen, "keep selection and leave");
+    let lines = screen.lines();
+    for word in ["alpha", "beta", "gamma", "[up/down]"] {
+        let line = lines
+            .iter()
+            .rev()
+            .find(|line| line.contains(word) && !line.contains('"'))
+            .unwrap_or_else(|| panic!("`{word}` is on the screen:\n{}", screen.text()));
+        let column = line.find(word).unwrap_or_default();
+        assert!(
+            column < 8,
+            "`{word}` starts in column {column}, not where the line above ended:\n{}",
+            screen.text()
+        );
+    }
+    shell.write_all(b"q").expect("leave");
+    shell.write_all(b"exit\r").expect("input");
+    let _ = shell.wait();
+}

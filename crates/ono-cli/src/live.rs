@@ -28,16 +28,29 @@ const FRAME: std::time::Duration = std::time::Duration::from_millis(250);
 pub(crate) struct Region {
     /// How many lines the last frame took.
     painted: usize,
+    /// Whether the terminal is raw while the region is drawn, so a line feed alone does not
+    /// return the carriage.
+    raw: bool,
 }
 
 impl Region {
     /// A region at the session's terminal, where its output may be repainted in place.
     pub(crate) const fn at(profile: &ono_render::TerminalProfile) -> Option<Self> {
         if profile.cursor_movement() {
-            Some(Self { painted: 0 })
+            Some(Self {
+                painted: 0,
+                raw: false,
+            })
         } else {
             None
         }
+    }
+
+    /// The same region drawn while the terminal is in raw mode — a view that reads keys — where
+    /// each line must return the carriage itself (ADR-1127 part g).
+    pub(crate) const fn raw(mut self) -> Self {
+        self.raw = true;
+        self
     }
 
     /// Draws `lines` over the previous frame — up over it, erase to the end of the screen, the new
@@ -46,8 +59,9 @@ impl Region {
         if self.painted > 0 {
             write!(out, "\x1b[{}A\x1b[0J", self.painted)?;
         }
+        let end = if self.raw { "\r\n" } else { "\n" };
         for line in lines {
-            writeln!(out, "{line}")?;
+            write!(out, "{line}{end}")?;
         }
         out.flush()?;
         self.painted = lines.len();
@@ -69,7 +83,10 @@ pub async fn show(
     let mut stream = stream;
     let mut rows: BTreeMap<String, Value> = BTreeMap::new();
     let mut failures = Vec::new();
-    let mut region = Region { painted: 0 };
+    let mut region = Region {
+        painted: 0,
+        raw: false,
+    };
     let mut dirty = false;
     let renderer = Renderer::new();
     let row_limit = height.saturating_sub(3).max(4);
