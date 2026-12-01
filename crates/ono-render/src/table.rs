@@ -1170,7 +1170,15 @@ impl Layout {
                 let label = shorten(label, label_width);
                 let padding = label_width.saturating_sub(display_width(&label));
                 let available = self.width.saturating_sub(label_width + 1);
-                let value = shorten(cell.text(), available);
+                // Marked before it is measured, as a table cell is (ADR-0558): without colour the
+                // marker is what says `failed` is a failure (§2 invariant 12, §29.4).
+                let marked = match paint {
+                    Some(paint) => paint
+                        .theme
+                        .mark(cell.text(), cell.token(), paint.presentation),
+                    None => crate::sanitise(cell.text()),
+                };
+                let value = shorten(&marked, available);
                 let label = self.colour_full(&label, Token::TableKey, paint);
                 let value = self.colour_full(&value, cell.token(), paint);
                 format!("{label}{} {value}", " ".repeat(padding))

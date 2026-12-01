@@ -734,6 +734,27 @@ fn should_keep_every_meaning_without_colour_or_unicode() {
             severity: ono_render::Severity::Warning,
             text: "degraded".to_owned(),
         },
+        // The four views the review found left out (R-REV note): a tree with an inferred
+        // relation, a graph, tabs with the active one, and a key-value record with a failure.
+        Node::Tree(
+            TreeNode::new("nginx").with_child(
+                TreeNode::new("worker")
+                    .relation("spawned")
+                    .confidence(ono_render::Confidence::Inferred),
+            ),
+        ),
+        Node::Graph(vec![
+            TreeNode::new("web").with_child(TreeNode::new("db").relation("connects")),
+        ]),
+        Node::Tabs {
+            titles: vec!["summary".to_owned(), "events".to_owned()],
+            active: 1,
+            body: Box::new(Node::text(["the events tab"])),
+        },
+        Node::KeyValue(vec![(
+            "state".to_owned(),
+            ono_render::Cell::new("failed").with_token(Token::Danger),
+        )]),
     ];
     let drawn = layout.render_nodes_styled(&nodes, &theme, Presentation::Plain);
     for line in lines.iter().chain(drawn.iter()) {
@@ -751,6 +772,11 @@ fn should_keep_every_meaning_without_colour_or_unicode() {
         "> > postgres",
         "12:00 * started",
         "warning: degraded",
+        "+~~ spawned -> worker",
+        "+-- connects -> db",
+        "summary  [events]",
+        "the events tab",
+        "state !! failed",
     ] {
         assert!(drawn.contains(meaning), "`{meaning}` is lost:\n{drawn}");
     }
