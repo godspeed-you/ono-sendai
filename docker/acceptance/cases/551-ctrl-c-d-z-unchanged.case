@@ -1,0 +1,40 @@
+# Issue #236, v0.7 §21.1, §43.2, §43.3, §46.3: "Ctrl-C/Ctrl-D behavior is not changed by
+# presentation". The same keystrokes under a rich terminal, `--plain` and `TERM=dumb`: Ctrl-C ends
+# the foreground program with 130, Ctrl-Z stops it as a job the shell lists, `fg` continues it and
+# Ctrl-C ends it again, and Ctrl-D at an empty prompt leaves the shell — with the same answers in
+# every profile.
+case: Ctrl-C, Ctrl-Z and Ctrl-D answer the same under a rich, a plain and a dumb terminal
+timeout: 150
+run: |
+  keys() {
+    ( sleep 4; printf 'sleep 30\r'; sleep 1; printf '\003'; sleep 1
+      printf 'echo "int-$?"\r'; sleep 1
+      printf 'sleep 30\r'; sleep 1; printf '\032'; sleep 1
+      printf 'echo "stop-$?"; jobs\r'; sleep 1
+      printf 'fg\r'; sleep 1; printf '\003'; sleep 1
+      printf 'echo "fg-$?"\r'; sleep 1
+      printf '\004'; sleep 2 ) | script -qfec "ono $1" "/tmp/keys-$2.typescript" > /dev/null 2>&1
+    echo "exit-$?" >> "/tmp/keys-$2.typescript"
+    tr -d '\r' < "/tmp/keys-$2.typescript" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' \
+      | grep -aoE '(^|[^"])(int|stop|fg|exit)-[0-9]+|\] stopped ' | sed 's/^[^a-z]*//; s/^stopped $/listed-stopped/' \
+      | uniq > "/tmp/keys-$2.answers"
+  }
+  export NO_COLOR=1
+  TERM=xterm-256color keys "" rich
+  TERM=xterm-256color keys "--plain" plain
+  TERM=dumb keys "" dumb
+  echo "rich: $(tr '\n' ' ' < /tmp/keys-rich.answers)"
+  grep -qx 'int-130' /tmp/keys-rich.answers && echo "PROVED k1: Ctrl-C ends the foreground program with 130" || echo "FAILED k1"
+  grep -qx 'listed-stopped' /tmp/keys-rich.answers && echo "PROVED k2: Ctrl-Z stops it as a job the shell lists" || echo "FAILED k2"
+  grep -qx 'fg-130' /tmp/keys-rich.answers && echo "PROVED k3: fg continues it and Ctrl-C ends it" || echo "FAILED k3"
+  grep -qx 'exit-0' /tmp/keys-rich.answers && echo "PROVED k4: Ctrl-D at an empty prompt leaves the shell" || echo "FAILED k4"
+  cmp -s /tmp/keys-rich.answers /tmp/keys-plain.answers && echo "PROVED k5: --plain answers the same" || { echo "FAILED k5"; cat /tmp/keys-plain.answers; }
+  cmp -s /tmp/keys-rich.answers /tmp/keys-dumb.answers && echo "PROVED k6: TERM=dumb answers the same" || { echo "FAILED k6"; cat /tmp/keys-dumb.answers; }
+exit: 0
+stdout-contains: PROVED k1
+stdout-contains: PROVED k2
+stdout-contains: PROVED k3
+stdout-contains: PROVED k4
+stdout-contains: PROVED k5
+stdout-contains: PROVED k6
+stdout-not-contains: FAILED

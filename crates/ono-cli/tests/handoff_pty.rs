@@ -97,11 +97,25 @@ impl Shell {
         done(&self.seen)
     }
 
+    /// Reads what has arrived, waiting a moment at most.
+    fn pump(&mut self) {
+        let mut buffer = [0u8; 8192];
+        if let Ok(Some(count)) = self
+            .session
+            .read_timeout(&mut buffer, Duration::from_millis(20))
+        {
+            self.seen
+                .push_str(&String::from_utf8_lossy(&buffer[..count]));
+        }
+    }
+
     fn send(&mut self, bytes: &[u8]) {
         self.session.write_all(bytes).expect("input");
     }
 
     /// Runs `line` and waits for `answer` to appear after it, answering what arrived since.
+    /// Runs `line` and waits for `answer`, then for the next prompt, so what is typed next is
+    /// typed at the prompt rather than ahead of it.
     fn run(&mut self, line: &str, answer: &str) -> String {
         let mark = self.seen.len();
         self.send(line.as_bytes());
@@ -112,7 +126,27 @@ impl Shell {
             "`{line}` should answer `{answer}`; saw {:?}",
             &self.seen[mark..]
         );
+        let answered = mark + self.seen[mark..].find(answer).unwrap_or_default();
+        assert!(
+            self.until(|seen| seen[answered..].contains("> ")),
+            "the prompt after `{line}`: {:?}",
+            &self.seen[mark..]
+        );
+        self.shell_owns_the_terminal();
         self.seen[mark..].to_owned()
+    }
+
+    /// Waits until the shell, not a program, is the terminal's foreground group again.
+    fn shell_owns_the_terminal(&mut self) {
+        let deadline = Instant::now() + ono_testkit::under_load(STEP);
+        while Instant::now() < deadline {
+            if let Some((pgrp, tpgid)) = terminal_groups(self.session.pid())
+                && pgrp == tpgid
+            {
+                return;
+            }
+            self.pump();
+        }
     }
 
     /// The terminal's settings as a program the shell starts sees them (`stty -g`).
@@ -265,4 +299,295 @@ fn should_write_no_recovery_sequence_at_a_dumb_terminal() {
     );
     assert_eq!(shell.stty(), before, "the attributes are unchanged");
     shell.leave();
+}
+
+#[test]
+fn should_restore_the_terminal_after_an_editor_and_a_pager() {
+    // §33.4: "external interactive child handoff; restoration after child exit". §19.4, §41.3:
+    // the child gets the terminal it expects, with the shell's transient surfaces gone, and the
+    // shell's state comes back on return.
+    let home = scratch();
+    let pages: String = (1..=80).map(|n| format!("page line {n}\n")).collect();
+    std::fs::write(home.path().join("pages"), &pages).expect("a file to page");
+    std::fs::write(home.path().join("pages.txt"), &pages).expect("a second candidate");
+    let mut shell = Shell::start(home.path(), &[], &[("TERM", "xterm-256color")]);
+    let before = shell.stty();
+
+    // The editor-like program, started from a line committed with nothing transient up.
+    let editor = editor_like(home.path(), true);
+    let mark = shell.seen.len();
+    shell.send(editor.as_bytes());
+    shell.send(b"\r");
+    assert!(shell.until(|seen| seen[mark..].contains("EDITOR-SCREEN")));
+    let handed = shell.seen[mark..].to_owned();
+    let paste_off = handed
+        .find("\u{1b}[?2004l")
+        .expect("paste mode is released");
+    let started = handed
+        .find("\u{1b}[?1049h")
+        .expect("the program took the screen");
+    assert!(
+        paste_off < started,
+        "the shell's own mode is off before the program draws: {handed:?}"
+    );
+    shell.send(b"q");
+    assert!(shell.until(|seen| {
+        seen[mark..].contains("\u{1b}[?1049l")
+            && seen[mark..]
+                .rfind("> ")
+                .is_some_and(|prompt| prompt > started)
+    }));
+    let found = std::fs::read_to_string(home.path().join("found.txt")).expect("the program wrote");
+    assert!(
+        found.contains(" icanon") && found.contains(" echo "),
+        "the program found a cooked terminal, as any shell leaves it: {found}"
+    );
+    assert_eq!(
+        shell.stty(),
+        before,
+        "the editor's raw mode did not outlive it"
+    );
+
+    // The pager, started from a line committed while the guidance surface was on the screen.
+    let mark = shell.seen.len();
+    shell.send(b"less pages");
+    shell.send(b"\t");
+    std::thread::sleep(Duration::from_millis(300));
+    shell.send(b"\t");
+    assert!(
+        shell.until(|seen| seen[mark..].matches("pages.txt").count() > 0),
+        "the guidance surface lists the candidates: {:?}",
+        &shell.seen[mark..]
+    );
+    let committed = shell.seen.len();
+    shell.send(b"\r");
+    assert!(shell.until(|seen| seen[committed..].contains("page line 1")));
+    let handed = shell.seen[committed..].to_owned();
+    let screen = handed.find("\u{1b}[?1049h").unwrap_or(handed.len());
+    assert!(
+        handed[..screen].contains("\u{1b}[J") && !handed[..screen].contains("pages.txt"),
+        "the region is erased before the pager has the terminal (§19.4): {handed:?}"
+    );
+    shell.send(b"q");
+    assert!(
+        shell.until(|seen| seen[committed..].rfind("> ").is_some_and(|prompt| {
+            seen[committed..]
+                .find("page line 1")
+                .is_some_and(|page| prompt > page)
+        }))
+    );
+    assert_eq!(
+        shell.stty(),
+        before,
+        "the pager left the terminal as it was"
+    );
+    shell.leave();
+}
+
+#[test]
+fn should_keep_a_full_screen_childs_screen_out_of_history() {
+    // §19.5: "If a child application uses the alternate screen, Ono MUST not assume its contents
+    // are available for structured history." The statement's entry says what ran, never what the
+    // program drew.
+    let home = scratch();
+    let script = home.path().join("fullscreen.sh");
+    std::fs::write(
+        &script,
+        "printf '\\033[?1049hSCREEN-ONLY-TEXT'\nsleep 0.3\nprintf '\\033[?1049l'\n",
+    )
+    .expect("the fixture is written");
+    let mut shell = Shell::start(home.path(), &[], &[("TERM", "xterm-256color")]);
+    shell.run(&format!("sh {}", script.display()), "SCREEN-ONLY-TEXT");
+    shell.run("echo after-fullscreen", "\nafter-fullscreen");
+    shell.leave();
+    let history = std::fs::read_to_string(home.path().join("state/ono/history.jsonl"))
+        .expect("the history file");
+    let entry = history
+        .lines()
+        .find(|line| line.contains("fullscreen.sh"))
+        .unwrap_or_else(|| panic!("the statement is in history: {history}"));
+    assert!(
+        !history.contains("SCREEN-ONLY-TEXT"),
+        "no screen the program drew is in history: {entry}"
+    );
+}
+
+#[test]
+fn should_pass_external_output_through_unwrapped() {
+    // §19.1: "Their stdout/stderr bytes pass through according to existing Ono external-command
+    // semantics." §19.2: no rich container. §50: no fake structure. A program's colour, tab and
+    // standard error reach the terminal as it wrote them.
+    let home = scratch();
+    let mut shell = Shell::start(home.path(), &[], &[("TERM", "xterm-256color")]);
+    // The answers are looked for as the programs write them, which the typed line — escaped and
+    // wrapped by the editor — never shows.
+    let mark = shell.seen.len();
+    shell.run(
+        "printf 'left\\tright \\033[31mRED\\033[0m end\\n'; sh -c 'echo on-stderr >&2'",
+        "\u{1b}[0m end\r\n",
+    );
+    assert!(shell.until(|seen| seen[mark..].contains("\non-stderr\r\n")));
+    let out = shell.seen[mark..].to_owned();
+    assert!(
+        out.contains("\nleft\tright \u{1b}[31mRED\u{1b}[0m end\r\n"),
+        "the program's bytes, unchanged and unframed: {out:?}"
+    );
+    assert!(
+        out.contains("\non-stderr\r\n"),
+        "standard error as the program wrote it: {out:?}"
+    );
+    for frame in ["┌", "│", "+--", "TARGET", "VALUE"] {
+        assert!(
+            !out.contains(frame),
+            "nothing wraps the program's output ({frame}): {out:?}"
+        );
+    }
+    shell.leave();
+}
+
+/// Waits, after a key ended or stopped the program, until the shell has the terminal and its
+/// prompt again.
+fn back_at_the_prompt(shell: &mut Shell) {
+    let mark = shell.seen.len();
+    assert!(
+        shell.until(|seen| seen[mark..].contains("> ")),
+        "the prompt comes back: {:?}",
+        &shell.seen[mark..]
+    );
+    shell.shell_owns_the_terminal();
+}
+
+/// The `prefix<number>` a line of `out` starts with.
+fn value(out: &str, prefix: &str) -> String {
+    out.lines()
+        .filter_map(|line| line.trim().strip_prefix(prefix))
+        .find(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        .map(|rest| format!("{prefix}{rest}"))
+        .unwrap_or_default()
+}
+
+/// Starts a program that says when it runs, and waits until it has said so.
+fn started(shell: &mut Shell) {
+    let mark = shell.seen.len();
+    // The shell computes what it prints, so the typed line never shows it.
+    shell.send(b"sh -c 'echo child-$((40+2))-running; exec sleep 30'\r");
+    assert!(
+        shell.until(|seen| seen[mark..].contains("child-42-running")),
+        "the program started: {:?}",
+        &shell.seen[mark..]
+    );
+    child_owns_the_terminal(shell);
+}
+
+/// Waits until a program, not the shell, is the terminal's foreground group — read where the
+/// kernel says it, the shell's `/proc` entry — so a key typed now is the program's.
+fn child_owns_the_terminal(shell: &mut Shell) {
+    let pid = shell.session.pid();
+    let deadline = Instant::now() + ono_testkit::under_load(STEP);
+    while Instant::now() < deadline {
+        if let Some((pgrp, tpgid)) = terminal_groups(pid)
+            && tpgid != pgrp
+            && tpgid > 0
+        {
+            return;
+        }
+        shell.pump();
+    }
+    panic!("no program took the terminal: {:?}", shell.seen);
+}
+
+/// The shell's process group and its terminal's foreground group, as `/proc` gives them.
+fn terminal_groups(pid: u32) -> Option<(i64, i64)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    // After the command name: state, ppid, pgrp, session, tty_nr, tpgid.
+    Some((fields.get(2)?.parse().ok()?, fields.get(5)?.parse().ok()?))
+}
+
+/// What a person observes of Ctrl-C, Ctrl-Z and Ctrl-D in one profile.
+fn signal_keys(arguments: &[&str], environment: &[(&str, &str)]) -> Vec<String> {
+    let home = scratch();
+    let mut shell = Shell::start(home.path(), arguments, environment);
+    let mut seen = Vec::new();
+
+    // Ctrl-C at the prompt abandons the typed line.
+    let mark = shell.seen.len();
+    shell.send(b"echo typed-and-abandoned");
+    std::thread::sleep(Duration::from_millis(200));
+    shell.send(b"\x03");
+    let out = shell.run("echo after-abandon", "\nafter-abandon");
+    seen.push(format!(
+        "abandoned-ran={}",
+        shell.seen[mark..].contains("\ntyped-and-abandoned")
+    ));
+    drop(out);
+
+    // Ctrl-C ends the foreground program, with its status. The key is sent once the program
+    // runs: typed earlier, the line editor would read it as its own.
+    started(&mut shell);
+    shell.send(b"\x03");
+    back_at_the_prompt(&mut shell);
+    let out = shell.run("echo \"int-$?\"", "\nint-");
+    seen.push(value(&out, "int-"));
+
+    // Ctrl-Z stops it and makes it a job; `fg` continues it, and Ctrl-C ends it.
+    started(&mut shell);
+    shell.send(b"\x1a");
+    back_at_the_prompt(&mut shell);
+    let out = shell.run("echo \"stop-$?\"; jobs; echo jobs-listed", "\njobs-listed");
+    seen.push(value(&out, "stop-"));
+    seen.push(format!(
+        "listed-stopped={}",
+        out.lines().any(|line| line.contains("] stopped "))
+    ));
+    shell.send(b"fg\r");
+    child_owns_the_terminal(&mut shell);
+    shell.send(b"\x03");
+    back_at_the_prompt(&mut shell);
+    let out = shell.run("echo \"fg-$?\"", "\nfg-");
+    seen.push(value(&out, "fg-"));
+
+    // Ctrl-D at an empty prompt leaves the shell.
+    std::thread::sleep(Duration::from_millis(300));
+    shell.send(b"\x04");
+    let deadline = Instant::now() + ono_testkit::under_load(STEP);
+    let mut status = None;
+    while Instant::now() < deadline {
+        if let Ok(Some(exit)) = shell.session.try_wait() {
+            status = Some(exit.code());
+            break;
+        }
+        shell.pump();
+    }
+    seen.push(format!("ctrl-d-exit={status:?}"));
+    seen
+}
+
+#[test]
+fn should_keep_the_signal_keys_identical_in_every_profile() {
+    // §46.3: "Ctrl-C/Ctrl-D behavior is not changed by presentation"; §43.3: signal semantics
+    // remain those of the shell and job control. Rich, plain and dumb give the same answers.
+    let rich = signal_keys(&[], &[("TERM", "xterm-256color")]);
+    assert_eq!(
+        rich,
+        vec![
+            "abandoned-ran=false".to_owned(),
+            "int-130".to_owned(),
+            "stop-148".to_owned(),
+            "listed-stopped=true".to_owned(),
+            "fg-130".to_owned(),
+            "ctrl-d-exit=Some(0)".to_owned(),
+        ],
+        "the rich profile behaves as the shell always has"
+    );
+    for (arguments, environment) in [
+        (&["--plain"][..], &[("TERM", "xterm-256color")][..]),
+        (&[][..], &[("TERM", "dumb")][..]),
+    ] {
+        assert_eq!(
+            signal_keys(arguments, environment),
+            rich,
+            "{arguments:?} {environment:?} behaves as the rich profile does"
+        );
+    }
 }

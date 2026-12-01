@@ -4178,12 +4178,13 @@ Conventions this subsection relies on:
 - [ ] **Interactive children get the terminal and give it back.** PTY tests hand the terminal to an
       editor-like and a pager-like fixture, which see the terminal state they expect with transient
       surfaces suspended, and the shell's modes are restored afterwards (§19.4, §33.4, §41.3,
-      #236) — crates/ono-cli/tests/handoff_pty.rs::should_restore_the_terminal_after_an_editor_and_a_pager,
-      case 548-editor-and-pager-get-the-terminal.
+      #236) — `crates/ono-cli/tests/handoff_pty.rs::should_restore_the_terminal_after_an_editor_and_a_pager`,
+      case `548-editor-and-pager-get-the-terminal`.
 - [ ] **Foreign bytes stay foreign.** External command output passes through unchanged, is not
       wrapped in a rich container, and an alternate-screen child's output is never taken for
       structured history (§19.1, §19.2, §19.5, #236) —
-      crates/ono-cli/tests/handoff_pty.rs::should_pass_external_output_through_unwrapped.
+      `crates/ono-cli/tests/handoff_pty.rs::should_pass_external_output_through_unwrapped`,
+      `crates/ono-cli/tests/handoff_pty.rs::should_keep_a_full_screen_childs_screen_out_of_history`.
 - [ ] **`watch` and live updates are not regressed.** The existing `watch` and in-place update
       tests pass unchanged, in-place updates go through the host render path and the capability
       record, and redirected `watch` output contains no cursor sequences (§18.4, §18.5, #236) —
@@ -4197,8 +4198,8 @@ Conventions this subsection relies on:
       case `550-progress-is-counted-never-a-percentage`.
 - [ ] **Ctrl-C, Ctrl-D and Ctrl-Z are unchanged.** A PTY regression test shows their behaviour is
       identical in rich and plain profiles (§21.1, §43.3, §46.3, #236) —
-      crates/ono-cli/tests/handoff_pty.rs::should_keep_the_signal_keys_identical_in_every_profile,
-      case 551-ctrl-c-d-z-unchanged.
+      `crates/ono-cli/tests/handoff_pty.rs::should_keep_the_signal_keys_identical_in_every_profile`,
+      case `551-ctrl-c-d-z-unchanged`.
 - [ ] **A child that corrupts the terminal can be recovered.** Ono restores the terminal modes it
       knows after a child returns, and a documented recovery command restores the rest (§45.8,
       #236) — `crates/ono-cli/tests/handoff_pty.rs::should_restore_the_modes_a_child_left_behind_before_the_next_prompt`,
@@ -4277,8 +4278,8 @@ Conventions this subsection relies on:
       existing suites unchanged plus the redirected-`watch` test (#236) —
       `crates/ono-cli/tests/watch.rs`, case 549-watch-redirected-has-no-cursor-codes.
 - [ ] **§47 External programs.** "stdout/stderr, pager/editor/TUI, child terminal restoration":
-      PTY handoff tests (#236) — crates/ono-cli/tests/handoff_pty.rs,
-      case 548-editor-and-pager-get-the-terminal.
+      PTY handoff tests (#236) — `crates/ono-cli/tests/handoff_pty.rs`,
+      case `548-editor-and-pager-get-the-terminal`.
 - [ ] **§47 Interaction.** "completion, inherited selection, cancel, resize, paste, history search":
       one PTY test each (#228, #230, #232, #233) — `crates/ono-cli/tests/guidance_pty.rs`,
       case `506-bracketed-paste-is-not-enter`, case 523-resize-keeps-scrollback,
@@ -4357,7 +4358,7 @@ Conventions this subsection relies on:
 - [x] **§46.3 Redirect is clean.** "redirected `ono -c` output is ANSI-clean by default" (#227) —
       case `517-redirected-output-is-ansi-clean`.
 - [ ] **§46.3 Terminal ownership.** "external interactive editors/TUIs retain expected terminal
-      ownership" (#236) — case 548-editor-and-pager-get-the-terminal.
+      ownership" (#236) — case `548-editor-and-pager-get-the-terminal`.
 - [ ] **§46.3 Multiplexers.** "tmux/screen/SSH basic scenarios pass integration tests": a PTY
       suite runs the shell inside tmux, GNU screen and an SSH session where CI provides them and
       announces a skip where it does not (#239) —
@@ -4366,7 +4367,7 @@ Conventions this subsection relies on:
 - [ ] **§46.3 Dumb terminal.** "`TERM=dumb` produces usable output" (#228) —
       case `500-term-dumb-is-plain-and-still`.
 - [ ] **§46.3 Signal keys.** "Ctrl-C/Ctrl-D behavior is not changed by presentation" (#236) —
-      case 551-ctrl-c-d-z-unchanged.
+      case `551-ctrl-c-d-z-unchanged`.
 - [ ] **§46.3 Live views.** "existing `watch`/live-view behavior is not regressed" (#236) —
       `crates/ono-cli/tests/watch.rs`, case 549-watch-redirected-has-no-cursor-codes.
 - [x] **§46.4 Place and remote.** "v0.4 place/remote boundaries are projected without inventing a
@@ -4462,7 +4463,7 @@ Conventions this subsection relies on:
       selection/context inside a visual component" (#230, #231) — `crates/ono-cli/tests/view.rs`,
       case `529-context-inspection-is-not-the-prompt`.
 - [ ] **§50 Fake structure.** Rejected: "converting arbitrary external output into fake native
-      structure" (#236) — crates/ono-cli/tests/handoff_pty.rs::should_pass_external_output_through_unwrapped.
+      structure" (#236) — `crates/ono-cli/tests/handoff_pty.rs::should_pass_external_output_through_unwrapped`.
 - [ ] **§50 Alternate screen.** Rejected: "permanent alternate-screen ownership for the ordinary
       shell" (#230) —
       crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output.
