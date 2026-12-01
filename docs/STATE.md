@@ -121,6 +121,16 @@ held to the tree by `xtask/tests/presentation_evidence.rs`; ADR-1127 is its cano
 crosswalk and inventory, and ADR-1128 … ADR-1138 are the Phase A decisions the later issues build
 on. The workspace declares `0.7.0` while it is built (ADR-1138); nothing of it is released.
 
+**A process deviation in the tranche (review R-REV item 13, recorded 2026-12-01).** Commit
+`ea8c0342` (#236) changed what Ctrl-C does in `view` — from ignored to leaving with nothing picked
+and status 130 (`crates/ono-cli/src/view.rs`, `eval/native/result.rs`, `docs/contracts/commands/data.yaml`)
+— without an ADR in that commit, although AGENTS.md §7 and §8 put the decision beside the change;
+ADR-1216 (its part g row) recorded it only afterwards. The behaviour is the intended one and
+`crates/ono-cli/tests/view.rs::should_leave_the_view_on_ctrl_c_with_the_interrupt_status_and_no_pick`
+holds it. `docs/ACCEPTANCE.md` §4.13.11's "Ctrl-C, Ctrl-D and Ctrl-Z are unchanged" is about the
+line editor's keys at the prompt, which case 551 exercises; it makes no claim about `view`, the
+progress line or a live region.
+
 **v0.8 arrived on `main` the same day** as
 `docs/specs/ono_sendai_shell_spec_v0.8_deck_workspace_composition.md` — Deck Workspace Composition &
 Terminal Ownership, 2 897 lines. It adds a persistent Deck host that composes the views,
