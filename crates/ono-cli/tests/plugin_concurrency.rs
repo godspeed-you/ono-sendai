@@ -73,17 +73,26 @@ fn should_answer_the_shell_once_the_background_job_holding_the_only_slot_ends() 
     // R-F2: a job runs in the session's instance (ADR-0995), so it holds the only slot while it
     // answers. The shell's own invocation waits for it to end rather than being refused with
     // `runtime.concurrency_limit` while the job is still running.
+    //
+    // The shell waits for the job's first item to reach the job's file: from then on the job's
+    // invocation holds the slot for the rest of its paced answer. That gate stays open once it
+    // has opened. `state == "active"` does not: it holds only while the job's invocation runs,
+    // and one `get plugin` — which hashes the package's artifact — can take longer than the
+    // whole answer on a loaded machine, so a shell that sampled before the job began sampled
+    // next after it had ended and waited for ever. The gate also ends when the job does, so a
+    // job that fails before its first item fails the assertions below instead of hanging.
     let home = one_at_a_time();
-    let answer = home.path().join("job.json");
+    let items = home.path().join("job.jsonl");
+    std::fs::write(&items, "").expect("the job's file exists before the shell reads it");
     let run = ono_with_plugins(
         &home,
         &format!(
             "load plugin {ECHO}\n\
-             get echo-slow --count 5 --pace-ms 400 | count | to json > '{}' &\n\
-             {UNTIL_ACTIVE}\n\
+             get echo-slow --count 5 --pace-ms 400 | to jsonl > '{items}' &\n\
+             while (get file '{items}' | where size > 0B | count) == 0 and (get job | where state == \"running\" | count) > 0 {{ sleep 0.01 }}\n\
              get echo-item | count | to json\n\
              while (get job | where state == \"running\" | count) > 0 {{ sleep 0.01 }}",
-            answer.display()
+            items = items.display()
         ),
     );
 
@@ -94,8 +103,11 @@ fn should_answer_the_shell_once_the_background_job_holding_the_only_slot_ends() 
         run.output()
     );
     assert_eq!(
-        std::fs::read_to_string(&answer).unwrap_or_default().trim(),
-        "[5]",
+        std::fs::read_to_string(&items)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        5,
         "the job's own answer is whole: {:?}",
         run.output()
     );
