@@ -907,6 +907,8 @@ fn prompt_of(session: &mut Session) -> ono_editor::Prompt {
 enum Role {
     /// Where the next command runs: `local`, or the linked host. Never dropped.
     Link,
+    /// ` disconnected`: the link frame's connection died (v0.7 §11.2). Never dropped.
+    LinkState,
     /// The spatial place beside the link (v0.4 §21.2).
     Place,
     /// ` root`: an elevated identity (v0.7 §11.5). Never dropped.
@@ -969,6 +971,17 @@ fn prompt_segments(session: &mut Session, elevated: bool) -> Vec<Segment> {
     // segment, so only what the place adds to it is painted here.
     if let Some(place) = spatial_place(session) {
         segments.push(Segment::new(place, Token::PromptContext, Role::Place));
+    }
+
+    // v0.7 §11.2: a degraded link is exceptional context and reads differently from a live one,
+    // after the path the link and its place spell, in the word v0.4 §35.2's link states give it —
+    // `disconnected` — never a new token (ADR-1227). Asking the connection sends nothing.
+    if link_frame_disconnected(session) {
+        segments.push(Segment::new(
+            " disconnected",
+            Token::Warning,
+            Role::LinkState,
+        ));
     }
 
     // Spec §17.2: an elevated context must be impossible to miss. The kernel's answer, not
@@ -1053,6 +1066,27 @@ fn prompt_segments(session: &mut Session, elevated: bool) -> Vec<Segment> {
     let terminator = if elevated { " # " } else { " > " };
     segments.push(Segment::new(terminator, Token::Dim, Role::Terminator));
     segments
+}
+
+/// Whether the session stands in a link frame whose connection is gone: none was made, or the
+/// agent's link has seen a transport failure or a hang-up (v0.4 §35.2 `disconnected`). The
+/// agentless fallback holds no connection to lose, and reads as connected.
+#[cfg(feature = "remote")]
+fn link_frame_disconnected(session: &Session) -> bool {
+    if session.link_host().is_none() {
+        return false;
+    }
+    match session.remote_link() {
+        None => true,
+        Some(connection) => connection
+            .agent_link()
+            .is_some_and(|link| !link.protocol().is_alive()),
+    }
+}
+
+#[cfg(not(feature = "remote"))]
+fn link_frame_disconnected(_session: &Session) -> bool {
+    false
 }
 
 /// How many cells the prompt may take of a terminal `width` wide: two thirds, so the line being
