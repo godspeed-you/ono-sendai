@@ -505,3 +505,31 @@ fn should_never_insert_a_lone_visible_candidate_of_a_partial_set() {
         "the word asks again and sees `141`: {rows:#?}"
     );
 }
+
+/// A completer that has nothing to offer yet, says the set is partial, and says why.
+struct NothingHere;
+
+impl Completer for NothingHere {
+    fn complete(&self, _line: &str, cursor: usize) -> Completion {
+        Completion::of(Span::new(cursor as u32, cursor as u32), Vec::new())
+            .incomplete(true)
+            .with_facts(vec![Fact::new("values", "not offered here")])
+    }
+}
+
+#[test]
+fn should_show_why_a_partial_set_offers_nothing_yet() {
+    // ADR-1230: an empty partial set with facts gets the region on the second Tab, so the facts
+    // can say why there is nothing — rather than a bare `…`.
+    let mut editor = guided(NothingHere);
+    type_text(&mut editor, "get user ro");
+    editor.feed(key(KeyCode::Tab));
+    assert!(!editor.guidance_visible(), "the first Tab only asks");
+    editor.feed(key(KeyCode::Tab));
+    let rows = shown_rows(&editor);
+    assert!(
+        editor.guidance_visible() && rows.iter().any(|row| row.starts_with("values")),
+        "the second Tab shows the facts: {rows:#?}"
+    );
+    assert_eq!(editor.line(), "get user ro", "and inserts nothing");
+}

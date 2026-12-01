@@ -356,3 +356,51 @@ fn should_start_one_read_however_often_tab_is_pressed_at_a_slow_source() {
     );
     terminal.leave();
 }
+
+#[test]
+fn should_offer_no_local_value_inside_a_link_frame_and_say_why() {
+    // v0.7 §12.2 (MUST): candidates derive from the context execution uses. Inside a link frame
+    // the next command runs on the far side, and this machine's providers are not that context;
+    // completion offers none of their values there and the region says it does not (ADR-1230).
+    let (_home, mut terminal) = shell(30, &[]);
+    for line in ["link host testbox --transport local", "enter link testbox"] {
+        let mark = terminal.mark();
+        terminal.send(line);
+        terminal.send("\r");
+        assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.ends_with('>')));
+        terminal.settle(Duration::from_millis(200));
+    }
+    assert!(terminal.screen().cursor_line().starts_with("testbox://"));
+    type_and_settle(&mut terminal, "get user ro");
+    type_and_settle(&mut terminal, TAB);
+    assert!(
+        terminal.screen().cursor_line().ends_with("get user ro"),
+        "no value of this machine's providers was inserted under a remote frame; row {:?}",
+        terminal.screen().cursor_line()
+    );
+    type_and_settle(&mut terminal, TAB);
+    let region = below_cursor(&terminal);
+    assert!(
+        !region.iter().any(|row| row.contains("root")),
+        "no local value is offered; region {region:#?}"
+    );
+    assert!(
+        region
+            .iter()
+            .any(|row| row.starts_with("values") && row.contains("testbox")),
+        "the region says why no values are offered; region {region:#?}"
+    );
+    terminal.send("\u{15}");
+    let mark = terminal.mark();
+    terminal.send("leave\r");
+    assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.starts_with("local://")));
+    terminal.settle(Duration::from_millis(200));
+    type_and_settle(&mut terminal, "get user ro");
+    type_and_settle(&mut terminal, TAB);
+    assert!(
+        terminal.screen().cursor_line().ends_with("get user root"),
+        "back on this machine its values complete again; row {:?}",
+        terminal.screen().cursor_line()
+    );
+    terminal.leave();
+}

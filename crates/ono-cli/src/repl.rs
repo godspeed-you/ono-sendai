@@ -75,7 +75,14 @@ pub struct ShellCompleter {
     resolver: Option<ono_command::Resolver>,
     /// The session's functions and aliases, kept current while the prompt runs (issue #223).
     definitions: Option<crate::session::SharedDefinitions>,
+    /// The host of the link frame the session stands in, kept current at every prompt. Inside
+    /// one, this machine's providers are not the context the next command runs in, so no value
+    /// of theirs is offered (v0.7 §12.2, ADR-1230).
+    link: SharedLink,
 }
+
+/// The link frame the session stands in, as the completer reads it (ADR-1230).
+pub type SharedLink = std::sync::Arc<std::sync::RwLock<Option<String>>>;
 
 /// What the shell's completer answers for one line and cursor — what Tab shows, as data.
 ///
@@ -120,7 +127,19 @@ impl ShellCompleter {
             adapters: Some(session.shared_adapters()),
             resolver: Some(resolve::resolver(session)),
             definitions: Some(session.shared_definitions()),
+            link: std::sync::Arc::new(std::sync::RwLock::new(session.link_host())),
         }
+    }
+
+    /// The handle the prompt keeps the link frame current through (ADR-1230).
+    #[must_use]
+    pub fn link_frame(&self) -> SharedLink {
+        std::sync::Arc::clone(&self.link)
+    }
+
+    /// The host of the link frame the session stands in, if it stands in one.
+    fn remote_frame(&self) -> Option<String> {
+        self.link.read().ok().and_then(|link| link.clone())
     }
 
     /// The schema flowing out of the stages before the one under the cursor, planned the way
@@ -236,7 +255,10 @@ impl ShellCompleter {
             if context.in_expression() {
                 start = cursor - context.prefix().len();
             }
-            let values = if is_head {
+            // Inside a link frame the values this machine's providers hold are not the far
+            // side's: none is offered, and the set says it is not whole (v0.7 §12.2, ADR-1230).
+            let remote = self.remote_frame().is_some();
+            let values = if is_head || remote {
                 None
             } else {
                 self.values
@@ -244,7 +266,7 @@ impl ShellCompleter {
                     .map(|values| values as &dyn ono_command::ValueCompleter)
             };
             let completions = ono_command::complete(registry, &context, values);
-            incomplete = !completions.is_complete();
+            incomplete = !completions.is_complete() || (remote && !is_head);
             candidates.extend(completions);
         }
 
@@ -351,13 +373,22 @@ impl Completer for ShellCompleter {
         let piped = self
             .upstream_schema(line, cursor)
             .map(|schema| schema.id().to_string());
-        let facts = crate::guidance::facts(
+        let mut facts = crate::guidance::facts(
             self.adapters.as_deref(),
             self.resolver.as_ref(),
             line,
             cursor,
             piped.as_deref(),
         );
+        if let Some(host) = self.remote_frame().filter(|_| !facts.is_empty()) {
+            facts.push(ono_editor::Fact::new(
+                "values",
+                format!(
+                    "not offered: the command runs on {host}, and only this machine's providers \
+                     can be asked here"
+                ),
+            ));
+        }
         let completion = Completion::of(answer.span, answer.candidates)
             .incomplete(!answer.complete)
             .with_facts(facts);
@@ -473,9 +504,11 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     };
     // A flush that failed is reported once, not after every command (ADR-1195).
     let mut flush_failing = false;
+    let completer = ShellCompleter::for_session(session);
+    let link_frame = completer.link_frame();
     let mut editor = Editor::new()
         .with_highlighter(ParserHighlighter)
-        .with_completer(ShellCompleter::for_session(session));
+        .with_completer(completer);
     editor.set_history(
         history
             .as_ref()
@@ -546,6 +579,10 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
         // can be driven), bounded by the terminal's height (v0.7 §12.6, §13; ADR-1202).
         editor.set_guidance(profile.guidance());
         editor.set_height(profile.height());
+        // Completion offers values only from the context the next command runs in (ADR-1230).
+        if let Ok(mut link) = link_frame.write() {
+            *link = session.link_host();
+        }
         let prompt = prompt_of(session);
         let read = if line_oriented {
             read_plain_line(&prompt, &theme, presentation)
@@ -1512,6 +1549,7 @@ mod tests {
             adapters: None,
             resolver: None,
             definitions: None,
+            link: super::SharedLink::default(),
         }
     }
 

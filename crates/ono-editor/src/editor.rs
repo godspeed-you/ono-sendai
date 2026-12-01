@@ -567,6 +567,17 @@ impl Editor {
             .completer
             .complete(self.buffer.text(), self.buffer.cursor());
         if completion.is_empty() {
+            // A partial set with nothing in it yet, but facts about the command, is still worth
+            // the region on the second Tab: the facts say why nothing is offered (ADR-1230).
+            if self.guidance_enabled && completion.incomplete && !completion.facts.is_empty() {
+                if self.completion_offered {
+                    self.show(completion);
+                } else {
+                    self.clear_listing();
+                    self.completion_offered = true;
+                }
+                return Outcome::Continue;
+            }
             self.clear_listing();
             // Nothing yet is not nothing at all: a search a budget cut short before it found
             // anything says so, rather than looking like a word nothing completes (§36.2).
