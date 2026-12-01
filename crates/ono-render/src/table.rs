@@ -804,6 +804,12 @@ impl Layout {
             Node::ObjectPicker { rows, selected } => self.selectable(rows, *selected, paint),
             Node::StatusLine(cell) => vec![self.paint_line(cell.text(), cell.token(), paint)],
             Node::Timeline(entries) => {
+                // An instant is text from a value or a package: made inert before it is
+                // measured, so the padding is the width of what is drawn (ADR-1252).
+                let entries: Vec<(String, &String)> = entries
+                    .iter()
+                    .map(|(instant, what)| (crate::sanitise(instant), what))
+                    .collect();
                 let at = entries
                     .iter()
                     .map(|(instant, _)| display_width(instant))

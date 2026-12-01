@@ -320,6 +320,99 @@ fn should_measure_a_nodes_own_text_after_making_it_inert() {
 }
 
 #[test]
+fn should_measure_a_tree_and_a_graph_after_making_their_labels_inert_at_a_narrow_width() {
+    // R-REV item 6: a tree or graph node's label, key and relation were cut to the width raw and
+    // made inert afterwards, so a package label holding ESC, BEL or U+202E grew into visible
+    // escapes past the width and wrapped (v0.7 §32.1; ADR-1149, ADR-1174 decision 4, ADR-1252).
+    let hostile = "\u{1b}[31m\u{7}\u{9b}\u{202e}name\u{1b}]0;title\u{7}tail";
+    let tree = ono_render::TreeNode::new(hostile)
+        .with_key(hostile)
+        .with_child(
+            ono_render::TreeNode::new(hostile)
+                .relation(hostile)
+                .with_child(ono_render::TreeNode::new(hostile).with_key(hostile)),
+        );
+    let nodes = [
+        Node::Tree(tree.clone()),
+        Node::Graph(vec![tree.clone(), tree]),
+    ];
+    for width in [12, 20, 30, 40] {
+        for node in &nodes {
+            for presentation in [
+                Presentation::Terminal,
+                Presentation::Plain,
+                Presentation::Pipe,
+            ] {
+                for layout in [
+                    Layout::new(width),
+                    Layout::new(width).rich(true, ono_render::Density::Normal),
+                ] {
+                    let lines = layout.render_nodes_styled(
+                        std::slice::from_ref(node),
+                        &Theme::default(),
+                        presentation,
+                    );
+                    for line in lines {
+                        let seen = strip_sgr(&line);
+                        assert!(
+                            ono_render::display_width(&seen) <= width,
+                            "{} at {width} ({presentation:?}) drew {} cells: {seen:?}",
+                            node.component(),
+                            ono_render::display_width(&seen)
+                        );
+                        assert!(
+                            !seen.contains('\u{1b}')
+                                && !seen.contains('\u{9b}')
+                                && !seen.contains('\u{7}'),
+                            "{}: {seen:?}",
+                            node.component()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn should_align_a_timeline_whose_instant_is_hostile() {
+    // R-REV item 7: the instants were measured raw, so a hostile one padded every other row by
+    // the width of characters that are never drawn, and the marks did not line up.
+    let hostile = "\u{1b}[2J\u{7}12:00";
+    let node = Node::Timeline(vec![
+        (hostile.to_owned(), "first".to_owned()),
+        ("12:00:00".to_owned(), "second".to_owned()),
+    ]);
+    let lines = Layout::new(80).render_nodes(std::slice::from_ref(&node));
+    let at = |line: &str, what: &str| {
+        ono_render::display_width(&line[..line.find(what).expect("the event is drawn")])
+    };
+    assert_eq!(
+        at(&lines[0], "first"),
+        at(&lines[1], "second"),
+        "the events start in one column: {lines:?}"
+    );
+}
+
+/// `line` without its SGR sequences: what the eye reads of a painted line.
+fn strip_sgr(line: &str) -> String {
+    let mut out = String::new();
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' && line.contains("\u{1b}[") {
+            for escaped in characters.by_ref() {
+                if escaped == 'm' {
+                    break;
+                }
+            }
+        } else {
+            out.push(character);
+        }
+    }
+    out
+}
+
+#[test]
 fn should_lay_a_view_out_as_one_screen() {
     // ADR-1174: a host view is one screen high. A trailing status line keeps the last row, a log
     // shows its newest lines, a table with a cursor scrolls to keep it on screen below its header,
