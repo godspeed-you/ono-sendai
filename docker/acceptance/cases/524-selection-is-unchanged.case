@@ -1,0 +1,27 @@
+# Issue #230, v0.7 §3.11, §46.2, §2 invariant 16: "Existing v0.2 interactive selection behavior
+# remains semantically unchanged." At a capable terminal with the rich projection, `view table`
+# still picks a row with the arrow keys, Enter still opens the inspect pane, `q` still leaves with
+# the pick, and bare `@` names the value that was picked — not a cell, not a copy (v0.7 §7.5;
+# ADR-0050). Under script(1).
+case: view table picks and leaves the pick behind, as in v0.2
+timeout: 120
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLUMNS LINES
+  ts=/tmp/select.typescript
+  ( sleep 4; printf 'let xs = ["alpha", "beta", "gamma"]; $xs | view table\r'; sleep 3
+    printf '\033[B'; sleep 1; printf '\r'; sleep 2; printf 'q'; sleep 2
+    printf '@ | to json\r'; sleep 2; printf 'exit\r' ) \
+    | script -qfc "stty cols 100 rows 30; ono --no-config" "$ts" > /dev/null 2>&1
+  text=$(tr -d '\r' < "$ts")
+  printf '%s' "$text" | grep -q 'keep selection and leave' && echo "PROVED the-view-opened" || echo "FAILED the-view-opened"
+  printf '%s' "$text" | grep -q -- '--- inspect' && echo "PROVED enter-inspects" || echo "FAILED enter-inspects"
+  printf '%s' "$text" | grep -q '\["beta"\]' && echo "PROVED the-pick-is-the-value" || { echo "FAILED the-pick-is-the-value"; printf '%s' "$text" | tail -5 | cat -v; }
+  # And without a terminal the same pipeline falls back to plain rendering, not a view.
+  ono --no-config -c 'let xs = ["alpha", "beta", "gamma"]; $xs | view table' | grep -q beta && echo "PROVED plain-when-nobody-watches" || echo "FAILED plain-when-nobody-watches"
+exit: 0
+stdout-contains: PROVED the-view-opened
+stdout-contains: PROVED enter-inspects
+stdout-contains: PROVED the-pick-is-the-value
+stdout-contains: PROVED plain-when-nobody-watches
+stdout-not-contains: FAILED

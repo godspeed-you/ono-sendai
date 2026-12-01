@@ -1,0 +1,40 @@
+# Issue #230, v0.7 §9.2, §29.1, §29.4, §45.5, §46.6: with colour off and Unicode off the rich
+# projection is still the rich projection — the narrow field set, one object as a record — and says
+# everything in text and ASCII: no colour sequence, no byte beyond ASCII, a null spelled `null`,
+# a failure marked `!!` (ADR-0558, ADR-1160, ADR-1171). Each run is at a real terminal under
+# script(1).
+case: rich output keeps its meaning without colour and without Unicode
+timeout: 120
+run: |
+  export TERM=xterm-256color
+  unset NO_COLOR
+  at_terminal() { script -qfec "$1" /tmp/t.typescript > /dev/null 2>&1; tr -d '\r' < /tmp/t.typescript | sed -e '1{/^S[ck]ript /d}' -e '${/^S[ck]ript /d}'; }
+  data='[{"name":"a","size":1,"note":null},{"name":"b","size":2,"note":"x"}]'
+  printf '%s\n' "echo '$data' | from json" > /tmp/rows.ono
+  printf '%s\n' "set config render.unicode = off | count" "echo '$data' | from json" > /tmp/rows-ascii.ono
+  for label in no-color-env unicode-off color-never; do
+    case $label in
+      no-color-env) how="env NO_COLOR=1 LANG=C ono /tmp/rows.ono";;
+      unicode-off) how="env LANG=C.UTF-8 ono --no-color /tmp/rows-ascii.ono";;
+      color-never) how="env LANG=C ono --color=never /tmp/rows.ono";;
+    esac
+    seen=$(at_terminal "$how")
+    case "$seen" in *$'\e['*m*) echo "FAILED no-colour-$label"; printf '%s' "$seen" | cat -v | head -3;; *) echo "PROVED no-colour-$label";; esac
+    if printf '%s' "$seen" | LC_ALL=C grep -q '[^ -~]' ; then echo "FAILED ascii-only-$label"; printf '%s' "$seen" | LC_ALL=C grep '[^ -~]' | cat -v | head -3; else echo "PROVED ascii-only-$label"; fi
+    printf '%s\n' "$seen" | grep -q 'null' && echo "PROVED null-is-spelled-$label" || echo "FAILED null-is-spelled-$label"
+  done
+  seen=$(COLUMNS=58 at_terminal "env NO_COLOR=1 LANG=C ono -c 'get process | take 3'")
+  h=$(printf '%s\n' "$seen" | grep -m1 '^ *PID ' | tr -s ' ' | sed 's/^ //;s/ $//')
+  [ "$h" = "PID NAME CPU" ] && echo "PROVED still-the-rich-field-set" || echo "FAILED still-the-rich-field-set ($h)"
+exit: 0
+stdout-contains: PROVED no-colour-no-color-env
+stdout-contains: PROVED ascii-only-no-color-env
+stdout-contains: PROVED null-is-spelled-no-color-env
+stdout-contains: PROVED no-colour-unicode-off
+stdout-contains: PROVED ascii-only-unicode-off
+stdout-contains: PROVED null-is-spelled-unicode-off
+stdout-contains: PROVED no-colour-color-never
+stdout-contains: PROVED ascii-only-color-never
+stdout-contains: PROVED null-is-spelled-color-never
+stdout-contains: PROVED still-the-rich-field-set
+stdout-not-contains: FAILED

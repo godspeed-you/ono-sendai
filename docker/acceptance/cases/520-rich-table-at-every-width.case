@@ -1,0 +1,45 @@
+# Issue #230, v0.7 §9.4, §15.2, §38.1, §38.2, §2 invariant 13, §47 "Width": at a capable terminal
+# the rich projection spends the width by the descriptor's ranks — identity first, then the key the
+# user sorted by, then the label's fields — and drops the other columns before it cuts a cell; a
+# plain terminal and a pipe keep every default column (ADR-1171, ADR-1172). Each run is at a real
+# terminal under script(1), with the width stated as COLUMNS.
+case: the rich table keeps identity and the sort key at every width
+timeout: 180
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR
+  at_terminal() { script -qfec "$1" /tmp/t.typescript > /dev/null 2>&1; tr -d '\r' < /tmp/t.typescript | sed -e '1{/^S[ck]ript /d}' -e '${/^S[ck]ript /d}' | sed 's/\x1b\[[0-9;]*m//g'; }
+  header() { grep -m1 '^ *PID ' | tr -s ' ' | sed 's/^ //;s/ $//'; }
+  for width in 40 59 60 79 80 120 200; do
+    seen=$(COLUMNS=$width at_terminal "ono --no-config -c 'get process | sort memory desc | take 3'")
+    h=$(printf '%s\n' "$seen" | header)
+    case " $h " in " PID NAME"*" MEMORY "*) echo "PROVED identity-name-and-sort-key-at-$width";; *) echo "FAILED identity-name-and-sort-key-at-$width ($h)";; esac
+    wide=$(printf '%s\n' "$seen" | awk -v w="$width" 'length($0) > w' | head -1)
+    [ -z "$wide" ] && echo "PROVED no-line-wider-than-$width" || echo "FAILED no-line-wider-than-$width: $wide"
+  done
+  h=$(COLUMNS=58 at_terminal "ono --no-config -c 'get process | take 3'" | header)
+  [ "$h" = "PID NAME CPU" ] && echo "PROVED narrow-field-set-without-a-sort" || echo "FAILED narrow-field-set-without-a-sort ($h)"
+  h=$(COLUMNS=120 at_terminal "ono --no-config -c 'get process | take 3'" | header)
+  [ "$h" = "PID NAME CPU MEMORY USER" ] && echo "PROVED full-field-set-at-120" || echo "FAILED full-field-set-at-120 ($h)"
+  h=$(COLUMNS=58 at_terminal "ono --no-config --plain -c 'get process | take 3'" | header)
+  [ "$h" = "PID NAME CPU MEMORY USER" ] && echo "PROVED plain-keeps-every-column" || echo "FAILED plain-keeps-every-column ($h)"
+  h=$(COLUMNS=58 ono --no-config -c 'get process | take 3' | header)
+  [ "$h" = "PID NAME CPU MEMORY USER" ] && echo "PROVED a-pipe-keeps-every-column" || echo "FAILED a-pipe-keeps-every-column ($h)"
+  one=$(COLUMNS=80 at_terminal "ono --no-config -c 'get process 1'")
+  printf '%s\n' "$one" | grep -q '^pid  *1$' && echo "PROVED one-object-is-a-record" || { echo "FAILED one-object-is-a-record"; printf '%s\n' "$one" | head -5; }
+exit: 0
+stdout-contains: PROVED identity-name-and-sort-key-at-40
+stdout-contains: PROVED identity-name-and-sort-key-at-59
+stdout-contains: PROVED identity-name-and-sort-key-at-60
+stdout-contains: PROVED identity-name-and-sort-key-at-79
+stdout-contains: PROVED identity-name-and-sort-key-at-80
+stdout-contains: PROVED identity-name-and-sort-key-at-120
+stdout-contains: PROVED identity-name-and-sort-key-at-200
+stdout-contains: PROVED no-line-wider-than-40
+stdout-contains: PROVED no-line-wider-than-200
+stdout-contains: PROVED narrow-field-set-without-a-sort
+stdout-contains: PROVED full-field-set-at-120
+stdout-contains: PROVED plain-keeps-every-column
+stdout-contains: PROVED a-pipe-keeps-every-column
+stdout-contains: PROVED one-object-is-a-record
+stdout-not-contains: FAILED

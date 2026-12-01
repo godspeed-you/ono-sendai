@@ -1,0 +1,37 @@
+# Issue #230, v0.7 §15.3: "Truncation MUST be visibly marked. A truncated value MUST NOT be
+# visually indistinguishable from the full value." A file whose name is far wider than the
+# terminal is cut with the one marker `...` (ADR-1143) in the rich projection, in the plain one and
+# in a pipe, and the full name stays one `to json` away (§13.3). Each terminal run is under
+# script(1).
+case: a cut value is marked in every projection and whole in the value
+timeout: 120
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8 COLUMNS=60
+  unset NO_COLOR
+  dir=$(mktemp -d)
+  long=$(printf 'a-file-name-that-goes-on-%.0s' 1 2 3 4 5 6)end
+  touch "$dir/$long" "$dir/short"
+  at_terminal() { script -qfec "$1" /tmp/t.typescript > /dev/null 2>&1; tr -d '\r' < /tmp/t.typescript | sed -e '1{/^S[ck]ript /d}' -e '${/^S[ck]ript /d}' | sed 's/\x1b\[[0-9;]*m//g'; }
+  check() {
+    line=$(printf '%s\n' "$2" | grep 'a-file-name-th' | head -1)
+    case "$line" in
+      *"$long"*) echo "FAILED marked-in-$1 (shown whole past the width)";;
+      *a-file-name-th*...*) echo "PROVED marked-in-$1";;
+      *) echo "FAILED marked-in-$1: $line";;
+    esac
+    wide=$(printf '%s\n' "$2" | awk 'length($0) > 60' | head -1)
+    [ -z "$wide" ] && echo "PROVED fits-in-$1" || echo "FAILED fits-in-$1: $wide"
+  }
+  check rich "$(at_terminal "ono --no-config -c 'get file $dir/*'")"
+  check plain "$(at_terminal "ono --no-config --plain -c 'get file $dir/*'")"
+  check pipe "$(ono --no-config -c "get file $dir/*")"
+  ono --no-config -c "get file $dir/* | to json" | grep -q "\"$long\"" && echo "PROVED whole-in-the-value" || echo "FAILED whole-in-the-value"
+exit: 0
+stdout-contains: PROVED marked-in-rich
+stdout-contains: PROVED fits-in-rich
+stdout-contains: PROVED marked-in-plain
+stdout-contains: PROVED fits-in-plain
+stdout-contains: PROVED marked-in-pipe
+stdout-contains: PROVED fits-in-pipe
+stdout-contains: PROVED whole-in-the-value
+stdout-not-contains: FAILED
