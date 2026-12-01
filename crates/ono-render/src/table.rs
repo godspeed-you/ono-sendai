@@ -373,6 +373,43 @@ enum Pass {
     Any,
 }
 
+/// The roles §44.2 reserves emphasis for that are state a reader must not lose to the width: an
+/// error or failure, a degraded state, a risk and a semantic unknown (§2 invariant 13).
+const ALARMS: [Token; 4] = [Token::Danger, Token::Warning, Token::Risk, Token::Unknown];
+
+/// `table`'s columns with every column that holds an alarmed value among `rows` marked as safety
+/// state, so it is neither dropped nor cut (ADR-1253); `None` where no column needs it.
+fn with_alarms_protected(table: &Table, rows: &[Vec<Cell>]) -> Option<Table> {
+    let alarmed: Vec<usize> = (0..table.columns.len())
+        .filter(|index| {
+            !table.columns[*index].protected
+                && rows
+                    .iter()
+                    .filter_map(|row| row.get(*index))
+                    .any(|cell| ALARMS.contains(&cell.token()))
+        })
+        .collect();
+    if alarmed.is_empty() {
+        return None;
+    }
+    Some(Table {
+        columns: table
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| {
+                if alarmed.contains(&index) {
+                    column.clone().protected()
+                } else {
+                    column.clone()
+                }
+            })
+            .collect(),
+        rows: Vec::new(),
+        withheld: 0,
+    })
+}
+
 /// The column that stands for the object where no identity field is shown: the first field the
 /// schema's labels name, else the first column — `ono.file/1`'s name, whose identity (`device`,
 /// `inode`) and label (`{path}`) are not shown, or a package table's first column (ADR-1246).
@@ -1251,6 +1288,8 @@ impl Layout {
         rich: Rich,
         paint: Option<Paint<'_>>,
     ) -> Vec<String> {
+        let alarmed = with_alarms_protected(table, rows);
+        let table = alarmed.as_ref().unwrap_or(table);
         let keys: Vec<bool> = (0..table.columns.len())
             .map(|index| is_key(table, index))
             .collect();

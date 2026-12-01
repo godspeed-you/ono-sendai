@@ -350,27 +350,28 @@ fn should_drop_secondary_columns_before_identity() {
     for width in [79, 60] {
         assert_eq!(
             headers(&golden(width)),
-            ["ID", "ACTION", "RISK", "PROTECTION"].map(str::to_owned),
-            "{width} columns: the compact field set is four — identity, safety state, and the \
-             label's best-ranked field"
+            ["ID", "STATUS", "RISK", "PROTECTION"].map(str::to_owned),
+            "{width} columns: the compact field set is four — identity and safety state, the \
+             failed status among it (ADR-1253)"
         );
     }
-    // The full tier at 80: the plain columns go for width, and the label's path is cut — in the
-    // middle, marked, keeping the file name that ends it — rather than dropped (ADR-1246).
+    // The full tier at 80: the plain columns go for width, the failed status stays whole
+    // (ADR-1253), and the label's path is cut — in the middle, marked, keeping the file name that
+    // ends it — rather than dropped (ADR-1246).
     assert_eq!(
         golden(80),
         [
-            "ID  ACTION   TARGET                                 RISK     PROTECTION",
-            " 1  restart  /etc/nginx/nginx.conf                  LOW      PROTECTED",
-            " 2  restart  /var/lib/postgres...tgresql.auto.conf  HIGH     PARTIALLY_PROTECTED",
-            " 3  restart  /srv/www                               UNKNOWN  UNPROTECTED",
+            "ID  ACTION   TARGET                         STATUS  RISK     PROTECTION",
+            " 1  restart  /etc/nginx/nginx.conf          ok      LOW      PROTECTED",
+            " 2  restart  /var/lib/post...sql.auto.conf  failed  HIGH     PARTIALLY_PROTECTED",
+            " 3  restart  /srv/www                       ok      UNKNOWN  UNPROTECTED",
         ]
     );
     for width in [59, 40] {
         assert_eq!(
             headers(&golden(width)),
-            ["ID", "RISK", "PROTECTION"].map(str::to_owned),
-            "{width} columns: identity and safety state, nothing else"
+            ["ID", "STATUS", "RISK", "PROTECTION"].map(str::to_owned),
+            "{width} columns: identity and safety state, the failed status among it, nothing else"
         );
     }
     // A record whose protected fields alone do not fit stacks rather than scrolls.
@@ -403,6 +404,24 @@ fn should_drop_secondary_columns_before_identity() {
         .map(str::to_owned),
         "stacked, every field on its own line, a wide value below its label and never cut"
     );
+}
+
+#[test]
+fn should_keep_a_failure_whole_at_every_width() {
+    // §2 invariant 13 keeps "safety-critical state"; §44.2 reserves emphasis for an error. R-REV
+    // item 9: a `status` field whose `failed` value plays `ui.danger` was an ordinary column, and
+    // at 80 columns the golden dropped STATUS while it cut TARGET. A column holding a value that
+    // plays the danger, warning, risk or unknown role ranks with safety state: never dropped,
+    // never cut (ADR-1253).
+    let values = steps();
+    for width in WIDTHS {
+        let lines = read(&values, &[], &rich_profile(width));
+        let failed = lines
+            .iter()
+            .filter(|line| line.split_whitespace().any(|word| word == "failed"))
+            .count();
+        assert_eq!(failed, 1, "{width}: the failure is shown, whole: {lines:?}");
+    }
 }
 
 #[test]
