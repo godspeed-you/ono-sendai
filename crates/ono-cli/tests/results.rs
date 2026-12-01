@@ -359,11 +359,42 @@ fn should_persist_no_result_payload_by_default() {
         "the result was shown: {shown:?}"
     );
     let _ = support::read_until(&mut shell, PROMPT, budget);
-    shell.write_all(b"exit\n").expect("input");
+    // An adapted program's output (T-REV S16): `ls` lists a file whose name is the marker.
+    std::fs::write(directory.path().join("ADAPTED-9c1e.txt"), "x").expect("a fixture");
+    shell.write_all(b"ls\n").expect("input");
+    let listed = support::read_until(&mut shell, "ADAPTED-9c1e", budget);
+    assert!(listed.contains("ADAPTED-9c1e"), "ls listed it: {listed:?}");
+    let _ = support::read_until(&mut shell, PROMPT, budget);
+    // A candidate list, drawn by two Tabs and then abandoned with Ctrl-U.
+    std::fs::write(directory.path().join("zq-cand-alpha.txt"), "x").expect("a fixture");
+    std::fs::write(directory.path().join("zq-cand-beta.txt"), "x").expect("a fixture");
+    shell.write_all(b"echo zq-cand-\t\t").expect("input");
+    let offered = support::read_until(&mut shell, "zq-cand-beta", budget);
+    assert!(
+        offered.contains("zq-cand-alpha"),
+        "the candidates were drawn: {offered:?}"
+    );
+    shell.write_all(b"\x15exit\n").expect("input");
     let _ = shell.wait();
 
     let file = std::fs::read_to_string(directory.path().join("state/ono/history.jsonl"))
         .expect("the history file was written");
+    assert!(
+        !file.contains("ADAPTED-9c1e"),
+        "§16.5: no adapted output reached the history file: {file}"
+    );
+    assert!(
+        !file.contains("zq-cand-"),
+        "no candidate list reached it: {file}"
+    );
+    assert!(
+        !file.contains('\u{1b}') && !file.contains("\\u001b"),
+        "no escape sequence reached it, raw or escaped: {file}"
+    );
+    assert!(
+        !file.contains("local://"),
+        "no prompt frame reached it: {file}"
+    );
     let entry: serde_json::Value = serde_json::from_str(
         file.lines()
             .find(|line| line.contains("from json"))
