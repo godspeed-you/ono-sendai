@@ -15,7 +15,7 @@ use crate::ast::{
 use crate::diagnostic::Diagnostic;
 use crate::lexer::{LexMode, Token, TokenKind, is_ident_continue, is_ident_start};
 
-use super::literals::current_selector;
+use super::literals::{current_selector, reference_out_of_range};
 use super::state::{MAX_DEPTH, Parser};
 
 /// Tokens that end a stage without belonging to it.
@@ -506,8 +506,12 @@ impl Parser<'_> {
         let mut steps = text.split('.');
         let head = steps.next().unwrap_or("@");
         let mut offset = start + head.len() as u32;
+        let Some(selector) = current_selector(head) else {
+            self.report(reference_out_of_range(Span::new(start, offset), head));
+            return Expr::Error(token.span);
+        };
         let mut expression = Expr::CurrentValue(CurrentValue {
-            selector: current_selector(head),
+            selector,
             span: Span::new(start, offset),
         });
         for step in steps {

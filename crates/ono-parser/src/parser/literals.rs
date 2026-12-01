@@ -465,15 +465,28 @@ impl Parser<'_> {
     }
 }
 
-pub(super) fn current_selector(text: &str) -> CurrentSelector {
+/// The selector `@`, `@-N` or `@N` names, or `None` when its number does not fit one: such a
+/// reference is refused where it is written, never read as another (v0.7 §31.2; T-REV S11).
+pub(super) fn current_selector(text: &str) -> Option<CurrentSelector> {
     let digits = text.trim_start_matches('@');
     if let Some(previous) = digits.strip_prefix('-') {
-        CurrentSelector::Previous(previous.parse().unwrap_or(1))
+        previous.parse().ok().map(CurrentSelector::Previous)
     } else if digits.is_empty() {
-        CurrentSelector::Current
+        Some(CurrentSelector::Current)
     } else {
-        CurrentSelector::Item(digits.parse().unwrap_or(0))
+        digits.parse().ok().map(CurrentSelector::Item)
     }
+}
+
+/// The diagnostic for a `@` reference whose number does not fit (T-REV S11).
+pub(super) fn reference_out_of_range(span: Span, text: &str) -> Diagnostic {
+    Diagnostic::syntax(
+        span,
+        format!(
+            "`{text}` is out of range: a result or item number is at most {}",
+            u32::MAX
+        ),
+    )
 }
 /// Splits `512MiB` into its numeric part and its unit.
 pub(super) fn split_unit(text: &str) -> (&str, crate::ast::Unit) {

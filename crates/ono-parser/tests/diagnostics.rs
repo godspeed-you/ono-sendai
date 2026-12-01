@@ -268,3 +268,32 @@ fn should_never_report_a_syntax_error_when_the_input_is_only_a_comment() {
     assert!(parsed.is_complete());
     assert!(parsed.program().statements.is_empty());
 }
+
+#[test]
+fn should_refuse_a_result_reference_no_number_can_hold() {
+    // v0.7 §31.2 (T-REV S11): `@-4294967297` does not fit a reference number, and read
+    // as `@-1` it answered the newest result. It is refused where it is written, as a pipeline head
+    // and inside an expression, and so is an item number that does not fit.
+    for source in [
+        "@-4294967297 | to json",
+        "echo 1 | where @-99999999999 == 1",
+        "@4294967296 | to json",
+    ] {
+        assert_syntax_error(source);
+        let parsed = parse(source);
+        assert!(
+            parsed
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message().contains("out of range")),
+            "{source:?} says the number is out of range: {:?}",
+            parsed.diagnostics()
+        );
+    }
+    let fits = parse("@-4294967295 | to json");
+    assert!(
+        !fits.has_errors(),
+        "the largest number that fits is a reference: {:?}",
+        fits.diagnostics()
+    );
+}
