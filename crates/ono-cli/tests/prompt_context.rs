@@ -408,3 +408,36 @@ fn should_commit_a_wrapped_multiline_command_intact() {
     );
     terminal.leave();
 }
+
+fn spatial_place(environment: &[(&str, &str)]) {
+    // v0.7 §24.1, v0.4 §21.1–§21.2: the current place stands beside the link in the prompt's own
+    // words, as `<host>/<place-kind>`, with and without colour — and leaving it takes it away.
+    let home = scratch();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], environment);
+    assert!(terminal.wait_for(PATIENCE, |screen| {
+        screen.cursor_line().starts_with("local://")
+    }));
+    run(&mut terminal, "enter compute", "local/compute://");
+    let row = prompt_row(&terminal);
+    assert!(
+        row.starts_with("local/compute://"),
+        "the place follows the link on the prompt; saw {row:?}"
+    );
+    run(&mut terminal, "home", "local://");
+    assert!(
+        prompt_row(&terminal).starts_with("local://"),
+        "at the root the place adds nothing; saw {:?}",
+        prompt_row(&terminal)
+    );
+    terminal.leave();
+}
+
+#[test]
+fn should_show_the_spatial_place_without_colour() {
+    spatial_place(WITHOUT_COLOUR);
+}
+
+#[test]
+fn should_show_the_spatial_place_with_colour() {
+    spatial_place(WITH_COLOUR);
+}
