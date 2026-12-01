@@ -12,7 +12,7 @@
 )]
 
 use ono_temporal_render::{
-    RenderOptions, paused_marker, return_to_now, temporal_hud, timeline_view,
+    RenderOptions, past_marker, paused_marker, return_to_now, temporal_hud, timeline_view,
 };
 use ono_value::Value;
 
@@ -70,6 +70,40 @@ fn should_say_why_the_reconstruction_is_uncertain_when_the_marker_is_qualified()
         rendered.contains("gap"),
         "§11.7: a gap behind the coordinate is never silent, got {rendered}"
     );
+}
+
+#[test]
+fn should_never_claim_complete_coverage_when_the_context_states_no_marker() {
+    // v0.7 §11.3, ADR-1136 decision 1 (ADR-1210): the HUD writes the marker the temporal context
+    // states, and a context that states none has not established complete coverage — it is
+    // `[PAST?]`, never `[PAST]`.
+    let unstated = context("historical", Some("12:07:14"), None, Value::Null);
+    let rendered = temporal_hud(&unstated, 80, &RenderOptions::default()).join("\n");
+    assert!(
+        rendered.contains("[PAST?]"),
+        "§11.3: unknown coverage reads as uncertain, got {rendered}"
+    );
+    assert!(
+        !rendered.contains("[PAST]"),
+        "§11.3: `[PAST?]` never becomes `[PAST]`, got {rendered}"
+    );
+}
+
+#[test]
+fn should_write_the_marker_it_is_given_beside_a_past_coordinate() {
+    // ADR-1210: the view header's marker is the temporal context's, not recomputed — so both
+    // words reach it unchanged, and one it was not given is the uncertain one.
+    let options = RenderOptions::default();
+    let instant = at("12:07:14");
+    assert_eq!(
+        past_marker(&instant, Some("[PAST]"), &options),
+        "@12:07:14 [PAST]"
+    );
+    assert_eq!(
+        past_marker(&instant, Some("[PAST?]"), &options),
+        "@12:07:14 [PAST?]"
+    );
+    assert_eq!(past_marker(&instant, None, &options), "@12:07:14 [PAST?]");
 }
 
 #[test]

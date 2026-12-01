@@ -357,9 +357,19 @@ fn frozen_instant(text: &str) -> Option<String> {
     (instant.len() >= "00:00:00".len()).then_some(instant)
 }
 
-/// The instant the map's HUD carries beside `[PAST]`, as §4.6 spells the historical coordinate.
+/// The instant the map's HUD carries beside `[PAST]` or `[PAST?]`, as §4.6 spells the historical
+/// coordinate — the marker is the session's temporal context's (ADR-1210). The prompt carries the
+/// same two words followed by ` > `; the HUD's are the ones that are not.
 fn cursor_instant(text: &str) -> Option<String> {
-    let head = text.rsplit_once(" [PAST]")?.0;
+    let head = text
+        .rmatch_indices(" [PAST")
+        .map(|(at, _)| at)
+        .find(|&at| {
+            let after = &text[at + 1..];
+            let close = after.find(']').map_or(after.len(), |end| end + 1);
+            !after[close..].starts_with(" >")
+        })
+        .map(|at| &text[..at])?;
     let at = head.rfind('@')?;
     let instant = head[at + 1..].trim().to_owned();
     (instant.len() == "00:00:00".len()).then_some(instant)
@@ -586,6 +596,42 @@ fn should_move_the_cursor_only_to_a_significant_event_when_the_step_keys_walk_th
         screen(session.since(nudged))
     );
     session.line("exit");
+}
+
+#[test]
+fn should_carry_the_prompts_uncertain_marker_in_the_map_header() {
+    // v0.7 §11.3 (MUST): "`[PAST?]` never becomes `[PAST]`" on any surface near the prompt
+    // (ADR-1136 decision 1, ADR-1210). This session's own ledger is partial coverage (v0.5 §10.7),
+    // so the prompt says `[PAST?]` — and the map opened from it says the same, not `[PAST]`.
+    let home = scratch();
+    let mut session = Terminal::start(home.path(), WindowSize::new(30, 100));
+    assert!(
+        session.wait_for("> ", STARTUP),
+        "the shell must reach a prompt; saw:\n{}",
+        screen(session.seen())
+    );
+    session.enter_compute();
+    let marker = session.enter_the_past("-3s");
+    assert_eq!(
+        marker, "[PAST?]",
+        "v0.5 §10.7: a session's own ledger is partial coverage"
+    );
+    let opened = session.mark();
+    session.line("map");
+    assert!(
+        session.wait_until(BUDGET, |seen| cursor_instant(&seen[opened..]).is_some()),
+        "the map drawn in historical context names its instant; saw:\n{}",
+        screen(session.since(opened))
+    );
+    session.settle(Duration::from_millis(400));
+    let frame = session.since(opened).to_owned();
+    assert!(
+        frame.contains("[PAST?]") && !frame.contains("[PAST]"),
+        "§11.3: the header carries the prompt's `[PAST?]` and never `[PAST]`; saw:\n{}",
+        screen(&frame)
+    );
+    session.keys(b"q");
+    session.settle(Duration::from_millis(400));
 }
 
 #[test]

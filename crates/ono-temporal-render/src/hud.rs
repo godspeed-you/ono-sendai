@@ -29,7 +29,10 @@ pub fn temporal_hud(context: &RecordValue, width: usize, options: &RenderOptions
     let coordinate = record_instant(context, "resolved_at").map_or_else(String::new, |at| {
         format!("@{}", clock(at, options, Precision::Second))
     });
-    let marker = record_text(context, "marker").unwrap_or_else(|| "[PAST]".to_owned());
+    // The marker is the temporal context's own (`TemporalContext::prompt_marker`); one it does
+    // not state has not established complete coverage, and is never written `[PAST]` (v0.7 §11.3,
+    // ADR-1136 decision 1, ADR-1210).
+    let marker = record_text(context, "marker").unwrap_or_else(|| UNCERTAIN.to_owned());
     let mut head = format!("{coordinate} {marker}");
     if let Some(requested) = record_text(context, "requested") {
         head.push_str(&format!("  {requested}"));
@@ -68,7 +71,15 @@ pub fn paused_marker(at: &Value, options: &RenderOptions) -> String {
     }
 }
 
+/// v0.5 §4.6's word for a historical coordinate whose coverage is not established as complete.
+const UNCERTAIN: &str = "[PAST?]";
+
 /// §4.6's historical marker, for a view standing at a coordinate rather than following the clock.
+///
+/// `marker` is the one the temporal context states for the coordinate
+/// (`TemporalContext::prompt_marker`): `[PAST]` only where coverage composed complete. It is
+/// written as given and never recomputed here; with none stated the coverage is not established,
+/// and the marker is `[PAST?]` (v0.7 §11.3, ADR-1210).
 ///
 /// The companion of [`paused_marker`], and it exists for the same reason: the coordinate is one
 /// instant, and every rendering of it has to be the same wall clock. §25.3 defaults interactive
@@ -76,10 +87,11 @@ pub fn paused_marker(at: &Value, options: &RenderOptions) -> String {
 /// assumed — a marker formatted straight off a `Timestamp` reads as UTC and makes one instant
 /// look like two (ADR-0779).
 #[must_use]
-pub fn past_marker(at: &Value, options: &RenderOptions) -> String {
+pub fn past_marker(at: &Value, marker: Option<&str>, options: &RenderOptions) -> String {
+    let marker = marker.unwrap_or(UNCERTAIN);
     match nanos(at) {
-        Some(at) => format!("@{} [PAST]", clock(at, options, Precision::Second)),
-        None => "[PAST]".to_owned(),
+        Some(at) => format!("@{} {marker}", clock(at, options, Precision::Second)),
+        None => marker.to_owned(),
     }
 }
 

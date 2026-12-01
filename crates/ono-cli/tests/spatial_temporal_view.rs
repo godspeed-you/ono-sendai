@@ -364,3 +364,53 @@ fn should_report_no_evidence_rather_than_an_empty_past_when_no_ledger_is_install
             .is_none()
     );
 }
+
+#[test]
+fn should_carry_the_temporal_contexts_marker_in_the_view_header_and_never_upgrade_it() {
+    // v0.7 §11.3 (MUST), ADR-1136 decision 1, ADR-1210: the header writes the marker the session's
+    // temporal context states — `[PAST]` only where coverage composed complete, `[PAST?]`
+    // otherwise — and never recomputes it. A cursor moved to an instant the context did not
+    // resolve, or opened with no stated marker, has no established coverage: `[PAST?]`.
+    let (ledger, _, _) = ledger();
+    let opened = "2026-08-31T12:15:00Z";
+    let complete = cursor_at(&ledger, Some(opened)).with_marker(Some("[PAST]"));
+    assert!(
+        complete
+            .marker()
+            .is_some_and(|marker| marker.ends_with(" [PAST]")),
+        "complete coverage keeps its marker: {:?}",
+        complete.marker()
+    );
+    let uncertain = cursor_at(&ledger, Some(opened)).with_marker(Some("[PAST?]"));
+    assert!(
+        uncertain
+            .marker()
+            .is_some_and(|marker| marker.ends_with(" [PAST?]")),
+        "§11.3: `[PAST?]` is never collapsed into `[PAST]`: {:?}",
+        uncertain.marker()
+    );
+    let unstated = cursor_at(&ledger, Some(opened));
+    assert!(
+        unstated
+            .marker()
+            .is_some_and(|marker| marker.ends_with(" [PAST?]")),
+        "no stated coverage reads as uncertain: {:?}",
+        unstated.marker()
+    );
+    let mut moved = cursor_at(&ledger, Some(opened)).with_marker(Some("[PAST]"));
+    moved.nudge(-60, instant("2026-08-31T13:00:00Z"));
+    assert!(
+        moved
+            .marker()
+            .is_some_and(|marker| marker.ends_with(" [PAST?]")),
+        "an instant the context did not resolve claims no complete coverage: {:?}",
+        moved.marker()
+    );
+    assert_eq!(
+        cursor_at(&ledger, None)
+            .with_marker(Some("[PAST]"))
+            .marker(),
+        None,
+        "§4.6: the present carries no marker"
+    );
+}
