@@ -582,15 +582,13 @@ fn timeline_view_of(values: &[Value]) -> Option<RecordValue> {
 
 /// The render options the temporal renderers are handed (v0.5 §39.2, §33).
 ///
-/// The session's zone offset and `temporal.ui.show_source_tags` reach the renderer as data. §39.2
+/// The session's zone and `temporal.ui.show_source_tags` reach the renderer as data. §39.2
 /// keeps the clock out of pure logic and the same discipline applies to settings: a renderer that
 /// read the configuration itself could not be tested and could not be told what to draw.
 #[cfg(feature = "temporal")]
 pub(crate) fn temporal_options() -> ono_temporal_render::RenderOptions {
-    let now = jiff::Timestamp::now();
-    let offset = i128::from(jiff::tz::TimeZone::system().to_offset(now).seconds());
     ono_temporal_render::RenderOptions {
-        utc_offset: ono_value::Duration::from_nanoseconds(offset.saturating_mul(1_000_000_000)),
+        zone: jiff::tz::TimeZone::system(),
         show_source_tags: crate::temporal::session::show_source_tags(),
         ..ono_temporal_render::RenderOptions::default()
     }

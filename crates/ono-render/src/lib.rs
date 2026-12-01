@@ -63,7 +63,7 @@ pub use terminal::{
 };
 pub use theme::{Color, Style, Theme, Token};
 pub use tree::{Confidence, TreeNode, natural_width};
-pub use value::{Renderer, View};
+pub use value::{Clock, Renderer, View, wall_clock};
 pub use view_tree::{CONTRACT_COMPONENTS, HOST_ONLY_FORMS, Node, Severity, TableNode};
 pub use width::{
     TRUNCATION_MARKER, display_width, fit, grapheme_width, graphemes, pad, truncate, truncate_start,

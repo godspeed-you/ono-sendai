@@ -50,11 +50,13 @@ pub use timeline::{timeline, timeline_view};
 /// to the clock), and the view's cursor and expansions arrive as data rather than as state.
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
-    /// The session's offset from UTC, applied to every wall clock this crate prints (§25.3).
+    /// The session's time zone, in which every wall clock this crate prints is read (§25.3).
     ///
     /// Timestamps are stored in UTC (§25.2); interactive display defaults to the user's
-    /// configured zone, and this is how the caller says which that is.
-    pub utc_offset: Duration,
+    /// configured zone, and this is how the caller says which that is. A zone and not an offset:
+    /// each instant is read in the offset it falls in, so a window across a daylight saving
+    /// change shows both ends correctly (ADR-1245).
+    pub zone: jiff::tz::TimeZone,
     /// `temporal.ui.show_source_tags` (§33), which decides whether a timeline row carries the
     /// abbreviated `[systemd]` tag of §11.5 at all.
     pub show_source_tags: bool,
@@ -76,7 +78,7 @@ impl Default for RenderOptions {
     /// The defaults of §33: UTC, source tags on, nothing grouped and nothing selected.
     fn default() -> Self {
         Self {
-            utc_offset: Duration::ZERO,
+            zone: jiff::tz::TimeZone::UTC,
             show_source_tags: true,
             group_repeats: false,
             expanded: Vec::new(),
@@ -191,52 +193,29 @@ pub(crate) fn presentation_instant(event: &Value) -> Option<i128> {
     instant(event, "source_time").or_else(|| instant(event, "observed_at"))
 }
 
-/// A wall clock, in the session's zone (§25.3).
-///
-/// Only the time of day is printed, so the arithmetic is a shift and a remainder and needs no
-/// calendar. A negative instant — an event before the epoch — floors the same way any other
-/// does, because `div_euclid` keeps the remainder positive.
+/// A wall clock, in the session's zone (§25.3), through the one formatter (ADR-1245).
 pub(crate) fn clock(instant: i128, options: &RenderOptions, precision: Precision) -> String {
-    let shifted = instant.saturating_add(options.utc_offset.nanoseconds());
-    let seconds = shifted.div_euclid(1_000_000_000);
-    let subsecond = shifted.rem_euclid(1_000_000_000);
-    let day = seconds.rem_euclid(86_400);
-    let (hour, minute, second) = (day / 3600, (day % 3600) / 60, day % 60);
-    match precision {
-        Precision::Minute => format!("{hour:02}:{minute:02}"),
-        Precision::Second => format!("{hour:02}:{minute:02}:{second:02}"),
-        Precision::Milli => {
-            let millis = subsecond / 1_000_000;
-            format!("{hour:02}:{minute:02}:{second:02}.{millis:03}")
-        }
-    }
+    let clock = match precision {
+        Precision::Minute => ono_render::Clock::Minute,
+        Precision::Second => ono_render::Clock::Second,
+        Precision::Milli => ono_render::Clock::Milli,
+    };
+    formatted(instant, options, clock)
 }
 
 /// An instant with its date, `2026-08-31 12:17:00`, in the session's zone — for an instant that
 /// may lie on another day than the one a reader assumes (v0.7 §14.7).
 pub(crate) fn date_and_clock(instant: i128, options: &RenderOptions) -> String {
-    let shifted = instant.saturating_add(options.utc_offset.nanoseconds());
-    let days = shifted.div_euclid(86_400 * 1_000_000_000);
-    // Howard Hinnant's civil-from-days: the proleptic Gregorian date of a day count since the
-    // epoch, exact for every instant a timestamp holds.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year_of_era + era * 400 + i128::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02} {}",
-        clock(instant, options, Precision::Second)
-    )
+    formatted(instant, options, ono_render::Clock::DateSecond)
+}
+
+/// `instant` read in the session's zone. A value's timestamp is always one `jiff` can hold, so
+/// the fallback — the nanoseconds as a number — is what an instant from outside a value would show.
+fn formatted(instant: i128, options: &RenderOptions, clock: ono_render::Clock) -> String {
+    match jiff::Timestamp::from_nanosecond(instant) {
+        Ok(instant) => ono_render::wall_clock(instant, &options.zone, clock),
+        Err(_) => instant.to_string(),
+    }
 }
 
 /// A line whose words play roles, cut to `width` as [`fit`] cuts a plain one (ADR-1237).

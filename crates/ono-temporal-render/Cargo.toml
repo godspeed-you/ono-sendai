@@ -9,10 +9,12 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+jiff.workspace = true
 ono-render.workspace = true
 ono-value.workspace = true
 
 [dev-dependencies]
+jiff.workspace = true
 ono-testkit.workspace = true
 
 [lints]

@@ -571,20 +571,64 @@ impl Renderer {
 
     /// A timestamp as spec §13.4 asks for it: the closer it is, the less of it a reader needs.
     fn timestamp(&self, instant: Timestamp) -> String {
-        let zoned = instant.to_zoned(self.zone.clone());
         let Some(now) = self.now else {
-            return zoned.strftime("%Y-%m-%d %H:%M:%S %:z").to_string();
+            return wall_clock(instant, &self.zone, Clock::Full);
         };
         let today = now.to_zoned(self.zone.clone()).date();
-        let date = zoned.date();
+        let date = instant.to_zoned(self.zone.clone()).date();
         if date == today {
-            zoned.strftime("%H:%M:%S").to_string()
+            wall_clock(instant, &self.zone, Clock::Second)
         } else if date.year() == today.year() {
-            zoned.strftime("%b %d %H:%M").to_string()
+            wall_clock(instant, &self.zone, Clock::DayMinute)
         } else {
-            zoned.strftime("%Y-%m-%d").to_string()
+            wall_clock(instant, &self.zone, Clock::Date)
         }
     }
+}
+
+/// How much of a wall clock a reader is shown (spec §13.4, v0.5 §25.3, v0.7 §14.7; ADR-1245).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clock {
+    /// `12:17`.
+    Minute,
+    /// `12:17:51`.
+    Second,
+    /// `12:17:51.203`, the milliseconds cut rather than rounded.
+    Milli,
+    /// `Aug 31 12:17`.
+    DayMinute,
+    /// `2026-08-31`.
+    Date,
+    /// `2026-08-31 12:17:00`.
+    DateSecond,
+    /// `2026-08-31 12:17:00 +02:00`.
+    Full,
+}
+
+/// `instant` as a wall clock in `zone` — the one formatter every rendered instant goes through
+/// (ADR-1245).
+///
+/// The offset is the zone's at `instant`, never one computed for another moment: two instants on
+/// either side of a daylight saving change read in the offsets they fall in.
+///
+/// ```
+/// use jiff::{Timestamp, tz::TimeZone};
+/// use ono_render::{Clock, wall_clock};
+/// let instant: Timestamp = "2026-08-31T12:17:51.203Z".parse().expect("an instant");
+/// assert_eq!(wall_clock(instant, &TimeZone::UTC, Clock::Milli), "12:17:51.203");
+/// ```
+#[must_use]
+pub fn wall_clock(instant: Timestamp, zone: &TimeZone, clock: Clock) -> String {
+    let pattern = match clock {
+        Clock::Minute => "%H:%M",
+        Clock::Second => "%H:%M:%S",
+        Clock::Milli => "%H:%M:%S%.3f",
+        Clock::DayMinute => "%b %d %H:%M",
+        Clock::Date => "%Y-%m-%d",
+        Clock::DateSecond => "%Y-%m-%d %H:%M:%S",
+        Clock::Full => "%Y-%m-%d %H:%M:%S %:z",
+    };
+    instant.to_zoned(zone.clone()).strftime(pattern).to_string()
 }
 
 /// The columns `descriptor` shows, headed and aligned as it says.

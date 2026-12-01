@@ -75,12 +75,29 @@ fn should_show_the_time_of_a_historical_value() {
 
     // The session's zone is applied, as to every clock this crate prints.
     let shifted = RenderOptions {
-        utc_offset: ono_value::Duration::from_nanoseconds(2 * 3_600 * 1_000_000_000),
+        zone: jiff::tz::TimeZone::fixed(jiff::tz::offset(2)),
         ..RenderOptions::default()
     };
     assert_eq!(
         changes(&window(), 100, &shifted)[0],
         "since 2026-08-31 14:17:00  until 2026-08-31 14:25:00"
+    );
+}
+
+#[test]
+fn should_read_each_end_of_a_window_in_the_offset_it_falls_in_across_a_daylight_saving_change() {
+    // ADR-1245: a zone, never one offset computed once. Daylight saving time starts at 12:20 UTC
+    // on the last Monday of August in this zone — 2026-08-31, inside the window 12:17 … 12:25 —
+    // so the window's start reads in standard time and its end an hour later in summer time.
+    let summer_from_12_20 =
+        jiff::tz::TimeZone::posix("XST0XDT-1,M8.5.1/12:20,M12.5.0").expect("a POSIX zone");
+    let options = RenderOptions {
+        zone: summer_from_12_20,
+        ..RenderOptions::default()
+    };
+    assert_eq!(
+        changes(&window(), 100, &options)[0],
+        "since 2026-08-31 12:17:00  until 2026-08-31 13:25:00"
     );
 }
 

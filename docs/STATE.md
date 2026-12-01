@@ -298,11 +298,6 @@ gh issue list --label class-c    # the large ones, a tranche each
 
 **Found by #234 and #235 (2026-12-01, `implementation-v070-semantic`).**
 
-- **Two timestamp formatters remain.** `ono_render::Renderer::timestamp` formats in the system
-  zone; `ono-temporal-render` formats at a fixed UTC offset the sink computes once at "now"
-  (`sink.rs::temporal_options`), which is wrong across a DST change inside one window (ADR-1127
-  part f, routed to #235; ADR-1243 leaves it open). Exit: one formatter given the zone, and a test
-  with a window that crosses a DST boundary.
 - **A census key named `help` or `target` would read as the reporter's own label.** The reporter
   writes a refusal's census metadata as `key: value` lines and an error's `help`/`target` fields
   with the same shape (ADR-1236); no census key uses either name today. Exit: `spec-check` refuses
