@@ -171,6 +171,48 @@ fn should_count_every_job_in_the_prompt() {
 }
 
 #[test]
+fn should_say_which_jobs_are_stopped_or_failed() {
+    // v0.7 §18.6: "a compact active/failed job summary derived from existing job-control state".
+    // ADR-1187: after `+N`, the jobs that wait on the person are counted in words — a stopped one
+    // and one that ended with a failure nobody collected — so neither depends on colour.
+    let home = scratch();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], WITHOUT_COLOUR);
+    assert!(terminal.wait_text("local://", PATIENCE));
+    run(&mut terminal, "sleep 30 &", "+1");
+    let row = prompt_row(&terminal);
+    assert!(
+        !row.contains("stopped") && !row.contains("failed"),
+        "a running job is only counted; saw {row:?}"
+    );
+    run(&mut terminal, "sh -c 'exit 3' &", "+2");
+    // The failing job has ended once a command that outlasts it has run.
+    run(&mut terminal, "sleep 0.5", "(1 failed)");
+    let row = prompt_row(&terminal);
+    assert!(
+        row.contains("+2 (1 failed)"),
+        "the held job that failed is named; saw {row:?}"
+    );
+    let before = terminal.mark();
+    terminal.send("sleep 30\r");
+    terminal.settle(Duration::from_millis(500));
+    terminal.send("\u{1a}");
+    let stopped = terminal.wait_for_prompt_after(before, PATIENCE, |row| {
+        row.contains("stopped") && row.trim_end().ends_with('>')
+    });
+    assert!(
+        stopped,
+        "Ctrl-Z stops the program and the prompt says so; the screen was:\n{}",
+        terminal.screen().text()
+    );
+    let row = prompt_row(&terminal);
+    assert!(
+        row.contains("+3 (1 stopped, 1 failed)"),
+        "both are counted, in words; saw {row:?}"
+    );
+    terminal.leave();
+}
+
+#[test]
 fn should_show_no_plan_marker_v06_does_not_define() {
     // ADR-1136 decision 3: v0.6 defines no session plan context, so planning a change leaves the
     // prompt exactly as it was — plan and risk visibility come from the plan's own result.

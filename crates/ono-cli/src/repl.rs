@@ -1010,10 +1010,39 @@ fn prompt_segments(session: &mut Session, elevated: bool) -> Vec<Segment> {
     }
 
     // v0.7 §18.6, ADR-1136 decision 2: every job the shell holds — a program's and a native
-    // background pipeline's alike.
-    let jobs = session.executor().jobs().len() + session.native_jobs().len();
+    // background pipeline's alike. ADR-1187: the ones that wait on the person — stopped, or ended
+    // with a failure nobody has collected — are counted in words after it.
+    let programs = session.executor().jobs();
+    let jobs = programs.len() + session.native_jobs().len();
     if jobs > 0 {
         segments.push(Segment::new(format!(" +{jobs}"), Token::Accent, Role::Jobs));
+        let stopped = programs
+            .iter()
+            .filter(|job| matches!(job.state, ono_process::JobState::Stopped(_)))
+            .count();
+        let failed = programs
+            .iter()
+            .filter(|job| {
+                matches!(job.state, ono_process::JobState::Exited(status) if !status.is_success())
+            })
+            .count()
+            + session
+                .native_jobs()
+                .iter()
+                .filter(|job| job.handle.status().is_some_and(|status| !status.is_success()))
+                .count();
+        let waiting: Vec<String> = [(stopped, "stopped"), (failed, "failed")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, word)| format!("{count} {word}"))
+            .collect();
+        if !waiting.is_empty() {
+            segments.push(Segment::new(
+                format!(" ({})", waiting.join(", ")),
+                Token::Warning,
+                Role::Jobs,
+            ));
+        }
     }
     let terminator = if elevated { " # " } else { " > " };
     segments.push(Segment::new(terminator, Token::Dim, Role::Terminator));
