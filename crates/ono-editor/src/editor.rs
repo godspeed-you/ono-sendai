@@ -6,6 +6,7 @@
 //! measurable without a PTY.
 
 use ono_core::Span;
+use ono_core::trace::Field;
 use ono_render::{Presentation, Theme, Token};
 
 use crate::buffer::LineBuffer;
@@ -563,9 +564,7 @@ impl Editor {
     }
 
     fn complete(&mut self) -> Outcome {
-        let completion: Completion = self
-            .completer
-            .complete(self.buffer.text(), self.buffer.cursor());
+        let completion: Completion = self.ask();
         if completion.is_empty() {
             // A partial set with nothing in it yet, but facts about the command, is still worth
             // the region on the second Tab: the facts say why nothing is offered (ADR-1230).
@@ -630,12 +629,31 @@ impl Editor {
         Outcome::Continue
     }
 
-    /// Asks the completer again for the word under the cursor and shows its answer, or hides the
-    /// guidance when there is none (ADR-1228).
-    fn ask_again(&mut self) {
+    /// Asks the completer about the word under the cursor, and traces that it asked (v0.7 §34.2):
+    /// counts and flags only — never a candidate or the line (§34.3, ADR-1268).
+    fn ask(&self) -> Completion {
         let completion = self
             .completer
             .complete(self.buffer.text(), self.buffer.cursor());
+        ono_core::trace::event(
+            "presentation.completion_request",
+            &[
+                (
+                    "candidates",
+                    Field::Count(completion.candidates.len() as u64),
+                ),
+                ("incomplete", Field::Flag(completion.incomplete)),
+                ("discovery", Field::Flag(completion.discovery)),
+                ("facts", Field::Count(completion.facts.len() as u64)),
+            ],
+        );
+        completion
+    }
+
+    /// Asks the completer again for the word under the cursor and shows its answer, or hides the
+    /// guidance when there is none (ADR-1228).
+    fn ask_again(&mut self) {
+        let completion = self.ask();
         if completion.is_empty() {
             self.guidance = None;
             self.completion_offered = false;
@@ -650,9 +668,7 @@ impl Editor {
     /// word extended as far as the candidates agree (ADR-1228).
     fn descend(&mut self) -> Outcome {
         self.guidance = None;
-        let completion: Completion = self
-            .completer
-            .complete(self.buffer.text(), self.buffer.cursor());
+        let completion: Completion = self.ask();
         if completion.is_empty() {
             self.completion_offered = false;
             return Outcome::Continue;
@@ -682,6 +698,17 @@ impl Editor {
     /// is off. The candidates are the same either way (ADR-1137).
     fn show(&mut self, completion: Completion) {
         if self.guidance_enabled {
+            ono_core::trace::event(
+                "presentation.guidance_request",
+                &[
+                    (
+                        "candidates",
+                        Field::Count(completion.candidates.len() as u64),
+                    ),
+                    ("facts", Field::Count(completion.facts.len() as u64)),
+                    ("rows", Field::Count(self.guidance_rows as u64)),
+                ],
+            );
             self.listing.clear();
             self.listing_discovery = false;
             self.listing_incomplete = false;

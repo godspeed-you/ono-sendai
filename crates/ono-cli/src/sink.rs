@@ -201,11 +201,13 @@ impl Sink {
         if (plain != self.presentation || self.rich.is_some())
             && let Some(lines) = isolated(|| self.render_as(values, plain, None, &self.theme))
         {
+            crate::presentation::trace_fallback("plain");
             crate::report::notice(
                 "presentation: the styled rendering failed, so the result is shown plain",
             );
             return lines;
         }
+        crate::presentation::trace_fallback("unrendered");
         crate::report::notice(
             "presentation: the result could not be rendered; it is unchanged — `to json` writes it",
         );
@@ -238,6 +240,7 @@ impl Sink {
             request = request.hint(ViewFamily::Timeline);
         }
         let descriptor = PresentationDescriptor::compile(values, &request);
+        crate::presentation::trace_descriptor(&descriptor, values.len());
 
         let mut layout = match rich {
             Some((unicode, density)) => Layout::new(self.width).rich(unicode, density),
@@ -259,8 +262,17 @@ impl Sink {
             #[cfg(feature = "change")]
             timeline,
         ) {
+            crate::presentation::trace_view(descriptor.view(), rich.is_some(), presentation);
             return layout.render_nodes_styled(&nodes, theme, presentation);
         }
+        crate::presentation::trace_view(
+            descriptor
+                .view()
+                .builtin()
+                .map_or(ViewFamily::Table, ViewFamily::from),
+            rich.is_some(),
+            presentation,
+        );
         // The descriptor compiled above is the one the renderer draws by (v0.7 §46.1).
         layout.render_described_styled(&Renderer::new(), values, &descriptor, theme, presentation)
     }

@@ -176,6 +176,11 @@ composition_root:
     - plugin_provider.rs
     - plugin_registry.rs
     - plugins.rs
+    # The presentation decisions in words, and the trace of them (v0.7 §34, ADR-1268): which
+    # profile, capabilities, descriptor, view and fallback the session's renderers chose, said
+    # with the closed vocabularies of `ono-render`. The decisions are `ono-render`'s; the file
+    # they are traced to is `ono-core::trace`'s.
+    - presentation.rs
     # The transient progress line of a foreground operation (v0.7 §18.3, ADR-1186): where and
     # how often the counts an operation reports are drawn. The counts are the executor's own
     # loops (`ono-change-executor`), the line is `ono-render`'s `Progress` node.

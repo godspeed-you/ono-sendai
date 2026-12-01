@@ -116,6 +116,8 @@ pub fn preferences(settings: &Settings) -> Preferences {
 pub fn install(session: &Session) {
     let capabilities = detect(session);
     let preferences = preferences(session.settings());
+    crate::presentation::trace_capabilities(&capabilities);
+    crate::presentation::trace_profile(&TerminalProfile::derive(&capabilities, &preferences));
     let theme = Arc::clone(session.theme());
     *published().write().unwrap_or_else(PoisonError::into_inner) = Some(Published {
         capabilities,
@@ -134,7 +136,9 @@ pub fn publish(session: &mut Session) {
         held.as_ref().map(|held| held.capabilities.clone())
     }
     .unwrap_or_else(|| detect(session));
-    let depth = TerminalProfile::derive(&capabilities, &preferences).color_depth();
+    let profile = TerminalProfile::derive(&capabilities, &preferences);
+    crate::presentation::trace_profile(&profile);
+    let depth = profile.color_depth();
     session.set_theme(Theme::clone(session.theme()).with_depth(depth));
     let theme = Arc::clone(session.theme());
     *published().write().unwrap_or_else(PoisonError::into_inner) = Some(Published {
