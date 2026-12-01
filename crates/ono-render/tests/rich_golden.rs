@@ -248,8 +248,9 @@ fn should_render_the_same_values_richer_at_a_capable_terminal() {
             "   3647  claude-desktop    3.21 GiB",
             "2573964  rustc           815.50 MiB",
             "1719281  postgres        651.30 MiB",
+            "hidden at this width: cpu",
         ],
-        "§38.2 at 58 columns"
+        "§38.2 at 58 columns, and the column left out named (ADR-1254)"
     );
     // The plain renderer, given the same values and the same width, keeps every field: rich is
     // the richer projection of the same values, not another command (§1.3).
@@ -365,6 +366,7 @@ fn should_drop_secondary_columns_before_identity() {
             " 1  restart  /etc/nginx/nginx.conf          ok      LOW      PROTECTED",
             " 2  restart  /var/lib/post...sql.auto.conf  failed  HIGH     PARTIALLY_PROTECTED",
             " 3  restart  /srv/www                       ok      UNKNOWN  UNPROTECTED",
+            "hidden at this width: owner, note",
         ]
     );
     for width in [59, 40] {
@@ -400,9 +402,13 @@ fn should_drop_secondary_columns_before_identity() {
             "risk       LOW",
             "protection",
             "  PARTIALLY_PROTECTED",
+            "hidden at this width:",
+            "action, target, owner,",
+            "note, status",
         ]
         .map(str::to_owned),
-        "stacked, every field on its own line, a wide value below its label and never cut"
+        "stacked, every field on its own line, a wide value below its label and never cut, and \
+         the fields left out named (ADR-1254)"
     );
 }
 
@@ -422,6 +428,61 @@ fn should_keep_a_failure_whole_at_every_width() {
             .count();
         assert_eq!(failed, 1, "{width}: the failure is shown, whole: {lines:?}");
     }
+}
+
+#[test]
+fn should_say_which_columns_the_rich_table_left_out() {
+    // §15.5's spirit for columns, R-REV item 8: the width tier and the overflow drop columns, and
+    // nothing on screen said so. The table ends with one quiet line naming them by field name;
+    // where nothing was left out there is no such line (§44.5).
+    let values = steps();
+    let wide = read(&values, &[], &rich_profile(200));
+    assert_eq!(
+        wide.len(),
+        values.len() + 1,
+        "nothing hidden, no line: {wide:?}"
+    );
+    let standard = read(&values, &[], &rich_profile(80));
+    assert_eq!(
+        standard.last().map(String::as_str),
+        Some("hidden at this width: owner, note"),
+        "{standard:?}"
+    );
+    let compact = read(&values, &[], &rich_profile(79));
+    assert_eq!(
+        compact.last().map(String::as_str),
+        Some("hidden at this width: action, target, owner, note"),
+        "{compact:?}"
+    );
+    // The line is painted as metadata, never as a value.
+    let painted = shown(&values, &[], &rich_profile(80));
+    assert!(
+        painted.last().is_some_and(|line| line.contains("\u{1b}[2")),
+        "dim: {painted:?}"
+    );
+}
+
+#[test]
+fn should_label_a_record_by_its_field_names() {
+    // R-REV item 8: a single row became a record labelled by its headers lowercased, so a
+    // camelCase name lost its case and a package's `ID` and `Id` columns read the same. A record
+    // is labelled by the field's name — a package column's own name (ADR-1254).
+    let table = ono_render::Table::new(vec![
+        ono_render::Column::new("ID"),
+        ono_render::Column::new("Id"),
+        ono_render::Column::new("lastSeen"),
+    ])
+    .with_row(vec![
+        ono_render::Cell::new("1"),
+        ono_render::Cell::new("2"),
+        ono_render::Cell::new("now"),
+    ]);
+    let lines = Layout::new(80).rich(false, Density::Normal).render(&table);
+    assert_eq!(
+        lines,
+        ["ID       1", "Id       2", "lastSeen now"],
+        "{lines:?}"
+    );
 }
 
 #[test]

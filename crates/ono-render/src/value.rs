@@ -639,6 +639,7 @@ fn columns(descriptor: &PresentationDescriptor) -> Vec<Column> {
         .map(|name| match descriptor.field(name) {
             Some(field) => {
                 let mut column = Column::new(field.header())
+                    .named(name.as_str())
                     .align(field.align())
                     .rank(field.rank());
                 if field.importance() == crate::Importance::Primary {
@@ -651,7 +652,7 @@ fn columns(descriptor: &PresentationDescriptor) -> Vec<Column> {
                 }
                 column
             }
-            None => Column::new(name.to_uppercase()),
+            None => Column::new(name.to_uppercase()).named(name.as_str()),
         })
         .collect()
 }

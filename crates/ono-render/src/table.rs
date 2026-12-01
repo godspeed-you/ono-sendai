@@ -37,6 +37,8 @@ pub enum Align {
 #[derive(Debug, Clone)]
 pub struct Column {
     header: String,
+    /// The field's name, where it differs from what the header shows: a record is labelled by it.
+    name: Option<String>,
     align: Align,
     rank: usize,
     protected: bool,
@@ -54,12 +56,28 @@ impl Column {
     pub fn new(header: impl Into<String>) -> Self {
         Self {
             header: crate::sanitise(&header.into()),
+            name: None,
             align: Align::Left,
             rank: usize::MAX,
             protected: false,
             identity: false,
             labelled: false,
         }
+    }
+
+    /// Names the field the column shows, where the header spells it otherwise (`PID` for `pid`):
+    /// a record and the rich table's note of hidden columns say the name (ADR-1254). Sanitised,
+    /// as the header is.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(crate::sanitise(&name.into()));
+        self
+    }
+
+    /// What a record labels the column's value with: the field's name, else the header as given.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.header)
     }
 
     /// Sets the column's alignment.
@@ -1298,7 +1316,7 @@ impl Layout {
                 .columns
                 .iter()
                 .zip(&keys)
-                .map(|(column, key)| (column.header.to_lowercase(), *key))
+                .map(|(column, key)| (column.label().to_owned(), *key))
                 .zip(rows[0].iter().cloned())
                 .map(|((label, key), cell)| (label, cell, key))
                 .collect();
@@ -1328,7 +1346,7 @@ impl Layout {
                 let shown = cut_keys(&projected_rows, &widths, &projected_keys);
                 (!draws_two_rows_alike(&projected_rows, &shown, &widths)).then_some((widths, shown))
             });
-        match fitted {
+        let mut lines = match fitted {
             Some((widths, shown)) => self.render_table(&projected, &shown, &widths, paint),
             None => {
                 let mut lines = Vec::new();
@@ -1341,13 +1359,26 @@ impl Layout {
                         .iter()
                         .zip(&projected_keys)
                         .zip(row.iter().cloned())
-                        .map(|((column, key), cell)| (column.header.to_lowercase(), cell, *key))
+                        .map(|((column, key), cell)| (column.label().to_owned(), cell, *key))
                         .collect();
                     lines.extend(self.rich_record(&pairs, paint));
                 }
                 lines
             }
+        };
+        // What the width left out is said, by name, in one quiet line (R-REV item 8, ADR-1254):
+        // a column dropped silently reads as a value the object does not have.
+        let hidden: Vec<&str> = (0..table.columns.len())
+            .filter(|index| !kept.contains(index))
+            .map(|index| table.columns[index].label())
+            .collect();
+        if !hidden.is_empty() {
+            let note = format!("hidden at this width: {}", hidden.join(", "));
+            for piece in wrap(&crate::sanitise(&note), self.width) {
+                lines.push(self.paint_line(&piece, Token::Dim, paint));
+            }
         }
+        lines
     }
 
     /// One record as labelled lines (v0.7 §14.2, §15.4): a value too wide to stand beside its
