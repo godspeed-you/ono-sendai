@@ -4010,20 +4010,29 @@ Conventions this subsection relies on:
 #### 4.13.6 Prompt and context surface (§10, §11, §24, §25.1; #231)
 
 - [x] **Local and remote are told apart.** The prompt distinguishes a linked host from local
-      operation with and without colour; the full identity is one inspection away (§11.6, §24.4,
-      §47 Context, #231) — `crates/ono-cli/tests/prompt_context.rs::should_tell_a_remote_link_from_local_without_colour`,
-      case `526-prompt-names-local-and-remote`.
+      operation with and without colour, and a link whose connection died from a live one in v0.4
+      §35.2's word (`disconnected`); the full identity is one inspection away (§11.2, §11.6, §24.4,
+      §47 Context, ADR-1227, #231) — `crates/ono-cli/tests/prompt_context.rs::should_tell_a_remote_link_from_local_without_colour`,
+      `::should_tell_a_dead_link_from_a_live_one_without_colour`, case `526-prompt-names-local-and-remote`.
 - [x] **`[PAST]` and `[PAST?]` stay distinct.** In historical context the prompt shows the v0.5
       marker taken from `TemporalContext::prompt_marker()` for as long as the context is active,
       never collapses `[PAST?]` into `[PAST]`, and reads a poisoned temporal lock as `[PAST?]`,
-      never as the present (§11.3, §25.1, ADR-1136, #231) —
+      never as the present — on every surface near the prompt: the prompt, the temporal HUD and the
+      map's header, which write the context's marker and never recompute it (§11.3, §25.1,
+      ADR-1136, ADR-1210, #231) —
       `crates/ono-cli/tests/prompt_context.rs::should_keep_past_uncertain_distinct_from_past`,
       `crates/ono-cli/src/temporal/session.rs::should_read_a_poisoned_coordinate_as_uncertain_never_as_the_present`,
+      `crates/ono-temporal-render/tests/hud.rs::should_write_the_marker_it_is_given_beside_a_past_coordinate`,
+      `::should_never_claim_complete_coverage_when_the_context_states_no_marker`,
+      `crates/ono-cli/tests/spatial_temporal_view.rs::should_carry_the_temporal_contexts_marker_in_the_view_header_and_never_upgrade_it`,
+      `crates/ono-cli/tests/temporal_view.rs::should_carry_the_prompts_uncertain_marker_in_the_map_header`,
       case `527-prompt-past-and-past-uncertain`.
 - [x] **Spatial place, trail and jobs are projected, bounded.** The place appears as v0.4 spells it,
       a trail only if it stays bounded, and `+N` counts every job including native background
       pipelines (§10.3, §18.6, §24.1, §24.3, ADR-1136, #231) —
-      `crates/ono-cli/tests/prompt_context.rs::should_count_every_job_in_the_prompt`.
+      `crates/ono-cli/tests/prompt_context.rs::should_show_the_spatial_place_without_colour`,
+      `::should_project_the_place_and_no_trail_however_deep_the_walk`,
+      `::should_count_every_job_in_the_prompt`.
 - [x] **The change context is projected only from semantic facts.** In a session that has planned
       a change, the prompt shows no plan marker, because v0.6 defines no session plan context; plan
       and risk visibility comes from results and guidance (§11.4, ADR-1136, #231) —
@@ -4058,18 +4067,33 @@ Conventions this subsection relies on:
 - [x] **Slow completion never freezes typing.** With a provider fixture slower than the hard budget,
       keystrokes keep echoing within budget and stale candidates are never shown for newer text
       (§12.5, §30.3, §40.5, §45.3, #232) — `crates/ono-cli/tests/guidance_pty.rs::should_keep_typing_responsive_beside_a_slow_provider`,
+      `::should_hold_guidance_beside_a_slow_provider_without_a_stale_candidate`,
       case `532-slow-completion-keeps-typing`.
 - [x] **Guidance changes no candidate.** The candidate set and its order are identical with
-      `completion.guidance` on and off, and the candidate reaches the editor as
-      `ono_command::complete::Candidate` without a lossy reshape (§12.1, §12.2, ADR-1137, #232) —
+      `completion.guidance` on and off — read off the terminal both ways, for a line as asked, as
+      narrowed and after Backspace — and the candidate reaches the editor as
+      `ono_command::complete::Candidate` without a lossy reshape (§12.1, §12.2, ADR-1137, ADR-1228,
+      ADR-1229, #232) —
       `crates/ono-cli/tests/guidance.rs::should_offer_the_same_candidates_with_guidance_on_and_off`,
+      `crates/ono-editor/tests/guidance.rs::should_ask_again_when_backspace_widens_the_word`,
+      `::should_never_insert_a_lone_visible_candidate_of_a_partial_set`,
       case `533-guidance-does-not-change-candidates`.
 - [x] **Large candidate sets are paged, not dumped.** A set taller than the region is filtered and
-      paged inside it (§12.6, §9.5, #232) — `crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set`.
+      paged inside it, bounded by the terminal as it is now — a resize under the region leaves
+      nothing in scrollback (§12.6, §9.5, §9.6, ADR-1233, #232) —
+      `crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set`,
+      `::should_leave_no_guidance_row_in_scrollback_when_the_terminal_shrinks_under_it`.
 - [x] **Guidance is registry metadata, never invented.** Synopsis, missing required arguments,
       input and output types and mutation or risk facts come from the command and schema registries
-      and v0.6; an opaque external command gets no fabricated schema or type; a route to `help`,
-      `explain` and `inspect` is offered (§13.1–§13.5, §22.2, §22.3, §23.2, #232) —
+      and v0.6 — the risk `help` and `explain` read, never a verb's flag, for what a function or an
+      alias resolves to, kept first when rows run short; inside a link frame no value of this
+      machine is offered; an opaque external command gets no fabricated schema or type; a route to
+      `help`, `explain` and `inspect` is offered (§12.2, §13.1–§13.5, §22.2, §22.3, §23.2, ADR-1209,
+      ADR-1230, ADR-1231, ADR-1232, #232) —
+      `crates/ono-cli/tests/guidance.rs::should_state_the_risk_explain_states_for_the_command_being_written`,
+      `crates/ono-cli/tests/guidance_pty.rs::should_state_the_facts_of_what_an_alias_or_a_function_resolves_to`,
+      `::should_offer_no_local_value_inside_a_link_frame_and_say_why`,
+      `crates/ono-editor/tests/guidance.rs::should_keep_the_safety_facts_when_rows_run_short`,
       `crates/ono-cli/tests/guidance.rs::should_fabricate_nothing_for_an_opaque_command`,
       case `534-opaque-command-gets-no-schema`, case `535-guidance-shows-mutation-from-metadata`.
 - [x] **Guidance keys live in the editor's binding table.** The guidance bindings are entries of
@@ -4094,14 +4118,23 @@ Conventions this subsection relies on:
       case `536-result-reference-survives-the-next-command`.
 - [x] **An expired reference fails explicitly.** An evicted, expired or never-retained reference
       fails with its own error, never `null`, never `resolve.target_not_found`, and calls no
-      provider (§17.3, §45.7, #233) — `crates/ono-cli/tests/results.rs::should_fail_an_expired_reference_without_running_anything`,
+      provider — at a pipeline head and inside a stage, for `@-N` and for an item `@N` of an expired
+      current result; a reference whose number does not fit is refused, never read as another
+      (§17.3, §31.2, §45.7, ADR-1208, #233) — `crates/ono-cli/tests/results.rs::should_fail_an_expired_reference_without_running_anything`,
+      `::should_fail_an_item_of_an_expired_current_result_inside_a_stage_as_expired`,
+      `::should_read_item_n_of_the_current_result_inside_a_stage_expression`,
+      `crates/ono-parser/tests/diagnostics.rs::should_refuse_a_result_reference_no_number_can_hold`,
       case `537-expired-reference-fails-explicitly`.
 - [x] **Eviction never reuses an identity.** A property test over retention limits shows no
       reference ever names different data after eviction (§31.2, #233) —
       `crates/ono-history/tests/results.rs::should_never_reuse_a_reference_for_other_data`.
 - [x] **Sensitive values can stay out of retention.** Under the configured history policy, a
-      sensitive value is excluded from reusable retention and its reference says so (§17.4, §31.1,
-      ADR-1134, #233) — `crates/ono-cli/tests/results.rs::should_keep_a_sensitive_value_out_of_retention`,
+      sensitive value — one whose text the policy names, or one held under a field it names — is
+      excluded from reusable retention and its reference says so, and no field of a history entry
+      keeps a secret the command text lost (§17.4, §31.1, §32.5, ADR-1134, ADR-1207, ADR-1235, #233) —
+      `crates/ono-cli/tests/results.rs::should_keep_a_sensitive_value_out_of_retention`,
+      `::should_withhold_a_secret_held_under_a_secret_named_field`,
+      `crates/ono-cli/tests/history.rs::should_keep_no_secret_in_any_field_of_a_history_entry`,
       case `538-sensitive-result-is-not-retained`.
 - [x] **Full results are not persisted by default.** Nothing of a result payload, an adapted
       output, a candidate list, an escape sequence or a prompt frame reaches the history file
@@ -4111,14 +4144,17 @@ Conventions this subsection relies on:
       the shell and is reported; a history file that cannot be opened or flushed warns, and is fatal
       only where policy asks (§42.3, §45.6, #233) —
       `crates/ono-cli/tests/history.rs::should_start_and_warn_with_a_corrupt_history_entry`,
+      `crates/ono-history/tests/history.rs::should_skip_a_line_that_is_not_utf8_and_keep_every_line_after_it`,
       case `539-corrupt-history-entry-warns`.
 - [x] **The history format is versioned and migrates.** A history file of the previous format is
       read and migrated forward (§42.3, #233) —
       `crates/ono-history/tests/history.rs::should_migrate_an_unversioned_history_file`,
       case `541-history-format-migrates`.
 - [x] **Conventional history stays.** Up/Down recall, reverse search and persistent history work
-      without any TUI, with one recall implementation (§16.4, §46.5, #233) —
+      without any TUI, with one recall implementation, and recall works for the session even where
+      no history file is kept (§16.4, §46.5, #233) —
       `crates/ono-cli/tests/history_pty.rs::should_recall_and_search_history_at_a_plain_terminal`,
+      `crates/ono-cli/tests/history.rs::should_recall_the_sessions_own_lines_when_no_history_file_is_kept`,
       case `540-history-recall-and-search`.
 - [x] **Re-execution is explicit.** Nothing replays a cached mutation or treats a stale result as
       current; re-running a history entry is an ordinary new command (§16.6, #233) —
