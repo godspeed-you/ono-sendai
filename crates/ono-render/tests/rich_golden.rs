@@ -355,14 +355,14 @@ fn should_drop_secondary_columns_before_identity() {
              label's best-ranked field"
         );
     }
-    // The full tier at 80: the plain columns go for width, and the label's path is cut, marked,
-    // rather than dropped.
+    // The full tier at 80: the plain columns go for width, and the label's path is cut — in the
+    // middle, marked, keeping the file name that ends it — rather than dropped (ADR-1246).
     assert_eq!(
         golden(80),
         [
             "ID  ACTION   TARGET                                 RISK     PROTECTION",
             " 1  restart  /etc/nginx/nginx.conf                  LOW      PROTECTED",
-            " 2  restart  /var/lib/postgresql/16/main/postgr...  HIGH     PARTIALLY_PROTECTED",
+            " 2  restart  /var/lib/postgres...tgresql.auto.conf  HIGH     PARTIALLY_PROTECTED",
             " 3  restart  /srv/www                               UNKNOWN  UNPROTECTED",
         ]
     );
@@ -416,11 +416,20 @@ fn should_mark_every_truncated_value() {
     for width in WIDTHS {
         for line in read(&values, &[], &rich_profile(width)) {
             for word in line.split_whitespace() {
-                let whole = long.starts_with(word) && word.len() < long.len();
-                assert!(
-                    !whole || word.ends_with("..."),
-                    "{width}: `{word}` is a cut path without the marker"
-                );
+                // A piece of the path shown without the marker reads as a whole, shorter path;
+                // with it, the piece before the marker begins the path and the piece after it
+                // ends it (ADR-1246 cuts an identity or label field in the middle).
+                let bare = word != long && (long.starts_with(word) || long.ends_with(word));
+                assert!(!bare, "{width}: `{word}` is a cut path without the marker");
+                if let Some((head, tail)) = word
+                    .split_once("...")
+                    .filter(|(head, _)| head.starts_with('/'))
+                {
+                    assert!(
+                        long.starts_with(head) && long.ends_with(tail),
+                        "{width}: `{word}` is not a marked cut of the path"
+                    );
+                }
             }
         }
     }
@@ -727,10 +736,12 @@ fn should_emphasise_only_what_section_44_reserves_emphasis_for() {
 }
 
 #[test]
-fn should_cut_a_very_wide_value_at_half_the_terminal_rather_than_drop_every_column() {
+fn should_cut_a_very_wide_identity_after_the_secondary_columns_and_keep_both_its_ends() {
     // §15.4: a very wide value gets column reduction or a vertical layout, never horizontal
-    // scrolling. A mount table whose identity is one 110-cell path keeps its other columns at
-    // 120 columns: the path is cut — marked — at no less than half the terminal (ADR-1171).
+    // scrolling. §2 invariant 13: secondary columns give way before identity is obscured. A
+    // mount table whose identity is one 110-cell path keeps its other columns at 120 columns:
+    // they are cut first, never below their header, and only then the path — in the middle,
+    // marked, so its beginning and the end that tells two mounts apart both stay (ADR-1246).
     let schema = Arc::new(
         Schema::builder(SchemaId::new("ono.test.mount", 1), "Mount")
             .field(FieldDef::new("target", FieldType::Path).required())
@@ -766,10 +777,12 @@ fn should_cut_a_very_wide_value_at_half_the_terminal_rather_than_drop_every_colu
         "{lines:?}"
     );
     let cut = lines[2].split_whitespace().next().expect("the path");
+    let (head, tail) = cut.split_once("...").expect("the path is cut, marked");
     assert!(
-        cut.ends_with("...") && display_width(cut) >= 60,
-        "{lines:?}"
+        long.starts_with(head) && long.ends_with(tail) && !tail.is_empty(),
+        "the path keeps its beginning and its end: {lines:?}"
     );
+    assert!(display_width(cut) >= 60, "{lines:?}");
     assert!(lines.iter().all(|line| display_width(line) <= 120));
 
     // The same for a very wide value that is not identity: a long file name keeps the other
@@ -808,6 +821,126 @@ fn should_cut_a_very_wide_value_at_half_the_terminal_rather_than_drop_every_colu
         lines.iter().all(|line| display_width(line) <= 60),
         "{lines:?}"
     );
+}
+
+/// A file as `ono.file/1` shows one: identified by device and inode, neither shown, and labelled
+/// by its path, which is not shown either — the name column is what tells two files apart.
+fn listed_file(inode: i128, name: &str) -> Value {
+    let schema = Arc::new(
+        Schema::builder(SchemaId::new("ono.test.listed-file", 1), "File")
+            .field(FieldDef::new("device", FieldType::Int).required())
+            .field(FieldDef::new("inode", FieldType::Int).required())
+            .field(FieldDef::new("path", FieldType::Path).required())
+            .field(FieldDef::new("name", FieldType::String).required())
+            .field(FieldDef::new("kind", FieldType::String).required())
+            .field(FieldDef::new("size", FieldType::ByteSize).required())
+            .field(FieldDef::new("modified", FieldType::String).required())
+            .field(FieldDef::new("owner", FieldType::String).required())
+            .identity(["device", "inode"])
+            .default_view(["name", "kind", "size", "modified", "owner"])
+            .label(["{path}"])
+            .build()
+            .expect("a valid schema"),
+    );
+    let builder = RecordValue::builder(
+        Arc::clone(&schema),
+        Provenance::local("test", schema.id().clone()),
+    )
+    .set("device", Value::Int(2049))
+    .expect("device")
+    .set("inode", Value::Int(inode))
+    .expect("inode")
+    .set(
+        "path",
+        Value::Path(std::path::PathBuf::from(format!("/srv/{name}")).into()),
+    )
+    .expect("path")
+    .set("name", Value::string(name))
+    .expect("name")
+    .set("kind", Value::string("file"))
+    .expect("kind")
+    .set("size", Value::ByteSize(ByteSize::from_bytes(0)))
+    .expect("size")
+    .set("modified", Value::string("2026-12-01 10:00:00 +00:00"))
+    .expect("modified")
+    .set("owner", Value::string("william"))
+    .expect("owner");
+    Value::Record(Arc::new(builder.build()))
+}
+
+#[test]
+fn should_never_draw_two_different_objects_as_the_same_row() {
+    // §2 invariant 13 and §15.3: R-REV B1. Two files whose long names share a prefix read
+    // `very-long-shared-prefix-very...  file  0 B  <modified>  william` character for character
+    // at 60, 80 and 120 columns, the name cut while MODIFIED and OWNER stayed whole. The name
+    // column stands for the object where its identity is not shown, so it outlasts the secondary
+    // columns, and a cut keeps the end that tells the two apart (ADR-1246).
+    let prefix = "very-long-shared-prefix-".repeat(3);
+    let alpha = format!("{prefix}alpha");
+    let omega = format!("{prefix}omega");
+    let values = vec![listed_file(1, &alpha), listed_file(2, &omega)];
+    for width in WIDTHS {
+        let lines = read(&values, &[], &rich_profile(width));
+        assert!(
+            lines.iter().all(|line| display_width(line) <= width),
+            "{width}: {lines:?}"
+        );
+        let text = lines.join("\n");
+        for end in ["alpha", "omega"] {
+            assert!(
+                text.contains(end),
+                "{width}: the end that tells the files apart is gone:\n{text}"
+            );
+        }
+        assert!(lines[0].starts_with("NAME"), "{width}: a table:\n{text}");
+        assert_ne!(
+            lines[1], lines[2],
+            "{width}: two rows read the same:\n{text}"
+        );
+    }
+    // At 120 columns the names fit beside the other columns whole: nothing is cut at all.
+    let wide = read(&values, &[], &rich_profile(120)).join("\n");
+    assert!(
+        wide.contains(&alpha) && wide.contains(&omega),
+        "the names are whole at 120 columns:\n{wide}"
+    );
+    // At 80 the secondary columns give way first — MODIFIED down to its header — and only then
+    // the name, in the middle, keeping the end that tells the two apart.
+    let standard = read(&values, &[], &rich_profile(80));
+    for (row, end) in standard[1..].iter().zip(["alpha", "omega"]) {
+        let name = row.split_whitespace().next().expect("a name");
+        assert!(
+            name.starts_with("very-long-shared-prefix")
+                && name.contains("...")
+                && name.ends_with(end),
+            "the name keeps both ends at 80 columns: {standard:?}"
+        );
+        assert!(
+            row.contains(" 2026-... "),
+            "MODIFIED gave way to its header's width before the name was cut: {standard:?}"
+        );
+    }
+
+    // Two names that differ only in the middle cannot both be cut and still differ: where every
+    // cut would draw the two the same, the records stack and the name is shown whole, wrapped.
+    let middle_a = format!("{prefix}alpha-{prefix}");
+    let middle_b = format!("{prefix}omega-{prefix}");
+    let values = vec![listed_file(1, &middle_a), listed_file(2, &middle_b)];
+    for width in [40, 59, 60, 79, 80] {
+        let lines = read(&values, &[], &rich_profile(width));
+        assert!(
+            lines.iter().all(|line| display_width(line) <= width),
+            "{width}: {lines:?}"
+        );
+        let joined: String = lines.iter().map(|line| line.trim()).collect();
+        for end in ["alpha", "omega"] {
+            assert!(
+                joined.contains(end),
+                "{width}: the part that tells the files apart is gone:\n{}",
+                lines.join("\n")
+            );
+        }
+    }
 }
 
 /// The §38.1 process from `link`, as `adapter` decoded it where one did.

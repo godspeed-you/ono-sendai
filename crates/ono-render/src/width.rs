@@ -124,6 +124,52 @@ pub fn truncate_start(text: &str, width: usize) -> String {
     shortened
 }
 
+/// `text` shortened to at most `width` cells by giving up its *middle*, with
+/// [`TRUNCATION_MARKER`] where it was cut — for a value that identifies an object, whose
+/// beginning says what it is and whose end often tells two apart (ADR-1246).
+///
+/// ```
+/// use ono_render::truncate_middle;
+/// assert_eq!(truncate_middle("very-long-shared-prefix-alpha", 16), "very-lo...-alpha");
+/// assert_eq!(truncate_middle("nginx", 12), "nginx");
+/// ```
+#[must_use]
+pub fn truncate_middle(text: &str, width: usize) -> String {
+    if display_width(text) <= width {
+        return text.to_owned();
+    }
+    let marker = TRUNCATION_MARKER.len();
+    if width <= marker {
+        return TRUNCATION_MARKER[..width].to_owned();
+    }
+    let budget = width - marker;
+    let tail_budget = budget / 2;
+    let mut tail: Vec<&str> = Vec::new();
+    let mut used = 0;
+    for cluster in text.graphemes(true).rev() {
+        let cells = grapheme_width(cluster);
+        if used + cells > tail_budget {
+            break;
+        }
+        used += cells;
+        tail.push(cluster);
+    }
+    let head_budget = budget - used;
+    let mut head = String::new();
+    let mut used = 0;
+    for cluster in text.graphemes(true) {
+        let cells = grapheme_width(cluster);
+        if used + cells > head_budget {
+            break;
+        }
+        used += cells;
+        head.push_str(cluster);
+    }
+    head.push_str(TRUNCATION_MARKER);
+    head.extend(tail.into_iter().rev());
+    head
+}
+
 /// `text` padded with spaces on the right to `width` cells; text already as wide is unchanged.
 ///
 /// ```

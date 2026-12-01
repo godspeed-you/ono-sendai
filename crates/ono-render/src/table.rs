@@ -364,12 +364,104 @@ pub struct Layout {
 /// Which columns one pass of the rich fitting may cut.
 #[derive(Debug, Clone, Copy)]
 enum Pass {
-    /// A column wider than half the terminal that is not safety state, down to half.
-    Wide,
-    /// A column that is neither identity nor safety state, down to the readable width.
-    Unprotected,
+    /// A column that is neither identity, a label's field nor safety state, down to the readable
+    /// width and never below its header.
+    Secondary,
+    /// Identity and the label's fields, down to the readable width, cut in the middle.
+    Key,
     /// Any column, down to the readable width: a single column.
     Any,
+}
+
+/// The column that stands for the object where no identity field is shown: the first field the
+/// schema's labels name, else the first column — `ono.file/1`'s name, whose identity (`device`,
+/// `inode`) and label (`{path}`) are not shown, or a package table's first column (ADR-1246).
+fn standing_identity(table: &Table) -> Option<usize> {
+    if table.columns.is_empty() || table.columns.iter().any(|column| column.identity) {
+        return None;
+    }
+    Some(
+        table
+            .columns
+            .iter()
+            .position(|column| column.labelled)
+            .unwrap_or(0),
+    )
+}
+
+/// Whether column `index` tells the object apart: identity, a field the labels name, or the
+/// column that stands for the object.
+fn is_key(table: &Table, index: usize) -> bool {
+    let column = &table.columns[index];
+    column.identity || column.labelled || standing_identity(table) == Some(index)
+}
+
+/// The rows with every identity and label cell that `widths` cuts already cut — in the middle,
+/// marked, so both its beginning and the end that tells two objects apart stay (ADR-1246).
+fn cut_keys(rows: &[Vec<Cell>], widths: &[usize], keys: &[bool]) -> Vec<Vec<Cell>> {
+    rows.iter()
+        .map(|row| {
+            row.iter()
+                .enumerate()
+                .map(|(index, cell)| match widths.get(index) {
+                    Some(width) if keys.get(index) == Some(&true) && cell.width() > *width => {
+                        let cut = crate::width::truncate_middle(cell.text(), *width);
+                        cell.clone().shortened_to(cut)
+                    }
+                    _ => cell.clone(),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Whether two rows that hold different values would be drawn as the same line once `widths`
+/// cuts them (v0.7 §15.3: a cut value is never indistinguishable; ADR-1246).
+fn draws_two_rows_alike(rows: &[Vec<Cell>], shown: &[Vec<Cell>], widths: &[usize]) -> bool {
+    let cut = rows.iter().any(|row| {
+        row.iter()
+            .zip(widths)
+            .any(|(cell, width)| cell.width() > *width)
+    });
+    if !cut {
+        return false;
+    }
+    let mut seen: std::collections::HashMap<Vec<String>, &Vec<Cell>> =
+        std::collections::HashMap::with_capacity(rows.len());
+    for (row, drawn) in rows.iter().zip(shown) {
+        let line: Vec<String> = drawn
+            .iter()
+            .zip(widths)
+            .map(|(cell, width)| shorten(cell.text(), *width))
+            .collect();
+        match seen.get(&line) {
+            Some(earlier) if *earlier != row => return true,
+            Some(_) => {}
+            None => {
+                seen.insert(line, row);
+            }
+        }
+    }
+    false
+}
+
+/// `text` in pieces of at most `width` cells, never splitting a grapheme cluster: a value shown
+/// whole on as many lines as it needs.
+fn chop(text: &str, width: usize) -> Vec<String> {
+    let mut pieces = vec![String::new()];
+    let mut used = 0;
+    for cluster in crate::graphemes(text) {
+        let cells = crate::grapheme_width(cluster);
+        if used + cells > width && used > 0 {
+            pieces.push(String::new());
+            used = 0;
+        }
+        if let Some(piece) = pieces.last_mut() {
+            piece.push_str(cluster);
+        }
+        used += cells;
+    }
+    pieces
 }
 
 /// What the rich projection may use (v0.7 §9; ADR-1171).
@@ -1136,13 +1228,15 @@ impl Layout {
         )
     }
 
-    /// The rich projection of a table (v0.7 §14.1, §14.2, §15.2, §15.4; ADR-1171).
+    /// The rich projection of a table (v0.7 §14.1, §14.2, §15.2, §15.4; ADR-1171, ADR-1246).
     ///
     /// One object is a compact record: a label per field, every value on its own line. Otherwise
     /// the columns are chosen before a single cell is cut: the width tier's field set first
     /// (§9.4), then, while the natural widths overflow, the lowest-ranked column that is neither
-    /// identity nor safety state goes. What is left is fitted with identity cut last; where even
-    /// that does not fit, the records stack — a vertical layout, never horizontal scrolling.
+    /// identity, a label's field nor safety state goes. What is left is fitted: the secondary
+    /// columns give way first, identity and the label's fields last and in the middle, safety
+    /// state never. Where even that does not fit, or where the cut would draw two different
+    /// rows as the same line, the records stack — a vertical layout, never horizontal scrolling.
     fn render_rich(
         &self,
         table: &Table,
@@ -1151,12 +1245,17 @@ impl Layout {
         rich: Rich,
         paint: Option<Paint<'_>>,
     ) -> Vec<String> {
+        let keys: Vec<bool> = (0..table.columns.len())
+            .map(|index| is_key(table, index))
+            .collect();
         if rows.len() == 1 && omitted == 0 && table.columns.len() > 1 {
-            let pairs: Vec<(String, Cell)> = table
+            let pairs: Vec<(String, Cell, bool)> = table
                 .columns
                 .iter()
-                .map(|column| column.header.to_lowercase())
+                .zip(&keys)
+                .map(|(column, key)| (column.header.to_lowercase(), *key))
                 .zip(rows[0].iter().cloned())
+                .map(|((label, key), cell)| (label, cell, key))
                 .collect();
             return self.rich_record(&pairs, paint);
         }
@@ -1169,6 +1268,7 @@ impl Layout {
             rows: Vec::new(),
             withheld: 0,
         };
+        let projected_keys: Vec<bool> = kept.iter().map(|index| keys[*index]).collect();
         let projected_rows: Vec<Vec<Cell>> = rows
             .iter()
             .map(|row| {
@@ -1177,19 +1277,26 @@ impl Layout {
                     .collect()
             })
             .collect();
-        match self.rich_widths(&projected, &projected_rows) {
-            Some(widths) => self.render_table(&projected, &projected_rows, &widths, paint),
+        let fitted = self
+            .rich_widths(&projected, &projected_rows, &projected_keys)
+            .and_then(|widths| {
+                let shown = cut_keys(&projected_rows, &widths, &projected_keys);
+                (!draws_two_rows_alike(&projected_rows, &shown, &widths)).then_some((widths, shown))
+            });
+        match fitted {
+            Some((widths, shown)) => self.render_table(&projected, &shown, &widths, paint),
             None => {
                 let mut lines = Vec::new();
                 for row in &projected_rows {
                     if !lines.is_empty() {
                         lines.push(String::new());
                     }
-                    let pairs: Vec<(String, Cell)> = projected
+                    let pairs: Vec<(String, Cell, bool)> = projected
                         .columns
                         .iter()
-                        .map(|column| column.header.to_lowercase())
+                        .zip(&projected_keys)
                         .zip(row.iter().cloned())
+                        .map(|((column, key), cell)| (column.header.to_lowercase(), cell, *key))
                         .collect();
                     lines.extend(self.rich_record(&pairs, paint));
                 }
@@ -1199,21 +1306,24 @@ impl Layout {
     }
 
     /// One record as labelled lines (v0.7 §14.2, §15.4): a value too wide to stand beside its
-    /// label goes on the line below it, indented, rather than being cut beside it.
-    fn rich_record(&self, pairs: &[(String, Cell)], paint: Option<Paint<'_>>) -> Vec<String> {
+    /// label goes on the line below it, indented, rather than being cut beside it. A value that
+    /// identifies the object (`whole`) is never cut: it continues on further indented lines
+    /// (§2 invariant 13, ADR-1246).
+    fn rich_record(&self, pairs: &[(String, Cell, bool)], paint: Option<Paint<'_>>) -> Vec<String> {
         const INDENT: usize = 2;
         let label_width = pairs
             .iter()
-            .map(|(label, _)| display_width(label))
+            .map(|(label, _, _)| display_width(label))
             .max()
             .unwrap_or(0)
             .min(self.width.saturating_sub(2));
         let mut lines = Vec::new();
-        for (label, cell) in pairs {
+        for (label, cell, whole) in pairs {
             let label = shorten(label, label_width);
             let padding = label_width.saturating_sub(display_width(&label));
             let beside = self.width.saturating_sub(label_width + 1);
-            if cell.width() <= beside || beside >= self.width.saturating_sub(INDENT) {
+            let below = self.width.saturating_sub(INDENT);
+            if cell.width() <= beside || (!whole && beside >= below) {
                 let value = shorten(cell.text(), beside);
                 lines.push(format!(
                     "{}{} {}",
@@ -1223,12 +1333,18 @@ impl Layout {
                 ));
             } else {
                 lines.push(self.colour_full(&label, Token::TableKey, paint));
-                let value = shorten(cell.text(), self.width.saturating_sub(INDENT));
-                lines.push(format!(
-                    "{}{}",
-                    " ".repeat(INDENT),
-                    self.colour_full(&value, cell.token(), paint)
-                ));
+                let pieces = if *whole {
+                    chop(cell.text(), below.max(1))
+                } else {
+                    vec![shorten(cell.text(), below)]
+                };
+                for piece in pieces {
+                    lines.push(format!(
+                        "{}{}",
+                        " ".repeat(INDENT),
+                        self.colour_full(&piece, cell.token(), paint)
+                    ));
+                }
             }
         }
         lines
@@ -1238,7 +1354,9 @@ impl Layout {
     fn kept_columns(&self, table: &Table, rows: &[Vec<Cell>], rich: Rich) -> Vec<usize> {
         let mut by_importance: Vec<usize> = (0..table.columns.len()).collect();
         by_importance.sort_by_key(|index| (table.columns[*index].rank, *index));
-        let protected = |index: usize| table.columns[index].protected;
+        let protected = |index: usize| {
+            table.columns[index].protected || standing_identity(table) == Some(index)
+        };
         // The width tier's field set (§9.4): identity and safety state always, then the best
         // ranked of the rest while the set has room.
         let room = WidthTier::of(self.width, rich.density).fields();
@@ -1274,7 +1392,7 @@ impl Layout {
             // take, down to the readable width, before a whole column goes.
             if column.is_safety_state() {
                 natural
-            } else if column.protected || column.labelled {
+            } else if is_key(table, index) {
                 natural.min(half)
             } else {
                 natural
@@ -1304,9 +1422,11 @@ impl Layout {
         kept
     }
 
-    /// The width of each kept column, cutting the other columns before identity and safety state;
-    /// `None` when even that does not fit and the records stack instead.
-    fn rich_widths(&self, table: &Table, rows: &[Vec<Cell>]) -> Option<Vec<usize>> {
+    /// The width of each kept column: the secondary columns give way first, never below their
+    /// header or the readable width; then identity and the label's fields (`keys`); safety state
+    /// never, while there is more than one column. `None` when even that does not fit and the
+    /// records stack instead (§2 invariant 13, ADR-1246).
+    fn rich_widths(&self, table: &Table, rows: &[Vec<Cell>], keys: &[bool]) -> Option<Vec<usize>> {
         let count = table.columns.len();
         let mut widths: Vec<usize> = table
             .columns
@@ -1332,16 +1452,10 @@ impl Layout {
         } else {
             MIN_COLUMN_WIDTH
         };
-        // Identity and safety state are never cut while another column can give way, and a table
-        // whose protected columns do not fit stacks instead (§2 invariant 13).
-        let half = self.wide_floor();
-        // First a very wide value gives up what lies beyond half the terminal (§15.4), then
-        // the unprotected columns give way down to the readable width; a single column has
-        // nothing to stack against, so it is cut further.
         let passes: &[Pass] = if count == 1 {
-            &[Pass::Wide, Pass::Unprotected, Pass::Any]
+            &[Pass::Secondary, Pass::Key, Pass::Any]
         } else {
-            &[Pass::Wide, Pass::Unprotected]
+            &[Pass::Secondary, Pass::Key]
         };
         for pass in passes {
             while widths.iter().sum::<usize>() > budget {
@@ -1351,8 +1465,12 @@ impl Layout {
                     .filter(|(index, width)| {
                         let column = &table.columns[*index];
                         match pass {
-                            Pass::Wide => !column.is_safety_state() && **width > half,
-                            Pass::Unprotected => !column.protected && **width > floor,
+                            Pass::Secondary => {
+                                !keys[*index]
+                                    && !column.is_safety_state()
+                                    && **width > floor.max(display_width(&column.header))
+                            }
+                            Pass::Key => keys[*index] && **width > floor,
                             Pass::Any => **width > floor,
                         }
                     })
