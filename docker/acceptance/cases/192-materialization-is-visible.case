@@ -71,7 +71,7 @@ stdout-contains: [{"key":"limits.materialize_items","value":100000,"layer":"defa
 stdout-contains: [{"key":"limits.materialize_bytes","value":134217728}]
 stdout-contains: [{"key":"limits.command_capture_bytes","value":268435456}]
 stdout-contains: [{"key":"limits.history_bytes_total","value":67108864}]
-stdout-contains: [15]
+stdout-contains: [16]
 stdout-contains: [{"value":500,"layer":"environment"}]
 stdout-contains: [{"value":250,"layer":"invocation"}]
 stdout-contains: Ono-Sendai-E0201 type.mismatch `limits.materialize_items` accepts 0 to 1000000000
