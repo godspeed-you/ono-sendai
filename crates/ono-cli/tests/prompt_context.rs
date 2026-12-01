@@ -561,3 +561,38 @@ fn should_tell_a_dead_link_from_a_live_one_without_colour() {
 fn should_tell_a_dead_link_from_a_live_one_with_colour() {
     tell_a_dead_link_from_a_live_one(WITH_COLOUR);
 }
+
+#[test]
+fn should_project_the_place_and_no_trail_however_deep_the_walk() {
+    // v0.7 §24.1, §24.3, §10.3 (T-REV N3): the prompt projects the place the session stands in,
+    // as v0.4 §21.2 spells it, and never the trail that led there — a walk three places deep
+    // leaves a prompt no longer than the place itself, inside the budget of ADR-1200.
+    let home = scratch();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], WITHOUT_COLOUR);
+    assert!(terminal.wait_for(PATIENCE, |screen| {
+        screen.cursor_line().starts_with("local://")
+    }));
+    run(&mut terminal, "enter compute", "local/compute://");
+    run(&mut terminal, "enter processes", "://");
+    let deep = prompt_row(&terminal);
+    run(&mut terminal, "home", "local://");
+    run(&mut terminal, "enter compute", "local/compute://");
+    let shallow = prompt_row(&terminal);
+    assert!(
+        deep.starts_with("local/") && !deep.contains("compute/processes/compute"),
+        "the place, as v0.4 spells it; saw {deep:?}"
+    );
+    assert!(
+        !deep.contains(" > local") && deep.matches("://").count() == 1,
+        "one place and no trail of the places before it; saw {deep:?}"
+    );
+    assert!(
+        ono_render::display_width(&deep) <= 100 * 2 / 3,
+        "the prompt stays inside its budget; saw {deep:?}"
+    );
+    assert!(
+        shallow.starts_with("local/compute://"),
+        "coming back by another way shows the same place; saw {shallow:?}"
+    );
+    terminal.leave();
+}
