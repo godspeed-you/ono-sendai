@@ -426,3 +426,35 @@ fn should_show_the_retained_result_footer_only_at_an_interactive_terminal() {
         piped.stdout()
     );
 }
+
+#[test]
+fn should_withhold_a_secret_held_under_a_secret_named_field() {
+    // ADR-1235 (T-REV S13): the reviewer's reproduction. `$env | select AWS_SECRET_ACCESS_KEY`
+    // holds the key under its name, and its text matches no pattern; under
+    // `history.exclude_sensitive_results` it is withheld, said so, and `@-1` does not reuse it.
+    let directory = scratch();
+    let run = support::isolated(&directory)
+        .cwd(directory.path())
+        .env("AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI")
+        .args([
+            "-c",
+            "set config history.exclude_sensitive_results = true; \
+             $env | select AWS_SECRET_ACCESS_KEY; @-1 | to json",
+        ])
+        .run();
+    assert!(
+        run.stderr().contains("withheld this result"),
+        "the shell says it withheld the result: {:?}",
+        run.stderr()
+    );
+    assert!(
+        run.stderr().contains("result.not_retained"),
+        "`@-1` fails rather than reusing the secret: {:?}",
+        run.stderr()
+    );
+    assert!(
+        !run.stdout().contains("[{\"AWS_SECRET_ACCESS_KEY\""),
+        "nothing reused the secret: {:?}",
+        run.stdout()
+    );
+}

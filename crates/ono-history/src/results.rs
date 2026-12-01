@@ -656,7 +656,13 @@ impl ResultHistory {
     ) -> Retained {
         let redact = |value: &Value| {
             let changed = std::cell::Cell::new(false);
-            let stored = value.map_text(&|text| {
+            let stored = value.map_text_named(&|name, text| {
+                // A value held under a secret-named field or key is a secret whatever its text:
+                // the policy would redact it assigned on a command line (ADR-1235).
+                if name.is_some_and(|name| policy.names_a_secret(name, text)) {
+                    changed.set(true);
+                    return Some(std::sync::Arc::from("<redacted>"));
+                }
                 let redacted = policy.redact(text);
                 (redacted != text).then(|| {
                     changed.set(true);
