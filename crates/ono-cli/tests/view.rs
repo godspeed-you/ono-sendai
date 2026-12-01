@@ -210,3 +210,44 @@ fn should_draw_every_line_of_the_view_from_the_first_column() {
     shell.write_all(b"exit\r").expect("input");
     let _ = shell.wait();
 }
+
+#[test]
+fn should_leave_the_view_on_ctrl_c_with_the_interrupt_status_and_no_pick() {
+    // ADR-1127 part g: Ctrl-C could not leave `view` — the arm that would have was `if false`,
+    // because the key's modifiers were dropped and a plain `c` would have matched it. Ctrl-C now
+    // leaves as an interrupt does everywhere (§43.3): status 130 and nothing picked; a plain `c`
+    // is not Ctrl-C.
+    let mut shell = interactive_shell();
+    let mut seen = String::new();
+    let mut buffer = [0u8; 8192];
+    let mut wait_for = |shell: &mut PtySession, needle: &str| {
+        let deadline = Instant::now() + ono_testkit::under_load(Duration::from_secs(10));
+        while Instant::now() < deadline {
+            if let Ok(Some(count)) = shell.read_timeout(&mut buffer, Duration::from_millis(100)) {
+                seen.push_str(&String::from_utf8_lossy(&buffer[..count]));
+            }
+            if seen.contains(needle) {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(wait_for(&mut shell, ">"), "a prompt");
+    shell
+        .write_all(b"let ys = [\"alpha\", \"beta\"]; $ys | view table\r")
+        .expect("the view");
+    assert!(
+        wait_for(&mut shell, "keep selection and leave"),
+        "the view opens"
+    );
+    shell.write_all(b"c").expect("a plain c");
+    shell.write_all(b"\x03").expect("Ctrl-C");
+    shell.write_all(b"echo \"left-$?\"\r").expect("the status");
+    assert!(
+        wait_for(&mut shell, "\nleft-"),
+        "Ctrl-C left the view; saw:\n{seen}"
+    );
+    assert!(wait_for(&mut shell, "left-130"), "with 130; saw:\n{seen}");
+    shell.write_all(b"exit\r").expect("input");
+    let _ = shell.wait();
+}

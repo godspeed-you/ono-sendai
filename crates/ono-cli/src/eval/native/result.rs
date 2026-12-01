@@ -97,7 +97,10 @@ pub(super) fn deliver_segment(
             .and_then(|value| value.as_str().ok())
             .unwrap_or("table")
             .to_owned();
+        // A view left with Ctrl-C answers as an interrupt (§43.3); one left with `q` or Esc
+        // answers what the line did.
         return match crate::view::run(session, &name, values) {
+            Ok(left) if !left.is_success() => Ok((None, left)),
             Ok(_) => Ok((None, status)),
             Err(flow) => Err(flow),
         };

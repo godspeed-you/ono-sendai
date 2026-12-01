@@ -332,9 +332,10 @@ commands:
     streaming: false
     phase: J
     note: >-
-      Selection never changes pipeline data (spec §13.5); leaving the view keeps the selected
-      row as the `@` reference (spec §6.4, ADR-0033), so the next command can act on what was
-      picked. Where output is not a terminal the view falls back to the plain rendering of the
+      Selection never changes pipeline data (spec §13.5); leaving the view with `q` or Esc keeps
+      the selected row as the `@` reference (spec §6.4, ADR-0033), so the next command can act on
+      what was picked, and leaving it with Ctrl-C picks nothing and answers 130, as an interrupt
+      does (v0.7 §43.3). Where output is not a terminal the view falls back to the plain rendering of the
       same values (spec §31.55), deterministically.
     examples:
       - get process | view table

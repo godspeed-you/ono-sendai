@@ -1256,7 +1256,7 @@ Browse the stream interactively — a cursor over the rows, a pane over one obje
 |---|---|---|
 | `name` | `string` | `table` or `tree`. A KUANG/11 package may register more (spec §31.53). |
 
-**Note.** Selection never changes pipeline data (spec §13.5); leaving the view keeps the selected row as the `@` reference (spec §6.4, ADR-0033), so the next command can act on what was picked. Where output is not a terminal the view falls back to the plain rendering of the same values (spec §31.55), deterministically.
+**Note.** Selection never changes pipeline data (spec §13.5); leaving the view with `q` or Esc keeps the selected row as the `@` reference (spec §6.4, ADR-0033), so the next command can act on what was picked, and leaving it with Ctrl-C picks nothing and answers 130, as an interrupt does (v0.7 §43.3). Where output is not a terminal the view falls back to the plain rendering of the same values (spec §31.55), deterministically.
 
 **Examples**
 

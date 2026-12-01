@@ -59,12 +59,27 @@ pub fn run(session: &mut Session, name: &str, values: Vec<Value>) -> Eval<ExitSt
     })?;
 
     // Leaving the view keeps what was picked: bare `@` now names it (§6.4, ADR-0033), and the
-    // rows join the retained results exactly as if they had been printed.
-    if let Some(value) = selected {
-        session.select(value);
-    }
+    // rows join the retained results exactly as if they had been printed. Ctrl-C picks nothing
+    // and answers as an interrupt does (§43.3).
+    let status = match selected {
+        Left::Picked(value) => {
+            if let Some(value) = value {
+                session.select(value);
+            }
+            ExitStatus::SUCCESS
+        }
+        Left::Interrupted => ExitStatus::from_signal(2),
+    };
     crate::report::retention_notice(session.retain(&values));
-    Ok(ExitStatus::SUCCESS)
+    Ok(status)
+}
+
+/// How a person left the browser.
+enum Left {
+    /// With `q` or Esc, keeping the row under the cursor, if there is one.
+    Picked(Option<Value>),
+    /// With Ctrl-C, picking nothing.
+    Interrupted,
 }
 
 /// The interactive loop: a cursor, a pane, and three keys' worth of contract.
@@ -73,7 +88,7 @@ fn browse(
     tree: bool,
     presentation: Presentation,
     mut region: crate::live::Region,
-) -> std::io::Result<Option<Value>> {
+) -> std::io::Result<Left> {
     let theme = crate::terminal::theme();
     let renderer = Renderer::new();
     let (width, height) = crate::eval::native::live_geometry();
@@ -135,7 +150,8 @@ fn browse(
 
         region.draw(&mut out, &lines)?;
 
-        match read_key()?.code() {
+        let press = read_key()?;
+        match press.code() {
             KeyCode::Up => {
                 cursor = cursor.saturating_sub(1);
                 if cursor < offset {
@@ -149,8 +165,9 @@ fn browse(
                 }
             }
             KeyCode::Enter => pane = !pane,
-            KeyCode::Char('q') | KeyCode::Esc => break values.get(cursor).cloned(),
-            KeyCode::Char('c') if false => break None,
+            // Raw mode turns Ctrl-C into a key rather than a signal, so the view answers it.
+            KeyCode::Char('c') if press.modifiers().has_ctrl() => break Left::Interrupted,
+            KeyCode::Char('q') | KeyCode::Esc => break Left::Picked(values.get(cursor).cloned()),
             _ => {}
         }
     };
