@@ -294,7 +294,13 @@ fn should_abandon_a_continued_statement_on_ctrl_c_at_a_dumb_terminal() {
         Duration::from_secs(10),
     ));
     shell.write_all(b"\x03").expect("input");
-    std::thread::sleep(Duration::from_millis(300));
+    // The next line is typed at the prompt Ctrl-C brings back, not after a guessed pause: under
+    // load the shell may not have read the interrupt within any fixed time.
+    seen.push_str(&support::read_until(
+        &mut shell,
+        "> ",
+        Duration::from_secs(10),
+    ));
     shell.write_all(b"echo after-cancel\n").expect("input");
     seen.push_str(&support::read_until(
         &mut shell,

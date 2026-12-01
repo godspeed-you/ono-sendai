@@ -305,6 +305,12 @@ fn should_drop_secondary_columns_before_identity() {
             let text = lines.join("\n");
             // Identity and safety state are never removed before decoration: every id, every
             // risk and every protection state is on screen, whole, at every width.
+            for id in ["1", "2", "3"] {
+                assert!(
+                    text.split_whitespace().any(|word| word == id),
+                    "{width}x{height}: the id `{id}` was dropped:\n{text}"
+                );
+            }
             for kept in [
                 "LOW",
                 "HIGH",

@@ -347,9 +347,10 @@ fn should_keep_the_exit_status_when_rendering_degrades() {
     }
 }
 
-/// `ONO_TEST_RENDER_FAILURE` makes the renderer of a debug build fail on purpose — `styled` only
-/// when it paints colour, `always` in every presentation — so a renderer bug can be stood in for.
-/// Release builds do not read it (ADR-1167).
+/// `ONO_TEST_RENDER_FAILURE` makes the renderer fail on purpose — `styled` only when it paints
+/// colour, `always` in every presentation — so a renderer bug can be stood in for. Release builds
+/// read it too, because the binary the acceptance referee runs is one (ADR-1173); it hides only the
+/// terminal presentation, never data written to a pipe or a file, and leaves the status unchanged.
 const RENDER_FAILURE: &str = "ONO_TEST_RENDER_FAILURE";
 
 #[test]
