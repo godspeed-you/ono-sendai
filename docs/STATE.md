@@ -178,6 +178,12 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
+- [t-fix-v070 | 2026-12-01] remediation of the independent review T-REV of #231, #232 and #233
+  (4 blocking, 17 should-fix) — branch `implementation-v070-tfix`. Files: `crates/ono-history/`,
+  `crates/ono-cli/src/{repl,guidance,complete}.rs`, `crates/ono-cli/src/eval/`,
+  `crates/ono-command/src/expr.rs`, `crates/ono-editor/`, `crates/ono-temporal-render/src/hud.rs`,
+  `crates/ono-cli/src/spatial/cursor.rs`, `crates/ono-parser/src/parser/literals.rs`,
+  `xtask/src/perf.rs`, cases 526–541, ADR-1207 … ADR-1210 and ADR-1226 … ADR-1235.
 - [t2-interaction-v070 | 2026-12-01] v0.7 issues #231 (prompt and context surface) and #232
   (bounded completion and guidance), plus the `@N` expiry follow-up of #233 — branch
   `implementation-v070-interaction`. Files: `crates/ono-editor/`, `crates/ono-cli/src/{repl,complete}.rs`,
