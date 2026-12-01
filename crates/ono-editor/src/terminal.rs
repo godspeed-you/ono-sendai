@@ -160,6 +160,16 @@ pub fn modes_to_release() -> String {
     release
 }
 
+/// The switches for the terminal modes a program may leave behind that are safe to reset whatever
+/// it did: the cursor visible, normal cursor keys and a numeric keypad, mouse and focus reporting
+/// off (v0.7 §41.3, §45.8; ADR-1189). Each is idempotent — a terminal already in that mode is not
+/// changed — which is why the alternate screen is not among them: leaving it where nobody entered
+/// it restores a saved cursor position on many terminals.
+#[must_use]
+pub const fn modes_after_child() -> &'static str {
+    "\x1b[?25h\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l"
+}
+
 /// The terminal's size in columns and rows.
 ///
 /// # Errors

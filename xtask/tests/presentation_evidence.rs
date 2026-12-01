@@ -1812,7 +1812,7 @@ const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 /// call in its body through which value text reaches the stream — or, where the boundary is empty,
 /// why no value text does (ADR-1150, ADR-1155). A function missing here, or one that stops making
 /// its call, is a render path around the sanitiser.
-const TERMINAL_WRITERS: [(&str, &str, &str); 37] = [
+const TERMINAL_WRITERS: [(&str, &str, &str); 38] = [
     // The structured diagnostics, notes and notices of the shell (ADR-0015 T1).
     ("crates/ono-cli/src/report.rs", "note", "sanitise("),
     ("crates/ono-cli/src/report.rs", "error", "sanitise("),
@@ -1896,6 +1896,9 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 37] = [
     ("crates/ono-cli/src/repl.rs", "print_identity_line", ""),
     // Whether a stream is a terminal is asked here; nothing is written.
     ("crates/ono-cli/src/terminal.rs", "facts", ""),
+    // The terminal modes put back after a program had the terminal: fixed control sequences,
+    // no value text (ADR-1189).
+    ("crates/ono-cli/src/terminal.rs", "write_modes", ""),
     // A shell ended by a signal switches off the modes the editor's and the views' guards hold:
     // fixed control sequences, no value text (ADR-1145).
     ("crates/ono-cli/src/shutdown.rs", "on_termination", ""),

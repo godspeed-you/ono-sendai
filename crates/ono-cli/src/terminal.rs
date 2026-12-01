@@ -207,3 +207,22 @@ pub fn cursor_position_unanswered() {
         held.capabilities.cursor_position_unanswered();
     }
 }
+
+/// Puts back, before the next prompt, the terminal modes a program that had the terminal may have
+/// left behind and that are safe to reset whatever it did (v0.7 §41.3, §45.8; ADR-1189) — only at
+/// a terminal the line editor drives: a dumb one gets no control sequence (§4.8), and a redirected
+/// standard output none at all.
+pub fn restore_after_child() {
+    if !profile().line_editing() {
+        return;
+    }
+    write_modes(ono_editor::modes_after_child());
+}
+
+/// Writes fixed mode switches to standard output, where the line editor writes its own.
+fn write_modes(switches: &str) {
+    use std::io::Write as _;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(switches.as_bytes());
+    let _ = out.flush();
+}

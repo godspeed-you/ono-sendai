@@ -579,6 +579,11 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
         let _ = session.take_adaptations();
         let newest_before = session.result_history().newest();
         let status = run_source(session, &line, reporter);
+        // A program that had the terminal may have left modes behind; they are put back before
+        // the next prompt (v0.7 §41.3, §45.8; ADR-1189).
+        if ono_process::take_handover() {
+            crate::terminal::restore_after_child();
+        }
         // §34.1: "Expensive discovery SHOULD occur asynchronously after prompt availability."
         // The command may have moved the place; what is in the collection it now stands in is
         // read behind the prompt, so completion has members to offer (§9.4, ADR-0984).
