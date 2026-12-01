@@ -363,3 +363,60 @@ fn should_take_the_progress_line_away_before_a_program_gets_the_terminal() {
         "nothing is drawn over what the program wrote: {seen:?}"
     );
 }
+
+#[test]
+fn should_never_draw_a_background_jobs_progress_over_the_line_being_edited() {
+    // v0.7 §18.2: v0.7 standardises "foreground execution progress". R-REV B2: an apply started
+    // with `&` drew `\rApplying 0/1 …\e[K` onto the line the user was typing, every 100 ms. A
+    // background job's operation reports into nothing; the prompt and what is typed stay as they
+    // were (ADR-1248).
+    let home = build_disk_home("progress-pty");
+    let planned = ono_with(
+        home.path(),
+        "ONO_CHANGE_ALLOW_OPAQUE_ACTIONS",
+        "true",
+        "plan --opaque /bin/sh -c 'sleep 2' | to json",
+    );
+    planned.assert_success();
+    let id = plan_id(&planned);
+    let mut session = pty(&command(
+        home.path(),
+        &[],
+        &[
+            ("TERM", "xterm-256color"),
+            ("ONO_CHANGE_ALLOW_OPAQUE_ACTIONS", "true"),
+        ],
+    ));
+    let mut seen = String::new();
+    assert!(
+        read_session(&mut session, &mut seen, |seen| seen.contains("> ")),
+        "the first prompt: {seen:?}"
+    );
+    let mark = seen.len();
+    session
+        .write_all(format!("apply {} &\r", &id[..8]).as_bytes())
+        .expect("input");
+    assert!(
+        read_session(&mut session, &mut seen, |seen| seen[mark..].contains("> ")),
+        "the prompt comes back while the job runs: {seen:?}"
+    );
+    session
+        .write_all(b"echo typed-at-the-prompt")
+        .expect("input");
+    // The job's program sleeps two seconds; three are read while the line is being edited.
+    let until = Instant::now() + Duration::from_secs(3);
+    read_session(&mut session, &mut seen, |_| Instant::now() >= until);
+    session.write_all(b"\r").expect("input");
+    assert!(
+        read_session(&mut session, &mut seen, |seen| seen[mark..]
+            .contains("\r\ntyped-at-the-prompt")),
+        "the line typed while the job ran is intact and runs: {seen:?}"
+    );
+    session.write_all(b"exit\r").expect("input");
+    read_session(&mut session, &mut seen, |_| false);
+    let after = &seen[mark..];
+    assert!(
+        !after.contains("Applying") && !after.contains("Preparing") && !after.contains("Verifying"),
+        "a background job drew progress: {after:?}"
+    );
+}
