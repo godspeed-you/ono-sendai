@@ -270,3 +270,43 @@ fn should_take_the_progress_line_away_before_a_program_gets_the_terminal() {
         "nothing is drawn over what the program wrote: {seen:?}"
     );
 }
+
+#[test]
+fn should_start_the_summary_on_a_fresh_line_after_a_program_left_its_line_open() {
+    // v0.7 §10.5, §19.4 (issue #132's rule, held for `apply`'s summary): a program that ends its
+    // output without a newline leaves the cursor after it; the PREPARE / APPLY / VERIFY summary
+    // starts on a line of its own, not `CHILD-OUTnote: PREPARE …`.
+    let home = build_disk_home("progress-pty");
+    let planned = ono_with(
+        home.path(),
+        "ONO_CHANGE_ALLOW_OPAQUE_ACTIONS",
+        "true",
+        "plan --opaque /bin/sh -c 'printf CHILD-OUT' | to json",
+    );
+    planned.assert_success();
+    let id = plan_id(&planned);
+    let seen = at_a_terminal(
+        home.path(),
+        &format!("apply {}", &id[..8]),
+        &[
+            ("TERM", "xterm-256color"),
+            ("ONO_CHANGE_ALLOW_OPAQUE_ACTIONS", "true"),
+        ],
+    );
+    let mut screen = ono_testkit::Screen::new(30, 100);
+    let _ = screen.feed(&seen);
+    let rows = screen.history();
+    let child = rows
+        .iter()
+        .find(|row| row.contains("CHILD-OUT"))
+        .unwrap_or_else(|| panic!("the program ran: {rows:#?}"));
+    assert_eq!(
+        child.trim_end(),
+        "CHILD-OUT",
+        "nothing is written after the program's open line: {rows:#?}"
+    );
+    assert!(
+        rows.iter().any(|row| row.starts_with("note: PREPARE")),
+        "the summary starts at the first column of a line of its own: {rows:#?}"
+    );
+}

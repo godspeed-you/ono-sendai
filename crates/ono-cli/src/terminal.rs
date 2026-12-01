@@ -233,6 +233,28 @@ pub fn sane() {
     write_modes(ono_editor::modes_to_recover());
 }
 
+/// Moves standard error's cursor to the first column of a fresh line if a program left it after
+/// unterminated output, and leaves it where it is otherwise — issue #132's rule for the prompt,
+/// for what the shell writes to standard error after a program had the terminal (`apply`'s
+/// summary).
+///
+/// No question is asked of the terminal: a full row of blanks then a carriage return ends on the
+/// same line when the cursor stood in the first column — the row fills and the pending wrap is
+/// dropped by the return — and on the next line when it did not. Only at a terminal the line
+/// editor drives, where auto-wrap holds; nothing is written anywhere else.
+pub fn start_stderr_on_a_fresh_line() {
+    use std::io::{IsTerminal as _, Write as _};
+    let profile = profile();
+    if !profile.line_editing() || !std::io::stderr().is_terminal() {
+        return;
+    }
+    let width = profile.editor_width();
+    let mut out = std::io::stderr().lock();
+    let _ = out.write_all(" ".repeat(width).as_bytes());
+    let _ = out.write_all(b"\r");
+    let _ = out.flush();
+}
+
 /// Writes fixed mode switches to standard output, where the line editor writes its own.
 fn write_modes(switches: &str) {
     use std::io::Write as _;

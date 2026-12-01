@@ -313,11 +313,6 @@ did not close:
   refuses to be a pipeline stage (`set env X 1 | to json` → `type.mismatch … cannot be a pipeline
   stage`). Found by #236 while registering `set terminal sane` (`output: "null"`, ADR-1190). Exit:
   the contract says `"null"`, or the builtin answers the action result, with a contract test.
-- **A note after a program's unterminated output starts on the program's line.** An opaque action
-  whose program writes `CHILD-OUT` without a newline is followed by `CHILD-OUTnote: PREPARE …`
-  (`apply`'s Appendix E.4 summary, `change/lifecycle.rs::report_progress`); issue #132 moved the
-  prompt to a fresh line in this case, the reporter's notes were not. Found by #236's progress
-  tests. Exit: the notes start on a fresh line where the cursor is not in the first column.
 - **Settings reserved, not wired** (ADR-1170): `render.density` (#230/#232),
   `completion.guidance` (#232). `render.progress` and `render.reduced_motion` are read by the
   progress line since ADR-1186.
