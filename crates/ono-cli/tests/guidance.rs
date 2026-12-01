@@ -243,3 +243,52 @@ fn should_add_no_confirmation_to_a_mutating_command() {
     );
     terminal.leave();
 }
+
+/// The risk `explain` states for the first stage of `line` — the capability risk `help` shows too.
+fn explained_risk(line: &str) -> String {
+    let run = support::isolated(&scratch())
+        .args(["-c", &format!("explain {line}")])
+        .run();
+    run.stdout()
+        .lines()
+        .find_map(|row| row.trim().strip_prefix("risk"))
+        .map(|risk| risk.trim().to_owned())
+        .unwrap_or_else(|| panic!("`explain {line}` states a risk: {}", run.stdout()))
+}
+
+#[test]
+fn should_state_the_risk_explain_states_for_the_command_being_written() {
+    // v0.7 §13.3, §23.1–§23.3 (ADR-1209): the mutation fact is the command's own metadata — its
+    // provider capability's risk, as `help` and `explain` read it — never its verb's flag alone.
+    // `enter container` and `detach link` mutate though their verbs are not declared mutating,
+    // and `remove file` is destructive, which guidance must say.
+    for line in [
+        "enter container web",
+        "detach link",
+        "remove file /tmp/x",
+        "stop process 1",
+        "get process",
+    ] {
+        let risk = explained_risk(line);
+        let facts = ono_cli::guidance::facts(None, None, line, line.len(), None);
+        let mutation = facts
+            .iter()
+            .find(|fact| fact.label == "mutation")
+            .unwrap_or_else(|| panic!("`{line}`: a mutation fact: {facts:?}"));
+        let changes = matches!(risk.as_str(), "mutate" | "destructive");
+        assert_eq!(
+            mutation.text.starts_with("yes"),
+            changes,
+            "`{line}`: guidance and `explain` (risk {risk}) agree whether it changes anything: \
+             {mutation:?}"
+        );
+        assert!(
+            mutation.text.contains(&format!("risk {risk}")),
+            "`{line}`: guidance states the risk `explain` states, {risk}: {mutation:?}"
+        );
+        assert_eq!(
+            mutation.emphasis, changes,
+            "`{line}`: only a fact that changes something is a safety fact: {mutation:?}"
+        );
+    }
+}

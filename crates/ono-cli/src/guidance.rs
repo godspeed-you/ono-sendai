@@ -2,8 +2,8 @@
 //!
 //! The facts are read from the same metadata `help`, completion and `explain` read — the command
 //! registry, the verb registry and the adapter registry (§13.2) — and from nothing else: the
-//! synopsis `help` prints, the input and output types the contract declares, whether the verb
-//! mutates and what confirmation the command's policy requires (§23.2), and the route to `help`,
+//! synopsis `help` prints, the input and output types the contract declares, the risk its provider
+//! capability declares — whether it mutates — and what confirmation its policy requires (§23.2), and the route to `help`,
 //! `explain` and `inspect` for depth (§13.5). A program nothing describes gets no argument schema
 //! and no type (§13.4), and no fact is ever inferred from a verb's name (§13.3, §23.3).
 
@@ -43,13 +43,33 @@ pub fn facts(
         return command_facts(registry, command, words, in_pipe, piped);
     }
     if let Some(verb) = registry.verb(head) {
-        // The verb is written and its target is not yet: what the verb means, and whether it
-        // changes anything, from `verbs.yaml`.
-        return vec![
-            Fact::new("verb", verb.semantics()),
-            mutation(verb.is_mutating(), String::new()),
-            Fact::new("more", format!("help {head}")),
-        ];
+        // The verb is written and its target is not yet: what the verb means, from `verbs.yaml`,
+        // and the risks its commands declare — a verb's own flag says nothing about the command
+        // it will become (`verbs.yaml`, §13.3, ADR-1209).
+        let mut facts = vec![Fact::new("verb", verb.semantics())];
+        let mut risks: Vec<ono_provider_api::Risk> = registry
+            .by_verb(head)
+            .into_iter()
+            .filter_map(|command| risk_of(registry, command).map(|(risk, _)| risk))
+            .collect();
+        risks.sort();
+        risks.dedup();
+        match (risks.first(), risks.last()) {
+            (Some(&low), Some(&high)) if low == high => {
+                facts.push(mutation(high, String::new()));
+            }
+            (Some(low), Some(&high)) => {
+                let text = format!("by target · risk {low} to {high}");
+                facts.push(if high.changes_the_world() {
+                    Fact::emphasised("mutation", text)
+                } else {
+                    Fact::new("mutation", text)
+                });
+            }
+            _ => {}
+        }
+        facts.push(Fact::new("more", format!("help {head}")));
+        return facts;
     }
     if crate::resolve::BUILTINS.contains(&head) {
         return vec![
@@ -110,18 +130,17 @@ fn command_facts(
     if command.confirmation() == ono_command::Confirmation::Always && !confirmed {
         missing.push("--confirm, which this command requires on every run".to_owned());
     }
-    if let Some(mutating) = registry
-        .verb(command.verb())
-        .map(ono_command::VerbSpec::is_mutating)
-    {
+    // Whether it changes anything is its risk, read where `help` and `explain` read it: the
+    // provider capability's, or the risk a contributing package declares (§23.1, ADR-1209).
+    if let Some((risk, declared)) = risk_of(registry, command) {
         let mut detail = String::new();
+        if declared {
+            detail.push_str(", as its package declares");
+        }
         if command.confirmation() == ono_command::Confirmation::Bulk {
             detail.push_str(" · --confirm above the bulk threshold");
         }
-        if let Some(risk) = command.declared_risk() {
-            detail.push_str(&format!(" · risk {risk}, as its package declares"));
-        }
-        facts.push(mutation(mutating, detail));
+        facts.push(mutation(risk, detail));
     }
     if !missing.is_empty() {
         facts.push(Fact::emphasised("missing", missing.join("; ")));
@@ -136,11 +155,26 @@ fn command_facts(
     facts
 }
 
-/// Whether the verb changes state outside the shell, as `verbs.yaml` says (§23.2).
-fn mutation(mutating: bool, detail: String) -> Fact {
-    if mutating {
-        Fact::emphasised("mutation", format!("yes{detail}"))
+/// The risk the command's metadata establishes, and whether its package declared it: its
+/// provider capability's risk, as `help` and `explain` show it, or for a contribution with no
+/// provider capability the risk it declares (ADR-0587). `None` when neither says.
+fn risk_of(
+    registry: &ono_command::CommandRegistry,
+    command: &ono_command::CommandContract,
+) -> Option<(ono_provider_api::Risk, bool)> {
+    command
+        .provider_capability()
+        .and_then(|id| registry.capability(id))
+        .map(|capability| (capability.risk(), false))
+        .or_else(|| command.declared_risk().map(|risk| (risk, true)))
+}
+
+/// Whether the command changes state outside the shell, and its risk, as its metadata says
+/// (§23.2, §23.3): a safety fact when it does.
+fn mutation(risk: ono_provider_api::Risk, detail: String) -> Fact {
+    if risk.changes_the_world() {
+        Fact::emphasised("mutation", format!("yes · risk {risk}{detail}"))
     } else {
-        Fact::new("mutation", format!("no{detail}"))
+        Fact::new("mutation", format!("no · risk {risk}{detail}"))
     }
 }
