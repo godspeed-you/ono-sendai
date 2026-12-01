@@ -51,6 +51,9 @@ pub struct TemporalCursor {
     departed: Option<Timestamp>,
     /// The session's own coordinate, which releasing a pause returns the view to (§4.1, §18.2).
     opened_at: Option<Timestamp>,
+    /// The marker the session's temporal context states for `opened_at` — `[PAST]` or `[PAST?]`,
+    /// never recomputed here (v0.7 §11.3, ADR-1210).
+    opened_marker: Option<String>,
 }
 
 impl TemporalCursor {
@@ -64,11 +67,20 @@ impl TemporalCursor {
         // recorded no events" to every step key in exactly the case the keys exist for. The
         // session's ledger is the same ledger either way (ADR-0779).
         let evidence = active();
+        // The marker is the published temporal context's, as the prompt shows it; a poisoned
+        // publication is uncertainty, never complete coverage (ADR-1136 decision 5).
+        let published = crate::temporal::session::published_coordinate();
+        let marker = if published.poisoned {
+            Some("[PAST?]")
+        } else {
+            published.context.prompt_marker()
+        };
         Self::over(
             scope,
             super::historical::ledger(),
             evidence.as_ref().map(super::historical::Active::at),
         )
+        .with_marker(marker)
     }
 
     /// A cursor over `ledger`, opened at `at`.
@@ -89,7 +101,17 @@ impl TemporalCursor {
             paused: false,
             departed: None,
             opened_at: at,
+            opened_marker: None,
         }
+    }
+
+    /// States the marker the session's temporal context gives the instant the cursor opened at
+    /// (`TemporalContext::prompt_marker`). Without one, the header says `[PAST?]`: coverage that
+    /// was never established is not complete (v0.7 §11.3, ADR-1210).
+    #[must_use]
+    pub fn with_marker(mut self, marker: Option<&str>) -> Self {
+        self.opened_marker = marker.map(str::to_owned);
+        self
     }
 
     /// The instant the view is showing, or `None` where it follows the present.
@@ -255,8 +277,10 @@ impl TemporalCursor {
     /// The HUD segment the view header carries (§18.2, §4.6).
     ///
     /// `PAUSED @14:03:12.410` while the cursor is frozen — §18.2's own words — and the plain
-    /// coordinate with `[PAST]` while it is somewhere in the past without being frozen. `None`
-    /// in the present, where §4.6 wants no marker at all.
+    /// coordinate with the temporal context's marker while it is somewhere in the past without
+    /// being frozen: `[PAST]` only at the instant the context resolved with complete coverage,
+    /// `[PAST?]` anywhere else (v0.7 §11.3, ADR-1210). `None` in the present, where §4.6 wants no
+    /// marker at all.
     #[must_use]
     pub fn marker(&self) -> Option<String> {
         let at = self.at?;
@@ -269,7 +293,11 @@ impl TemporalCursor {
         if self.paused {
             return Some(ono_temporal_render::paused_marker(&value, &options));
         }
-        Some(ono_temporal_render::past_marker(&value, &options))
+        let marker = self
+            .opened_marker
+            .as_deref()
+            .filter(|_| self.opened_at == Some(at));
+        Some(ono_temporal_render::past_marker(&value, marker, &options))
     }
 
     /// §18.6's gap frame, as lines the view draws instead of the map.

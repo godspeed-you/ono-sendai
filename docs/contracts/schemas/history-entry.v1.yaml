@@ -75,7 +75,9 @@ fields:
     nullable: true
     doc: >-
       Format 2. The number of the `ResultRef` the command's last retained result received
-      (ADR-1191). It names a result of `session` and resolves only while that session retains it.
+      (ADR-1191). It names a result of `session` and resolves only while that session retains it:
+      numbers restart at 1 in every session, so no later session resolves it
+      (`HistoryEntry::result_ref_in`).
   result_summary:
     type: record
     nullable: true

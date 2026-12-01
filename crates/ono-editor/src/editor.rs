@@ -6,6 +6,7 @@
 //! measurable without a PTY.
 
 use ono_core::Span;
+use ono_core::trace::Field;
 use ono_render::{Presentation, Theme, Token};
 
 use crate::buffer::LineBuffer;
@@ -563,10 +564,19 @@ impl Editor {
     }
 
     fn complete(&mut self) -> Outcome {
-        let completion: Completion = self
-            .completer
-            .complete(self.buffer.text(), self.buffer.cursor());
+        let completion: Completion = self.ask();
         if completion.is_empty() {
+            // A partial set with nothing in it yet, but facts about the command, is still worth
+            // the region on the second Tab: the facts say why nothing is offered (ADR-1230).
+            if self.guidance_enabled && completion.incomplete && !completion.facts.is_empty() {
+                if self.completion_offered {
+                    self.show(completion);
+                } else {
+                    self.clear_listing();
+                    self.completion_offered = true;
+                }
+                return Outcome::Continue;
+            }
             self.clear_listing();
             // Nothing yet is not nothing at all: a search a budget cut short before it found
             // anything says so, rather than looking like a word nothing completes (§36.2).
@@ -619,10 +629,86 @@ impl Editor {
         Outcome::Continue
     }
 
+    /// Asks the completer about the word under the cursor, and traces that it asked (v0.7 §34.2):
+    /// counts and flags only — never a candidate or the line (§34.3, ADR-1268).
+    fn ask(&self) -> Completion {
+        let completion = self
+            .completer
+            .complete(self.buffer.text(), self.buffer.cursor());
+        ono_core::trace::event(
+            "presentation.completion_request",
+            &[
+                (
+                    "candidates",
+                    Field::Count(completion.candidates.len() as u64),
+                ),
+                ("incomplete", Field::Flag(completion.incomplete)),
+                ("discovery", Field::Flag(completion.discovery)),
+                ("facts", Field::Count(completion.facts.len() as u64)),
+            ],
+        );
+        completion
+    }
+
+    /// Asks the completer again for the word under the cursor and shows its answer, or hides the
+    /// guidance when there is none (ADR-1228).
+    fn ask_again(&mut self) {
+        let completion = self.ask();
+        if completion.is_empty() {
+            self.guidance = None;
+            self.completion_offered = false;
+            return;
+        }
+        self.show(completion);
+        self.completion_offered = true;
+    }
+
+    /// Tab on a word that is already its one candidate: what the completer answers for it now — the
+    /// inside of `src/` — inserted when it is one whole candidate, and shown otherwise, with the
+    /// word extended as far as the candidates agree (ADR-1228).
+    fn descend(&mut self) -> Outcome {
+        self.guidance = None;
+        let completion: Completion = self.ask();
+        if completion.is_empty() {
+            self.completion_offered = false;
+            return Outcome::Continue;
+        }
+        let start = completion.span.start() as usize;
+        let end = (completion.span.end() as usize).max(start);
+        if let [only] = completion.candidates.as_slice()
+            && !completion.incomplete
+        {
+            let candidate = only.text().to_owned();
+            self.buffer.replace_range(start..end, &candidate);
+            self.completion_offered = false;
+            self.refresh_highlight();
+            return Outcome::Continue;
+        }
+        let prefix = completion.common_prefix().to_owned();
+        if !completion.incomplete && prefix.len() > end - start {
+            self.buffer.replace_range(start..end, &prefix);
+            self.refresh_highlight();
+        }
+        self.show(completion);
+        self.completion_offered = true;
+        Outcome::Continue
+    }
+
     /// Shows `completion`: as the Guidance Surface when guidance is on, as v0.6's listing when it
     /// is off. The candidates are the same either way (ADR-1137).
     fn show(&mut self, completion: Completion) {
         if self.guidance_enabled {
+            ono_core::trace::event(
+                "presentation.guidance_request",
+                &[
+                    (
+                        "candidates",
+                        Field::Count(completion.candidates.len() as u64),
+                    ),
+                    ("facts", Field::Count(completion.facts.len() as u64)),
+                    ("rows", Field::Count(self.guidance_rows as u64)),
+                ],
+            );
             self.listing.clear();
             self.listing_discovery = false;
             self.listing_incomplete = false;
@@ -666,6 +752,11 @@ impl Editor {
                         self.navigation = None;
                         self.refresh_highlight();
                     }
+                    // The word is already the one candidate there is: Tab goes into it, as the
+                    // completer answers for it now, rather than highlighting it (ADR-1228).
+                    None if guidance.is_lone_match(self.buffer.text(), cursor) => {
+                        return Some(self.descend());
+                    }
                     None => guidance.next(page),
                 }
                 Some(Outcome::Continue)
@@ -699,13 +790,23 @@ impl Editor {
                 Some(Outcome::Continue)
             }
             EditAction::Insert(_) | EditAction::DeleteCharBackward => {
+                let narrowing = matches!(action, EditAction::Insert(_));
                 let kept = self.guidance.take();
                 let outcome = self.apply(action);
                 if let Some(mut guidance) = kept
-                    && guidance.refilter(self.buffer.text(), self.buffer.cursor())
+                    && guidance.describes(self.buffer.text(), self.buffer.cursor())
                 {
-                    self.guidance = Some(guidance);
-                    self.completion_offered = true;
+                    // A character typed over the whole set narrows it; the set in hand is not the
+                    // answer after Backspace, or over a partial set, so the completer is asked
+                    // again (v0.7 §40.5, ADR-1228).
+                    if narrowing && !guidance.is_incomplete() {
+                        if guidance.refilter(self.buffer.text(), self.buffer.cursor()) {
+                            self.guidance = Some(guidance);
+                            self.completion_offered = true;
+                        }
+                    } else {
+                        self.ask_again();
+                    }
                 }
                 Some(outcome)
             }

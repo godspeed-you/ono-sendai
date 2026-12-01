@@ -92,3 +92,28 @@ only repeats the word (v0.7 §14.5–§14.8, §23, §25):
 
 A label appears only when the record carries the field it comes from: a plan without a risk class
 says `no risk class was recorded` rather than inventing one.
+
+## Asking how output is drawn
+
+`inspect presentation` answers, as one record, how the shell draws its standard output: the
+profile (`rich` or `plain`), whether each stream is a terminal, the width and its tier, the colour,
+Unicode, guidance and progress policy, and the settings they came from. Pipe values into it and it
+adds what the resolution above decided about them — which source won the view and the fields
+(`user_projection`, `command_hint`, `schema` or `fallback`), the family that draws them, the
+columns a narrow terminal keeps, drops or cuts, and whether a renderer had to fall back:
+
+```text
+inspect presentation
+get process | select pid name | inspect presentation
+get process | take 3 | inspect presentation | select view_source layout kept dropped_for_tier
+```
+
+`--view table` (or `list`, `record`, `tree`, `raw`, `hex`) describes the values as if you had asked
+for that view. The record is metadata: asking changes nothing that runs afterwards, and redirected
+or piped it is plain text like everything else.
+
+To follow those decisions as they happen, start the shell with `ONO_PRESENTATION_TRACE` naming a
+file: each decision — the profile chosen, the terminal detected, a descriptor resolved, a view
+selected, a fallback, a completion or guidance request, a resize, an evicted result — is appended
+to it as one line of JSON. The trace holds words, counts and sizes only, never a value of a
+result.

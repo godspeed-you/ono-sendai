@@ -31,6 +31,9 @@ struct Published {
     /// Shared, not copied: every profile read — one per keystroke at the prompt — clones the
     /// published state, and a theme is two dozen styles.
     theme: Arc<Theme>,
+    /// `render.table.max_rows`, the display preview of a terminal (ADR-1159); `None` shows every
+    /// row.
+    table_rows: Option<usize>,
 }
 
 fn published() -> &'static RwLock<Option<Published>> {
@@ -116,12 +119,23 @@ pub fn preferences(settings: &Settings) -> Preferences {
 pub fn install(session: &Session) {
     let capabilities = detect(session);
     let preferences = preferences(session.settings());
+    crate::presentation::trace_capabilities(&capabilities);
+    crate::presentation::trace_profile(&TerminalProfile::derive(&capabilities, &preferences));
     let theme = Arc::clone(session.theme());
     *published().write().unwrap_or_else(PoisonError::into_inner) = Some(Published {
         capabilities,
         preferences,
         theme,
+        table_rows: table_rows(session.settings()),
     });
+}
+
+/// `render.table.max_rows` as a display preview: `None` for 0, which shows every row.
+fn table_rows(settings: &Settings) -> Option<usize> {
+    settings
+        .int("render.table.max_rows")
+        .and_then(|rows| usize::try_from(rows).ok())
+        .filter(|rows| *rows > 0)
 }
 
 /// Re-reads the preferences and the theme from `session` and publishes them over the record
@@ -134,13 +148,16 @@ pub fn publish(session: &mut Session) {
         held.as_ref().map(|held| held.capabilities.clone())
     }
     .unwrap_or_else(|| detect(session));
-    let depth = TerminalProfile::derive(&capabilities, &preferences).color_depth();
+    let profile = TerminalProfile::derive(&capabilities, &preferences);
+    crate::presentation::trace_profile(&profile);
+    let depth = profile.color_depth();
     session.set_theme(Theme::clone(session.theme()).with_depth(depth));
     let theme = Arc::clone(session.theme());
     *published().write().unwrap_or_else(PoisonError::into_inner) = Some(Published {
         capabilities,
         preferences,
         theme,
+        table_rows: table_rows(session.settings()),
     });
 }
 
@@ -164,6 +181,7 @@ fn current() -> Published {
         capabilities: TerminalCapabilities::detect(facts(false), &borrowed),
         preferences: Preferences::default(),
         theme: Arc::new(Theme::default()),
+        table_rows: None,
     }
 }
 
@@ -190,6 +208,21 @@ pub fn view_size() -> (usize, usize) {
         Ok((columns, rows)) if columns >= 4 && rows >= 2 => (columns, rows),
         _ => (ono_render::ASSUMED_WIDTH, ono_render::ASSUMED_HEIGHT),
     }
+}
+
+/// The presentation preferences in force — the `render.*` and `completion.guidance` settings the
+/// profile was derived from — for `inspect presentation` to name beside what they gave
+/// (ADR-1266).
+#[must_use]
+pub fn preferences_in_force() -> Preferences {
+    current().preferences
+}
+
+/// The display preview a terminal's table is bounded by (`render.table.max_rows`, ADR-1159), as
+/// published with the profile.
+#[must_use]
+pub fn table_row_limit() -> Option<usize> {
+    current().table_rows
 }
 
 /// The theme every renderer paints with, at the depth the profile allows.
@@ -245,6 +278,28 @@ pub fn sane() {
     }
     write_modes(ono_editor::modes_after_child());
     write_modes(ono_editor::modes_to_recover());
+}
+
+/// Moves standard error's cursor to the first column of a fresh line if a program left it after
+/// unterminated output, and leaves it where it is otherwise — issue #132's rule for the prompt,
+/// for what the shell writes to standard error after a program had the terminal (`apply`'s
+/// summary).
+///
+/// No question is asked of the terminal: a full row of blanks then a carriage return ends on the
+/// same line when the cursor stood in the first column — the row fills and the pending wrap is
+/// dropped by the return — and on the next line when it did not. Only at a terminal the line
+/// editor drives, where auto-wrap holds; nothing is written anywhere else.
+pub fn start_stderr_on_a_fresh_line() {
+    use std::io::{IsTerminal as _, Write as _};
+    let profile = profile();
+    if !profile.line_editing() || !std::io::stderr().is_terminal() {
+        return;
+    }
+    let width = profile.editor_width();
+    let mut out = std::io::stderr().lock();
+    let _ = out.write_all(" ".repeat(width).as_bytes());
+    let _ = out.write_all(b"\r");
+    let _ = out.flush();
 }
 
 /// Writes fixed mode switches to standard output, where the line editor writes its own.

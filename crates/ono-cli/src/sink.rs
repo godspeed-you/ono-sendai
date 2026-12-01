@@ -12,11 +12,48 @@ use std::sync::Arc;
 use ono_pipeline::{StreamEvent, ValueStream};
 use ono_render::{
     Density, Layout, Node, Presentation, PresentationDescriptor, Renderer, Request, Styling, Theme,
-    Token, View, ViewFamily,
+    Token, View, ViewFamily, WidthBudget,
 };
 #[cfg(feature = "change")]
 use ono_value::RecordValue;
 use ono_value::{ErrorValue, Value};
+
+/// Where v0.7 §5.6's fallback chain ended for one rendering (ADR-1167).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fallback {
+    /// The first rendering drew the values.
+    None,
+    /// The styled rendering failed, and the plain one drew the values.
+    Plain,
+    /// Nothing could draw the values; the result is unchanged.
+    Unrendered,
+}
+
+/// What the sink decides about one run of values (v0.7 §5.8; ADR-1267): the answers
+/// `inspect presentation` reports, taken from the code that makes them.
+#[derive(Debug)]
+pub struct Decisions {
+    /// The descriptor the rendering compiles.
+    pub descriptor: PresentationDescriptor,
+    /// What it was compiled from beyond the values: the user's view, the command's hint.
+    pub request: Request,
+    /// The family that draws: the resolved view, or the built-in view a family that cannot draw
+    /// these values leaves them to.
+    pub drawn_as: ViewFamily,
+    /// What the layout decides about the width where a built-in view draws; `None` where a domain
+    /// family lays out lines of its own.
+    pub budget: Option<WidthBudget>,
+    /// Where the fallback chain ended when the values were drawn once, for nobody.
+    pub fallback: Fallback,
+}
+
+/// The request a rendering compiles its descriptor from, and the descriptor.
+struct Resolved {
+    request: Request,
+    descriptor: PresentationDescriptor,
+    #[cfg(feature = "change")]
+    timeline: Option<RecordValue>,
+}
 
 /// How wide the output is, and how much decoration it may carry.
 #[derive(Debug, Clone)]
@@ -184,13 +221,72 @@ impl Sink {
     /// presentation diagnostic on standard error. The command's result and status are untouched.
     #[must_use]
     pub fn render(&self, values: &[Value]) -> Vec<String> {
+        let (lines, fallback) = self.render_reporting(values);
+        match fallback {
+            Fallback::None => {}
+            Fallback::Plain => crate::report::notice(
+                "presentation: the styled rendering failed, so the result is shown plain",
+            ),
+            Fallback::Unrendered => crate::report::notice(
+                "presentation: the result could not be rendered; it is unchanged — `to json` writes it",
+            ),
+        }
+        lines
+    }
+
+    /// What the sink decides about `values` (v0.7 §5.8; ADR-1267), by the steps [`render`] takes:
+    /// the request and descriptor, the family that draws, the layout's width budget, and the
+    /// fallback a rendering of them — drawn once, written nowhere, reported to nobody — took.
+    ///
+    /// [`render`]: Self::render
+    #[must_use]
+    pub fn decisions(&self, values: &[Value]) -> Decisions {
+        let resolved = self.resolve(values, self.rich);
+        let family = resolved.descriptor.view();
+        let family_draws = isolated(|| {
+            self.render_family(
+                family,
+                values,
+                #[cfg(feature = "change")]
+                resolved.timeline.clone(),
+            )
+            .is_some()
+        })
+        .unwrap_or(false);
+        let (drawn_as, budget) = if family_draws {
+            (family, None)
+        } else {
+            let builtin = family.builtin().map_or(ViewFamily::Table, ViewFamily::from);
+            let budget = isolated(|| {
+                self.layout_for(self.rich).budget(
+                    &Renderer::new(),
+                    values,
+                    &resolved.descriptor,
+                    &self.theme,
+                    self.presentation,
+                )
+            });
+            (builtin, budget)
+        };
+        let (_, fallback) = self.render_reporting(values);
+        Decisions {
+            descriptor: resolved.descriptor,
+            request: resolved.request,
+            drawn_as,
+            budget,
+            fallback,
+        }
+    }
+
+    /// The lines `values` render as, and where §5.6's chain ended; nothing is reported here.
+    fn render_reporting(&self, values: &[Value]) -> (Vec<String>, Fallback) {
         if values.is_empty() {
-            return Vec::new();
+            return (Vec::new(), Fallback::None);
         }
         if let Some(lines) =
             isolated(|| self.render_as(values, self.presentation, self.rich, &self.theme))
         {
-            return lines;
+            return (lines, Fallback::None);
         }
         // The fallback chain of v0.7 §5.6: the rich projection, then the plain one without
         // colour, then a diagnostic (ADR-1167, ADR-1173).
@@ -201,26 +297,16 @@ impl Sink {
         if (plain != self.presentation || self.rich.is_some())
             && let Some(lines) = isolated(|| self.render_as(values, plain, None, &self.theme))
         {
-            crate::report::notice(
-                "presentation: the styled rendering failed, so the result is shown plain",
-            );
-            return lines;
+            crate::presentation::trace_fallback("plain");
+            return (lines, Fallback::Plain);
         }
-        crate::report::notice(
-            "presentation: the result could not be rendered; it is unchanged — `to json` writes it",
-        );
-        Vec::new()
+        crate::presentation::trace_fallback("unrendered");
+        (Vec::new(), Fallback::Unrendered)
     }
 
-    /// The lines `values` render as in `presentation`.
-    fn render_as(
-        &self,
-        values: &[Value],
-        presentation: Presentation,
-        rich: Option<(bool, Density)>,
-        theme: &Theme,
-    ) -> Vec<String> {
-        injected_failure(presentation == Presentation::Terminal || rich.is_some());
+    /// The request the descriptor of `values` is compiled from, and the descriptor: the user's
+    /// view, the producing command's hint, the user's focus and the density (v0.7 §5.5).
+    fn resolve(&self, values: &[Value], rich: Option<(bool, Density)>) -> Resolved {
         let mut request = Request::new().focus(self.focus.iter().map(String::as_str));
         if let Some((_, density)) = rich {
             request = request.density(density);
@@ -238,7 +324,17 @@ impl Sink {
             request = request.hint(ViewFamily::Timeline);
         }
         let descriptor = PresentationDescriptor::compile(values, &request);
+        Resolved {
+            request,
+            descriptor,
+            #[cfg(feature = "change")]
+            timeline,
+        }
+    }
 
+    /// The layout of this sink's width, in the rich or plain projection, bounded by the display
+    /// preview where a person reads it.
+    fn layout_for(&self, rich: Option<(bool, Density)>) -> Layout {
         let mut layout = match rich {
             Some((unicode, density)) => Layout::new(self.width).rich(unicode, density),
             None => Layout::new(self.width),
@@ -251,6 +347,26 @@ impl Sink {
         {
             layout = layout.max_rows(max_rows);
         }
+        layout
+    }
+
+    /// The lines `values` render as in `presentation`.
+    fn render_as(
+        &self,
+        values: &[Value],
+        presentation: Presentation,
+        rich: Option<(bool, Density)>,
+        theme: &Theme,
+    ) -> Vec<String> {
+        injected_failure(presentation == Presentation::Terminal || rich.is_some());
+        let Resolved {
+            descriptor,
+            #[cfg(feature = "change")]
+            timeline,
+            ..
+        } = self.resolve(values, rich);
+        crate::presentation::trace_descriptor(&descriptor, values.len());
+        let layout = self.layout_for(rich);
         // Either way the output is nodes of the one host view tree (ADR-1158): a domain family's
         // own lines as text, a graph as its trees, everything else as the built-in view's nodes.
         if let Some(nodes) = self.render_family(
@@ -259,8 +375,17 @@ impl Sink {
             #[cfg(feature = "change")]
             timeline,
         ) {
+            crate::presentation::trace_view(descriptor.view(), rich.is_some(), presentation);
             return layout.render_nodes_styled(&nodes, theme, presentation);
         }
+        crate::presentation::trace_view(
+            descriptor
+                .view()
+                .builtin()
+                .map_or(ViewFamily::Table, ViewFamily::from),
+            rich.is_some(),
+            presentation,
+        );
         // The descriptor compiled above is the one the renderer draws by (v0.7 §46.1).
         layout.render_described_styled(&Renderer::new(), values, &descriptor, theme, presentation)
     }
@@ -455,7 +580,7 @@ impl Sink {
 /// The panic is the renderer's bug, and its report is the presentation diagnostic the caller
 /// writes: while a rendering runs, the process's panic hook stays silent on this thread, so a
 /// person sees one line about presentation rather than a crash report.
-fn isolated(render: impl FnOnce() -> Vec<String>) -> Option<Vec<String>> {
+fn isolated<T>(render: impl FnOnce() -> T) -> Option<T> {
     thread_local! {
         static RENDERING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }

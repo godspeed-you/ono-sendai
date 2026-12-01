@@ -758,6 +758,16 @@ fn report_progress(plan: &ChangePlan, outcome: &ono_change_executor::ApplyOutcom
             &record, &results, width,
         ));
     }
+    // An opaque action's program had the terminal and may have ended its output without a
+    // newline; the summary starts on a line of its own all the same (issue #132's rule). Where no
+    // program ran, the shell's own lines ended where they should and nothing is written.
+    if plan
+        .actions()
+        .iter()
+        .any(|action| action.execution().is_opaque())
+    {
+        crate::terminal::start_stderr_on_a_fresh_line();
+    }
     let reporter = crate::terminal::reporter();
     for line in lines {
         reporter.note(&line);

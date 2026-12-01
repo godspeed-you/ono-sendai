@@ -11,6 +11,7 @@
 //! the policy here rather than at the evaluator's call sites, so there is one place that decides
 //! what is kept and one place that knows what was dropped.
 
+use ono_core::trace::Field;
 use ono_value::{Budget, Ceiling, Value, estimated_size};
 
 /// What the retained history may hold (v0.4.1 §24.1, Appendix A).
@@ -225,6 +226,15 @@ pub struct ResultSummary {
 }
 
 impl ResultSummary {
+    /// The summary with `redact` applied to its type and schema names (ADR-1207).
+    pub(crate) fn redacted(self, redact: &dyn Fn(&str) -> String) -> Self {
+        Self {
+            type_name: redact(&self.type_name),
+            schema: self.schema.as_deref().map(redact),
+            ..self
+        }
+    }
+
     /// The summary of `values`, of which `kept` were retained.
     #[must_use]
     pub fn of(values: &[Value], kept: usize) -> Self {
@@ -647,7 +657,13 @@ impl ResultHistory {
     ) -> Retained {
         let redact = |value: &Value| {
             let changed = std::cell::Cell::new(false);
-            let stored = value.map_text(&|text| {
+            let stored = value.map_text_named(&|name, text| {
+                // A value held under a secret-named field or key is a secret whatever its text:
+                // the policy would redact it assigned on a command line (ADR-1235).
+                if name.is_some_and(|name| policy.names_a_secret(name, text)) {
+                    changed.set(true);
+                    return Some(std::sync::Arc::from("<redacted>"));
+                }
                 let redacted = policy.redact(text);
                 (redacted != text).then(|| {
                     changed.set(true);
@@ -714,7 +730,9 @@ impl ResultHistory {
             reference: Some(reference),
             withheld,
         };
-        let summary = ResultSummary::of(values, outcome.kept);
+        // A withheld result was not cut short by a limit: its summary counts what it held, and its
+        // reference says it was withheld (T-REV N9).
+        let summary = ResultSummary::of(values, if withheld { kept.len() } else { outcome.kept });
         let (values, bytes, secrecy) = if withheld {
             (std::sync::Arc::from(Vec::new()), 0, Secrecy::Withheld)
         } else {
@@ -750,6 +768,24 @@ impl ResultHistory {
     }
 
     fn forget(&mut self, slot: Slot, expiry: Expiry) {
+        // v0.7 §34.2's `history.result_ref_evicted`: the number, why and how big — never the
+        // values or their summary (§34.3, ADR-1268).
+        ono_core::trace::event(
+            "history.result_ref_evicted",
+            &[
+                ("result", Field::Count(slot.reference.number())),
+                (
+                    "expiry",
+                    Field::Word(match expiry {
+                        Expiry::Count => "count",
+                        Expiry::Bytes => "bytes",
+                        Expiry::Age => "age",
+                        Expiry::Forgotten => "forgotten",
+                    }),
+                ),
+                ("bytes", Field::Count(slot.bytes)),
+            ],
+        );
         self.forgotten.push_back(Tombstone {
             reference: slot.reference,
             expiry,

@@ -1,6 +1,6 @@
 # ADR-1203: A slow completion source answers "pending", one read at a time, and never a stale candidate
 
-- Status: accepted
+- Status: superseded by ADR-1230 (in part: decision 4, completion of provider values inside a link frame from this machine's providers)
 - Date: 2026-11-30
 - Spec refs: v0.7 §12.5, §12.6, §30.2, §30.3, §40.4, §40.5, §45.3, §46.7; v0.4.1 §36.2; v0.4 §9.4
 - Issues: #232

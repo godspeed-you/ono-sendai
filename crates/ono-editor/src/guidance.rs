@@ -11,8 +11,10 @@
 //! ```
 //!
 //! Typing stays primary: a character that keeps the word being completed narrows the candidates
-//! already in hand — no completer is asked, so nothing is planned or queried per keystroke
-//! (v0.7 §30.2) — and anything that leaves the word makes the guidance stale and hides it. A
+//! already in hand when they are the whole set — no completer is asked, so nothing is planned or
+//! queried per keystroke (v0.7 §30.2). Backspace, or a character typed over a partial set, asks
+//! the completer again, because the set in hand is not the answer for that word (ADR-1228); and
+//! anything that leaves the word makes the guidance stale and hides it. A
 //! candidate is inserted only when it is accepted explicitly; dismissing leaves the line exactly
 //! as it was (§21.2).
 
@@ -140,6 +142,34 @@ impl Guidance {
         }
     }
 
+    /// Whether the guidance still describes the word under `cursor`: the line before the word is
+    /// unchanged, the cursor is inside it, and it has not ended (v0.7 §40.5, §41.2).
+    pub(crate) fn describes(&self, line: &str, cursor: usize) -> bool {
+        if cursor < self.start || line.get(..self.start) != Some(self.head.as_str()) {
+            return false;
+        }
+        line.get(self.start..cursor)
+            .is_some_and(|word| !word.contains(|c: char| c.is_whitespace() || c == '|' || c == ';'))
+    }
+
+    /// Whether the candidates in hand are a partial set, cut off at a cap (v0.4.1 §36.2).
+    pub(crate) fn is_incomplete(&self) -> bool {
+        self.incomplete
+    }
+
+    /// Whether the word under `cursor` is already the one candidate the whole set offers for it:
+    /// Tab then goes into it (`src/`) rather than highlighting it (ADR-1228).
+    pub(crate) fn is_lone_match(&self, line: &str, cursor: usize) -> bool {
+        let Some(word) = line.get(self.start..cursor) else {
+            return false;
+        };
+        !self.incomplete
+            && matches!(self.shown.as_slice(), [only] if self
+                .candidates
+                .get(*only)
+                .is_some_and(|candidate| candidate.text() == word))
+    }
+
     /// Narrows the candidates to those the word now being typed could still become.
     ///
     /// Returns `false` when the guidance has gone stale — the line before the word changed, the
@@ -177,6 +207,30 @@ impl Guidance {
         self.facts.len().min(MOST_FACTS).min(room)
     }
 
+    /// The `room` facts shown when not all fit: the safety facts first — a mutation, a missing
+    /// requirement, the ones a registry or v0.6 establishes — then the others in their order, and
+    /// all of them shown in the order they came (v0.7 §23.2, §23.3, ADR-1232).
+    fn kept_facts(&self, room: usize) -> Vec<&Fact> {
+        let safety = self.facts.iter().filter(|fact| fact.emphasis).count();
+        let mut others = room.saturating_sub(safety);
+        let mut safe = room;
+        self.facts
+            .iter()
+            .filter(|fact| {
+                let keep = if fact.emphasis { safe > 0 } else { others > 0 };
+                if keep {
+                    if fact.emphasis {
+                        safe -= 1;
+                    } else {
+                        others -= 1;
+                    }
+                }
+                keep
+            })
+            .take(room)
+            .collect()
+    }
+
     /// How many candidate rows fit `rows` once the facts — and a footer, where the candidates do
     /// not all fit or are a partial set — have theirs.
     pub(crate) fn page(&self, rows: usize) -> usize {
@@ -190,7 +244,9 @@ impl Guidance {
     /// longest prefix the candidates it matches share, when that is longer than the word.
     /// `None` when Tab should step instead.
     pub(crate) fn tab_completion(&self, line: &str, cursor: usize) -> Option<(String, bool)> {
-        if self.selected.is_some() {
+        // A partial set's agreement is not the agreement of every candidate the word matches: one
+        // beyond the cap may differ, so nothing is inserted from it (v0.4.1 §36.2, ADR-1228).
+        if self.selected.is_some() || self.incomplete {
             return None;
         }
         let word = line.get(self.start..cursor)?;
@@ -230,7 +286,7 @@ impl Guidance {
         presentation: Presentation,
     ) -> Vec<String> {
         let mut lines = Vec::new();
-        let facts: Vec<&Fact> = self.facts.iter().take(self.fact_rows(rows)).collect();
+        let facts = self.kept_facts(self.fact_rows(rows));
         let label_width = facts
             .iter()
             .map(|fact| cell_width(&fact.label))

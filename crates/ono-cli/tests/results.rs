@@ -198,6 +198,76 @@ fn should_still_fail_an_item_past_the_end_of_a_live_result_as_not_found() {
 }
 
 #[test]
+fn should_read_item_n_of_the_current_result_inside_a_stage_expression() {
+    // `language.yaml`'s `@N`: "Item N of the current result" — in a stage's predicate as at the
+    // head of a pipeline (ADR-1199, ADR-1208). It used to read `null` there, whatever the result held.
+    let directory = scratch();
+    let script = format!(
+        "let s = [1, 7, 3]; {}; $s | where @ == @1 | to json",
+        producing(7)
+    );
+    let run = run_in(&directory, &script);
+    assert!(
+        run.status().is_success(),
+        "the stage ran: {:?}",
+        run.stderr()
+    );
+    assert_eq!(
+        run.stdout().lines().last(),
+        Some("[7]"),
+        "`@1` in the predicate is item 1 of the current result: {:?} {:?}",
+        run.stdout(),
+        run.stderr()
+    );
+    assert_eq!(runs(&directory), 1, "§17.3: nothing ran a second time");
+}
+
+#[test]
+fn should_fail_an_item_of_an_expired_current_result_inside_a_stage_as_expired() {
+    // v0.7 §17.3: "Expired references MUST fail explicitly" — and an item of an expired result
+    // inside a predicate is not a `null` that `== null` happily matches (ADR-1208).
+    let directory = scratch();
+    let script = format!(
+        "set config limits.history_result_age_ms = 0; let s = [1, null]; {}; \
+         $s | where @1 == null | to json",
+        producing(7)
+    );
+    let run = run_in(&directory, &script);
+    assert!(
+        !run.status().is_success(),
+        "an item of an expired result fails the stage: stdout {:?}",
+        run.stdout()
+    );
+    assert!(
+        run.stderr().contains("result.expired"),
+        "§45.7: the failure is the expiry error: {:?}",
+        run.stderr()
+    );
+    assert!(
+        !run.stdout().contains("[1,null]") && !run.stdout().contains("[null]"),
+        "the predicate never read `null` for the gone item: {:?}",
+        run.stdout()
+    );
+}
+
+#[test]
+fn should_fail_an_item_past_the_end_inside_a_stage_as_not_found() {
+    // ADR-1192 decision 6 inside a stage: an item a live result does not have is not found.
+    let directory = scratch();
+    let script = format!(
+        "let s = [1, null]; {}; $s | where @5 == null | to json",
+        producing(7)
+    );
+    let run = run_in(&directory, &script);
+    assert!(
+        run.stderr().contains("target_not_found"),
+        "an item a live result does not have is not found, not `null`: {:?} {:?}",
+        run.stdout(),
+        run.stderr()
+    );
+}
+
+#[test]
 fn should_keep_a_sensitive_value_out_of_retention() {
     // v0.7 §17.4 under the configured policy (ADR-1193): with
     // `history.exclude_sensitive_results` on, a result holding a secret the history policy names
@@ -289,11 +359,42 @@ fn should_persist_no_result_payload_by_default() {
         "the result was shown: {shown:?}"
     );
     let _ = support::read_until(&mut shell, PROMPT, budget);
-    shell.write_all(b"exit\n").expect("input");
+    // An adapted program's output (T-REV S16): `ls` lists a file whose name is the marker.
+    std::fs::write(directory.path().join("ADAPTED-9c1e.txt"), "x").expect("a fixture");
+    shell.write_all(b"ls\n").expect("input");
+    let listed = support::read_until(&mut shell, "ADAPTED-9c1e", budget);
+    assert!(listed.contains("ADAPTED-9c1e"), "ls listed it: {listed:?}");
+    let _ = support::read_until(&mut shell, PROMPT, budget);
+    // A candidate list, drawn by two Tabs and then abandoned with Ctrl-U.
+    std::fs::write(directory.path().join("zq-cand-alpha.txt"), "x").expect("a fixture");
+    std::fs::write(directory.path().join("zq-cand-beta.txt"), "x").expect("a fixture");
+    shell.write_all(b"echo zq-cand-\t\t").expect("input");
+    let offered = support::read_until(&mut shell, "zq-cand-beta", budget);
+    assert!(
+        offered.contains("zq-cand-alpha"),
+        "the candidates were drawn: {offered:?}"
+    );
+    shell.write_all(b"\x15exit\n").expect("input");
     let _ = shell.wait();
 
     let file = std::fs::read_to_string(directory.path().join("state/ono/history.jsonl"))
         .expect("the history file was written");
+    assert!(
+        !file.contains("ADAPTED-9c1e"),
+        "§16.5: no adapted output reached the history file: {file}"
+    );
+    assert!(
+        !file.contains("zq-cand-"),
+        "no candidate list reached it: {file}"
+    );
+    assert!(
+        !file.contains('\u{1b}') && !file.contains("\\u001b"),
+        "no escape sequence reached it, raw or escaped: {file}"
+    );
+    assert!(
+        !file.contains("local://"),
+        "no prompt frame reached it: {file}"
+    );
     let entry: serde_json::Value = serde_json::from_str(
         file.lines()
             .find(|line| line.contains("from json"))
@@ -354,5 +455,37 @@ fn should_show_the_retained_result_footer_only_at_an_interactive_terminal() {
         !piped.stdout().contains("(@-1)"),
         "a pipe and `-c` never get the footer (ADR-1159): {:?}",
         piped.stdout()
+    );
+}
+
+#[test]
+fn should_withhold_a_secret_held_under_a_secret_named_field() {
+    // ADR-1235 (T-REV S13): the reviewer's reproduction. `$env | select AWS_SECRET_ACCESS_KEY`
+    // holds the key under its name, and its text matches no pattern; under
+    // `history.exclude_sensitive_results` it is withheld, said so, and `@-1` does not reuse it.
+    let directory = scratch();
+    let run = support::isolated(&directory)
+        .cwd(directory.path())
+        .env("AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI")
+        .args([
+            "-c",
+            "set config history.exclude_sensitive_results = true; \
+             $env | select AWS_SECRET_ACCESS_KEY; @-1 | to json",
+        ])
+        .run();
+    assert!(
+        run.stderr().contains("withheld this result"),
+        "the shell says it withheld the result: {:?}",
+        run.stderr()
+    );
+    assert!(
+        run.stderr().contains("result.not_retained"),
+        "`@-1` fails rather than reusing the secret: {:?}",
+        run.stderr()
+    );
+    assert!(
+        !run.stdout().contains("[{\"AWS_SECRET_ACCESS_KEY\""),
+        "nothing reused the secret: {:?}",
+        run.stdout()
     );
 }

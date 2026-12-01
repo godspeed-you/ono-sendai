@@ -75,7 +75,14 @@ pub struct ShellCompleter {
     resolver: Option<ono_command::Resolver>,
     /// The session's functions and aliases, kept current while the prompt runs (issue #223).
     definitions: Option<crate::session::SharedDefinitions>,
+    /// The host of the link frame the session stands in, kept current at every prompt. Inside
+    /// one, this machine's providers are not the context the next command runs in, so no value
+    /// of theirs is offered (v0.7 §12.2, ADR-1230).
+    link: SharedLink,
 }
+
+/// The link frame the session stands in, as the completer reads it (ADR-1230).
+pub type SharedLink = std::sync::Arc<std::sync::RwLock<Option<String>>>;
 
 /// What the shell's completer answers for one line and cursor — what Tab shows, as data.
 ///
@@ -120,7 +127,19 @@ impl ShellCompleter {
             adapters: Some(session.shared_adapters()),
             resolver: Some(resolve::resolver(session)),
             definitions: Some(session.shared_definitions()),
+            link: std::sync::Arc::new(std::sync::RwLock::new(session.link_host())),
         }
+    }
+
+    /// The handle the prompt keeps the link frame current through (ADR-1230).
+    #[must_use]
+    pub fn link_frame(&self) -> SharedLink {
+        std::sync::Arc::clone(&self.link)
+    }
+
+    /// The host of the link frame the session stands in, if it stands in one.
+    fn remote_frame(&self) -> Option<String> {
+        self.link.read().ok().and_then(|link| link.clone())
     }
 
     /// The schema flowing out of the stages before the one under the cursor, planned the way
@@ -236,7 +255,10 @@ impl ShellCompleter {
             if context.in_expression() {
                 start = cursor - context.prefix().len();
             }
-            let values = if is_head {
+            // Inside a link frame the values this machine's providers hold are not the far
+            // side's: none is offered, and the set says it is not whole (v0.7 §12.2, ADR-1230).
+            let remote = self.remote_frame().is_some();
+            let values = if is_head || remote {
                 None
             } else {
                 self.values
@@ -244,7 +266,7 @@ impl ShellCompleter {
                     .map(|values| values as &dyn ono_command::ValueCompleter)
             };
             let completions = ono_command::complete(registry, &context, values);
-            incomplete = !completions.is_complete();
+            incomplete = !completions.is_complete() || (remote && !is_head);
             candidates.extend(completions);
         }
 
@@ -351,13 +373,28 @@ impl Completer for ShellCompleter {
         let piped = self
             .upstream_schema(line, cursor)
             .map(|schema| schema.id().to_string());
-        let facts = crate::guidance::facts(
+        let definitions = self
+            .definitions
+            .as_ref()
+            .and_then(|definitions| definitions.read().ok().map(|held| held.clone()))
+            .unwrap_or_default();
+        let mut facts = crate::guidance::facts_resolving(
+            &definitions,
             self.adapters.as_deref(),
             self.resolver.as_ref(),
             line,
             cursor,
             piped.as_deref(),
         );
+        if let Some(host) = self.remote_frame().filter(|_| !facts.is_empty()) {
+            facts.push(ono_editor::Fact::new(
+                "values",
+                format!(
+                    "not offered: the command runs on {host}, and only this machine's providers \
+                     can be asked here"
+                ),
+            ));
+        }
         let completion = Completion::of(answer.span, answer.candidates)
             .incomplete(!answer.complete)
             .with_facts(facts);
@@ -473,9 +510,11 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     };
     // A flush that failed is reported once, not after every command (ADR-1195).
     let mut flush_failing = false;
+    let completer = ShellCompleter::for_session(session);
+    let link_frame = completer.link_frame();
     let mut editor = Editor::new()
         .with_highlighter(ParserHighlighter)
-        .with_completer(ShellCompleter::for_session(session));
+        .with_completer(completer);
     editor.set_history(
         history
             .as_ref()
@@ -546,6 +585,10 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
         // can be driven), bounded by the terminal's height (v0.7 §12.6, §13; ADR-1202).
         editor.set_guidance(profile.guidance());
         editor.set_height(profile.height());
+        // Completion offers values only from the context the next command runs in (ADR-1230).
+        if let Ok(mut link) = link_frame.write() {
+            *link = session.link_host();
+        }
         let prompt = prompt_of(session);
         let read = if line_oriented {
             read_plain_line(&prompt, &theme, presentation)
@@ -594,7 +637,8 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
         if let Some(history) = history.as_mut() {
             let outcome = HistoryOutcome::new(status, started.elapsed())
                 .adapted_by(adapters, plans)
-                .with_context(context_snapshot(session));
+                .with_context(context_snapshot(session))
+                .with_variables(expandable_variables(session));
             let outcome = with_result(session, newest_before, outcome);
             history.record(&line, session.cwd(), outcome);
             match history.flush() {
@@ -613,8 +657,11 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
                     flush_failing = true;
                 }
             }
-            editor.push_history(line.clone());
         }
+        // Recall is conventional history whether or not a file keeps it: under `--no-config`, and
+        // when the file could not be opened, Up still reaches what this session ran (v0.7 §16.4;
+        // T-REV S15).
+        editor.push_history(line.clone());
 
         if let Some(status) = session.leaving() {
             return status;
@@ -762,13 +809,32 @@ fn read_line(
     *cursor_reports &= column.is_some();
     let _ = renderer.start_prompt(column);
 
+    // The size the last frame was drawn for, and whether the next input needs a frame at all.
+    let mut drawn_for = None;
+    let mut resized = false;
     loop {
-        let frame = editor.frame(terminal_width(), presentation, theme);
-        let _ = renderer.draw(&frame);
+        // The region is bounded by the terminal as it is now, not as it was when the prompt was
+        // drawn: one sized for a taller window would scroll its own rows, and the line, into the
+        // scrollback (v0.7 §10.5, §45.4; ADR-1233).
+        let size = (terminal_width(), crate::terminal::profile().height());
+        // A resize the frame already fits — one a view handled before the prompt came back —
+        // draws nothing again.
+        if !resized || drawn_for != Some(size) {
+            editor.set_height(size.1);
+            let frame = editor.frame(size.0, presentation, theme);
+            let _ = renderer.draw(&frame);
+            drawn_for = Some(size);
+        }
+        resized = false;
 
         let outcome = match ono_editor::read_input().ok()? {
             ono_editor::Input::Key(key) => editor.feed(key),
             ono_editor::Input::Paste(text) => editor.paste(&text),
+            // Drawn again at the top of the loop, for the size the terminal has now.
+            ono_editor::Input::Resize => {
+                resized = true;
+                continue;
+            }
         };
         match outcome {
             Outcome::Submit(line) => {
@@ -906,6 +972,8 @@ fn prompt_of(session: &mut Session) -> ono_editor::Prompt {
 enum Role {
     /// Where the next command runs: `local`, or the linked host. Never dropped.
     Link,
+    /// ` disconnected`: the link frame's connection died (v0.7 §11.2). Never dropped.
+    LinkState,
     /// The spatial place beside the link (v0.4 §21.2).
     Place,
     /// ` root`: an elevated identity (v0.7 §11.5). Never dropped.
@@ -968,6 +1036,17 @@ fn prompt_segments(session: &mut Session, elevated: bool) -> Vec<Segment> {
     // segment, so only what the place adds to it is painted here.
     if let Some(place) = spatial_place(session) {
         segments.push(Segment::new(place, Token::PromptContext, Role::Place));
+    }
+
+    // v0.7 §11.2: a degraded link is exceptional context and reads differently from a live one,
+    // after the path the link and its place spell, in the word v0.4 §35.2's link states give it —
+    // `disconnected` — never a new token (ADR-1227). Asking the connection sends nothing.
+    if link_frame_disconnected(session) {
+        segments.push(Segment::new(
+            " disconnected",
+            Token::Warning,
+            Role::LinkState,
+        ));
     }
 
     // Spec §17.2: an elevated context must be impossible to miss. The kernel's answer, not
@@ -1052,6 +1131,27 @@ fn prompt_segments(session: &mut Session, elevated: bool) -> Vec<Segment> {
     let terminator = if elevated { " # " } else { " > " };
     segments.push(Segment::new(terminator, Token::Dim, Role::Terminator));
     segments
+}
+
+/// Whether the session stands in a link frame whose connection is gone: none was made, or the
+/// agent's link has seen a transport failure or a hang-up (v0.4 §35.2 `disconnected`). The
+/// agentless fallback holds no connection to lose, and reads as connected.
+#[cfg(feature = "remote")]
+fn link_frame_disconnected(session: &Session) -> bool {
+    if session.link_host().is_none() {
+        return false;
+    }
+    match session.remote_link() {
+        None => true,
+        Some(connection) => connection
+            .agent_link()
+            .is_some_and(|link| !link.protocol().is_alive()),
+    }
+}
+
+#[cfg(not(feature = "remote"))]
+fn link_frame_disconnected(_session: &Session) -> bool {
+    false
 }
 
 /// How many cells the prompt may take of a terminal `width` wide: two thirds, so the line being
@@ -1177,7 +1277,7 @@ fn branch_of(git: &std::path::Path) -> Option<String> {
     let directory = if metadata.is_dir() {
         git.to_path_buf()
     } else {
-        let pointer = std::fs::read_to_string(git).ok()?;
+        let pointer = read_small_file(git)?;
         let target = pointer.trim().strip_prefix("gitdir:")?.trim();
         let target = std::path::Path::new(target);
         if target.is_absolute() {
@@ -1186,7 +1286,7 @@ fn branch_of(git: &std::path::Path) -> Option<String> {
             git.parent()?.join(target)
         }
     };
-    let head = std::fs::read_to_string(directory.join("HEAD")).ok()?;
+    let head = read_small_file(&directory.join("HEAD"))?;
     let head = head.trim();
     match head.strip_prefix("ref: refs/heads/") {
         // A detached HEAD is a commit, and forty hex characters in a prompt is a wall: the
@@ -1198,6 +1298,37 @@ fn branch_of(git: &std::path::Path) -> Option<String> {
             .filter(|short| short.len() == 7),
         Some(branch) => (!branch.is_empty()).then(|| branch.to_owned()),
     }
+}
+
+/// The most a checkout file the prompt reads may hold: a `HEAD` or a `gitdir:` pointer is one
+/// short line, and anything larger is not one.
+const CHECKOUT_FILE_LIMIT: u64 = 4096;
+
+/// `path` as text, when it is a regular file of at most [`CHECKOUT_FILE_LIMIT`] bytes.
+///
+/// The prompt reads these before every line, and an untrusted checkout decides what they are: a
+/// FIFO blocked the open and the read for ever, and a `HEAD` that is `/dev/zero` read without end
+/// (T-REV S1, ADR-1226). The file is opened without blocking, its type is checked on the open
+/// descriptor — so nothing can be swapped in between — and the read stops at the limit.
+fn read_small_file(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(nix::libc::O_NONBLOCK);
+    let file = options.open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > CHECKOUT_FILE_LIMIT {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(CHECKOUT_FILE_LIMIT + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (u64::try_from(text.len()).ok()? <= CHECKOUT_FILE_LIMIT).then_some(text)
 }
 
 /// What the current spatial place adds to the link segment already painted (spec v0.4 §21.2).
@@ -1339,6 +1470,26 @@ fn context_snapshot(session: &Session) -> ono_history::ContextSnapshot {
     context
 }
 
+/// Every variable a command's expansion could read — the environment and the session's text
+/// bindings — so history can redact a secret-named one's value wherever expansion put it (v0.7
+/// §32.5, ADR-1207).
+fn expandable_variables(session: &Session) -> Vec<(String, String)> {
+    let environment = session.env().iter().map(|(name, value)| {
+        (
+            name.to_string_lossy().into_owned(),
+            value.to_string_lossy().into_owned(),
+        )
+    });
+    let bindings = session
+        .bindings()
+        .into_iter()
+        .filter_map(|(name, value)| match value {
+            ono_value::Value::String(text) => Some((name, text.to_string())),
+            _ => None,
+        });
+    environment.chain(bindings).collect()
+}
+
 /// The reference, summary and mutation summary of the last result the command retained, if it
 /// retained one (ADR-1194). A summary and counts — never a value (v0.7 §16.5).
 fn with_result(
@@ -1426,6 +1577,7 @@ mod tests {
             adapters: None,
             resolver: None,
             definitions: None,
+            link: super::SharedLink::default(),
         }
     }
 

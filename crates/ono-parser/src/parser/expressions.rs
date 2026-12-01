@@ -14,7 +14,7 @@ use crate::ast::{
 use crate::diagnostic::Diagnostic;
 use crate::lexer::{LexMode, Token, TokenKind};
 
-use super::literals::{current_selector, split_unit};
+use super::literals::{current_selector, reference_out_of_range, split_unit};
 use super::pipelines::ends_stage;
 use super::state::{MAX_DEPTH, Parser};
 
@@ -373,8 +373,13 @@ impl Parser<'_> {
             }
             TokenKind::CurrentValue => {
                 self.bump(LexMode::ExprOperand);
+                let text = token.text(self.source);
+                let Some(selector) = current_selector(text) else {
+                    self.report(reference_out_of_range(token.span, text));
+                    return Expr::Error(token.span);
+                };
                 Expr::CurrentValue(CurrentValue {
-                    selector: current_selector(token.text(self.source)),
+                    selector,
                     span: token.span,
                 })
             }

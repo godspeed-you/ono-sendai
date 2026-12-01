@@ -483,3 +483,116 @@ fn should_show_the_spatial_place_without_colour() {
 fn should_show_the_spatial_place_with_colour() {
     spatial_place(WITH_COLOUR);
 }
+
+/// Every descendant of `pid`, as `/proc` lists children.
+fn descendants(pid: u32) -> Vec<u32> {
+    let mut found = Vec::new();
+    let mut queue = vec![pid];
+    while let Some(parent) = queue.pop() {
+        let Ok(tasks) = std::fs::read_dir(format!("/proc/{parent}/task")) else {
+            continue;
+        };
+        for task in tasks.flatten() {
+            let children =
+                std::fs::read_to_string(task.path().join("children")).unwrap_or_default();
+            for child in children
+                .split_whitespace()
+                .filter_map(|c| c.parse::<u32>().ok())
+            {
+                found.push(child);
+                queue.push(child);
+            }
+        }
+    }
+    found
+}
+
+fn tell_a_dead_link_from_a_live_one(environment: &[(&str, &str)]) {
+    // v0.7 §11.2 (MUST): "degraded link state … MUST receive stronger presentation", in the
+    // vocabulary of the specification that owns it — v0.4 §35.2's link states, `connected` and
+    // `disconnected` (ADR-1227). The far side of a `--transport local` link is an agent this shell
+    // started; killing it is a link whose connection died under its frame.
+    let home = scratch();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], environment);
+    assert!(
+        terminal.wait_for(PATIENCE, |screen| screen
+            .cursor_line()
+            .starts_with("local://")),
+        "a local session names `local`; saw:\n{}",
+        terminal.screen().text()
+    );
+    run(
+        &mut terminal,
+        "link host testbox --transport local",
+        "local://",
+    );
+    run(&mut terminal, "enter link testbox", "testbox");
+    let live = prompt_row(&terminal);
+    assert!(
+        live.starts_with("testbox://") && !live.contains("disconnected"),
+        "a live link reads as the host alone; saw {live:?}"
+    );
+    let agents = descendants(terminal.pid());
+    assert!(!agents.is_empty(), "the link's agent runs under the shell");
+    for agent in agents {
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(i32::try_from(agent).expect("a pid")),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    run(&mut terminal, "", "testbox");
+    let dead = prompt_row(&terminal);
+    assert!(
+        dead.starts_with("testbox disconnected://"),
+        "§11.2: a link whose connection died reads differently from a live one, in v0.4 §35.2's \
+         word; saw {dead:?}"
+    );
+    run(&mut terminal, "leave", "local://");
+    terminal.leave();
+}
+
+#[test]
+fn should_tell_a_dead_link_from_a_live_one_without_colour() {
+    tell_a_dead_link_from_a_live_one(WITHOUT_COLOUR);
+}
+
+#[test]
+fn should_tell_a_dead_link_from_a_live_one_with_colour() {
+    tell_a_dead_link_from_a_live_one(WITH_COLOUR);
+}
+
+#[test]
+fn should_project_the_place_and_no_trail_however_deep_the_walk() {
+    // v0.7 §24.1, §24.3, §10.3 (T-REV N3): the prompt projects the place the session stands in,
+    // as v0.4 §21.2 spells it, and never the trail that led there — a walk three places deep
+    // leaves a prompt no longer than the place itself, inside the budget of ADR-1200.
+    let home = scratch();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], WITHOUT_COLOUR);
+    assert!(terminal.wait_for(PATIENCE, |screen| {
+        screen.cursor_line().starts_with("local://")
+    }));
+    run(&mut terminal, "enter compute", "local/compute://");
+    run(&mut terminal, "enter processes", "://");
+    let deep = prompt_row(&terminal);
+    run(&mut terminal, "home", "local://");
+    run(&mut terminal, "enter compute", "local/compute://");
+    let shallow = prompt_row(&terminal);
+    assert!(
+        deep.starts_with("local/") && !deep.contains("compute/processes/compute"),
+        "the place, as v0.4 spells it; saw {deep:?}"
+    );
+    assert!(
+        !deep.contains(" > local") && deep.matches("://").count() == 1,
+        "one place and no trail of the places before it; saw {deep:?}"
+    );
+    assert!(
+        ono_render::display_width(&deep) <= 100 * 2 / 3,
+        "the prompt stays inside its budget; saw {deep:?}"
+    );
+    assert!(
+        shallow.starts_with("local/compute://"),
+        "coming back by another way shows the same place; saw {shallow:?}"
+    );
+    terminal.leave();
+}

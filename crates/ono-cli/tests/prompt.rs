@@ -85,3 +85,45 @@ fn should_name_the_entered_object_in_the_prompt_instead_of_the_directory() {
     shell.write_all(b"exit\n").expect("input");
     let _ = shell.wait();
 }
+
+#[test]
+fn should_keep_prompting_when_a_checkouts_files_cannot_be_read_without_blocking() {
+    // The prompt reads `.git` and `HEAD` before every line (spec §4.2), and an untrusted tarball
+    // decides what they are. A FIFO where `.git` should be blocked the read for ever — no prompt
+    // came back and typed lines never ran — and a `HEAD` that is `/dev/zero` read without end
+    // (T-REV S1, ADR-1226). Only a small regular file is read; anything else is no checkout.
+    let directory = ono_testkit::scratch_outside_any_checkout();
+    std::fs::create_dir_all(directory.path().join("fifo")).expect("a directory");
+    nix::unistd::mkfifo(
+        &directory.path().join("fifo/.git"),
+        nix::sys::stat::Mode::from_bits_truncate(0o600),
+    )
+    .expect("a FIFO where `.git` should be");
+    std::fs::create_dir_all(directory.path().join("zero/.git")).expect("a `.git` directory");
+    std::os::unix::fs::symlink("/dev/zero", directory.path().join("zero/.git/HEAD"))
+        .expect("a `HEAD` that never ends");
+
+    let mut shell = interactive_shell_in(&directory);
+    let _ = read_until(&mut shell, "> ", Duration::from_secs(10));
+    shell
+        .write_all(b"cd fifo; echo past-the-fifo\n")
+        .expect("input");
+    let fifo = read_until(&mut shell, "past-the-fifo\r\n", Duration::from_secs(10));
+    let fifo = fifo + &read_until(&mut shell, "~/fifo > ", Duration::from_secs(5));
+    assert!(
+        fifo.contains("past-the-fifo\r\n") && fifo.contains("~/fifo > "),
+        "a FIFO named `.git` does not stop the prompt from coming back; saw:\n{fifo}"
+    );
+    shell
+        .write_all(b"cd ../zero; echo past-the-zero\n")
+        .expect("input");
+    let zero = read_until(&mut shell, "past-the-zero\r\n", Duration::from_secs(10));
+    let zero = zero + &read_until(&mut shell, "~/zero > ", Duration::from_secs(5));
+    assert!(
+        zero.contains("past-the-zero\r\n") && zero.contains("~/zero > ") && !zero.contains("git:"),
+        "a `HEAD` that is no regular file is read as no checkout, promptly; saw:\n{zero}"
+    );
+
+    shell.write_all(b"exit\n").expect("input");
+    let _ = shell.wait();
+}

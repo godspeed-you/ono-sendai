@@ -188,11 +188,10 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [t2-interaction-v070 | 2026-12-01] v0.7 issues #231 (prompt and context surface) and #232
-  (bounded completion and guidance), plus the `@N` expiry follow-up of #233 — branch
-  `implementation-v070-interaction`. Files: `crates/ono-editor/`, `crates/ono-cli/src/{repl,complete}.rs`,
-  `crates/ono-command/src/complete.rs`, `crates/ono-cli/src/spatial/complete.rs`,
-  `crates/ono-cli/src/temporal/session.rs`, cases 526–535, ADR-1199 … ADR-1210.
+- [t4-proof-v070 | 2026-12-02] v0.7 issue #239 (the release proof: the verification of the tranche
+  against `docs/ACCEPTANCE.md` §4.13) — branch `implementation-v070-proof`. Everything else of the
+  tranche — #225–#238 and the review remediation of the interaction (#231–#233) and rich (#230,
+  #234–#237) work — is delivered and merged into `implementation-v070-rfix`.
 
 ## What is left, and why
 
@@ -307,6 +306,13 @@ gh issue list --label class-c    # the large ones, a tranche each
   with the same shape (ADR-1236); no census key uses either name today. Exit: `spec-check` refuses
   those two names in `refusals.yaml` `explains`.
 
+**Found by #238 (2026-12-01, `implementation-v070-introspect`).**
+
+- **The core build warns about an unused macro.** `cargo build -p ono-cli --no-default-features`
+  warns `unused macro definition: say` and `unused import: say` (`crates/ono-cli/src/report.rs`,
+  lines 182 and 188) — present before #238, which does not touch the file; clippy runs with
+  `--all-features` and does not see it. Exit: the macro is `cfg`'d to the features that use it.
+
 **Found by the `plugin_concurrency` hang investigation (2026-12-01, `implementation-v070-rich`).**
 
 - **Every `get plugin` hashes every installed package's whole artifact.** `plugin_record`
@@ -360,15 +366,53 @@ did not close:
   refuses to be a pipeline stage (`set env X 1 | to json` → `type.mismatch … cannot be a pipeline
   stage`). Found by #236 while registering `set terminal sane` (`output: "null"`, ADR-1190). Exit:
   the contract says `"null"`, or the builtin answers the action result, with a contract test.
-- **A note after a program's unterminated output starts on the program's line.** An opaque action
-  whose program writes `CHILD-OUT` without a newline is followed by `CHILD-OUTnote: PREPARE …`
-  (`apply`'s Appendix E.4 summary, `change/lifecycle.rs::report_progress`); issue #132 moved the
-  prompt to a fresh line in this case, the reporter's notes were not. Found by #236's progress
-  tests. Exit: the notes start on a fresh line where the cursor is not in the first column.
 - **The sanitiser's shown form is not injective** (F1-SEC N1): a literal `\u{1b}` reads like an
   escaped ESC. Escaping `\` waits until a cell is sanitised once (F1-ARC N1, three to four passes
   today, each allocating); ADR-1169 says why. Exit: sanitise once at `Cell`, then escape the
   backslash before `u{`.
+
+**Left open by the review remediation of #231–#233 (2026-12-01, `implementation-v070-tfix`).**
+T-REV's blocking and should-fix findings are fixed in the commits and ADR-1207 … ADR-1210,
+ADR-1226 … ADR-1235; what they did not close:
+
+- **Process: tests deleted before their ADR existed** (T-REV S17). `44e19cd5` removed three
+  history tests citing ADR-1197, which only `01068de3` added; AGENTS.md §7 asks for the ADR in the
+  same commit. The behaviour they held is covered by `history_pty.rs` and case 540, so nothing is
+  reverted; recorded so the deviation is on the board. Likewise (T-REV N12) `e9fd7139`
+  (`spatial_interactive.rs`) changed assertions under ADR-1200 from `3a7ca22e`, `7468710e` under
+  ADR-1192 from `bde2cc51`, and `c7e74b4f` changed cases 510/517 citing ADRs of `abd2fe47` and
+  `144bfdcd`; `c2bab2f9` also made `support/terminal.rs` `leave()` stop waiting for the shell to
+  exit, which loses a little coverage. Exit: none needed beyond this record.
+- **Completion inside a link frame asks no remote provider** (ADR-1230 decision 3). It offers no
+  value of this machine and says so; asking the far side needs a completion query in the link
+  protocol and a cache keyed by link, bounded and asynchronous (v0.7 §30.3). Exit: an issue for the
+  remote tranche.
+- **Concurrent history writers** (T-REV N8): an entry is appended in two writes
+  (`store.rs` `write_entry`), so two shells can interleave inside one line; trim rewrites share
+  `history.jsonl.new`; `rename` replaces a symlinked history file; an existing 0644 file is not
+  tightened. Exit: one `write_all` per line, a per-process temporary, and a mode check on open.
+- **The retained-result footer goes into a pipe under `--color=always`** (T-REV N10, interactive
+  session with stdout piped; `ono-render/src/terminal.rs` footer decision). Absent under `-c`.
+  Exit: the footer asks whether stdout is a terminal, not whether colour is forced.
+- **A history rewrite drops a known key a later format reshaped** (T-REV N11, `entry.rs` lenient
+  fields) against ADR-1194's "never strips"; and under strict durability the help text implies the
+  failing command did not run, though it already had (`repl.rs` `history_failure`). Exit: keep the
+  raw value of a known key that does not parse; reword the help.
+- **Guidance finds stage boundaries with `rfind(['|', ';', '&'])`** (T-REV N7,
+  `ono-cli/src/guidance.rs`), ignoring quotes: `echo 'a|b' | wh` reads the wrong stage. Exit: the
+  lexer's stage boundary, as completion's `StageContext` uses.
+- **`prompt.path` reads an unknown word as `smart`** with no diagnostic, and the prompt is not
+  refitted on a resize until the next prompt (T-REV N4). Exit: the settings catalogue's enum, and a
+  redraw of the prompt on `Input::Resize` (ADR-1233 now redraws the frame).
+- **Guidance facts are computed on every Tab even with guidance off** (T-REV N6, `repl.rs`
+  `Completer::complete`), and the provider-value cache is keyed by target, not by command. Bounded
+  and correct; a cost only. Exit: compute facts only when the region is drawn.
+- **A poisoned temporal publish lock is never cleared** (T-REV N1): after one panic the prompt shows
+  `[PAST?]` for the session, even in the present (fail-safe); the spatial `standing()` recovers a
+  poisoned lock silently. Exit: clear the poison on the next committed transition.
+- **The prompt's VCS segment is read on every prompt, uncached** (ADR-1226 decision 3): bounded and
+  non-blocking now; a per-directory cache needs an invalidation rule. Exit: only if `xtask perf`
+  shows it.
 
 **Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
 issue's scope, found by the three Phase A audits of `9e754878` (the value-to-terminal path, the

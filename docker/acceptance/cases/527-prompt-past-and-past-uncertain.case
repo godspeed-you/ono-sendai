@@ -3,6 +3,8 @@
 # session's own few seconds are — for as long as the context lasts, never collapsed into `[PAST]`,
 # with and without colour, and gone again at `now` (ADR-1136, ADR-1200). Without colour the marker
 # is the word alone: no theme marker beside it, so the typed line stands right after the prompt.
+# The map opened in that context carries the same marker in its header — the temporal context's,
+# never recomputed into `[PAST]` (ADR-1210).
 case: the prompt keeps [PAST?] distinct and visible for as long as the past lasts
 timeout: 150
 run: |
@@ -10,8 +12,9 @@ run: |
   session() {
     ( sleep 6; printf 'at -2s\r'; sleep 3
       printf 'echo still-in-the-past\r'; sleep 2
+      printf 'map\r'; sleep 4; printf '\033'; sleep 2
       printf 'now\r'; sleep 2; printf 'exit\r' ) \
-      | ONO_TEMPORAL_RECORDING_ENABLED=true script -qfc ono "$1" > /dev/null 2>&1
+      | ONO_TEMPORAL_RECORDING_ENABLED=true script -qfc 'stty rows 30 cols 120 2>/dev/null; ono' "$1" > /dev/null 2>&1
   }
   export TERM=xterm-256color
   NO_COLOR=1 session /tmp/plain.typescript
@@ -20,6 +23,7 @@ run: |
     ts=/tmp/$kind.typescript
     lines "$ts" | grep -q '\[PAST?\] > echo still-in-the-past' && echo "PROVED $kind: [PAST?] stays on the prompt across a command" || { echo "FAILED $kind: marker across a command"; lines "$ts" | grep -a PAST | tail -3; }
     lines "$ts" | grep -o '\[PAST[?]*\]' | grep -qx '\[PAST\]' && echo "FAILED $kind: [PAST?] was shown as [PAST]" || echo "PROVED $kind: [PAST?] is never collapsed into [PAST]"
+    lines "$ts" | grep -a 'Esc close' | grep -q '@[0-9:]* \[PAST?\]' && echo "PROVED $kind: the map header carries [PAST?]" || { echo "FAILED $kind: map header marker"; lines "$ts" | grep -a 'close' | tail -2; }
     lines "$ts" | grep -a 'still-in-the-past' | grep -q '! *\[PAST' && echo "FAILED $kind: a theme marker beside the word" || echo "PROVED $kind: the marker is the word alone"
     lines "$ts" | grep -a '> exit' | tail -1 | grep -q PAST && echo "FAILED $kind: the marker outlived the past" || echo "PROVED $kind: at now the marker is gone"
   done
@@ -28,6 +32,8 @@ stdout-contains: PROVED plain: [PAST?] stays on the prompt across a command
 stdout-contains: PROVED colour: [PAST?] stays on the prompt across a command
 stdout-contains: PROVED plain: [PAST?] is never collapsed into [PAST]
 stdout-contains: PROVED colour: [PAST?] is never collapsed into [PAST]
+stdout-contains: PROVED plain: the map header carries [PAST?]
+stdout-contains: PROVED colour: the map header carries [PAST?]
 stdout-contains: PROVED plain: the marker is the word alone
 stdout-contains: PROVED plain: at now the marker is gone
 stdout-not-contains: FAILED

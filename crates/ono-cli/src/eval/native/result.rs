@@ -529,7 +529,7 @@ pub(super) fn write_result(
 /// The field the values were last ordered by — the user's focus a narrow rich layout keeps
 /// (v0.7 §38.2, §44.2; ADR-1172): the key of a trailing `sort <field>` after which only `where`,
 /// `take` and `skip` ran, which keep both the order and the fields. Anything else gives none.
-fn sort_focus(bound: &[(&'static CommandContract, BoundArguments)]) -> Vec<String> {
+pub(super) fn sort_focus(bound: &[(&'static CommandContract, BoundArguments)]) -> Vec<String> {
     for (contract, arguments) in bound.iter().rev() {
         match contract.id() {
             "ono.data.where" | "ono.data.take" | "ono.data.skip" => {}

@@ -458,6 +458,64 @@ impl Value {
         }
     }
 
+    /// [`map_text`](Self::map_text), telling `rewrite` the name the text stands under: the field
+    /// of a record or the key of a map that holds it, directly or through a list. `None` for text
+    /// no field or key names. A history policy needs the name to see a secret held under one —
+    /// `AWS_SECRET_ACCESS_KEY` — whose text alone matches nothing (ADR-1235).
+    ///
+    /// ```
+    /// use ono_value::{MapValue, Value};
+    /// use std::sync::Arc;
+    ///
+    /// let mut fields = MapValue::new();
+    /// fields.insert("token".into(), Value::string("abc"));
+    /// let held = Value::Map(Arc::new(fields));
+    /// let hidden = held.map_text_named(&|name, _text| {
+    ///     (name == Some("token")).then(|| Arc::from("<redacted>"))
+    /// });
+    /// let Value::Map(map) = hidden else { unreachable!() };
+    /// assert_eq!(map.get("token"), Some(&Value::string("<redacted>")));
+    /// ```
+    #[must_use]
+    pub fn map_text_named(&self, rewrite: &dyn Fn(Option<&str>, &str) -> Option<Arc<str>>) -> Self {
+        self.map_text_under(None, rewrite)
+    }
+
+    /// [`map_text_named`](Self::map_text_named) for a value held under the field `name`.
+    pub(crate) fn map_text_under_field(
+        &self,
+        name: &str,
+        rewrite: &dyn Fn(Option<&str>, &str) -> Option<Arc<str>>,
+    ) -> Self {
+        self.map_text_under(Some(name), rewrite)
+    }
+
+    fn map_text_under(
+        &self,
+        name: Option<&str>,
+        rewrite: &dyn Fn(Option<&str>, &str) -> Option<Arc<str>>,
+    ) -> Self {
+        match self {
+            Value::String(text) => match rewrite(name, text) {
+                Some(replacement) => Value::String(replacement),
+                None => self.clone(),
+            },
+            Value::List(items) => Value::List(
+                items
+                    .iter()
+                    .map(|item| item.map_text_under(name, rewrite))
+                    .collect(),
+            ),
+            Value::Map(map) => Value::Map(Arc::new(
+                map.iter()
+                    .map(|(key, value)| (Arc::from(key), value.map_text_under(Some(key), rewrite)))
+                    .collect(),
+            )),
+            Value::Record(record) => Value::Record(Arc::new(record.map_text_named(rewrite))),
+            other => other.clone(),
+        }
+    }
+
     /// This value with every text leaf rewritten by `rewrite`, wherever it appears.
     ///
     /// `rewrite` answers `None` for text it leaves alone, and the value is returned unchanged

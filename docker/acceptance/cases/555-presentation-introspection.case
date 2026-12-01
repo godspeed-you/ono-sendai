@@ -1,0 +1,54 @@
+# Issue #238, v0.7 §5.8, §39.2, §43.1 (ADR-1266, ADR-1267, ADR-1268): `inspect presentation` shows
+# the session's presentation profile and, for values piped into it, the descriptor source that
+# won, the family that draws them and the width budget at a real terminal; `help` and completion
+# know it from the registry, and no `console` word exists. A trace names the decisions and never a
+# result.
+case: inspect presentation names the profile, the winning source and the width budget
+timeout: 120
+run: |
+  prove() {
+    local id="$1" what="$2" check="$3" out
+    if out=$(eval "$check" 2>&1); then
+      printf 'PROVED %s: %s\n' "$id" "$what"
+    else
+      printf 'FAILED %s: %s\n' "$id" "$what"
+      printf '%s\n' "$out" | head -6 | sed 's/^/        /'
+    fi
+  }
+  export TERM=xterm-256color COLUMNS=100
+  unset NO_COLOR
+  ono -c 'inspect presentation | to json' > /tmp/profile.json 2>&1
+  ono -c 'let n = [1, 2, 3]; $n | inspect presentation | to json' > /tmp/fallback.json 2>&1
+  ono -c 'get process | take 2 | select pid name | inspect presentation | to json' > /tmp/select.json 2>&1
+  ono -c 'inspect presentation | inspect presentation | to json' > /tmp/schema.json 2>&1
+  ono -c 'inspect presentation | inspect presentation --view table | to json' > /tmp/asked.json 2>&1
+  prove i1 "alone it shows the profile, the colour, Unicode and guidance policy and the width" \
+    "grep -q '\"styling\":\"plain\"' /tmp/profile.json && grep -q '\"color_setting\":\"auto\"' /tmp/profile.json && grep -q '\"unicode_setting\":\"auto\"' /tmp/profile.json && grep -q '\"guidance_setting\":true' /tmp/profile.json && grep -q '\"width\":100' /tmp/profile.json"
+  prove i2 "the values' shape wins when nothing else speaks: the fallback (§5.5)" \
+    "grep -q '\"view_source\":\"fallback\"' /tmp/fallback.json && grep -q '\"shape\":\"scalars\"' /tmp/fallback.json"
+  prove i3 "a select is the user's projection of the fields" \
+    "grep -q '\"fields_source\":\"user_projection\"' /tmp/select.json && grep -q '\"fields\":\\[\"pid\",\"name\"\\]' /tmp/select.json"
+  prove i4 "a schema's default view is the schema tier" \
+    "grep -q '\"view_source\":\"schema\"' /tmp/schema.json && grep -q '\"schema_view\":\"record\"' /tmp/schema.json"
+  prove i5 "the user's --view outranks the schema" \
+    "grep -q '\"view_source\":\"user_projection\"' /tmp/asked.json && grep -q '\"requested_view\":\"table\"' /tmp/asked.json"
+  ( sleep 4
+    printf 'let s = [{zqkey: "zq-payload-938"}]; $s\r'; sleep 2
+    printf 'get process | take 3 | inspect presentation | select styling width_tier layout kept dropped_for_tier | to json > /tmp/rich.json\r'; sleep 3
+    printf 'exit\r'; sleep 1 ) | COLUMNS=58 ONO_PRESENTATION_TRACE=/tmp/trace.jsonl script -qfc ono /tmp/i.typescript > /dev/null 2>&1
+  prove i6 "at a 58-column terminal the rich projection's narrow tier drops columns, and says so" \
+    "grep -q '\"styling\":\"rich\"' /tmp/rich.json && grep -q '\"width_tier\":\"narrow\"' /tmp/rich.json && grep -q '\"layout\":\"table\"' /tmp/rich.json && ! grep -q '\"dropped_for_tier\":\\[\\]' /tmp/rich.json"
+  prove i7 "help and completion know it from the registry, and there is no console target" \
+    "ono -c 'help inspect presentation' | grep -q 'ono.presentation/1' && ono --complete 'inspect pres' | grep -q '\"presentation\"' && ! ono --complete 'inspect ' | grep -q console"
+  prove i8 "the trace names the profile and the descriptor, and no value or key of a result" \
+    "grep -q 'presentation.profile_selected' /tmp/trace.jsonl && grep -q 'presentation.descriptor_resolved' /tmp/trace.jsonl && grep -aq zq-payload-938 /tmp/i.typescript && ! grep -q zq /tmp/trace.jsonl"
+exit: 0
+stdout-contains: PROVED i1
+stdout-contains: PROVED i2
+stdout-contains: PROVED i3
+stdout-contains: PROVED i4
+stdout-contains: PROVED i5
+stdout-contains: PROVED i6
+stdout-contains: PROVED i7
+stdout-contains: PROVED i8
+stdout-not-contains: FAILED

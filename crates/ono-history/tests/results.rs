@@ -274,3 +274,55 @@ fn should_never_reuse_a_reference_for_other_data() {
         }
     }
 }
+
+#[test]
+fn should_treat_a_value_held_under_a_secret_named_field_as_sensitive() {
+    // ADR-1235 (T-REV S13), after ADR-1134 and ADR-1193: a secret is also what the history policy
+    // would redact were it assigned on a command line — `AWS_SECRET_ACCESS_KEY=…` — so a value
+    // held under such a field name or map key is sensitive, though its text matches no pattern.
+    let mut fields = ono_value::MapValue::new();
+    fields.insert(
+        "AWS_SECRET_ACCESS_KEY".into(),
+        Value::string("wJalrXUtnFEMI"),
+    );
+    fields.insert("HOME".into(), Value::string("/home/case"));
+    let held = [Value::Map(std::sync::Arc::new(fields))];
+
+    let mut redacting = ResultHistory::new(RetentionLimits::default());
+    let kept = redacting.retain_with(&held, &Policy::default(), SensitiveResults::Redact);
+    let reference = kept.reference().unwrap();
+    assert_eq!(redacting.inspect(reference).secrecy(), Secrecy::Redacted);
+    let values = format!("{:?}", redacting.resolve(reference).unwrap());
+    assert!(
+        !values.contains("wJalrXUtnFEMI") && values.contains("/home/case"),
+        "the secret-named field's value is redacted and nothing else is: {values}"
+    );
+
+    let mut excluding = ResultHistory::new(RetentionLimits::default());
+    let withheld = excluding.retain_with(&held, &Policy::default(), SensitiveResults::Exclude);
+    assert_eq!(
+        excluding.inspect(withheld.reference().unwrap()).secrecy(),
+        Secrecy::Withheld,
+        "§17.4: under the excluding policy the result is not retained"
+    );
+}
+
+#[test]
+fn should_not_call_a_withheld_result_truncated() {
+    // T-REV N9: a result withheld as sensitive was not cut short by a limit; its summary says
+    // what it was — type and count — and its reference says it was withheld, not truncated.
+    let mut excluding = ResultHistory::new(RetentionLimits::default());
+    let withheld = excluding.retain_with(
+        &[Value::string("--password=hunter2")],
+        &Policy::default(),
+        SensitiveResults::Exclude,
+    );
+    let state = excluding.inspect(withheld.reference().unwrap());
+    assert_eq!(state.secrecy(), Secrecy::Withheld);
+    let summary = state.summary().expect("a summary");
+    assert!(
+        !summary.truncated(),
+        "withholding is not truncation: {summary:?}"
+    );
+    assert_eq!(summary.count(), Some(1));
+}

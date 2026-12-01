@@ -62,6 +62,21 @@ pub(super) fn run_native_segment(
         structured = !produces_bytes(contract);
         bound.push((contract, arguments));
     }
+    // `inspect presentation` reports the width budget the sink would draw by, and the sink keeps
+    // the key the stages before it sorted by (ADR-1172): the evaluator hands that focus over, the
+    // way a context frame fills in an argument nobody typed (ADR-0076, ADR-1271).
+    for at in 0..bound.len() {
+        if bound[at].0.id() == crate::introspection::ID {
+            let focus = super::result::sort_focus(&bound[..at]);
+            if !focus.is_empty() {
+                let focus = Value::list(focus.iter().map(|field| Value::string(field)));
+                bound[at].1 = bound[at]
+                    .1
+                    .clone()
+                    .with_option(crate::introspection::FOCUS, focus);
+            }
+        }
+    }
 
     // A head stage that needs bytes reads the shell's own standard input, exactly as a child
     // process would have: spec §12.4's example is `curl … | ono -c 'from json | …'`, and the

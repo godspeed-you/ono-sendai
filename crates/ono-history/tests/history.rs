@@ -457,7 +457,7 @@ fn should_read_every_earlier_history_line_into_a_history_entry() {
     assert_eq!(entries[2].adapters(), ["ono.iproute2.addr".to_owned()]);
     assert_eq!(entries[3].package(), Some("dev.example.echo"));
     for entry in entries {
-        assert!(entry.context().is_none() && entry.result_ref().is_none());
+        assert!(entry.context().is_none() && entry.result_number().is_none());
         assert!(entry.result_summary().is_none() && entry.mutations().is_empty());
     }
 }
@@ -575,7 +575,7 @@ fn should_record_the_context_result_and_mutations_of_a_command() {
     assert_eq!(context.link(), Some("prod-eu-1"));
     assert_eq!(context.place(), Some("prod-eu-1/service/nginx"));
     assert_eq!(context.at(), None, "the present has no historical marker");
-    assert_eq!(entry.result_ref(), Some(reference));
+    assert_eq!(entry.result_number(), Some(reference.number()));
     let summary = entry.result_summary().expect("the result summary");
     assert_eq!((summary.type_name(), summary.count()), ("int", Some(2)));
     assert_eq!(entry.mutations()[0].operation(), "ono.service.restart");
@@ -599,7 +599,7 @@ fn should_keep_an_entry_whose_optional_field_is_corrupt() {
     let entry = &history.entries()[0];
     assert_eq!(entry.command_text(), "ls");
     assert!(entry.result_summary().is_none() && entry.context().is_none());
-    assert!(entry.result_ref().is_none() && entry.mutations().is_empty());
+    assert!(entry.result_number().is_none() && entry.mutations().is_empty());
 }
 
 #[test]
@@ -617,4 +617,204 @@ fn should_count_the_lines_it_could_not_read() {
     let history = history_at(&path);
     assert_eq!(history.entries().len(), 1);
     assert_eq!(history.unreadable(), 2);
+}
+
+/// Every line the file holds, as written — what anyone who can read the file can read.
+fn raw(path: &Path) -> String {
+    std::fs::read_to_string(path).expect("the history file was written")
+}
+
+#[test]
+fn should_redact_every_structured_field_with_the_policy_the_command_text_gets() {
+    // v0.7 §32.5: "Structured history MUST apply the same or stronger secret-handling rules as
+    // legacy command history." The command text was always redacted; the format 2 fields and the
+    // adapter plans beside it must not be the way round that (ADR-1207).
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    let summary: ono_history::ResultSummary =
+        serde_json::from_str(r#"{"type":"API_KEY=hunter9","schema":"x --secret=hunter10"}"#)
+            .expect("a summary as a later build might write it");
+    {
+        let mut history = history_at(&path);
+        history.record(
+            "ps -C --token=hunter5",
+            Path::new("/srv"),
+            Outcome::new(ExitStatus::SUCCESS, Duration::from_millis(3))
+                .adapted_by(
+                    ["ono.procps.ps".to_owned()],
+                    ["ps -o pid,comm -C --token=hunter5".to_owned()],
+                )
+                .with_context(
+                    ono_history::ContextSnapshot::default()
+                        .with_link("db PASSWORD=hunter6")
+                        .with_place("vault/--password=hunter7"),
+                )
+                .with_result(
+                    ono_history::ResultRef::from_number(1).expect("a result number"),
+                    summary,
+                )
+                .with_mutations(vec![ono_history::MutationSummary::new(
+                    "rotate --api-key=hunter8",
+                    1,
+                    1,
+                    0,
+                )]),
+        );
+        history.flush().expect("write");
+    }
+    let written = raw(&path);
+    for secret in [
+        "hunter5", "hunter6", "hunter7", "hunter8", "hunter9", "hunter10",
+    ] {
+        assert!(
+            !written.contains(secret),
+            "§32.5: no field of the entry keeps {secret}: {written}"
+        );
+    }
+    assert!(
+        written.contains("--token=<redacted>"),
+        "the plan keeps its shape and loses only the value: {written}"
+    );
+}
+
+#[test]
+fn should_not_keep_a_value_the_command_redaction_removed_in_a_reshaped_plan() {
+    // An adapter may reshape the argv (`--token hunter5` becomes `-t hunter5`): the value the
+    // command text lost must not survive in the plan under a spelling no pattern names.
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    {
+        let mut history = history_at(&path);
+        history.record(
+            "deploy --token hunter5",
+            Path::new("/srv"),
+            Outcome::new(ExitStatus::SUCCESS, Duration::ZERO).adapted_by(
+                ["ono.example.deploy".to_owned()],
+                ["deploy-tool -t hunter5 --quiet".to_owned()],
+            ),
+        );
+        history.flush().expect("write");
+    }
+    let written = raw(&path);
+    assert!(
+        !written.contains("hunter5"),
+        "§32.5: the redacted value is in no field: {written}"
+    );
+    assert!(
+        written.contains("deploy-tool -t <redacted> --quiet"),
+        "the rest of the plan is kept: {written}"
+    );
+}
+
+#[test]
+fn should_not_keep_the_value_of_a_secret_named_variable_that_expansion_put_in_a_plan() {
+    // `ps -C $env.API_TOKEN` never spells the token in the command text, so legacy history never
+    // held it; the plan holds the argv after expansion, so it must not either (ADR-1207).
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    {
+        let mut history = history_at(&path);
+        history.record(
+            "ps -C $env.API_TOKEN",
+            Path::new("/srv"),
+            Outcome::new(ExitStatus::SUCCESS, Duration::ZERO)
+                .adapted_by(
+                    ["ono.procps.ps".to_owned()],
+                    ["ps -o pid,comm -C hunter11".to_owned()],
+                )
+                .with_variables([
+                    ("API_TOKEN".to_owned(), "hunter11".to_owned()),
+                    ("PATH".to_owned(), "comm".to_owned()),
+                ]),
+        );
+        history.flush().expect("write");
+    }
+    let written = raw(&path);
+    assert!(
+        !written.contains("hunter11"),
+        "§32.5: a secret-named variable's value is in no field: {written}"
+    );
+    assert!(
+        written.contains("ps -o pid,comm -C <redacted>"),
+        "a variable whose name names no secret is not treated as one: {written}"
+    );
+}
+
+#[test]
+fn should_skip_a_line_that_is_not_utf8_and_keep_every_line_after_it() {
+    // v0.7 §42.3, §45.6 (T-REV S12): a line of bytes that are not text costs that line. Reading
+    // stopped at it, so every later entry was invisible — and a trim would then have rewritten the
+    // file without them.
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    let mut bytes = b"{\"id\":\"h1\",\"at\":\"2026-11-30T10:00:00Z\",\"command\":\"echo h1\",\"session\":\"s\"}\n".to_vec();
+    bytes.extend_from_slice(b"\xff\xfe not text\n");
+    bytes.extend_from_slice(
+        b"{\"id\":\"h3\",\"at\":\"2026-11-30T10:00:02Z\",\"command\":\"echo h3\",\"session\":\"s\"}\n",
+    );
+    std::fs::write(&path, bytes).expect("a history file with a line that is not UTF-8");
+    let history = history_at(&path);
+    let commands: Vec<&str> = history
+        .entries()
+        .iter()
+        .map(ono_history::HistoryEntry::command_text)
+        .collect();
+    assert_eq!(
+        commands,
+        ["echo h1", "echo h3"],
+        "the entry after the bad line is read"
+    );
+    assert_eq!(
+        history.unreadable(),
+        1,
+        "the bad line is counted, so the shell can say so"
+    );
+}
+
+#[test]
+fn should_not_resolve_a_persisted_result_reference_in_a_later_session() {
+    // T-REV S14, `ono.history-entry/1`'s `result_ref`: a reference number restarts at 1 in every
+    // session, so "result 3" of yesterday is not this session's result 3. A persisted reference
+    // resolves only for the session that numbered it.
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    let reference = ono_history::ResultRef::from_number(3).expect("a result number");
+    let summary = {
+        let mut results = ono_history::ResultHistory::new(ono_history::RetentionLimits::default());
+        let retained = results.retain(&[ono_value::Value::Int(1)]);
+        results
+            .inspect(retained.reference().expect("numbered"))
+            .summary()
+            .cloned()
+            .expect("a summary")
+    };
+    let earlier = {
+        let mut history = history_at(&path);
+        history.record(
+            "get process",
+            Path::new("/srv"),
+            Outcome::new(ExitStatus::SUCCESS, Duration::ZERO).with_result(reference, summary),
+        );
+        history.flush().expect("write");
+        let entry = &history.entries()[0];
+        assert_eq!(
+            entry.result_ref_in(history.session()),
+            Some(reference),
+            "the session that numbered it resolves it"
+        );
+        history.session().to_owned()
+    };
+    let later = history_at(&path);
+    let entry = &later.entries()[0];
+    assert_ne!(later.session(), earlier, "a new session");
+    assert_eq!(
+        entry.result_ref_in(later.session()),
+        None,
+        "a later session cannot take yesterday's result 3 for its own"
+    );
+    assert_eq!(
+        entry.result_number(),
+        Some(3),
+        "the number is still recorded"
+    );
 }

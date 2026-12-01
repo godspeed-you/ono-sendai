@@ -58,6 +58,7 @@ pub mod expand;
 pub mod explain;
 pub mod guidance;
 pub mod hosts;
+pub mod introspection;
 pub mod invocation;
 #[cfg(feature = "kuang")]
 pub mod kuang_acquire;
@@ -93,6 +94,7 @@ pub mod plugins;
 #[cfg(not(feature = "kuang"))]
 #[path = "absent/plugins.rs"]
 pub mod plugins;
+pub mod presentation;
 pub mod progress;
 pub mod providers;
 #[cfg(feature = "remote")]

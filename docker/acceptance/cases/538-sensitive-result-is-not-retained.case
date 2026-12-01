@@ -1,9 +1,14 @@
 # v0.7 §17.4, §32.5 (ADR-1134, ADR-1193): by default a retained result keeps no secret the history
 # policy names (ADR-0262); with `history.exclude_sensitive_results` on, such a result is not
 # retained at all, the shell says so, and `@-1` fails `result.not_retained` with the reason
-# instead of answering anything.
+# instead of answering anything. And no field of a history entry keeps what the command text lost
+# (ADR-1207): an adapter's plan holds the argv after expansion, and loses the token too. A value
+# held under a secret-named field — `$env | select AWS_SECRET_ACCESS_KEY` — is sensitive though its
+# text matches no pattern (ADR-1235).
 case: a sensitive result is redacted by default and withheld from retention on request
-timeout: 60
+timeout: 90
+env: TERM=xterm
+env: NO_COLOR=1
 stdin: [{"cmd":"psql --password=hunter2"}]
 run: |
   cd "$(mktemp -d)"
@@ -16,9 +21,23 @@ run: |
   grep -q 'result.not_retained' withheld.txt && echo "PROVED @-1 fails result.not_retained"
   # The command's own output shows its result — that is the command — but nothing reuses it.
   if grep -q '^\[.*hunter2' withheld.txt; then echo "FAILED the secret was reused"; cat withheld.txt; fi
+  AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI ono -c 'set config history.exclude_sensitive_results = true; $env | select AWS_SECRET_ACCESS_KEY; @-1 | to json' > named.txt 2>&1
+  grep -q 'withheld this result' named.txt && grep -q 'result.not_retained' named.txt && echo "PROVED a value under a secret-named field is withheld"
+  export XDG_STATE_HOME="$PWD/state" API_TOKEN=hunter6
+  {
+    sleep 2
+    printf 'ps -C --token=hunter5\n'; sleep 1
+    printf 'ps -C $env.API_TOKEN\n';  sleep 1
+    printf 'exit\n';                  sleep 1
+  } | script --quiet --return --command 'stty rows 30 cols 100 2>/dev/null; ono' /dev/null > typed.txt 2>&1
+  grep -q '"plans"' state/ono/history.jsonl && echo "PROVED the adapter plans were recorded"
+  grep -q 'hunter[56]' state/ono/history.jsonl || echo "PROVED no history field keeps the secret"
 exit: 0
 stdout-contains: PROVED redacted by default
 stdout-contains: PROVED the reuse of a withheld result fails
 stdout-contains: PROVED the shell said it withheld the result
 stdout-contains: PROVED @-1 fails result.not_retained
+stdout-contains: PROVED a value under a secret-named field is withheld
+stdout-contains: PROVED the adapter plans were recorded
+stdout-contains: PROVED no history field keeps the secret
 stdout-not-contains: FAILED

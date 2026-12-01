@@ -2285,6 +2285,12 @@ pub struct KeystrokeLatency {
     /// Keystrokes that asked for, narrowed, stepped through or dismissed guidance, each with its
     /// frame drawn.
     pub guidance: Vec<f64>,
+    /// Each line as the editor held it when the script finished typing it: the script's own text
+    /// when the measurement typed what it says it typed (ADR-1234).
+    pub typed: Vec<String>,
+    /// How many asks were answered with a provider's values — positions only a provider can
+    /// complete, such as a user name (ADR-1234).
+    pub value_asks: usize,
 }
 
 impl KeystrokeLatency {
@@ -2316,20 +2322,28 @@ impl KeystrokeLatency {
             )
         };
         format!(
-            "{}\n{}",
+            "{}\n{}\n  {}",
             line("editor.edit_update", &self.edits),
-            line("editor.guidance_update", &self.guidance)
+            line("editor.guidance_update", &self.guidance),
+            KEYSTROKE_EXCLUDES
         )
     }
 }
 
 /// The lines typed, each as a person would: character by character, asking for guidance where a
 /// person would, narrowing it, stepping through it and dismissing it.
-const KEYSTROKE_SCRIPT: &[&str] = &[
+pub const KEYSTROKE_SCRIPT: &[&str] = &[
     "get process | where cpu > 10 | sort memory desc | take 5",
     "get service | where state == running | select name state",
     "get socket | where local_port < 1024 | count",
+    // `root` is a position only a provider answers: the users of this machine (ADR-0252).
+    "get user root | select name uid",
 ];
+
+/// What the keystroke figures leave out, said in the report beside them (ADR-1234).
+const KEYSTROKE_EXCLUDES: &str = "excludes: writing the frame to a terminal and the terminal's \
+     echo, and a provider read slower than the soft completion budget, which answers pending and \
+     is measured by the first-completion figure (ADR-0498)";
 
 /// Measures §30.2's keystroke path in this process: the line editor the shell installs, with the
 /// completer the shell installs, typing its fixed script of pipelines `rounds` times and drawing
@@ -2356,6 +2370,8 @@ pub fn measure_keystrokes(rounds: usize) -> KeystrokeLatency {
     let mut latency = KeystrokeLatency {
         edits: Vec::new(),
         guidance: Vec::new(),
+        typed: Vec::new(),
+        value_asks: 0,
     };
     let mut press = |editor: &mut Editor, key: KeyPress, guidance: bool| {
         let started = std::time::Instant::now();
@@ -2368,6 +2384,8 @@ pub fn measure_keystrokes(rounds: usize) -> KeystrokeLatency {
             latency.edits.push(elapsed);
         }
     };
+    let mut typed = Vec::new();
+    let mut value_asks = 0;
     for _ in 0..rounds {
         for line in KEYSTROKE_SCRIPT {
             for (at, character) in line.char_indices() {
@@ -2377,14 +2395,26 @@ pub fn measure_keystrokes(rounds: usize) -> KeystrokeLatency {
                 if word_start && at > 4 {
                     press(&mut editor, KeyPress::key(KeyCode::Tab), true);
                     press(&mut editor, KeyPress::key(KeyCode::Tab), true);
+                    let asked = editor.frame(100, presentation, &theme);
+                    if editor.guidance_visible()
+                        && asked.lines.iter().any(|row| row.contains("  value"))
+                    {
+                        value_asks += 1;
+                    }
                     press(&mut editor, KeyPress::key(KeyCode::Tab), true);
                     press(&mut editor, KeyPress::key(KeyCode::Esc), true);
+                    // What a Tab inserted is put back to what was typed, outside the timing, so
+                    // the next character continues the script's word rather than a candidate.
+                    editor.set_line(line[..at + character.len_utf8()].to_owned());
                 }
             }
+            typed.push(editor.line().to_owned());
             press(&mut editor, KeyPress::ctrl('a'), false);
             press(&mut editor, KeyPress::ctrl('e'), false);
             press(&mut editor, KeyPress::ctrl('u'), false);
         }
     }
+    latency.typed = typed;
+    latency.value_asks = value_asks;
     latency
 }

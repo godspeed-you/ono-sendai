@@ -1815,7 +1815,7 @@ const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 /// call in its body through which value text reaches the stream — or, where the boundary is empty,
 /// why no value text does (ADR-1150, ADR-1155). A function missing here, or one that stops making
 /// its call, is a render path around the sanitiser.
-const TERMINAL_WRITERS: [(&str, &str, &str); 39] = [
+const TERMINAL_WRITERS: [(&str, &str, &str); 40] = [
     // The notes and notices of the shell (ADR-0015 T1).
     ("crates/ono-cli/src/report.rs", "note", "sanitise("),
     ("crates/ono-cli/src/report.rs", "notice", "sanitise("),
@@ -1916,6 +1916,13 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 39] = [
     // The terminal modes put back after a program had the terminal: fixed control sequences,
     // no value text (ADR-1189).
     ("crates/ono-cli/src/terminal.rs", "write_modes", ""),
+    // A row of blanks and a carriage return that put standard error on a fresh line after a
+    // program's unterminated output: no value text.
+    (
+        "crates/ono-cli/src/terminal.rs",
+        "start_stderr_on_a_fresh_line",
+        "",
+    ),
     // A shell ended by a signal switches off the modes the editor's and the views' guards hold:
     // fixed control sequences, no value text (ADR-1145).
     ("crates/ono-cli/src/shutdown.rs", "on_termination", ""),
@@ -2843,4 +2850,58 @@ fn should_report_a_second_view_tree_in_a_mutated_copy() {
         "crates/ono-cli/src/widgets.rs",
     );
     assert_reports(&second_view_trees(tree.path()), "`enum Widget`");
+}
+
+// --- #238: no syntax for presentation ------------------------------------------------------------
+
+/// The SHA-256 of `docs/contracts/grammar.ebnf` as v0.6.6 released it — the grammar v0.7 began from.
+/// A change to the grammar updates this digest in the commit of the ADR that justifies it (v0.7
+/// §39.3, ADR-1269).
+const GRAMMAR_DIGEST: &str = "7cfdfb4d8d032f037577d5bbe972df567b2943aa92fea773efef1ed81a4382ff";
+
+/// The keyword lists of `docs/contracts/language.yaml` as v0.6.6 released them.
+const KEYWORDS: [&str; 4] = [
+    "  statement: [let, fn, alias, if, else, for, while, match, try, catch, return, break, continue, use]",
+    "  expression: [and, or, not, in]",
+    "  literal: [true, false, null]",
+    "    words: [elif, until]",
+];
+
+#[test]
+fn should_find_the_grammar_unchanged_by_presentation() {
+    // v0.7 §39.3: "An ADR is required before adding new language syntax solely to express
+    // presentation that existing `select`, `inspect`, serializer or view operations can already
+    // represent." The tranche adds none (ADR-1269): the grammar is v0.6.6's byte for byte, the
+    // keywords are v0.6.6's, and no `console` word appears in either.
+    use sha2::{Digest, Sha256};
+    let root = repo();
+    let grammar = std::fs::read(root.join("docs/contracts/grammar.ebnf")).expect("the grammar");
+    let digest: String = Sha256::digest(&grammar)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(
+        digest, GRAMMAR_DIGEST,
+        "docs/contracts/grammar.ebnf changed: §39.3 wants an ADR first, and this digest moves in \
+         that ADR's commit"
+    );
+    let language = read("docs/contracts/language.yaml");
+    for keywords in KEYWORDS {
+        assert!(
+            language.lines().any(|line| line == keywords),
+            "language.yaml's keywords changed: `{keywords}` is gone"
+        );
+    }
+    for (name, text) in [
+        (
+            "grammar.ebnf",
+            String::from_utf8_lossy(&grammar).into_owned(),
+        ),
+        ("language.yaml", language),
+    ] {
+        assert!(
+            !text.to_lowercase().contains("console"),
+            "{name} names a console (v0.7 §1.3, §39.2)"
+        );
+    }
 }

@@ -3479,6 +3479,37 @@ inspect limits
 inspect limits limits.materialize_bytes
 ```
 
+### `inspect presentation`
+
+Show the session's presentation profile and, for values piped in, how they are drawn and which source decided.
+
+| | |
+|---|---|
+| id | `ono.presentation.inspect` |
+| stability | stable |
+| phase | D |
+| input | `null | any` |
+| output | `ono.presentation/1` |
+| privilege | none |
+| arguments | parsed in words mode (ADR-0009) |
+| streaming | no |
+
+**Options**
+
+| name | type | meaning |
+|---|---|---|
+| `--view` | `string` | Describe the values as if the user had asked for this built-in view — `table`, `list`, `record`, `tree`, `raw` or `hex` — the user's projection of §5.5. |
+
+**Note.** Metadata only (v0.7 §43.1, §5.8): it reads the session's terminal profile and the descriptor the renderer compiles, changes neither, and nothing reads its answer back. Alone it shows the profile — styling, the destinations, terminal size and capabilities, colour, Unicode, guidance and progress policy. Given values through the pipeline it adds, for the session's standard output, the descriptor's inputs and which precedence source won the view and the fields (user projection, command hint, schema, fallback), the family that draws them, the width-budget decisions — the columns kept, those the width tier or the width dropped and those cut — and the renderer fallback a real rendering of them took. No `console` namespace and no new syntax (v0.7 §39.2, §39.3; ADR-1269).
+
+**Examples**
+
+```text
+inspect presentation
+get process | take 3 | inspect presentation
+get process | select pid name | inspect presentation --view list
+```
+
 ### `leave context`
 
 Pop the active context.

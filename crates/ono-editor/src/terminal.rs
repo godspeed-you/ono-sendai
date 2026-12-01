@@ -79,6 +79,8 @@ pub enum Input {
     Key(KeyPress),
     /// Text the terminal says was pasted rather than typed.
     Paste(String),
+    /// The terminal changed size: the frame is drawn again for the size it is now (ADR-1233).
+    Resize,
 }
 
 /// Blocks until the terminal reports a key the editor can use, or a bracketed paste.
@@ -95,9 +97,24 @@ pub fn read_input() -> io::Result<Input> {
                 }
             }
             Event::Paste(text) => return Ok(Input::Paste(text)),
+            Event::Resize(columns, rows) => {
+                trace_resize(columns.into(), rows.into());
+                return Ok(Input::Resize);
+            }
             _ => {}
         }
     }
+}
+
+/// v0.7 §34.2's `presentation.resize`: the size the terminal now reports (ADR-1268).
+fn trace_resize(columns: u64, rows: u64) {
+    ono_core::trace::event(
+        "presentation.resize",
+        &[
+            ("columns", ono_core::trace::Field::Count(columns)),
+            ("rows", ono_core::trace::Field::Count(rows)),
+        ],
+    );
 }
 
 /// Bracketed paste, switched off again when this value is dropped (v0.7 §20.5, ADR-1145).
@@ -262,6 +279,7 @@ pub fn read_event_timeout(patience: std::time::Duration) -> io::Result<Option<Te
                 }
             }
             Event::Resize(columns, rows) => {
+                trace_resize(columns.into(), rows.into());
                 return Ok(Some(TerminalEvent::Resize(columns as usize, rows as usize)));
             }
             _ => {}

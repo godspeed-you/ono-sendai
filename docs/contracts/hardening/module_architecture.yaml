@@ -157,6 +157,10 @@ composition_root:
     # Laying them out is `ono-editor`'s; the facts are registry metadata, not domain logic.
     - guidance.rs
     - hosts.rs
+    # `inspect presentation` (v0.7 §5.8, §39.2, ADR-1266): the session's published terminal
+    # profile and the sink's decisions about piped values, in one record. The profile, the
+    # descriptor and the width budget are `ono-render`'s; this reads them and decides nothing.
+    - introspection.rs
     - invocation.rs
     - kuang_acquire.rs
     - kuang_catalog.rs
@@ -176,6 +180,11 @@ composition_root:
     - plugin_provider.rs
     - plugin_registry.rs
     - plugins.rs
+    # The presentation decisions in words, and the trace of them (v0.7 §34, ADR-1268): which
+    # profile, capabilities, descriptor, view and fallback the session's renderers chose, said
+    # with the closed vocabularies of `ono-render`. The decisions are `ono-render`'s; the file
+    # they are traced to is `ono-core::trace`'s.
+    - presentation.rs
     # The transient progress line of a foreground operation (v0.7 §18.3, ADR-1186): where and
     # how often the counts an operation reports are drawn. The counts are the executor's own
     # loops (`ono-change-executor`), the line is `ono-render`'s `Progress` node.

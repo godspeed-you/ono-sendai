@@ -50,7 +50,8 @@ pub struct Scope {
     current: Option<Value>,
     /// What each `@-N` the stage names resolved to: the result, or why there is none (ADR-1192).
     previous: BTreeMap<u32, Result<Value, ErrorValue>>,
-    items: Vec<Value>,
+    /// What each `@N` the stage names resolved to: the item, or why there is none (ADR-1208).
+    items: BTreeMap<u32, Result<Value, ErrorValue>>,
     pipelines: BTreeMap<Span, Value>,
     directory: Option<std::sync::Arc<std::path::Path>>,
 }
@@ -97,7 +98,16 @@ impl Scope {
     /// Records the items of the current result, so `@3` names one (spec §6.4).
     #[must_use]
     pub fn with_items(mut self, items: impl IntoIterator<Item = Value>) -> Self {
-        self.items = items.into_iter().collect();
+        self.items = (1..).zip(items.into_iter().map(Ok)).collect();
+        self
+    }
+
+    /// Records what `@index` resolved to: item `index` of the current result, or the error that
+    /// says why there is none — the result expired, or it has no such item (v0.7 §17.3, §45.7,
+    /// ADR-1199, ADR-1208).
+    #[must_use]
+    pub fn with_item_result(mut self, index: u32, result: Result<Value, ErrorValue>) -> Self {
+        self.items.insert(index, result);
         self
     }
 
@@ -156,8 +166,7 @@ impl Scope {
     /// Item `index` of the current result, numbered from one as `@1` is.
     #[must_use]
     pub fn item(&self, index: u32) -> Option<&Value> {
-        let index = usize::try_from(index).ok()?.checked_sub(1)?;
-        self.items.get(index)
+        self.items.get(&index)?.as_ref().ok()
     }
 }
 
@@ -252,7 +261,17 @@ pub fn evaluate(expression: &Expr, current: &Value, scope: &Scope) -> Result<Val
                      (v0.2 §20.2); nothing was retained for this one to reach",
                 )),
             },
-            CurrentSelector::Item(index) => Ok(scope.item(index).cloned().unwrap_or_default()),
+            // As `@-N`: an item that does not answer fails with its own error, never as `null`
+            // (v0.7 §17.3, §45.7, ADR-1208).
+            CurrentSelector::Item(index) => match scope.items.get(&index) {
+                Some(Ok(value)) => Ok(value.clone()),
+                Some(Err(error)) => Err(error.clone()),
+                None => Err(ErrorValue::new(
+                    ErrorCode::ResolveTargetNotFound,
+                    format!("`@{index}` names no item of a result reachable here"),
+                )
+                .with_help("`@N` names item N of the current result (spec §6.4)")),
+            },
         },
         // Spec §10.3: within a pipeline predicate the current record exposes its fields directly.
         Expr::Path(path) => current.follow(&[FieldStep::required(&path.name)]),
@@ -504,51 +523,70 @@ fn collect_pipelines<'a>(expression: &'a Expr, found: &mut Vec<&'a ParenValue>) 
 #[must_use]
 pub fn previous_references(expression: &Expr) -> Vec<u32> {
     let mut found = Vec::new();
-    collect_previous(expression, &mut found);
+    collect_current(expression, &mut found, &|selector| match selector {
+        CurrentSelector::Previous(back) => Some(back),
+        _ => None,
+    });
     found
 }
 
-fn collect_previous(expression: &Expr, found: &mut Vec<u32>) {
+/// Every `@N` item reference `expression` names, each once, so the evaluator can resolve exactly
+/// those against the current result before the stage runs (ADR-1208).
+#[must_use]
+pub fn item_references(expression: &Expr) -> Vec<u32> {
+    let mut found = Vec::new();
+    collect_current(expression, &mut found, &|selector| match selector {
+        CurrentSelector::Item(index) => Some(index),
+        _ => None,
+    });
+    found
+}
+
+fn collect_current(
+    expression: &Expr,
+    found: &mut Vec<u32>,
+    wanted: &dyn Fn(CurrentSelector) -> Option<u32>,
+) {
     match expression {
         Expr::CurrentValue(reference) => {
-            if let CurrentSelector::Previous(back) = reference.selector
-                && !found.contains(&back)
+            if let Some(number) = wanted(reference.selector)
+                && !found.contains(&number)
             {
-                found.push(back);
+                found.push(number);
             }
         }
         Expr::Paren(inner) => {
             if let Some(expression) = inner.expression() {
-                collect_previous(expression, found);
+                collect_current(expression, found, wanted);
             }
         }
-        Expr::Unary(unary) => collect_previous(&unary.operand, found),
+        Expr::Unary(unary) => collect_current(&unary.operand, found, wanted),
         Expr::Binary(binary) => {
-            collect_previous(&binary.lhs, found);
-            collect_previous(&binary.rhs, found);
+            collect_current(&binary.lhs, found, wanted);
+            collect_current(&binary.rhs, found, wanted);
         }
-        Expr::Field(access) => collect_previous(&access.base, found),
+        Expr::Field(access) => collect_current(&access.base, found, wanted),
         Expr::Index(index) => {
-            collect_previous(&index.base, found);
-            collect_previous(&index.index, found);
+            collect_current(&index.base, found, wanted);
+            collect_current(&index.index, found, wanted);
         }
         Expr::List(list) => list
             .items
             .iter()
-            .for_each(|item| collect_previous(item, found)),
+            .for_each(|item| collect_current(item, found, wanted)),
         Expr::Record(record) => record
             .fields
             .iter()
-            .for_each(|field| collect_previous(&field.value, found)),
+            .for_each(|field| collect_current(&field.value, found, wanted)),
         Expr::Call(call) => {
-            collect_previous(&call.callee, found);
+            collect_current(&call.callee, found, wanted);
             call.arguments
                 .iter()
-                .for_each(|argument| collect_previous(argument, found));
+                .for_each(|argument| collect_current(argument, found, wanted));
         }
         Expr::Str(literal) => literal.parts.iter().for_each(|part| {
             if let StrPart::Expr(inner) = part {
-                collect_previous(inner, found);
+                collect_current(inner, found, wanted);
             }
         }),
         Expr::Number(_)

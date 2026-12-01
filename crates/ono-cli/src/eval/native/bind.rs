@@ -87,6 +87,25 @@ pub(super) fn stage_scope(
         let resolved = session.resolve_previous(back).map(Value::List);
         scope = scope.with_previous_result(back, resolved);
     }
+    // `@N` is item N of the current result in a stage as at the head of a pipeline
+    // (`language.yaml`, ADR-1199): each one the stage names is resolved here to the item, to the
+    // result's expiry error, or to the item's absence — never left to read `null` (ADR-1208).
+    let mut items: Vec<u32> = Vec::new();
+    for (_, arguments) in bound {
+        for (_, binding) in arguments.selectors().iter().chain(arguments.options()) {
+            for expression in binding.expressions() {
+                for index in ono_command::item_references(expression) {
+                    if !items.contains(&index) {
+                        items.push(index);
+                    }
+                }
+            }
+        }
+    }
+    for index in items {
+        let resolved = crate::eval::expression::current_item(session, index, &format!("@{index}"));
+        scope = scope.with_item_result(index, resolved);
+    }
     for (name, value) in session.bindings() {
         // `each { … }` binds the item it iterates as `@` (spec §19.4, ADR-0071 §1). Inside the
         // block that is the current value, not merely a variable spelled `@`, or the

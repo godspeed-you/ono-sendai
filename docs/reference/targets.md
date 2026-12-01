@@ -57,6 +57,7 @@ The nouns of spec §8 — the resources a verb acts on. `schema` names the objec
 | `context` | system | `—` | E | An entry on the context stack. |
 | `config` | system | `ono.config-setting/1` | A | A resolved configuration setting with its provenance. |
 | `terminal` | system | `—` | H | The session's own terminal, whose modes `set terminal sane` puts back. |
+| `presentation` | system | `ono.presentation/1` | D | How the session's output is drawn — its terminal profile and, for given values, the presentation decisions. |
 | `limits` | system | `ono.limit/1` | A | An effective runtime resource limit. |
 | `repo` | development | `—` | planned | A source repository. |
 | `branch` | development | `—` | planned | A branch within a repository. |

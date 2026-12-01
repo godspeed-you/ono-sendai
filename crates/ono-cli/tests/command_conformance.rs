@@ -8,7 +8,7 @@
 //! cannot run here is either skipped by its contracts or exempted in
 //! `docs/contracts/conformance/command_examples.yaml`, with the reason.
 //!
-//! 135 examples run; 244 are not run, each for the reason listed at the end of this file.
+//! 138 examples run; 244 are not run, each for the reason listed at the end of this file.
 //! 50 of the examples that run may produce no value in a fresh environment, each with the reason it carries; every other one must produce at least one.
 //! 5 of the examples that run meet a fixture the harness provides instead of the host's own system, each with the reason it carries.
 //!
@@ -1013,6 +1013,45 @@ fn should_produce_what_ono_limits_inspect_declares_when_example_2_runs() {
         command: "ono.limits.inspect",
         example: "inspect limits limits.materialize_bytes",
         output: "stream<ono.limit/1>",
+        may_be_empty: None,
+        fixture: None,
+    });
+}
+
+/// `inspect presentation`
+#[rustfmt::skip]
+#[test]
+fn should_produce_what_ono_presentation_inspect_declares_when_example_1_runs() {
+    harness::assert_example_conforms(&harness::ExampleCase {
+        command: "ono.presentation.inspect",
+        example: "inspect presentation",
+        output: "ono.presentation/1",
+        may_be_empty: None,
+        fixture: None,
+    });
+}
+
+/// `get process | take 3 | inspect presentation`
+#[rustfmt::skip]
+#[test]
+fn should_produce_what_ono_presentation_inspect_declares_when_example_2_runs() {
+    harness::assert_example_conforms(&harness::ExampleCase {
+        command: "ono.presentation.inspect",
+        example: "get process | take 3 | inspect presentation",
+        output: "ono.presentation/1",
+        may_be_empty: None,
+        fixture: None,
+    });
+}
+
+/// `get process | select pid name | inspect presentation --view list`
+#[rustfmt::skip]
+#[test]
+fn should_produce_what_ono_presentation_inspect_declares_when_example_3_runs() {
+    harness::assert_example_conforms(&harness::ExampleCase {
+        command: "ono.presentation.inspect",
+        example: "get process | select pid name | inspect presentation --view list",
+        output: "ono.presentation/1",
         may_be_empty: None,
         fixture: None,
     });

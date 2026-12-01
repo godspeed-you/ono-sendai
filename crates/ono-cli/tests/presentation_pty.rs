@@ -12,6 +12,8 @@
 )]
 
 mod support;
+#[path = "support/terminal.rs"]
+mod terminal;
 
 use std::time::{Duration, Instant};
 
@@ -891,5 +893,127 @@ fn should_open_no_full_screen_map_at_a_dumb_terminal_even_when_asked() {
     assert!(
         seen.contains("+- COMPUTE"),
         "the text map is drawn instead: {seen:?}"
+    );
+}
+
+#[test]
+fn should_trace_completion_guidance_and_resize_at_a_terminal() {
+    // v0.7 §34.2: the guidance and completion requests and a resize are traced where they happen —
+    // at the line editor — with counts and sizes, never a candidate, the line or a result (§34.3,
+    // ADR-1268).
+    let dir = scratch();
+    let trace = dir.path().join("trace.jsonl");
+    let trace_path = trace.display().to_string();
+    let mut terminal = terminal::Terminal::start(
+        dir.path(),
+        30,
+        100,
+        &[],
+        &[
+            ("ONO_PRESENTATION_TRACE", trace_path.as_str()),
+            ("NO_COLOR", "1"),
+        ],
+    );
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .cursor_line()
+            .ends_with('>')),
+        "the shell reaches a prompt; saw:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("let zqsecret = [{zqkey: \"zq-payload\"}]; $zqsecret\r");
+    assert!(
+        terminal.wait_text("zq-payload", Duration::from_secs(20)),
+        "the result was drawn: {}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("get process | where cp\t");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\t");
+    terminal.settle(Duration::from_millis(300));
+    terminal.resize(24, 70);
+    terminal.settle(Duration::from_millis(500));
+    terminal.send("\u{3}");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("exit\r");
+    terminal.settle(Duration::from_millis(500));
+
+    let text = std::fs::read_to_string(&trace).expect("the trace was written");
+    let events: Vec<serde_yaml_ng::Value> = text
+        .lines()
+        .map(|line| serde_yaml_ng::from_str(line).expect("one JSON object per line"))
+        .collect();
+    let named = |name: &str| {
+        events
+            .iter()
+            .filter(|event| event["event"] == name)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let completions = named("presentation.completion_request");
+    assert!(
+        completions
+            .iter()
+            .any(|event| event["candidates"].as_u64().is_some_and(|count| count > 0)),
+        "Tab asked the completer, and the trace counts its candidates: {text}"
+    );
+    assert!(
+        !named("presentation.guidance_request").is_empty(),
+        "the second Tab showed the guidance region: {text}"
+    );
+    let resizes = named("presentation.resize");
+    assert!(
+        resizes
+            .iter()
+            .any(|event| event["columns"] == 70 && event["rows"] == 24),
+        "the resize is traced with the new size: {text}"
+    );
+    assert!(
+        !text.contains("zq") && !text.contains("cpu") && !text.contains("where"),
+        "neither a result, a candidate nor the line reaches the trace: {text}"
+    );
+}
+
+#[test]
+fn should_report_the_columns_a_sorted_rich_table_keeps() {
+    // ADR-1172, ADR-1271: the key of a trailing `sort` is the user's focus, which a narrow rich
+    // table keeps after identity and safety state. `inspect presentation` reports the width budget
+    // the drawing uses, so it sees that focus too: at 58 columns both keep `memory`.
+    let dir = scratch();
+    let environment = [
+        ("TERM", "xterm-256color"),
+        ("COLUMNS", "58"),
+        ("NO_COLOR", "1"),
+    ];
+    let mut drawn = at_a_terminal(
+        dir.path(),
+        &["--no-config", "-c", "get process | take 3 | sort memory"],
+        &environment,
+    );
+    let drawn = everything(&mut drawn);
+    assert!(
+        drawn.contains("MEMORY"),
+        "the narrow rich table keeps the sort key: {drawn:?}"
+    );
+    let mut reported = at_a_terminal(
+        dir.path(),
+        &[
+            "--no-config",
+            "-c",
+            "get process | take 3 | sort memory | inspect presentation | select kept dropped_for_tier | to json",
+        ],
+        &environment,
+    );
+    let reported = everything(&mut reported);
+    let kept = reported
+        .split("\"kept\":")
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        kept.contains("\"memory\""),
+        "the report keeps what the drawing keeps: {reported:?}"
     );
 }

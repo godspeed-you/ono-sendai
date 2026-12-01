@@ -605,6 +605,11 @@ fn should_show_every_value_of_a_running_native_job_once_when_it_is_foregrounded_
 
 /// Sends Ctrl-C until `done` holds, reading what the terminal says meanwhile.
 ///
+/// The caller starts only once the line running `fg` has answered — `foregrounding-0` came back.
+/// Its echo is no such proof: a line typed before the shell is back at its prompt is held, and
+/// echoed, by the terminal's own line discipline, and a Ctrl-C arriving then discards it with the
+/// rest of the input queue, so `fg` never runs and every later Ctrl-C only clears the prompt.
+///
 /// A Ctrl-C reaches `fg` only once the line running it has begun — one typed a moment earlier
 /// belongs to nothing and is dropped by the line as it starts (ADR-0782). The test cannot see
 /// that moment, so it repeats the keystroke until the outcome it waits for has happened; a Ctrl-C
@@ -654,9 +659,9 @@ fn should_end_a_foregrounded_native_job_with_ctrl_c_and_show_what_it_had() {
         std::thread::sleep(Duration::from_millis(20));
     }
     shell
-        .write_all(b"fg %1\n")
+        .write_all(b"echo \"foregrounding-$?\"; fg %1\n")
         .expect("the terminal accepts input");
-    let mut seen = read_until(&mut shell, "fg %1", Duration::from_secs(20));
+    let mut seen = read_until(&mut shell, "foregrounding-0", Duration::from_secs(20));
     let shown = interrupt_until(&mut shell, &mut seen, |seen: &str| {
         seen.split_once("fg %1")
             .is_some_and(|(_, after)| after.contains("value-before"))
@@ -786,9 +791,9 @@ fn should_return_the_jobs_own_status_when_it_ends_on_the_ctrl_c_with_one_of_its_
         std::thread::sleep(Duration::from_millis(20));
     }
     shell
-        .write_all(b"fg %1\n")
+        .write_all(b"echo \"foregrounding-$?\"; fg %1\n")
         .expect("the terminal accepts input");
-    let mut seen = read_until(&mut shell, "fg %1", Duration::from_secs(20));
+    let mut seen = read_until(&mut shell, "foregrounding-0", Duration::from_secs(20));
     let ended = interrupt_until(&mut shell, &mut seen, |_: &str| exited.exists());
     assert!(ended, "the program answered Ctrl-C; saw:\n{seen}");
     shell
@@ -810,6 +815,81 @@ fn should_return_the_jobs_own_status_when_it_ends_on_the_ctrl_c_with_one_of_its_
     assert_eq!(
         reported, "3",
         "`fg` returned the job's own status; saw:\n{seen}"
+    );
+
+    shell
+        .write_all(b"exit 0\n")
+        .expect("the terminal accepts input");
+    let _ = shell.wait_timeout(Duration::from_secs(20));
+}
+
+#[test]
+fn should_draw_nothing_at_an_idle_prompt_after_ctrl_c_ended_a_foregrounded_job() {
+    // The prompt that comes back after Ctrl-C ended a foregrounded job is drawn once and then
+    // waits: with nothing typed, the editor writes nothing — no repaint, no busy loop.
+    let home = scratch();
+    let started = home.path().join("jobs/started");
+    std::fs::create_dir_all(home.path().join("jobs")).expect("the directory");
+    let mut shell = support::interactive_shell_in(&home);
+    read_until(&mut shell, ">", Duration::from_secs(10));
+
+    shell
+        .write_all(
+            format!(
+                "fn busy() {{ sh -c ': > {started}; while :; do sleep 0.1; done' }}\n\
+                 busy &\n",
+                started = started.display()
+            )
+            .as_bytes(),
+        )
+        .expect("the terminal accepts input");
+    read_until(&mut shell, "[%1]", Duration::from_secs(10));
+    let deadline = Instant::now() + BUDGET;
+    while !started.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    shell
+        .write_all(b"echo \"foregrounding-$?\"; fg %1\n")
+        .expect("the terminal accepts input");
+    let mut seen = read_until(&mut shell, "foregrounding-0", Duration::from_secs(20));
+    // The prompt is back once `fg` has returned.
+    let ended = interrupt_until(&mut shell, &mut seen, |seen: &str| {
+        seen.split_once("foregrounding-0")
+            .is_some_and(|(_, after)| after.contains("local://"))
+    });
+    assert!(ended, "Ctrl-C ended the foregrounded job; saw:\n{seen}");
+    // Every Ctrl-C typed so far is behind this line, so the prompt after its answer has no
+    // input left to answer.
+    shell
+        .write_all(b"echo \"after-fg-$?\"\n")
+        .expect("the terminal accepts input");
+    seen.push_str(&read_until(
+        &mut shell,
+        "after-fg-130",
+        Duration::from_secs(20),
+    ));
+    let prompts = |seen: &str| {
+        seen.split_once("after-fg-130")
+            .map_or(0, |(_, after)| after.matches("local://").count())
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while prompts(&seen) == 0 && Instant::now() < deadline {
+        seen.push_str(&read_until(
+            &mut shell,
+            "local://",
+            Duration::from_millis(300),
+        ));
+    }
+    assert_eq!(prompts(&seen), 1, "the prompt came back; saw:\n{seen}");
+    seen.push_str(&read_until(
+        &mut shell,
+        "\u{0}never",
+        Duration::from_secs(1),
+    ));
+    assert_eq!(
+        prompts(&seen),
+        1,
+        "an idle prompt is drawn once and not again without input; saw:\n{seen}"
     );
 
     shell

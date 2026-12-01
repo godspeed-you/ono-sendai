@@ -261,6 +261,27 @@ impl RecordValue {
         }
     }
 
+    /// [`map_text`](Self::map_text), telling `rewrite` the field each text stands under
+    /// (ADR-1235). See [`Value::map_text_named`].
+    #[must_use]
+    pub fn map_text_named(&self, rewrite: &dyn Fn(Option<&str>, &str) -> Option<Arc<str>>) -> Self {
+        Self {
+            schema: Arc::clone(&self.schema),
+            fields: self
+                .fields
+                .iter()
+                .zip(self.schema.fields())
+                .map(|(value, field)| value.map_text_under_field(field.name(), rewrite))
+                .collect(),
+            extra: self
+                .extra
+                .iter()
+                .map(|(key, value)| (Arc::from(key), value.map_text_under_field(key, rewrite)))
+                .collect(),
+            provenance: self.provenance.clone(),
+        }
+    }
+
     /// The identity fields and their values (spec §27.3).
     ///
     /// Which fields those are can depend on the record: a schema may declare a fallback for the

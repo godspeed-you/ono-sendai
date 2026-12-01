@@ -75,8 +75,12 @@ fn implementations(session: &mut Session) -> Result<&'static CommandTable, Error
     // §47 names the settings. They are read here, once, because this is the only point where the
     // shell's resolved configuration and the process-wide spatial state (§29.2) meet.
     crate::spatial::configure_from(session.settings());
-    #[cfg_attr(not(feature = "spatial"), allow(unused_mut))]
     let mut built = ono_command::builtin_commands_for(registry()?, session.providers());
+    // `inspect presentation` reads the session's published terminal profile, which no library
+    // crate can see; presentation is core, so every build carries it (ADR-1266).
+    built.register(std::sync::Arc::new(
+        crate::introspection::InspectPresentation,
+    ));
     // The commands of v0.4, v0.5 and v0.6 are the shell's own to dispatch; a core build leaves
     // those tiers out, and their commands are refused before they resolve (ADR-0910).
     #[cfg(feature = "spatial")]

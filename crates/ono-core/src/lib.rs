@@ -9,7 +9,9 @@
 //! - [`ExitStatus`] — the exit-status contract of ADR-0008;
 //! - [`diagnostic!`] — a line of commentary on standard error that cannot kill the writer;
 //! - [`complete::Candidate`] — the completion candidate the registries produce and the line
-//!   editor shows, shared because neither may depend on the other (ADR-1201).
+//!   editor shows, shared because neither may depend on the other (ADR-1201);
+//! - [`trace`] — the presentation trace of v0.7 §34, off unless `ONO_PRESENTATION_TRACE` names a
+//!   file, and unable to carry a value (ADR-1268).
 
 #![forbid(unsafe_code)]
 
@@ -19,6 +21,7 @@ mod diagnostic;
 mod error;
 mod exit;
 mod span;
+pub mod trace;
 
 pub use error::{ErrorCode, ErrorKind};
 pub use exit::ExitStatus;

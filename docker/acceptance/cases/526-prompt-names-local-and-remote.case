@@ -2,7 +2,9 @@
 # operation in its text — with colour and without — and the full identity is one ordinary
 # inspection away, as the inherited semantic record rather than the prompt's spelling of it
 # (§3.8, ADR-1136, ADR-1200). The link is `--transport local` (ADR-0037): offline and
-# unprivileged, and the hard case, because the far side is this very machine.
+# unprivileged, and the hard case, because the far side is this very machine. When the link's
+# agent dies under its frame, the prompt says so in v0.4 §35.2's word — `testbox disconnected://`
+# — rather than reading like a live link (§11.2, ADR-1227). The container holds no other agent.
 case: the prompt names local and a linked host apart, with and without colour
 timeout: 150
 run: |
@@ -11,6 +13,8 @@ run: |
     ( sleep 4; printf 'link host testbox --transport local\r'; sleep 3
       printf 'enter link testbox\r'; sleep 3
       printf 'get context | to json\r'; sleep 2
+      for agent in $(pgrep -x ono); do grep -qa -- '--agent' "/proc/$agent/cmdline" && kill -KILL "$agent"; done; sleep 1
+      printf 'echo after-the-agent\r'; sleep 2
       printf 'leave\r'; sleep 2; printf 'exit\r' ) | script -qfc ono "$1" > /dev/null 2>&1
   }
   export TERM=xterm-256color
@@ -22,6 +26,8 @@ run: |
     lines "$ts" | grep -q '^testbox://' && echo "PROVED $kind: the linked host takes local's place in the text" || echo "FAILED $kind: linked prompt"
     lines "$ts" | grep '^testbox://' | grep -q 'local' && echo "FAILED $kind: the linked prompt still says local" || echo "PROVED $kind: the linked prompt does not say local"
     lines "$ts" | grep -q '"kind":"link".*"identity":"testbox"' && echo "PROVED $kind: get context names the link and its identity" || echo "FAILED $kind: get context"
+    lines "$ts" | grep -q 'testbox disconnected://' && echo "PROVED $kind: a dead link reads disconnected" || { echo "FAILED $kind: dead link"; lines "$ts" | grep -a '^testbox' | tail -3; }
+    lines "$ts" | grep '^testbox' | grep 'get context' | grep -q -v 'disconnected' && echo "PROVED $kind: a live link reads as the host alone" || echo "FAILED $kind: live link"
   done
   grep -q $'\e\[[0-9;]*m' /tmp/colour.typescript && echo "PROVED colour was drawn where it was allowed" || echo "FAILED no colour where it was allowed"
   grep -q $'\e\[[0-9;]*m' /tmp/plain.typescript && echo "FAILED colour under NO_COLOR" || echo "PROVED no colour under NO_COLOR"
@@ -30,5 +36,7 @@ stdout-contains: PROVED plain: the linked host takes local's place in the text
 stdout-contains: PROVED colour: the linked host takes local's place in the text
 stdout-contains: PROVED plain: get context names the link and its identity
 stdout-contains: PROVED colour: get context names the link and its identity
+stdout-contains: PROVED plain: a dead link reads disconnected
+stdout-contains: PROVED colour: a dead link reads disconnected
 stdout-contains: PROVED no colour under NO_COLOR
 stdout-not-contains: FAILED

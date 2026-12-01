@@ -1,0 +1,39 @@
+# Issue #238, v0.7 §5.8, §27.3, §43.1 (ADR-1266): presentation introspection never corrupts machine
+# output. Its record, redirected to a file from a capable terminal — or piped with colour forced —
+# carries no escape byte, and asking changes nothing that runs after it.
+case: inspect presentation redirected or piped writes no escape byte and changes nothing
+timeout: 90
+run: |
+  prove() {
+    local id="$1" what="$2" check="$3" out
+    if out=$(eval "$check" 2>&1); then
+      printf 'PROVED %s: %s\n' "$id" "$what"
+    else
+      printf 'FAILED %s: %s\n' "$id" "$what"
+      printf '%s\n' "$out" | head -6 | sed 's/^/        /'
+    fi
+  }
+  export TERM=xterm-256color
+  unset NO_COLOR
+  ( sleep 4
+    printf 'get process | take 2 | inspect presentation > /tmp/from-terminal.txt\r'; sleep 3
+    printf 'exit\r'; sleep 1 ) | script -qfc ono /tmp/r.typescript > /dev/null 2>&1
+  ono --color=always -c 'inspect presentation > /tmp/forced.txt'
+  ono -c 'get process | take 2 | inspect presentation' > /tmp/piped.txt 2>&1
+  ono -c 'let n = [1, 2, 3]; $n' > /tmp/without.txt 2>&1
+  ono -c 'let n = [1, 2, 3]; $n | inspect presentation | to json > /dev/null; $n' > /tmp/with.txt 2>&1
+  prove c1 "redirected from a capable terminal, the record has no escape byte" \
+    "grep -q view_source /tmp/from-terminal.txt && ! grep -aq \$'\e' /tmp/from-terminal.txt"
+  prove c2 "the record says the terminal it describes is rich, in plain words" \
+    "grep -q 'styling *rich' /tmp/from-terminal.txt"
+  prove c3 "into a file with colour forced, still no escape byte" \
+    "grep -q styling /tmp/forced.txt && ! grep -aq \$'\e' /tmp/forced.txt"
+  prove c4 "into a pipe, no escape byte" "grep -q view_source /tmp/piped.txt && ! grep -aq \$'\e' /tmp/piped.txt"
+  prove c5 "asking changes nothing that runs after it (§43.1)" "cmp /tmp/with.txt /tmp/without.txt"
+exit: 0
+stdout-contains: PROVED c1
+stdout-contains: PROVED c2
+stdout-contains: PROVED c3
+stdout-contains: PROVED c4
+stdout-contains: PROVED c5
+stdout-not-contains: FAILED
