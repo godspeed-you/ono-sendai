@@ -298,10 +298,6 @@ gh issue list --label class-c    # the large ones, a tranche each
 The F1-ARC and F1-SEC findings fixed there are in the commits and ADR-1163 … ADR-1170; what they
 did not close:
 
-- **`spatial.map.mode = fullscreen` still opens the alternate screen at `TERM=dumb`.** ADR-1144
-  decision 4 kept it as an explicit v0.4 request; v0.7 §4.8 is a MUST and ADR-1165 lets a dumb
-  terminal win over every `render.*` override, not this one. Exit: the map's own mode refused or
-  ignored at a dumb terminal, with a PTY test that sees no `ESC[?1049h`.
 - **`fg` of a live job at a terminal whose output may not be repainted shows nothing until the
   job ends.** ADR-1166 appends a foreground stream's frames; `context_jobs::attach` still only
   repaints where the cursor may move. Exit: the same appended frames, with a PTY test (#236).

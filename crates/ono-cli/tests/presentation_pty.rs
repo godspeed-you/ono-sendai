@@ -830,3 +830,35 @@ fn should_keep_committed_output_and_the_prompt_across_a_resize() {
         "the prompt after the resize runs what is typed: {seen:?}"
     );
 }
+
+#[test]
+fn should_open_no_full_screen_map_at_a_dumb_terminal_even_when_asked() {
+    // v0.7 §4.8 is a MUST: "For TERM=dumb, Ono MUST use a plain, line-oriented presentation and
+    // MUST NOT emit color or cursor movement." `spatial.map.mode = fullscreen` asks for the
+    // full-screen map; a dumb terminal cannot be driven, so it gets §23.2's text map, which every
+    // terminal has (ADR-1176, superseding ADR-1144 decision 4's override for this case).
+    let dir = scratch();
+    // The spatial settings are read when the session starts (§47), so the configuration says it.
+    dir.write(
+        "ono/config.ono",
+        "set config spatial.map.mode = fullscreen\n",
+    );
+    let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "dumb")]);
+    let prompt = support::read_until(&mut shell, "> ", Duration::from_secs(30));
+    shell.write_all(b"map\n").expect("input");
+    let shown = support::read_until(&mut shell, "more not drawn", Duration::from_secs(60));
+    shell.write_all(b"exit\n").expect("input");
+    let seen = format!("{prompt}{shown}{}", everything(&mut shell));
+    assert!(
+        !seen.contains("\u{1b}[?1049h"),
+        "a dumb terminal was switched to the alternate screen: {seen:?}"
+    );
+    assert!(
+        !seen.contains('\u{1b}'),
+        "a dumb terminal received an escape sequence: {seen:?}"
+    );
+    assert!(
+        seen.contains("+- COMPUTE"),
+        "the text map is drawn instead: {seen:?}"
+    );
+}
