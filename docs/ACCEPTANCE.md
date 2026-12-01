@@ -4288,9 +4288,9 @@ Conventions this subsection relies on:
       eviction records no result payload by default (§34.1–§34.3, #238) —
       `crates/ono-cli/tests/presentation_introspection.rs::should_trace_no_result_payload_by_default`,
       `crates/ono-cli/tests/presentation_pty.rs::should_trace_completion_guidance_and_resize_at_a_terminal`.
-- [ ] **No presentation syntax without an ADR.** The grammar gains no syntax for presentation that
+- [x] **No presentation syntax without an ADR.** The grammar gains no syntax for presentation that
       `select`, `inspect`, a serializer or `view` can already express (§39.3, #238) —
-      xtask/tests/presentation_evidence.rs::should_find_the_grammar_unchanged_by_presentation.
+      `xtask/tests/presentation_evidence.rs::should_find_the_grammar_unchanged_by_presentation`.
 
 #### 4.13.14 The required test matrix (§47)
 

@@ -2682,3 +2682,57 @@ fn should_use_the_protocols_sanitiser_only_to_store_text() {
         found.join("\n")
     );
 }
+
+// --- #238: no syntax for presentation ------------------------------------------------------------
+
+/// The SHA-256 of `docs/contracts/grammar.ebnf` as v0.6.6 released it — the grammar v0.7 began from.
+/// A change to the grammar updates this digest in the commit of the ADR that justifies it (v0.7
+/// §39.3, ADR-1269).
+const GRAMMAR_DIGEST: &str = "7cfdfb4d8d032f037577d5bbe972df567b2943aa92fea773efef1ed81a4382ff";
+
+/// The keyword lists of `docs/contracts/language.yaml` as v0.6.6 released them.
+const KEYWORDS: [&str; 4] = [
+    "  statement: [let, fn, alias, if, else, for, while, match, try, catch, return, break, continue, use]",
+    "  expression: [and, or, not, in]",
+    "  literal: [true, false, null]",
+    "    words: [elif, until]",
+];
+
+#[test]
+fn should_find_the_grammar_unchanged_by_presentation() {
+    // v0.7 §39.3: "An ADR is required before adding new language syntax solely to express
+    // presentation that existing `select`, `inspect`, serializer or view operations can already
+    // represent." The tranche adds none (ADR-1269): the grammar is v0.6.6's byte for byte, the
+    // keywords are v0.6.6's, and no `console` word appears in either.
+    use sha2::{Digest, Sha256};
+    let root = repo();
+    let grammar = std::fs::read(root.join("docs/contracts/grammar.ebnf")).expect("the grammar");
+    let digest: String = Sha256::digest(&grammar)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(
+        digest, GRAMMAR_DIGEST,
+        "docs/contracts/grammar.ebnf changed: §39.3 wants an ADR first, and this digest moves in \
+         that ADR's commit"
+    );
+    let language = read("docs/contracts/language.yaml");
+    for keywords in KEYWORDS {
+        assert!(
+            language.lines().any(|line| line == keywords),
+            "language.yaml's keywords changed: `{keywords}` is gone"
+        );
+    }
+    for (name, text) in [
+        (
+            "grammar.ebnf",
+            String::from_utf8_lossy(&grammar).into_owned(),
+        ),
+        ("language.yaml", language),
+    ] {
+        assert!(
+            !text.to_lowercase().contains("console"),
+            "{name} names a console (v0.7 §1.3, §39.2)"
+        );
+    }
+}
