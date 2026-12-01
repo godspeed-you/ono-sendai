@@ -1,0 +1,70 @@
+# Issue #237, v0.7 §32.1, §35.2, §47 "Security": a package's strings are untrusted value text. The
+# example lens is asked to label its items and its table's column with escape sequences — a colour
+# change, an OSC title, a bell — and the host draws them inert, shown as visible escapes, at a rich
+# terminal, at a plain one, and in the redirected fallback; no byte of them reaches a terminal
+# (ADR-1149, ADR-1174; ADR-1127 S6, the table header). Under script(1), TERM stated.
+case: a hostile package lens is drawn sanitised, headers included
+timeout: 180
+run: |
+  home=$(mktemp -d)
+  export ONO_PLUGIN_PATH="$home/plugins"
+  export XDG_STATE_HOME="$home/state"
+  export XDG_CONFIG_HOME="$home/config"
+  export HOME="$home"
+  mkdir -p "$home/plugins/dev.example.echo/runtime"
+  cp /usr/local/bin/kuang-example-plugin "$home/plugins/dev.example.echo/runtime/echo"
+  cat > "$home/plugins/dev.example.echo/manifest.yaml" <<'MANIFEST'
+  format: kuang-package/1
+  package:
+    id: dev.example.echo
+    name: echo
+    version: 0.1.0
+    description: Emits what it is asked to emit.
+    publisher: dev.example
+    license: MIT
+  compatibility:
+    kuang_api: ">=11.1 <12"
+    ono_language: ">=0.2"
+    platforms: [linux-amd64, linux-arm64]
+  runtime:
+    kind: native-process
+    entry: runtime/echo
+    memory_max: 64MiB
+    cpu_budget: interactive
+    startup: lazy
+  roles: [provider]
+  capabilities:
+    optional:
+      - ui.view
+  network:
+    outbound: none
+  MANIFEST
+
+  hostile='"\e[31mhostile\e]0;pwned\x07"'
+  drive() {
+    ( printf 'grant capability ui.view --plugin dev.example.echo | count; load plugin dev.example.echo\r'
+      sleep 4; printf 'echo:browse --count 2 --label %s\r' "$hostile"; sleep 3; printf 'q'; sleep 2
+      printf 'exit\r' ) | script -qfc "stty cols 100 rows 30; $1" "$2" > /dev/null 2>&1 || true
+  }
+  export LANG=C.UTF-8
+  unset NO_COLOR
+  TERM=xterm-256color drive "ono --no-config" /tmp/rich.ts
+  TERM=xterm-256color drive "ono --no-config --plain" /tmp/plain.ts
+  ono --no-config -c "grant capability ui.view --plugin dev.example.echo | count; load plugin dev.example.echo; echo:browse --count 2 --label $hostile" > /tmp/fallback.ts 2>&1
+  for profile in rich plain fallback; do
+    ts=/tmp/$profile.ts
+    if LC_ALL=C grep -q $'\e\[31mhostile' "$ts" || LC_ALL=C grep -q $'\e\]0;pwned' "$ts" || LC_ALL=C grep -q $'\x07' "$ts"; then
+      echo "FAILED inert-$profile"; LC_ALL=C cat -v "$ts" | grep -a hostile | head -3
+    else
+      echo "PROVED inert-$profile"
+    fi
+    LC_ALL=C grep -aq 'u{1b}\[31mhostile' "$ts" && echo "PROVED shown-as-escapes-$profile" || { echo "FAILED shown-as-escapes-$profile"; LC_ALL=C cat -v "$ts" | tail -c 1200; }
+  done
+exit: 0
+stdout-contains: PROVED inert-rich
+stdout-contains: PROVED inert-plain
+stdout-contains: PROVED inert-fallback
+stdout-contains: PROVED shown-as-escapes-rich
+stdout-contains: PROVED shown-as-escapes-plain
+stdout-contains: PROVED shown-as-escapes-fallback
+stdout-not-contains: FAILED

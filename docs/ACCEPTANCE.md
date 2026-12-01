@@ -3802,11 +3802,11 @@ Conventions this subsection relies on:
       ADR-1127 appendix part c is migrated onto the descriptor and the host view tree, or
       legitimised by the ADR of the increment that keeps it (§48.2 exit criterion, #226) —
       `xtask/tests/presentation_evidence.rs::should_find_no_ad_hoc_column_layout_outside_the_renderer`.
-- [ ] **One host view tree.** `ono-render`'s host node enum carries the fourteen KUANG/11 component
+- [x] **One host view tree.** `ono-render`'s host node enum carries the fourteen KUANG/11 component
       names plus host-only `List`, `Notice` and `Progress`; ordinary results and plugin lenses
       render through it, and the KUANG/11 JSON is parsed into it rather than interpreted beside it
-      (ADR-1130, §7.1–§7.3, #227) — crates/ono-render/tests/view_tree.rs::should_render_every_contract_component_and_every_host_form,
-      crates/ono-cli/tests/kuang_views.rs::should_parse_a_package_tree_into_the_host_tree.
+      (ADR-1130, §7.1–§7.3, #227) — `crates/ono-render/tests/view_tree.rs::should_render_every_contract_component_and_every_host_form`,
+      `crates/ono-cli/tests/kuang_views.rs::should_parse_a_package_tree_into_the_host_tree`.
 - [x] **A table is a projection, a tree is semantic.** Table rows reference the underlying values,
       so drill-down acts on the value rather than on the cells; tree indentation appears only where
       the value has a hierarchy (§7.5, §7.7, #227) — `crates/ono-render/tests/view_tree.rs::should_keep_the_value_behind_each_table_row`,
@@ -4206,18 +4206,18 @@ Conventions this subsection relies on:
 
 #### 4.13.12 KUANG/11 lenses (§35; #237)
 
-- [ ] **The example plugin lens renders host-owned in every profile.** The existing example lens
+- [x] **The example plugin lens renders host-owned in every profile.** The existing example lens
       renders through the host view tree under rich, plain and no-colour policies, with its
       lifecycle unchanged (§35.1, §35.2, #237) —
-      crates/ono-cli/tests/kuang_views.rs::should_render_the_example_lens_in_every_profile,
-      case 553-plugin-lens-rich-plain-no-colour.
-- [ ] **Plugin strings are untrusted value text.** A plugin tree whose labels, keys and values
+      `crates/ono-cli/tests/kuang_views.rs::should_render_the_example_lens_in_every_profile`,
+      case `553-plugin-lens-rich-plain-no-colour`.
+- [x] **Plugin strings are untrusted value text.** A plugin tree whose labels, keys and values
       carry control sequences renders sanitised, headers included (§32.1, §35.2, #237) —
-      crates/ono-cli/tests/kuang_views.rs::should_render_a_hostile_plugin_tree_sanitised,
-      case 554-hostile-plugin-lens.
-- [ ] **No new plugin UI surface.** The KUANG/11 contract files gain no component, message or
+      `crates/ono-cli/tests/kuang_views.rs::should_render_a_hostile_plugin_tree_sanitised`,
+      case `554-hostile-plugin-lens`.
+- [x] **No new plugin UI surface.** The KUANG/11 contract files gain no component, message or
       capability for v0.7, and any clarification is recorded by ADR (§35.3, §36.8, ADR-1130, #237)
-      — xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged.
+      — `xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged`.
 
 #### 4.13.13 Presentation introspection and tracing (§5.8, §34, §39.2–§39.3; #238)
 
@@ -4284,9 +4284,9 @@ Conventions this subsection relies on:
 - [ ] **§47 Security.** "embedded CSI/OSC/control chars, hostile labels/filenames": fixtures in
       every profile and the fuzz target (#229) — crates/ono-cli/tests/presentation_security.rs,
       case `508-hostile-filenames-stay-inert`.
-- [ ] **§47 Plugin regression.** "existing constrained KUANG/11 lens still host-rendered safely":
+- [x] **§47 Plugin regression.** "existing constrained KUANG/11 lens still host-rendered safely":
       the example lens in every profile and a hostile one (#237) —
-      crates/ono-cli/tests/kuang_views.rs, case 553-plugin-lens-rich-plain-no-colour.
+      `crates/ono-cli/tests/kuang_views.rs`, case `553-plugin-lens-rich-plain-no-colour`.
 
 #### 4.13.15 Performance (§30, §46.7)
 
@@ -4424,7 +4424,7 @@ Conventions this subsection relies on:
       case 544-plan-risk-and-partial-protection.
 - [ ] **§49 item 7.** "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11
       lenses remain valid" (#230, #233, #236, #237) — case `524-selection-is-unchanged`,
-      case `536-result-reference-survives-the-next-command`, case 553-plugin-lens-rich-plain-no-colour.
+      case `536-result-reference-survives-the-next-command`, case `553-plugin-lens-rich-plain-no-colour`.
 - [ ] **§49 item 8.** "terminal differences degrade gracefully and safely" (#228, #229) —
       case `504-capabilities-from-the-session-environment`, case `508-hostile-filenames-stay-inert`.
 - [ ] **§49 item 9.** "future Deck Mode can compose these existing contracts rather than forcing a
@@ -4444,9 +4444,9 @@ Conventions this subsection relies on:
 - [ ] **§50 Value wrapper.** Rejected: "a new semantic-value wrapper around existing `Value` solely
       for UI": renderers take `Value` (#226, #239) —
       xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§50 Second tree.** Rejected: "a new public render/widget tree beside the v0.2 constrained
+- [x] **§50 Second tree.** Rejected: "a new public render/widget tree beside the v0.2 constrained
       view tree" (#227, #237) —
-      xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged.
+      `xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged`.
 - [x] **§50 Duplicated registries.** Rejected: "duplicated schema/command registries for
       presentation" (#226) —
       `xtask/tests/presentation_evidence.rs::should_find_no_presentation_table_outside_the_schema_contract`.
@@ -4469,8 +4469,8 @@ Conventions this subsection relies on:
 - [ ] **§50 Temporal semantics.** Rejected: "redefinition of v0.5 observations/gaps/coverage":
       the temporal contracts are unchanged by the tranche (#231, #235) —
       `xtask/tests/temporal_contracts.rs`.
-- [ ] **§50 Plugin ABI.** Rejected: "a second plugin widget ABI beside KUANG/11's inherited view
-      protocol" (#237) — xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged.
+- [x] **§50 Plugin ABI.** Rejected: "a second plugin widget ABI beside KUANG/11's inherited view
+      protocol" (#237) — `xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged`.
 - [x] **§50 Theme DSL.** Rejected: "a second theme DSL": themes stay ADR-0332's `[tokens]` files
       (#230) — `crates/ono-render/tests/theme.rs::should_load_every_new_token_from_the_one_theme_format`.
 - [ ] **§50 Dashboard.** Rejected: "a dashboard language" (#239) —

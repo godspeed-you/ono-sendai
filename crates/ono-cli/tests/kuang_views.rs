@@ -355,7 +355,7 @@ fn lowest_row_addressed(seen: &str) -> usize {
 }
 
 #[test]
-fn should_bound_transient_regions_by_the_terminal_height() {
+fn should_draw_every_frame_of_a_view_within_the_terminal_height() {
     // v0.7 §9.5, §47 "Height": a transient region never takes more rows than the terminal has.
     // The package's view is the full-screen region a session can open here; at 10, 24 and 50
     // rows, with sixty items to show, no frame addresses a row past the last one, and the
@@ -430,4 +430,30 @@ fn should_bound_transient_regions_by_the_terminal_height() {
             "{rows} rows: the selection is on screen:\n{view:?}"
         );
     }
+}
+
+#[test]
+fn should_parse_a_package_tree_into_the_host_tree() {
+    // ADR-1130, ADR-1174: the KUANG/11 JSON is parsed into the one host view tree rather than
+    // interpreted beside it — every contract component becomes the node of the same name, and a
+    // package can never produce one of the host-only forms.
+    let trees = [
+        json!({"component": "Text", "text": "t"}),
+        json!({"component": "Table", "columns": ["a"], "rows": [["1"]]}),
+        json!({"component": "Tree", "root": {"label": "r"}}),
+        json!({"component": "Graph", "nodes": ["a"], "edges": []}),
+        json!({"component": "KeyValue", "pairs": [["k", "v"]]}),
+        json!({"component": "LogStream", "lines": ["l"]}),
+        json!({"component": "Sparkline", "values": [1, 2]}),
+        json!({"component": "Gauge", "value": 1}),
+        json!({"component": "Tabs", "tabs": [{"title": "t", "body": {"component": "Text", "text": "b"}}]}),
+        json!({"component": "Split", "panes": [{"component": "Text", "text": "p"}]}),
+        json!({"component": "CommandPalette", "query": "q", "items": ["i"]}),
+        json!({"component": "ObjectPicker", "items": ["i"]}),
+        json!({"component": "StatusLine", "text": "s"}),
+        json!({"component": "Timeline", "events": [{"at": "1", "label": "e"}]}),
+    ];
+    let parsed: Vec<&str> = trees.iter().map(|tree| node(tree).component()).collect();
+    assert_eq!(parsed, ono_render::CONTRACT_COMPONENTS);
+    assert!(trees.iter().all(|tree| !node(tree).is_host_only()));
 }
