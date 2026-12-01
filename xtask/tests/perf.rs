@@ -1518,3 +1518,30 @@ fn should_report_edit_and_guidance_latency() {
     }
     println!("{report}");
 }
+
+#[test]
+fn should_type_the_script_it_measures_and_ask_where_providers_answer() {
+    // T-REV S9, ADR-1234: the figures are only the keystroke path's if the lines typed are the
+    // lines the script says — a Tab that inserted a candidate mid-word made `sort memoryemory` —
+    // if the asks include positions only a provider can answer, and if the report says what the
+    // figure leaves out.
+    let latency = xtask::perf::measure_keystrokes(1);
+    assert_eq!(
+        latency.typed,
+        xtask::perf::KEYSTROKE_SCRIPT
+            .iter()
+            .map(|line| (*line).to_owned())
+            .collect::<Vec<_>>(),
+        "every line was typed as the script writes it"
+    );
+    assert!(
+        latency.value_asks > 0,
+        "guidance was asked where a provider's values answer, {} times",
+        latency.value_asks
+    );
+    let report = latency.report();
+    assert!(
+        report.contains("excludes") && report.contains("terminal"),
+        "the report states what the figure excludes:\n{report}"
+    );
+}
