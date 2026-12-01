@@ -249,7 +249,7 @@ pub const CATALOGUE: &[SettingSpec] = &[
     SettingSpec {
         key: "render.density",
         ty: SettingType::String,
-        description: "Reserved (v0.7 §9.4, §28.2; ADR-1170): `normal` or `compact`, typed, layered and shown by `get config`; no view reads it yet — the rich renderer and guidance will (#230, #232).",
+        description: "How much a rich terminal puts on one screen (v0.7 §9.4, §28.2; ADR-1175): `normal`, or `compact`, which shows a rich table's compact field set — identity, safety state and the best-ranked fields, four at most — at any width. Plain output, pipes and files are not affected.",
         default: DefaultValue::Str("normal"),
         range: None,
     },
@@ -263,7 +263,7 @@ pub const CATALOGUE: &[SettingSpec] = &[
     SettingSpec {
         key: "render.reduced_motion",
         ty: SettingType::Bool,
-        description: "Reserved (v0.7 §29.3; ADR-1170): typed, layered and shown by `get config`; nothing that animates reads it yet (#230, #236). `spatial.reduced_motion` is the setting in effect for the spatial views.",
+        description: "Reserved (v0.7 §29.3; ADR-1170, ADR-1175): typed, layered and shown by `get config`; the rich renderer animates nothing, and the progress display that will read it is #236's. `spatial.reduced_motion` is the setting in effect for the spatial views.",
         default: DefaultValue::Bool(false),
         range: None,
     },

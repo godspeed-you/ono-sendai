@@ -2,6 +2,9 @@
 # binary as `ono --agent` over a pipe pair — negotiated, entered, asked and left. Inside the
 # frame the answers come from the other side, provenance says which host (spec §21.2), the
 # prompt makes the location unambiguous (§14.4), and a link never made is refused structurally.
+# One link at a terminal is one object, drawn as a compact record of its fields — name, host,
+# transport, mode, state — rather than a one-row table, and so is the inspection of one process,
+# whose `provenance` is a line of it (v0.7 §14.2, ADR-1171).
 case: a remote link answers from the other side, visibly
 pty: true
 columns: 100
@@ -26,8 +29,11 @@ run: |
   ono
 exit: 0
 stdout-contains: linked testbox (local)
-stdout-matches: testbox +testbox +local +agent +connected
+stdout-matches: name +testbox
+stdout-matches: transport +local
+stdout-matches: mode +agent
+stdout-matches: state +connected
 stdout-contains: Ono-Sendai-E
 stdout-contains: testbox://
-stdout-contains: PROVENANCE
+stdout-matches: ^provenance
 stdout-not-contains: panicked

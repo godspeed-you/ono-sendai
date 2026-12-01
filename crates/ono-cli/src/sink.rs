@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use ono_pipeline::{StreamEvent, ValueStream};
 use ono_render::{
-    Layout, Node, Presentation, PresentationDescriptor, Renderer, Request, Theme, Token, View,
-    ViewFamily,
+    Density, Layout, Node, Presentation, PresentationDescriptor, Renderer, Request, Styling, Theme,
+    Token, View, ViewFamily,
 };
 #[cfg(feature = "change")]
 use ono_value::RecordValue;
@@ -30,6 +30,11 @@ pub struct Sink {
     /// (ADR-1159). Not the presentation: `--color=always` colours a pipe, and a pipe still gets
     /// every value.
     at_terminal: bool,
+    /// The rich projection's glyph and density answers, where the profile's styling is rich
+    /// (v0.7 §9, ADR-1171); `None` draws the plain projection.
+    rich: Option<(bool, Density)>,
+    /// The fields the user's pipeline last sorted by (ADR-1172).
+    focus: Vec<String>,
 }
 
 impl Sink {
@@ -45,6 +50,9 @@ impl Sink {
             view: None,
             max_rows: None,
             at_terminal: crate::terminal::capabilities().facts().stdout_is_tty,
+            rich: (profile.styling() == Styling::Rich)
+                .then(|| (profile.unicode(), profile.density())),
+            focus: Vec::new(),
         }
     }
 
@@ -61,6 +69,8 @@ impl Sink {
             view: None,
             max_rows: None,
             at_terminal: false,
+            rich: None,
+            focus: Vec::new(),
         }
     }
 
@@ -84,6 +94,14 @@ impl Sink {
     #[must_use]
     pub fn with_max_rows(mut self, max_rows: usize) -> Self {
         self.max_rows = Some(max_rows);
+        self
+    }
+
+    /// Puts `fields` in focus: the keys the user's own pipeline last sorted by, which a narrow
+    /// rich layout keeps after identity and safety state (v0.7 §38.2, §44.2; ADR-1172).
+    #[must_use]
+    pub fn with_focus(mut self, fields: Vec<String>) -> Self {
+        self.focus = fields;
         self
     }
 
@@ -169,15 +187,19 @@ impl Sink {
         if values.is_empty() {
             return Vec::new();
         }
-        if let Some(lines) = isolated(|| self.render_as(values, self.presentation, &self.theme)) {
+        if let Some(lines) =
+            isolated(|| self.render_as(values, self.presentation, self.rich, &self.theme))
+        {
             return lines;
         }
+        // The fallback chain of v0.7 §5.6: the rich projection, then the plain one without
+        // colour, then a diagnostic (ADR-1167, ADR-1173).
         let plain = match self.presentation {
             Presentation::Terminal => Presentation::Plain,
             other => other,
         };
-        if plain != self.presentation
-            && let Some(lines) = isolated(|| self.render_as(values, plain, &self.theme))
+        if (plain != self.presentation || self.rich.is_some())
+            && let Some(lines) = isolated(|| self.render_as(values, plain, None, &self.theme))
         {
             crate::report::notice(
                 "presentation: the styled rendering failed, so the result is shown plain",
@@ -195,10 +217,14 @@ impl Sink {
         &self,
         values: &[Value],
         presentation: Presentation,
+        rich: Option<(bool, Density)>,
         theme: &Theme,
     ) -> Vec<String> {
-        injected_failure(presentation);
-        let mut request = Request::new();
+        injected_failure(presentation == Presentation::Terminal || rich.is_some());
+        let mut request = Request::new().focus(self.focus.iter().map(String::as_str));
+        if let Some((_, density)) = rich {
+            request = request.density(density);
+        }
         if let Some(view) = self.view {
             request = request.view(ViewFamily::from(view));
         }
@@ -213,7 +239,10 @@ impl Sink {
         }
         let descriptor = PresentationDescriptor::compile(values, &request);
 
-        let mut layout = Layout::new(self.width);
+        let mut layout = match rich {
+            Some((unicode, density)) => Layout::new(self.width).rich(unicode, density),
+            None => Layout::new(self.width),
+        };
         // The row limit bounds a display, and only a display (v0.7 §15.5, §27.3; ADR-1159): a
         // pipe, a file and a script get every value, because a reader there cannot scroll back to
         // ask for the rest and a truncated file would look complete.
@@ -417,21 +446,22 @@ fn isolated(render: impl FnOnce() -> Vec<String>) -> Option<Vec<String>> {
 }
 
 /// A debug build's stand-in for a renderer bug, so the fallback can be proven from outside:
-/// `ONO_TEST_RENDER_FAILURE=styled` fails a rendering that paints colour, `always` fails every one
-/// (ADR-1167). A release build never reads the variable.
+/// `ONO_TEST_RENDER_FAILURE=styled` fails the richer first attempt — a rendering that paints
+/// colour or draws the rich projection — and `always` fails every one (ADR-1167). A release build
+/// never reads the variable.
 #[cfg(debug_assertions)]
-fn injected_failure(presentation: Presentation) {
+fn injected_failure(styled: bool) {
     let failing = std::env::var("ONO_TEST_RENDER_FAILURE").ok();
     let fails = match failing.as_deref() {
         Some("always") => true,
-        Some("styled") => presentation == Presentation::Terminal,
+        Some("styled") => styled,
         _ => false,
     };
     assert!(!fails, "a renderer failure injected for a test");
 }
 
 #[cfg(not(debug_assertions))]
-fn injected_failure(_presentation: Presentation) {}
+fn injected_failure(_styled: bool) {}
 
 /// Writes text a builtin produced — a help page, a job list, a link report — to standard output, as
 /// a `Text` node of the host view tree (ADR-1158): line by line, every line through the sanitiser,

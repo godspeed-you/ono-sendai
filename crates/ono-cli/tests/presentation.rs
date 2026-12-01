@@ -463,3 +463,256 @@ fn should_start_no_program_to_measure_a_terminal_when_none_is_attached() {
         "measuring a terminal that is not there started programs: {ran:?}"
     );
 }
+
+/// What `ono <arguments>` wrote to a pseudo-terminal 120 columns wide, with exactly the
+/// presentation environment given, and the status it ended with.
+fn at_a_terminal_with(
+    home: &Scratch,
+    arguments: &[&str],
+    environment: &[(&str, &str)],
+) -> (String, Option<u8>) {
+    let mut executor = Executor::detached();
+    let mut command = Command::new(ono_testkit::ono_binary())
+        .args(arguments)
+        .env("HOME", home.path().display().to_string())
+        .env("LANG", "C.UTF-8")
+        .env_remove("NO_COLOR")
+        .env_remove("COLUMNS")
+        .env_remove("LINES")
+        .env_remove("COLORTERM")
+        .env_remove("TERM")
+        .current_dir(home.path());
+    for (name, value) in environment {
+        command = command.env(name, value);
+    }
+    let mut session = executor
+        .run_pty(&command, WindowSize::new(40, 120))
+        .map(|session| ono_testkit::Guarded::new(session, ono_process::PtySession::pid))
+        .expect("a pseudo-terminal must be available");
+    let seen = read_until(&mut session, "\u{0}never", Duration::from_secs(30));
+    let status = session
+        .wait_timeout(Duration::from_secs(10))
+        .ok()
+        .flatten()
+        .map(|status| status.code());
+    (seen.replace("\r\n", "\n"), status)
+}
+
+/// The words of the first line that starts with `PID`: a process table's header.
+fn process_header(seen: &str) -> Vec<String> {
+    let line = seen
+        .lines()
+        .map(strip_sgr)
+        .find(|line| line.trim_start().starts_with("PID"))
+        .unwrap_or_else(|| panic!("a process table:\n{seen}"));
+    line.split_whitespace().map(str::to_owned).collect()
+}
+
+/// `line` without its SGR sequences.
+fn strip_sgr(line: &str) -> String {
+    let mut drawn = String::new();
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' {
+            for next in characters.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            drawn.push(character);
+        }
+    }
+    drawn
+}
+
+#[test]
+fn should_choose_the_rich_projection_by_the_profile_alone() {
+    // v0.7 §1.3, §9.4: the same command at a capable terminal of 58 columns is drawn in the narrow
+    // tier's field set — identity, then the label's `name`, then the best-ranked of the rest —
+    // while `--plain` at the same terminal and a pipe keep every default column (ADR-1171).
+    let home = scratch();
+    let capable = [("TERM", "xterm-256color"), ("COLUMNS", "58")];
+    let (rich, status) = at_a_terminal_with(
+        &home,
+        &["--no-config", "-c", "get process | take 3"],
+        &capable,
+    );
+    assert_eq!(status, Some(0), "{rich}");
+    assert_eq!(process_header(&rich), ["PID", "NAME", "CPU"], "{rich}");
+
+    let (plain, status) = at_a_terminal_with(
+        &home,
+        &["--no-config", "--plain", "-c", "get process | take 3"],
+        &capable,
+    );
+    assert_eq!(status, Some(0), "{plain}");
+    assert_eq!(
+        process_header(&plain),
+        ["PID", "NAME", "CPU", "MEMORY", "USER"],
+        "{plain}"
+    );
+
+    let piped = Shell::new()
+        .env("TERM", "xterm-256color")
+        .env("COLUMNS", "58")
+        .args(["--no-config", "-c", "get process | take 3"])
+        .run();
+    piped.assert_success();
+    assert_eq!(
+        process_header(piped.stdout()),
+        ["PID", "NAME", "CPU", "MEMORY", "USER"],
+        "{}",
+        piped.stdout()
+    );
+}
+
+#[test]
+fn should_fall_back_to_plain_when_the_rich_renderer_fails() {
+    // v0.7 §5.6, §45.2: "Attempt plain rendering; emit a presentation diagnostic; preserve
+    // command result/exit semantics." At a capable terminal the first attempt is the rich
+    // projection; when it fails, the plain renderer draws every default column without colour
+    // and the status is the command's (ADR-1167).
+    let home = scratch();
+    let failing = [
+        ("TERM", "xterm-256color"),
+        ("COLUMNS", "58"),
+        ("ONO_TEST_RENDER_FAILURE", "styled"),
+    ];
+    let (seen, status) = at_a_terminal_with(
+        &home,
+        &["--no-config", "-c", "get process | take 2"],
+        &failing,
+    );
+    assert_eq!(status, Some(0), "the status is the command's:\n{seen}");
+    assert_eq!(
+        process_header(&seen),
+        ["PID", "NAME", "CPU", "MEMORY", "USER"],
+        "the plain projection drew the result:\n{seen}"
+    );
+    let table: Vec<&str> = seen
+        .lines()
+        .skip_while(|line| !line.trim_start().starts_with("PID"))
+        .take(3)
+        .collect();
+    assert!(
+        table.iter().all(|line| !line.contains('\u{1b}')),
+        "the plain projection is not coloured: {table:?}"
+    );
+    assert!(
+        seen.contains("presentation: the styled rendering failed"),
+        "a presentation diagnostic says so:\n{seen}"
+    );
+    assert!(!seen.contains("panicked"), "{seen}");
+
+    let (failed, status) = at_a_terminal_with(
+        &home,
+        &["--no-config", "-c", "get file /no/such/file"],
+        &failing,
+    );
+    assert_eq!(status, Some(1), "a failure keeps its status:\n{failed}");
+
+    // Without colour the first attempt is still the rich projection, and its failure is still
+    // caught and said.
+    let (uncoloured, status) = at_a_terminal_with(
+        &home,
+        &["--no-config", "--no-color", "-c", "get process | take 2"],
+        &failing,
+    );
+    assert_eq!(status, Some(0), "{uncoloured}");
+    assert!(
+        uncoloured.contains("presentation: the styled rendering failed"),
+        "the rich projection failed and the plain one drew the result:\n{uncoloured}"
+    );
+    assert_eq!(
+        process_header(&uncoloured),
+        ["PID", "NAME", "CPU", "MEMORY", "USER"],
+        "{uncoloured}"
+    );
+}
+
+#[test]
+fn should_keep_the_sort_key_when_a_narrow_terminal_drops_columns() {
+    // v0.7 §38.2: "At 58 columns ... CPU is removed because it is less important than identity
+    // and memory in the selected presentation descriptor" — the key the user sorted by is their
+    // focus (§44.2), kept after identity (ADR-1172). A `take` after the sort keeps it; a sort by
+    // an expression names no field.
+    let home = scratch();
+    let narrow = [("TERM", "xterm-256color"), ("COLUMNS", "58")];
+    for (script, expected) in [
+        (
+            "get process | sort memory desc | take 3",
+            ["PID", "NAME", "MEMORY"],
+        ),
+        (
+            "get process | sort memory | where pid > 0 | take 3",
+            ["PID", "NAME", "MEMORY"],
+        ),
+        (
+            "get process | sort @.memory desc | take 3",
+            ["PID", "NAME", "CPU"],
+        ),
+        ("get process | take 3", ["PID", "NAME", "CPU"]),
+    ] {
+        let (seen, status) = at_a_terminal_with(&home, &["--no-config", "-c", script], &narrow);
+        assert_eq!(status, Some(0), "`{script}`:\n{seen}");
+        assert_eq!(process_header(&seen), expected, "`{script}`:\n{seen}");
+    }
+    // The values are the same either way: a pipe gets every default column, sorted.
+    let piped = Shell::new()
+        .env("COLUMNS", "58")
+        .args([
+            "--no-config",
+            "-c",
+            "get process | sort memory desc | take 3",
+        ])
+        .run();
+    piped.assert_success();
+    assert_eq!(
+        process_header(piped.stdout()),
+        ["PID", "NAME", "CPU", "MEMORY", "USER"]
+    );
+}
+
+#[test]
+fn should_show_the_compact_field_set_when_density_is_compact() {
+    // v0.7 §9.4, §28.2: `render.density = compact` never offers the full tier, so a wide rich
+    // terminal shows the compact field set — four at most — while `normal` shows every default
+    // column and a pipe is not affected (ADR-1175).
+    let home = scratch();
+    let wide = [("TERM", "xterm-256color"), ("COLUMNS", "160")];
+    let (normal, _) =
+        at_a_terminal_with(&home, &["--no-config", "-c", "get process | take 3"], &wide);
+    assert_eq!(
+        process_header(&normal),
+        ["PID", "NAME", "CPU", "MEMORY", "USER"],
+        "{normal}"
+    );
+    let (compact, status) = at_a_terminal_with(
+        &home,
+        &[
+            "--no-config",
+            "-c",
+            "set config render.density = compact | count; get process | take 3",
+        ],
+        &wide,
+    );
+    assert_eq!(status, Some(0), "{compact}");
+    assert_eq!(
+        process_header(&compact),
+        ["PID", "NAME", "CPU", "MEMORY"],
+        "{compact}"
+    );
+    let piped = Shell::new()
+        .args([
+            "--no-config",
+            "-c",
+            "set config render.density = compact | count; get process | take 3",
+        ])
+        .run();
+    piped.assert_success();
+    assert_eq!(
+        process_header(piped.stdout()),
+        ["PID", "NAME", "CPU", "MEMORY", "USER"]
+    );
+}
