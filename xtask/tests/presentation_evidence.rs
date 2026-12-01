@@ -2731,3 +2731,116 @@ fn should_use_the_protocols_sanitiser_only_to_store_text() {
         found.join("\n")
     );
 }
+
+// --- §50: no second view tree beside the host one ----------------------------------------------
+
+/// The component names of the constrained view tree, as `VIEW_COMPONENTS` lists them.
+fn view_component_names() -> Vec<&'static str> {
+    VIEW_COMPONENTS
+        .trim_start_matches("values: [")
+        .trim_end_matches(']')
+        .split(", ")
+        .collect()
+}
+
+/// The text between the brace that opens at `open` and the one that closes it.
+fn braced(text: &str, open: usize) -> Option<&str> {
+    let mut depth = 0usize;
+    for (at, character) in text[open..].char_indices() {
+        match character {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return text.get(open + 1..open + at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Every recursive enum under `root/crates` — one with a variant that holds the enum itself —
+/// that names three or more of the view components as variants: a tree of view components. The
+/// host's own, `ono_render::Node` in `crates/ono-render/src/view_tree.rs`, is the one allowed.
+fn second_view_trees(root: &Path) -> String {
+    let components = view_component_names();
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    files.sort();
+    let mut found = String::new();
+    for file in files {
+        let relative = file
+            .strip_prefix(root)
+            .unwrap_or(&file)
+            .display()
+            .to_string();
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        for (at, _) in text.match_indices("enum ") {
+            let name: String = text[at + 5..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            let Some(open) = text[at..].find('{').map(|offset| at + offset) else {
+                continue;
+            };
+            let Some(body) = braced(&text, open) else {
+                continue;
+            };
+            let variants = body
+                .lines()
+                .map(str::trim_start)
+                .filter(|line| {
+                    components.iter().any(|component| {
+                        line.strip_prefix(component).is_some_and(|rest| {
+                            rest.starts_with(['(', '{', ',', ' ']) || rest.is_empty()
+                        })
+                    })
+                })
+                .count();
+            let recursive = body.contains(&format!("<{name}>"))
+                || body.contains("<Self>")
+                || body.contains(&format!("Box<{name}"));
+            let allowed = relative == "crates/ono-render/src/view_tree.rs" && name == "Node";
+            if variants >= 3 && recursive && !allowed {
+                found.push_str(&format!(
+                    "{relative}: `enum {name}` is a second tree of view components beside \
+                     `ono_render::Node` (v0.7 §50)\n"
+                ));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_find_no_second_view_tree_beside_the_host_one() {
+    // v0.7 §50 rejects "a new public render/widget tree beside the v0.2 constrained view tree";
+    // ADR-1130 makes `ono_render::Node` the one host view tree. A recursive enum of view
+    // components anywhere else in the workspace is that second tree (R-REV: the box cited a
+    // contract scan that could not see one).
+    assert_clean(
+        &second_view_trees(&repo()),
+        "a second view tree beside the host one",
+    );
+}
+
+#[test]
+fn should_report_a_second_view_tree_in_a_mutated_copy() {
+    let tree = scratch();
+    let root = repo();
+    let host = std::fs::read_to_string(root.join("crates/ono-render/src/view_tree.rs"))
+        .expect("the host view tree");
+    tree.write("crates/ono-render/src/view_tree.rs", &host);
+    assert_clean(&second_view_trees(tree.path()), "the host tree alone");
+    tree.write(
+        "crates/ono-cli/src/widgets.rs",
+        "pub enum Widget {\n    Text(String),\n    Table(Vec<String>),\n    Split(Vec<Widget>),\n}\n",
+    );
+    assert_reports(
+        &second_view_trees(tree.path()),
+        "crates/ono-cli/src/widgets.rs",
+    );
+    assert_reports(&second_view_trees(tree.path()), "`enum Widget`");
+}

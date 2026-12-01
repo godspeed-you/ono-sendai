@@ -4468,7 +4468,8 @@ Conventions this subsection relies on:
       xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
 - [x] **§50 Second tree.** Rejected: "a new public render/widget tree beside the v0.2 constrained
       view tree" (#227, #237) —
-      `xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged`.
+      `xtask/tests/presentation_evidence.rs::should_find_no_second_view_tree_beside_the_host_one`,
+      `xtask/tests/presentation_evidence.rs::should_report_a_second_view_tree_in_a_mutated_copy`.
 - [x] **§50 Duplicated registries.** Rejected: "duplicated schema/command registries for
       presentation" (#226) —
       `xtask/tests/presentation_evidence.rs::should_find_no_presentation_table_outside_the_schema_contract`.
