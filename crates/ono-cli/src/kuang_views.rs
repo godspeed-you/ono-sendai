@@ -1,10 +1,14 @@
-//! The terminal side of a package's view (spec §31.27, §31.28; ADR-0572).
+//! The terminal side of a package's view (spec §31.27, §31.28; ADR-0572; v0.7 §35; ADR-1174).
 //!
-//! The package submits trees of the thirteen components; this host lays them out for the
-//! terminal's size, sanitises every string, paints them on the alternate screen in raw mode,
-//! and forwards every key, resize and cancellation to the package. It owns every byte on the
-//! terminal and the two exits — `Esc` and `Ctrl-C` — whatever the package does, and when
-//! standard output is not a terminal it takes nothing, so the package emits its fallback.
+//! The package submits trees of the fourteen components; this host parses each into the one host
+//! view tree (`ono_render::Node`, ADR-1130), which the one renderer lays out for the terminal's
+//! size and the session's presentation profile — colour, Unicode, rich or plain — passing every
+//! string through the sanitisation boundary. It forwards every key, resize and cancellation to
+//! the package, and owns every byte on the terminal and the two exits — `Esc` and `Ctrl-C` —
+//! whatever the package does. Where output may be repainted the view takes the alternate screen;
+//! where it may not (`--plain`) each tree is appended below the last as plain lines and no screen
+//! is switched; where standard output is not a terminal it takes nothing, so the package emits its
+//! fallback.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,7 +16,9 @@ use std::time::Duration;
 use ono_editor::{AlternateScreen, KeyCode, KeyPress, RawMode, TerminalEvent};
 use ono_kuang_protocol::{ViewContribution, ViewEvent, ViewSize};
 use ono_kuang_supervisor::{MountedView, ViewHost};
-use ono_render::{Presentation, Theme, Token};
+use ono_render::{
+    Cell, Column, Density, Layout, Node, Presentation, TableNode, Theme, Token, TreeNode,
+};
 use serde_json::Value as Json;
 use tokio::sync::mpsc;
 
@@ -74,24 +80,34 @@ impl ViewHost for ShellViews {
         _view: &ViewContribution,
         events: mpsc::Sender<ViewEvent>,
     ) -> Result<Option<Box<dyn MountedView>>, String> {
-        // A view repaints in place and reads keys: the capability layer says whether this
-        // terminal allows it (v0.7 §4.8, ADR-1141).
-        if !crate::terminal::profile().cursor_movement() {
+        // A view reads keys at a terminal whose line can be driven; where output may also be
+        // repainted it takes the screen, and where it may not its frames are appended (v0.7
+        // §4.4, §4.8; ADR-1165, ADR-1166, ADR-1174). The capability layer says which.
+        let profile = crate::terminal::profile();
+        let appended = if profile.interactive_views() {
+            false
+        } else if profile.line_editing() {
+            true
+        } else {
             return Ok(None);
-        }
-        // A terminal that reports no size — one behind `script(1)` on a pipe — gets the
-        // assumed one rather than a one-row view.
+        };
         let (columns, rows) = crate::terminal::view_size();
+        let painter = Painter {
+            rich: (profile.styling() == ono_render::Styling::Rich)
+                .then(|| (profile.unicode(), profile.density())),
+            theme: Theme::clone(&self.theme).with_depth(profile.color_depth()),
+            presentation: profile.stdout(),
+            appended,
+        };
         let size = ViewSize {
             rows: u16::try_from(rows).unwrap_or(u16::MAX),
             columns: u16::try_from(columns).unwrap_or(u16::MAX),
         };
         let (commands, inbox) = std::sync::mpsc::channel();
         let (ready, taken) = std::sync::mpsc::channel();
-        let theme = Arc::clone(&self.theme);
         let thread = std::thread::Builder::new()
             .name("kuang-view".to_owned())
-            .spawn(move || serve(&inbox, &events, &ready, &theme, columns, rows))
+            .spawn(move || serve(&inbox, &events, &ready, &painter, columns, rows))
             .map_err(|error| format!("no thread for the view: {error}"))?;
         match taken.recv() {
             Ok(Ok(())) => Ok(Some(Box::new(TerminalView {
@@ -111,13 +127,69 @@ impl ViewHost for ShellViews {
     }
 }
 
+/// How the session's profile draws a view: the projection, the theme at the terminal's colour
+/// depth, the destination's presentation, and whether frames are appended rather than painted.
+struct Painter {
+    rich: Option<(bool, Density)>,
+    theme: Theme,
+    presentation: Presentation,
+    appended: bool,
+}
+
+impl Painter {
+    /// The layout for a terminal `columns` wide.
+    fn layout(&self, columns: usize) -> Layout {
+        let layout = Layout::new(columns.max(4));
+        match self.rich {
+            Some((unicode, density)) => layout.rich(unicode, density),
+            None => layout,
+        }
+    }
+
+    /// Draws `tree`: a full-screen frame painted over the last, or — where output may not be
+    /// repainted — the tree's lines appended below the last frame, unless they are the same.
+    fn draw(&self, tree: &Json, columns: usize, rows: usize, last: &mut Vec<String>) {
+        if self.appended {
+            append_frame(tree, &self.layout(columns), self, last);
+        } else {
+            let _ = ono_editor::paint(&render_with(
+                tree,
+                &self.layout(columns),
+                rows,
+                &self.theme,
+                self.presentation,
+            ));
+        }
+    }
+}
+
+/// Writes a tree's lines below what the terminal already shows, as plain committed output: no
+/// cursor movement, no region cleared, nothing when the lines are those of the frame before
+/// (ADR-1166's frame rule, ADR-1174). Raw mode is on for the keys, so each line ends `\r\n`.
+fn append_frame(tree: &Json, layout: &Layout, painter: &Painter, last: &mut Vec<String>) {
+    use std::io::Write as _;
+    let lines = layout.render_nodes_styled(&[node(tree)], &painter.theme, painter.presentation);
+    if lines == *last {
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(b"\r\n");
+    for line in &lines {
+        let _ = out.write_all(line.as_bytes());
+        let _ = out.write_all(b"\r\n");
+    }
+    let _ = out.flush();
+    *last = lines;
+}
+
 /// The terminal thread: both guards, and in this order, so the screen is given back before the
-/// line discipline and a terminal that dies mid-view is left cooked either way.
+/// line discipline and a terminal that dies mid-view is left cooked either way. Appended frames
+/// take raw mode for the keys and no screen at all.
 fn serve(
     inbox: &std::sync::mpsc::Receiver<Command>,
     events: &mpsc::Sender<ViewEvent>,
     ready: &std::sync::mpsc::Sender<Result<(), String>>,
-    theme: &Theme,
+    painter: &Painter,
     mut columns: usize,
     mut rows: usize,
 ) {
@@ -128,21 +200,28 @@ fn serve(
             return;
         }
     };
-    let _screen = match AlternateScreen::enter() {
-        Ok(guard) => guard,
-        Err(error) => {
-            let _ = ready.send(Err(format!("the alternate screen was refused: {error}")));
-            return;
+    let _screen = if painter.appended {
+        None
+    } else {
+        match AlternateScreen::enter() {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                let _ = ready.send(Err(format!("the alternate screen was refused: {error}")));
+                return;
+            }
         }
     };
     let _ = ready.send(Ok(()));
-    let _ = ono_editor::paint(&[String::new()]);
+    if !painter.appended {
+        let _ = ono_editor::paint(&[String::new()]);
+    }
     let mut tree: Option<Json> = None;
+    let mut last: Vec<String> = Vec::new();
     loop {
         loop {
             match inbox.try_recv() {
                 Ok(Command::Draw(next)) => {
-                    let _ = ono_editor::paint(&render(&next, columns, rows, theme));
+                    painter.draw(&next, columns, rows, &mut last);
                     tree = Some(next);
                 }
                 Ok(Command::Close) | Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
@@ -175,8 +254,12 @@ fn serve(
                 columns = next_columns;
                 rows = next_rows;
                 ono_editor::remember_terminal_size(columns, rows);
-                if let Some(tree) = &tree {
-                    let _ = ono_editor::paint(&render(tree, columns, rows, theme));
+                // A resize repaints a screen; appended frames already committed stay as they are
+                // (v0.7 §9.6), and the package's next tree is drawn at the new width.
+                if !painter.appended
+                    && let Some(tree) = &tree
+                {
+                    painter.draw(tree, columns, rows, &mut last);
                 }
                 let _ = events.blocking_send(ViewEvent {
                     kind: "resize".to_owned(),
@@ -237,549 +320,316 @@ fn key_name(key: KeyPress) -> Option<String> {
 
 // --- layout ------------------------------------------------------------------------------------
 
-/// Lays a validated tree out for a terminal `columns` wide and `rows` high.
+/// Lays a validated tree out for a terminal `columns` wide and `rows` high, in the rich projection
+/// with colour and Unicode — the full-screen frame a capable terminal is given.
 #[must_use]
 pub fn render(tree: &Json, columns: usize, rows: usize, theme: &Theme) -> Vec<String> {
-    let columns = columns.max(4);
-    let rows = rows.max(1);
-    let mut lines = component(tree, columns, rows, theme);
-    lines.truncate(rows);
-    lines
+    render_with(
+        tree,
+        &Layout::new(columns.max(4)).rich(true, Density::Normal),
+        rows,
+        theme,
+        Presentation::Terminal,
+    )
 }
 
-fn component(node: &Json, width: usize, height: usize, theme: &Theme) -> Vec<String> {
-    match node.get("component").and_then(Json::as_str).unwrap_or("") {
-        // A Text component is a paragraph, and its own line breaks are layout the package asked
-        // for; every line of it still passes the sanitisation boundary (ADR-1149).
-        "Text" => wrap(
-            &text(node, "text")
-                .split('\n')
-                .map(clean)
-                .collect::<Vec<_>>()
-                .join("\n"),
-            width,
-        ),
-        "Table" => table(node, width, theme),
-        "Tree" => tree(node, width),
-        "Graph" => graph(node, width),
-        "KeyValue" => key_value(node, width, theme),
-        "LogStream" => log_stream(node, width, height),
-        "Sparkline" => sparkline(node, width),
-        "Gauge" => gauge(node, width, theme),
-        "Tabs" => tabs(node, width, height, theme),
-        "Split" => split(node, width, height, theme),
-        "CommandPalette" => palette(node, width, height, theme),
-        "ObjectPicker" => picker(node, width, height, theme),
-        "StatusLine" => vec![theme.paint(
-            &pad(&fit(&clean(&text(node, "text")), width), width),
-            Token::Selection,
-            Presentation::Terminal,
-        )],
-        _ => Vec::new(),
-    }
+/// Lays a validated tree out as one frame `rows` high with `layout`, painted for `presentation`:
+/// the package's tree parsed into the host view tree and drawn by the one renderer (v0.7 §35.2;
+/// ADR-1130, ADR-1158, ADR-1174).
+#[must_use]
+pub fn render_with(
+    tree: &Json,
+    layout: &Layout,
+    rows: usize,
+    theme: &Theme,
+    presentation: Presentation,
+) -> Vec<String> {
+    layout.frame(&node(tree), rows.max(1), theme, presentation)
 }
 
-/// Every string a package sends passes the one sanitisation boundary before it reaches the
-/// terminal (ADR-0015 T1, T2, T9; v0.7 §32.1, ADR-1149): no escape sequence, no line break, no
-/// tab, no bidi override — each shown as the visible escape every renderer uses, so a reader can
-/// see that the package sent one.
-fn clean(text: &str) -> String {
-    ono_render::sanitise(text)
-}
-
-fn text(node: &Json, field: &str) -> String {
-    match node.get(field) {
-        Some(Json::String(text)) => text.clone(),
-        Some(Json::Null) | None => String::new(),
-        Some(other) => other.to_string(),
-    }
-}
-
-/// A line cut to `width` cells with the one visible marker (v0.7 §15.3, ADR-1143).
-fn fit(line: &str, width: usize) -> String {
-    ono_render::truncate(line, width)
-}
-
-/// A line padded to `width` cells, measured by the one display width (ADR-1143).
-fn pad(line: &str, width: usize) -> String {
-    ono_render::pad(line, width)
-}
-
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        let mut line = String::new();
-        for word in paragraph.split_whitespace() {
-            let next = if line.is_empty() {
-                word.to_owned()
-            } else {
-                format!("{line} {word}")
-            };
-            if ono_render::display_width(&next) > width && !line.is_empty() {
-                lines.push(line);
-                line = word.to_owned();
-            } else {
-                line = next;
+/// A package's tree as a node of the host view tree (ADR-1130, ADR-1174).
+///
+/// Every string the package sent is value text: it becomes a cell, a label or a header of the
+/// node, and the renderer passes each through the one sanitisation boundary as it measures it
+/// (v0.7 §32.1, ADR-1149). A null reads `null` (ADR-1160). The tree was validated against the
+/// fourteen components before it got here; a component the host does not know draws nothing.
+#[must_use]
+pub fn node(tree: &Json) -> Node {
+    match tree.get("component").and_then(Json::as_str).unwrap_or("") {
+        "Text" => Node::text(text(tree, "text").split('\n')),
+        "Table" => table(tree),
+        "Tree" => tree_node(tree),
+        "Graph" => graph(tree),
+        "KeyValue" => key_value(tree),
+        "LogStream" => Node::LogStream(strings(tree, "lines").into_iter().map(Cell::new).collect()),
+        "Sparkline" => Node::Sparkline {
+            label: text(tree, "title"),
+            points: tree
+                .get("values")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_f64)
+                .collect(),
+        },
+        "Gauge" => {
+            let value = tree.get("value").and_then(Json::as_f64).unwrap_or(0.0);
+            let max = tree
+                .get("max")
+                .and_then(Json::as_f64)
+                .filter(|max| *max > 0.0)
+                .unwrap_or(100.0);
+            Node::Gauge {
+                label: text(tree, "label"),
+                ratio: (value / max).clamp(0.0, 1.0),
             }
         }
-        lines.push(fit(&line, width));
+        "Tabs" => {
+            let tabs: Vec<&Json> = tree
+                .get("tabs")
+                .and_then(Json::as_array)
+                .map(|tabs| tabs.iter().collect())
+                .unwrap_or_default();
+            let active = index(tree, "selected")
+                .or_else(|| index(tree, "active"))
+                .unwrap_or(0)
+                .min(tabs.len().saturating_sub(1));
+            Node::Tabs {
+                titles: tabs.iter().map(|tab| text(tab, "title")).collect(),
+                active,
+                body: Box::new(
+                    tabs.get(active)
+                        .and_then(|tab| tab.get("body"))
+                        .map_or_else(|| Node::Text(Vec::new()), node),
+                ),
+            }
+        }
+        // The host decides where a pane goes (ADR-0572: "a package asks for a component, never
+        // for a position"): panes stack, and a trailing status line keeps the last row.
+        "Split" => Node::Split(
+            tree.get("panes")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .map(node)
+                .collect(),
+        ),
+        "CommandPalette" => Node::CommandPalette {
+            query: text(tree, "query"),
+            entries: strings(tree, "items"),
+            selected: index(tree, "selected"),
+        },
+        "ObjectPicker" => titled(
+            &text(tree, "title"),
+            Node::ObjectPicker {
+                rows: strings(tree, "items"),
+                selected: index(tree, "selected"),
+            },
+        ),
+        "StatusLine" => Node::status(text(tree, "text"), Token::Dim),
+        "Timeline" => Node::Timeline(
+            tree.get("events")
+                .or_else(|| tree.get("entries"))
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .map(|event| {
+                    let at = ["at", "time"]
+                        .iter()
+                        .find_map(|field| event.get(*field))
+                        .map_or_else(String::new, scalar);
+                    let what = ["label", "text", "what"]
+                        .iter()
+                        .find_map(|field| event.get(*field))
+                        .map_or_else(String::new, scalar);
+                    (at, what)
+                })
+                .collect(),
+        ),
+        _ => Node::Text(Vec::new()),
     }
-    lines
 }
 
+/// `inner` under a title line, where the package gave one.
+fn titled(title: &str, inner: Node) -> Node {
+    if title.is_empty() {
+        inner
+    } else {
+        Node::Split(vec![Node::status(title, Token::TableHeader), inner])
+    }
+}
+
+/// A field as text: a string as it is, a null as `null` (ADR-1160), anything else in its JSON
+/// spelling. An absent field is no text.
+fn text(node: &Json, field: &str) -> String {
+    node.get(field).map_or_else(String::new, scalar)
+}
+
+/// A JSON value as the text a cell shows.
+fn scalar(value: &Json) -> String {
+    match value {
+        Json::String(text) => text.clone(),
+        Json::Null => ono_render::NULL_TEXT.to_owned(),
+        other => other.to_string(),
+    }
+}
+
+/// A JSON value as a cell: a null painted as one (ADR-1160).
+fn cell(value: &Json) -> Cell {
+    match value {
+        Json::Null => Cell::new(ono_render::NULL_TEXT).with_token(Token::ValueNull),
+        other => Cell::new(scalar(other)),
+    }
+}
+
+/// A non-negative index field.
+fn index(node: &Json, field: &str) -> Option<usize> {
+    node.get(field)
+        .and_then(Json::as_u64)
+        .and_then(|at| usize::try_from(at).ok())
+}
+
+/// A list of strings, or of objects labelled by `label`, `text` or `id`.
 fn strings(node: &Json, field: &str) -> Vec<String> {
     node.get(field)
         .and_then(Json::as_array)
         .into_iter()
         .flatten()
         .map(|item| match item {
-            Json::String(text) => clean(text),
-            Json::Object(object) => clean(
-                &object
-                    .get("label")
-                    .or_else(|| object.get("text"))
-                    .or_else(|| object.get("id"))
-                    .map(|value| match value {
-                        Json::String(text) => text.clone(),
-                        other => other.to_string(),
-                    })
-                    .unwrap_or_default(),
-            ),
-            other => clean(&other.to_string()),
+            Json::Object(object) => object
+                .get("label")
+                .or_else(|| object.get("text"))
+                .or_else(|| object.get("id"))
+                .map_or_else(String::new, scalar),
+            other => scalar(other),
         })
         .collect()
 }
 
-fn cell_text(value: &Json) -> String {
-    match value {
-        Json::String(text) => clean(text),
-        Json::Null => String::new(),
-        other => clean(&other.to_string()),
-    }
-}
-
-fn table(node: &Json, width: usize, theme: &Theme) -> Vec<String> {
-    let rows_json: Vec<&Json> = node
+fn table(tree: &Json) -> Node {
+    let rows: Vec<&Json> = tree
         .get("rows")
         .and_then(Json::as_array)
         .map(|rows| rows.iter().collect())
         .unwrap_or_default();
-    let mut headers: Vec<String> = strings(node, "columns");
+    let mut headers = strings(tree, "columns");
     if headers.is_empty()
-        && let Some(Json::Object(first)) = rows_json.first()
+        && let Some(Json::Object(first)) = rows.first()
     {
         headers = first.keys().cloned().collect();
     }
     if headers.is_empty() {
-        return vec!["(no columns)".to_owned()];
+        return Node::status("(no columns)", Token::Dim);
     }
-    let mut table = ono_render::Table::new(
-        headers
-            .iter()
-            .map(|header| ono_render::Column::new(header.clone()))
-            .collect(),
-    );
-    for row in &rows_json {
-        let cells: Vec<ono_render::Cell> = match row {
-            Json::Array(values) => headers
-                .iter()
-                .enumerate()
-                .map(|(at, _)| {
-                    ono_render::Cell::new(values.get(at).map(cell_text).unwrap_or_default())
-                })
+    // A header is the package's text like any cell: `Column::new` passes it through the boundary
+    // before it is measured (ADR-1149, ADR-1127 S6).
+    let mut laid = ono_render::Table::new(headers.iter().map(Column::new).collect());
+    for row in &rows {
+        let cells: Vec<Cell> = match row {
+            Json::Array(values) => (0..headers.len())
+                .map(|at| values.get(at).map_or_else(|| Cell::new(""), cell))
                 .collect(),
             Json::Object(object) => headers
                 .iter()
-                .map(|header| {
-                    ono_render::Cell::new(object.get(header).map(cell_text).unwrap_or_default())
-                })
+                .map(|header| object.get(header).map_or_else(|| Cell::new(""), cell))
                 .collect(),
-            other => std::iter::once(ono_render::Cell::new(cell_text(other)))
-                .chain(headers.iter().skip(1).map(|_| ono_render::Cell::new("")))
+            other => std::iter::once(cell(other))
+                .chain(headers.iter().skip(1).map(|_| Cell::new("")))
                 .collect(),
         };
-        table.push_row(cells);
+        laid.push_row(cells);
     }
-    let mut lines = ono_render::Layout::new(width).render(&table);
-    if let Some(selected) = node.get("selected").and_then(Json::as_u64) {
-        let header_lines = lines.len().saturating_sub(rows_json.len());
-        let at = header_lines + usize::try_from(selected).unwrap_or(usize::MAX);
-        if let Some(line) = lines.get_mut(at) {
-            *line = theme.paint(&pad(line, width), Token::Selection, Presentation::Terminal);
-        }
-    }
-    lines.into_iter().map(|line| fit(&line, width)).collect()
+    Node::Table(TableNode::new(laid, Vec::new()).with_selected(index(tree, "selected")))
 }
 
-fn tree(node: &Json, width: usize) -> Vec<String> {
-    fn walk(node: &Json, prefix: &str, last: bool, root: bool, out: &mut Vec<String>) {
-        let label = clean(
-            &node
-                .get("label")
-                .or_else(|| node.get("text"))
-                .map(|value| match value {
-                    Json::String(text) => text.clone(),
-                    other => other.to_string(),
-                })
-                .unwrap_or_default(),
-        );
-        let line = if root {
-            label
-        } else {
-            format!("{prefix}{} {label}", if last { "└─" } else { "├─" })
-        };
-        out.push(line);
-        let children: Vec<&Json> = node
-            .get("children")
-            .and_then(Json::as_array)
-            .map(|children| children.iter().collect())
-            .unwrap_or_default();
-        let next_prefix = if root {
-            String::new()
-        } else {
-            format!("{prefix}{}", if last { "   " } else { "│  " })
-        };
-        let count = children.len();
-        for (at, child) in children.into_iter().enumerate() {
-            walk(child, &next_prefix, at + 1 == count, false, out);
-        }
-    }
-    let mut out = Vec::new();
-    match node.get("root") {
-        Some(root) => walk(root, "", true, true, &mut out),
-        None => {
-            let children: Vec<&Json> = node
-                .get("children")
-                .and_then(Json::as_array)
-                .map(|children| children.iter().collect())
-                .unwrap_or_default();
-            let count = children.len();
-            for (at, child) in children.into_iter().enumerate() {
-                walk(child, "", at + 1 == count, false, &mut out);
-            }
-        }
-    }
-    out.into_iter().map(|line| fit(&line, width)).collect()
-}
-
-fn graph(node: &Json, width: usize) -> Vec<String> {
-    let mut lines: Vec<String> = strings(node, "nodes")
+/// A tree node and its children, labelled by `label` or `text`.
+fn branch(node: &Json) -> TreeNode {
+    let label = node
+        .get("label")
+        .or_else(|| node.get("text"))
+        .map_or_else(String::new, scalar);
+    node.get("children")
+        .and_then(Json::as_array)
         .into_iter()
-        .map(|label| format!("● {label}"))
-        .collect();
-    for edge in node
+        .flatten()
+        .fold(TreeNode::new(label), |parent, child| {
+            parent.with_child(branch(child))
+        })
+}
+
+fn tree_node(tree: &Json) -> Node {
+    match tree.get("root") {
+        Some(root) => Node::Tree(branch(root)),
+        None => Node::Graph(
+            tree.get("children")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .map(branch)
+                .collect(),
+        ),
+    }
+}
+
+/// A graph as the trees its edges make: each node with its outgoing edges as children, the
+/// relation named where the package named it (spec §13.6). No edge is invented.
+fn graph(tree: &Json) -> Node {
+    let edges: Vec<(String, String, String)> = tree
         .get("edges")
         .and_then(Json::as_array)
         .into_iter()
         .flatten()
-    {
-        let from = clean(&text(edge, "from"));
-        let to = clean(&text(edge, "to"));
-        let label = clean(&text(edge, "label"));
-        lines.push(if label.is_empty() {
-            format!("{from} ─▶ {to}")
-        } else {
-            format!("{from} ─{label}─▶ {to}")
-        });
+        .map(|edge| (text(edge, "from"), text(edge, "to"), text(edge, "label")))
+        .collect();
+    let mut names = strings(tree, "nodes");
+    for (from, _, _) in &edges {
+        if !names.contains(from) {
+            names.push(from.clone());
+        }
     }
-    lines.into_iter().map(|line| fit(&line, width)).collect()
+    Node::Graph(
+        names
+            .iter()
+            .map(|name| {
+                edges.iter().filter(|(from, _, _)| from == name).fold(
+                    TreeNode::new(name.clone()),
+                    |parent, (_, to, label)| {
+                        let child = TreeNode::new(to.clone());
+                        parent.with_child(if label.is_empty() {
+                            child
+                        } else {
+                            child.relation(label.clone())
+                        })
+                    },
+                )
+            })
+            .collect(),
+    )
 }
 
-fn key_value(node: &Json, width: usize, theme: &Theme) -> Vec<String> {
-    let mut lines = Vec::new();
-    let title = clean(&text(node, "title"));
-    if !title.is_empty() {
-        lines.push(theme.paint(
-            &fit(&title, width),
-            Token::TableHeader,
-            Presentation::Terminal,
-        ));
-    }
-    let pairs: Vec<(String, String)> = match node.get("pairs") {
+fn key_value(tree: &Json) -> Node {
+    let pairs: Vec<(String, Cell)> = match tree.get("pairs") {
         Some(Json::Array(pairs)) => pairs
             .iter()
             .map(|pair| match pair {
                 Json::Array(both) => (
-                    both.first().map(cell_text).unwrap_or_default(),
-                    both.get(1).map(cell_text).unwrap_or_default(),
+                    both.first().map_or_else(String::new, scalar),
+                    both.get(1).map_or_else(|| Cell::new(""), cell),
                 ),
                 Json::Object(object) => (
-                    object.get("key").map(cell_text).unwrap_or_default(),
-                    object.get("value").map(cell_text).unwrap_or_default(),
+                    object.get("key").map_or_else(String::new, scalar),
+                    object.get("value").map_or_else(|| Cell::new(""), cell),
                 ),
-                other => (cell_text(other), String::new()),
+                other => (scalar(other), Cell::new("")),
             })
             .collect(),
         Some(Json::Object(object)) => object
             .iter()
-            .map(|(key, value)| (clean(key), cell_text(value)))
+            .map(|(key, value)| (key.clone(), cell(value)))
             .collect(),
         _ => Vec::new(),
     };
-    let key_width = pairs
-        .iter()
-        .map(|(key, _)| ono_render::display_width(key))
-        .max()
-        .unwrap_or(0);
-    for (key, value) in pairs {
-        let painted = theme.paint(
-            &pad(&key, key_width),
-            Token::TableKey,
-            Presentation::Terminal,
-        );
-        lines.push(format!(
-            "{painted}  {}",
-            fit(&value, width.saturating_sub(key_width + 2))
-        ));
-    }
-    lines
-}
-
-fn log_stream(node: &Json, width: usize, height: usize) -> Vec<String> {
-    let lines = strings(node, "lines");
-    let skip = lines.len().saturating_sub(height);
-    lines
-        .into_iter()
-        .skip(skip)
-        .map(|line| fit(&line, width))
-        .collect()
-}
-
-fn sparkline(node: &Json, width: usize) -> Vec<String> {
-    const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-    let values: Vec<f64> = node
-        .get("values")
-        .and_then(Json::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Json::as_f64)
-        .collect();
-    let title = clean(&text(node, "title"));
-    let room = width.saturating_sub(if title.is_empty() {
-        0
-    } else {
-        ono_render::display_width(&title) + 1
-    });
-    let skip = values.len().saturating_sub(room);
-    let shown = &values[skip..];
-    let top = shown.iter().copied().fold(f64::MIN, f64::max);
-    let bottom = shown.iter().copied().fold(f64::MAX, f64::min);
-    let span = if top > bottom { top - bottom } else { 1.0 };
-    let bars: String = shown
-        .iter()
-        .map(|value| {
-            let level = ((value - bottom) / span * 7.0).round();
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "rounded and clamped to the eight block characters"
-            )]
-            let at = level.clamp(0.0, 7.0) as usize;
-            BLOCKS[at]
-        })
-        .collect();
-    vec![if title.is_empty() {
-        bars
-    } else {
-        format!("{title} {bars}")
-    }]
-}
-
-fn gauge(node: &Json, width: usize, theme: &Theme) -> Vec<String> {
-    let value = node.get("value").and_then(Json::as_f64).unwrap_or(0.0);
-    let max = node
-        .get("max")
-        .and_then(Json::as_f64)
-        .filter(|max| *max > 0.0)
-        .unwrap_or(100.0);
-    let ratio = (value / max).clamp(0.0, 1.0);
-    let label = clean(&text(node, "label"));
-    let bar_width = width
-        .saturating_sub(ono_render::display_width(&label) + 8)
-        .max(4);
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a ratio in [0, 1] times a small width"
-    )]
-    let filled = (ratio * bar_width as f64).round() as usize;
-    let bar = format!(
-        "{}{}",
-        "█".repeat(filled),
-        "░".repeat(bar_width.saturating_sub(filled))
-    );
-    let token = if ratio >= 0.9 {
-        Token::Danger
-    } else if ratio >= 0.7 {
-        Token::Warning
-    } else {
-        Token::Success
-    };
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a percentage"
-    )]
-    let percent = (ratio * 100.0).round() as u64;
-    vec![format!(
-        "{label}{}{} {percent:>3}%",
-        if label.is_empty() { "" } else { " " },
-        theme.paint(&bar, token, Presentation::Terminal)
-    )]
-}
-
-fn tabs(node: &Json, width: usize, height: usize, theme: &Theme) -> Vec<String> {
-    let tabs: Vec<&Json> = node
-        .get("tabs")
-        .and_then(Json::as_array)
-        .map(|tabs| tabs.iter().collect())
-        .unwrap_or_default();
-    let active = node
-        .get("active")
-        .and_then(Json::as_u64)
-        .and_then(|at| usize::try_from(at).ok())
-        .unwrap_or(0)
-        .min(tabs.len().saturating_sub(1));
-    let bar: Vec<String> = tabs
-        .iter()
-        .enumerate()
-        .map(|(at, tab)| {
-            let title = clean(&text(tab, "title"));
-            if at == active {
-                theme.paint(
-                    &format!(" {title} "),
-                    Token::Selection,
-                    Presentation::Terminal,
-                )
-            } else {
-                theme.paint(&format!(" {title} "), Token::Dim, Presentation::Terminal)
-            }
-        })
-        .collect();
-    let mut lines = vec![bar.join("")];
-    if let Some(body) = tabs.get(active).and_then(|tab| tab.get("body")) {
-        lines.extend(component(body, width, height.saturating_sub(1), theme));
-    }
-    lines
-}
-
-fn split(node: &Json, width: usize, height: usize, theme: &Theme) -> Vec<String> {
-    let panes: Vec<&Json> = node
-        .get("panes")
-        .and_then(Json::as_array)
-        .map(|panes| panes.iter().collect())
-        .unwrap_or_default();
-    if panes.is_empty() {
-        return Vec::new();
-    }
-    if text(node, "direction") == "horizontal" {
-        let count = panes.len();
-        let each = width.saturating_sub(count - 1) / count;
-        let columns: Vec<Vec<String>> = panes
-            .iter()
-            .map(|pane| component(pane, each.max(1), height, theme))
-            .collect();
-        let tallest = columns.iter().map(Vec::len).max().unwrap_or(0).min(height);
-        let border = theme.paint("│", Token::Border, Presentation::Terminal);
-        return (0..tallest)
-            .map(|row| {
-                columns
-                    .iter()
-                    .map(|column| pad(&fit(column.get(row).map_or("", String::as_str), each), each))
-                    .collect::<Vec<_>>()
-                    .join(&border)
-            })
-            .collect();
-    }
-    // Vertical: the panes stack, and a trailing status line sits on the last row.
-    let status_last = panes
-        .last()
-        .and_then(|pane| pane.get("component"))
-        .and_then(Json::as_str)
-        == Some("StatusLine");
-    let body_height = if status_last {
-        height.saturating_sub(1)
-    } else {
-        height
-    };
-    let mut lines = Vec::new();
-    let body_panes = if status_last {
-        &panes[..panes.len() - 1]
-    } else {
-        &panes[..]
-    };
-    for pane in body_panes {
-        let room = body_height.saturating_sub(lines.len());
-        if room == 0 {
-            break;
-        }
-        let mut rendered = component(pane, width, room, theme);
-        rendered.truncate(room);
-        lines.extend(rendered);
-    }
-    if status_last {
-        while lines.len() < body_height {
-            lines.push(String::new());
-        }
-        if let Some(status) = panes.last() {
-            lines.extend(component(status, width, 1, theme));
-        }
-    }
-    lines
-}
-
-fn palette(node: &Json, width: usize, height: usize, theme: &Theme) -> Vec<String> {
-    let query = clean(&text(node, "query"));
-    let mut lines = vec![theme.paint(
-        &fit(&format!("> {query}"), width),
-        Token::Accent,
-        Presentation::Terminal,
-    )];
-    lines.extend(list(node, "items", width, height.saturating_sub(1), theme));
-    lines
-}
-
-fn picker(node: &Json, width: usize, height: usize, theme: &Theme) -> Vec<String> {
-    let title = clean(&text(node, "title"));
-    let mut lines = Vec::new();
-    if !title.is_empty() {
-        lines.push(theme.paint(
-            &fit(&title, width),
-            Token::TableHeader,
-            Presentation::Terminal,
-        ));
-    }
-    let room = height.saturating_sub(lines.len());
-    lines.extend(list(node, "items", width, room, theme));
-    lines
-}
-
-fn list(node: &Json, field: &str, width: usize, height: usize, theme: &Theme) -> Vec<String> {
-    let items = strings(node, field);
-    let selected = node
-        .get("selected")
-        .and_then(Json::as_u64)
-        .and_then(|at| usize::try_from(at).ok());
-    let first = selected
-        .map(|at| at.saturating_sub(height.saturating_sub(1)))
-        .unwrap_or(0);
-    items
-        .into_iter()
-        .enumerate()
-        .skip(first)
-        .take(height)
-        .map(|(at, item)| {
-            if selected == Some(at) {
-                theme.paint(
-                    &pad(&fit(&format!("▶ {item}"), width), width),
-                    Token::Selection,
-                    Presentation::Terminal,
-                )
-            } else {
-                fit(&format!("  {item}"), width)
-            }
-        })
-        .collect()
+    titled(&text(tree, "title"), Node::KeyValue(pairs))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -872,12 +722,10 @@ mod tests {
             10,
             &plain(),
         );
+        // Where each one-letter value starts, in cells: the line's width less the value's.
         let columns: Vec<usize> = lines
             .iter()
-            .map(|line| {
-                let at = line.rfind("  ").expect("a key and its value") + 2;
-                ono_render::display_width(&line[..at])
-            })
+            .map(|line| ono_render::display_width(&strip_sgr(line)) - 1)
             .collect();
         assert!(
             columns.windows(2).all(|pair| pair[0] == pair[1]),

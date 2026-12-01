@@ -288,26 +288,31 @@ pub(crate) fn sparkline(points: &[f64], unicode: bool) -> String {
 
 /// A proportion as a bar of twenty cells and a percentage; block glyphs where `unicode` allows.
 pub(crate) fn gauge(ratio: f64, unicode: bool) -> String {
-    const CELLS: usize = 20;
+    gauge_of(ratio, unicode, 20)
+}
+
+/// A proportion as a bar of `cells` cells and a percentage.
+pub(crate) fn gauge_of(ratio: f64, unicode: bool, cells: usize) -> String {
+    let cells = cells.max(1);
     let (full, empty) = if unicode {
         ("\u{2588}", "\u{2591}")
     } else {
         ("#", "-")
     };
     if !ratio.is_finite() {
-        return format!("[{}] ?", empty.repeat(CELLS));
+        return format!("[{}] ?", empty.repeat(cells));
     }
     let clamped = ratio.clamp(0.0, 1.0);
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "the product is clamped to 0..=CELLS before the cast"
+        reason = "the product is clamped to 0..=cells before the cast"
     )]
-    let filled = ((clamped * CELLS as f64).round() as usize).min(CELLS);
+    let filled = ((clamped * cells as f64).round() as usize).min(cells);
     format!(
         "[{}{}] {:.0}%",
         full.repeat(filled),
-        empty.repeat(CELLS - filled),
+        empty.repeat(cells - filled),
         clamped * 100.0
     )
 }

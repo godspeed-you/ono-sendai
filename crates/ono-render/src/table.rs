@@ -795,6 +795,21 @@ impl Layout {
                     paint,
                 )
             }
+            // A gauge's bar takes the room its label leaves, as a screen has no more.
+            Node::Gauge { label, ratio } => {
+                let room = self
+                    .width
+                    .saturating_sub(display_width(&crate::sanitise(label)) + 8)
+                    .max(4);
+                vec![self.paint_line(
+                    &format!(
+                        "{label} {}",
+                        view_tree::gauge_of(*ratio, self.unicode(), room.min(40))
+                    ),
+                    Token::Foreground,
+                    paint,
+                )]
+            }
             Node::Split(panes) => {
                 let status_last = matches!(panes.last(), Some(Node::StatusLine(_)));
                 let body = if status_last {

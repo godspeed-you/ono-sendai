@@ -713,8 +713,11 @@ pub const fn family_title(capability: Capability) -> &'static str {
     }
 }
 
-/// Package text as the host shows it (K11P §8.3): control characters and escape sequences
-/// removed, whitespace collapsed to single spaces, and the length bounded.
+/// Package text as the host stores and compares it (K11P §8.3): control characters and escape
+/// sequences removed, whitespace collapsed to single spaces, and the length bounded.
+///
+/// It is not the display boundary: whatever is shown from the stored text passes
+/// `ono_render::sanitise` where it reaches a terminal (v0.7 §32.1, ADR-1149, ADR-1178).
 #[must_use]
 pub fn sanitize(text: &str, limit: usize) -> String {
     let mut out = String::new();

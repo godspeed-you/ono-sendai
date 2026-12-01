@@ -1815,7 +1815,7 @@ const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 /// call in its body through which value text reaches the stream — or, where the boundary is empty,
 /// why no value text does (ADR-1150, ADR-1155). A function missing here, or one that stops making
 /// its call, is a render path around the sanitiser.
-const TERMINAL_WRITERS: [(&str, &str, &str); 35] = [
+const TERMINAL_WRITERS: [(&str, &str, &str); 36] = [
     // The structured diagnostics, notes and notices of the shell (ADR-0015 T1).
     ("crates/ono-cli/src/report.rs", "note", "sanitise("),
     ("crates/ono-cli/src/report.rs", "error", "sanitise("),
@@ -1861,6 +1861,14 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 35] = [
         "crates/ono-cli/src/view.rs",
         "browse",
         "render_view_styled(",
+    ),
+    // A package's view where output may not be repainted appends its frames: the tree parsed into
+    // the host view tree and drawn by the renderer, whose cells sanitise as they are built
+    // (ADR-1174).
+    (
+        "crates/ono-cli/src/kuang_views.rs",
+        "append_frame",
+        "render_nodes_styled(",
     ),
     // The picker composes its frame in one sanitising function, `picker_screen` (ADR-1150 S3).
     (
@@ -2529,4 +2537,130 @@ fn should_report_a_render_path_around_the_sanitiser_in_a_mutated_copy() {
     assert_reports(&found, "interpolates `name` without `ono_render::sanitise`");
     assert_reports(&found, "crates/ono-cli/src/sink.rs");
     assert_reports(&found, "a second sanitiser");
+}
+
+// --- #237: the KUANG/11 view contract is not widened ------------------------------------------------
+
+/// The fourteen components a package's view may submit (v0.2 §31.27, ADR-0722), as the contract
+/// lists them before v0.7.
+const VIEW_COMPONENTS: &str = "values: [Text, Table, Tree, Graph, KeyValue, LogStream, Sparkline, Gauge, Tabs, Split, CommandPalette, ObjectPicker, StatusLine, Timeline]";
+
+/// The fields of a view declaration.
+const VIEW_DECLARATION: [&str; 6] = ["id", "accepts", "mode", "keys", "fallback", "summary"];
+
+/// Every protocol method and event of the view domain.
+const VIEW_CALLS: [&str; 6] = [
+    "views.open",
+    "views.submit",
+    "views.close",
+    "view.mount",
+    "view.event",
+    "view.unmount",
+];
+
+/// The capabilities of the `ui` domain.
+const UI_CAPABILITIES: [&str; 2] = ["ui.view", "ui.notify"];
+
+/// The `id:` values of the list items of a contract document whose ids start with `prefix`.
+fn ids_with_prefix(text: &str, prefix: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.trim_start().strip_prefix("- id: "))
+        .map(|id| id.split_whitespace().next().unwrap_or("").to_owned())
+        .filter(|id| id.starts_with(prefix))
+        .collect()
+}
+
+#[test]
+fn should_find_the_kuang_view_contract_unchanged() {
+    // v0.7 §35.3, §36.8, §50: "MUST NOT add a second public plugin UI API" — no component, no
+    // declaration field, no protocol call and no capability of the view surface is added by the
+    // tranche; the host-side parse into `ono_render::Node` (ADR-1174) is not a contract.
+    let root = repo();
+    let contributions =
+        std::fs::read_to_string(root.join("docs/contracts/kuang/contributions.v1.yaml"))
+            .expect("the contributions contract");
+    let view = contributions
+        .split_once("\nview:\n")
+        .map(|(_, rest)| rest)
+        .expect("the contract's view section");
+    let view = view
+        .split("\n# ----")
+        .next()
+        .expect("the view section ends");
+    assert!(
+        view.contains(VIEW_COMPONENTS),
+        "the view components changed: {view}"
+    );
+    let declaration = view
+        .split_once("fields:\n")
+        .and_then(|(_, rest)| rest.split_once("  components:"))
+        .map(|(fields, _)| fields)
+        .expect("the declaration's fields");
+    let fields: Vec<&str> = declaration
+        .lines()
+        .filter_map(|line| line.trim_start().split_once(':').map(|(name, _)| name))
+        .collect();
+    assert_eq!(fields, VIEW_DECLARATION, "the view declaration changed");
+
+    let protocol = std::fs::read_to_string(root.join("docs/contracts/kuang/protocol.v1.yaml"))
+        .expect("the protocol contract");
+    let mut calls = ids_with_prefix(&protocol, "views.");
+    calls.extend(ids_with_prefix(&protocol, "view."));
+    let mut expected: Vec<String> = VIEW_CALLS.iter().map(|call| (*call).to_owned()).collect();
+    calls.sort();
+    expected.sort();
+    assert_eq!(calls, expected, "the view protocol changed");
+    assert!(
+        protocol.contains("{id: view_protocol, value: ono-view/1,"),
+        "the view protocol's version changed"
+    );
+
+    let capabilities =
+        std::fs::read_to_string(root.join("docs/contracts/kuang/capabilities.v1.yaml"))
+            .expect("the capability contract");
+    assert_eq!(
+        ids_with_prefix(&capabilities, "ui."),
+        UI_CAPABILITIES,
+        "the ui capabilities changed"
+    );
+}
+
+#[test]
+fn should_use_the_protocols_sanitiser_only_to_store_text() {
+    // ADR-1178: `ono_kuang_protocol::sanitize` normalises a manifest's and a catalogue's text for
+    // storage; what is shown passes `ono_render::sanitise` (ADR-1149). No other crate calls it.
+    let root = repo();
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    let mut found = Vec::new();
+    for file in files {
+        let relative = file
+            .strip_prefix(&root)
+            .expect("inside the repository")
+            .display()
+            .to_string();
+        if relative.starts_with("crates/ono-kuang-protocol/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).expect("a readable source file");
+        for (number, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            let imported = code.contains("ono_kuang_protocol::")
+                && (code.contains("::sanitize")
+                    || code.contains(" sanitize,")
+                    || code.contains("{sanitize"));
+            if imported {
+                found.push(format!("{relative}:{}: {code}", number + 1));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "the protocol's storage sanitiser is used outside the protocol crate — show text through \
+         `ono_render::sanitise` instead (ADR-1178):\n{}",
+        found.join("\n")
+    );
 }
