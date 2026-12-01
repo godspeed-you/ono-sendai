@@ -269,6 +269,13 @@ impl History {
         self.unreadable
     }
 
+    /// The session this history records for: the one whose result references its new entries
+    /// name (`HistoryEntry::result_ref_in`).
+    #[must_use]
+    pub fn session(&self) -> &str {
+        self.ids.session()
+    }
+
     /// The policy in force.
     #[must_use]
     pub fn policy(&self) -> &Policy {

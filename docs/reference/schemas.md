@@ -786,7 +786,7 @@ Default view: `at`, `command`, `status`, `duration_ms`
 | `plans` | `list<string>` | — | nullable | The argv each adapter ran, in the order of `adapters`. |
 | `package` | `string` | — | nullable | The KUANG/11 package that wrote the entry, set by the host (ADR-1015); absent for the operator's own. |
 | `context` | `record` | — | nullable | Format 2. A projection of the context the command ran in, never a context record of its own (v0.7 §3.8): `link` (the linked host; absent locally), `place` (the spatial place path, v0.4 §21.1) and `at` (the historical instant the session read, v0.5 §4.6; absent in the present). |
-| `result_ref` | `int` | — | nullable | Format 2. The number of the `ResultRef` the command's last retained result received (ADR-1191). It names a result of `session` and resolves only while that session retains it. |
+| `result_ref` | `int` | — | nullable | Format 2. The number of the `ResultRef` the command's last retained result received (ADR-1191). It names a result of `session` and resolves only while that session retains it: numbers restart at 1 in every session, so no later session resolves it (`HistoryEntry::result_ref_in`). |
 | `result_summary` | `record` | — | nullable | Format 2. v0.7 §16.3's `ResultSummary`: `type`, `schema` where the values share one, `count` and `truncated_for_history` (v0.4.1 §24.3). Never a value and never an escape sequence. |
 | `mutations` | `list<record>` | — | nullable | Format 2. v0.2's mutation summary: per operation the command's `ono.action-result/1` records reported, its `operation`, `targets`, `changed` and `failed` counts. |
 

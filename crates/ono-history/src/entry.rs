@@ -375,11 +375,23 @@ impl HistoryEntry {
         self.context.as_ref()
     }
 
-    /// The reference of the last result the command retained (format 2). It names a result of
-    /// the session in [`session`](Self::session), and only while that session retains it.
+    /// The reference of the last result the command retained, for `session` (format 2): only
+    /// the session that numbered it can resolve it, because reference numbers restart at 1 in
+    /// every session and a later one's result N is other data. `None` for any other session —
+    /// a persisted reference is never resolvable after its session ended (T-REV S14).
     #[must_use]
-    pub fn result_ref(&self) -> Option<ResultRef> {
+    pub fn result_ref_in(&self, session: &str) -> Option<ResultRef> {
+        if session != self.session {
+            return None;
+        }
         self.result_ref.and_then(ResultRef::from_number)
+    }
+
+    /// The number the last retained result received in [`session`](Self::session), as recorded;
+    /// a fact about that session, not a reference to resolve.
+    #[must_use]
+    pub const fn result_number(&self) -> Option<u64> {
+        self.result_ref
     }
 
     /// What that result was: its type, count and truncation, never a value (format 2).

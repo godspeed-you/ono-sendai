@@ -457,7 +457,7 @@ fn should_read_every_earlier_history_line_into_a_history_entry() {
     assert_eq!(entries[2].adapters(), ["ono.iproute2.addr".to_owned()]);
     assert_eq!(entries[3].package(), Some("dev.example.echo"));
     for entry in entries {
-        assert!(entry.context().is_none() && entry.result_ref().is_none());
+        assert!(entry.context().is_none() && entry.result_number().is_none());
         assert!(entry.result_summary().is_none() && entry.mutations().is_empty());
     }
 }
@@ -575,7 +575,7 @@ fn should_record_the_context_result_and_mutations_of_a_command() {
     assert_eq!(context.link(), Some("prod-eu-1"));
     assert_eq!(context.place(), Some("prod-eu-1/service/nginx"));
     assert_eq!(context.at(), None, "the present has no historical marker");
-    assert_eq!(entry.result_ref(), Some(reference));
+    assert_eq!(entry.result_number(), Some(reference.number()));
     let summary = entry.result_summary().expect("the result summary");
     assert_eq!((summary.type_name(), summary.count()), ("int", Some(2)));
     assert_eq!(entry.mutations()[0].operation(), "ono.service.restart");
@@ -599,7 +599,7 @@ fn should_keep_an_entry_whose_optional_field_is_corrupt() {
     let entry = &history.entries()[0];
     assert_eq!(entry.command_text(), "ls");
     assert!(entry.result_summary().is_none() && entry.context().is_none());
-    assert!(entry.result_ref().is_none() && entry.mutations().is_empty());
+    assert!(entry.result_number().is_none() && entry.mutations().is_empty());
 }
 
 #[test]
@@ -768,5 +768,53 @@ fn should_skip_a_line_that_is_not_utf8_and_keep_every_line_after_it() {
         history.unreadable(),
         1,
         "the bad line is counted, so the shell can say so"
+    );
+}
+
+#[test]
+fn should_not_resolve_a_persisted_result_reference_in_a_later_session() {
+    // T-REV S14, `ono.history-entry/1`'s `result_ref`: a reference number restarts at 1 in every
+    // session, so "result 3" of yesterday is not this session's result 3. A persisted reference
+    // resolves only for the session that numbered it.
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    let reference = ono_history::ResultRef::from_number(3).expect("a result number");
+    let summary = {
+        let mut results = ono_history::ResultHistory::new(ono_history::RetentionLimits::default());
+        let retained = results.retain(&[ono_value::Value::Int(1)]);
+        results
+            .inspect(retained.reference().expect("numbered"))
+            .summary()
+            .cloned()
+            .expect("a summary")
+    };
+    let earlier = {
+        let mut history = history_at(&path);
+        history.record(
+            "get process",
+            Path::new("/srv"),
+            Outcome::new(ExitStatus::SUCCESS, Duration::ZERO).with_result(reference, summary),
+        );
+        history.flush().expect("write");
+        let entry = &history.entries()[0];
+        assert_eq!(
+            entry.result_ref_in(history.session()),
+            Some(reference),
+            "the session that numbered it resolves it"
+        );
+        history.session().to_owned()
+    };
+    let later = history_at(&path);
+    let entry = &later.entries()[0];
+    assert_ne!(later.session(), earlier, "a new session");
+    assert_eq!(
+        entry.result_ref_in(later.session()),
+        None,
+        "a later session cannot take yesterday's result 3 for its own"
+    );
+    assert_eq!(
+        entry.result_number(),
+        Some(3),
+        "the number is still recorded"
     );
 }
