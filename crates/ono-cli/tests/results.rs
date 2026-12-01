@@ -198,6 +198,76 @@ fn should_still_fail_an_item_past_the_end_of_a_live_result_as_not_found() {
 }
 
 #[test]
+fn should_read_item_n_of_the_current_result_inside_a_stage_expression() {
+    // `language.yaml`'s `@N`: "Item N of the current result" — in a stage's predicate as at the
+    // head of a pipeline (ADR-1199, ADR-1208). It used to read `null` there, whatever the result held.
+    let directory = scratch();
+    let script = format!(
+        "let s = [1, 7, 3]; {}; $s | where @ == @1 | to json",
+        producing(7)
+    );
+    let run = run_in(&directory, &script);
+    assert!(
+        run.status().is_success(),
+        "the stage ran: {:?}",
+        run.stderr()
+    );
+    assert_eq!(
+        run.stdout().lines().last(),
+        Some("[7]"),
+        "`@1` in the predicate is item 1 of the current result: {:?} {:?}",
+        run.stdout(),
+        run.stderr()
+    );
+    assert_eq!(runs(&directory), 1, "§17.3: nothing ran a second time");
+}
+
+#[test]
+fn should_fail_an_item_of_an_expired_current_result_inside_a_stage_as_expired() {
+    // v0.7 §17.3: "Expired references MUST fail explicitly" — and an item of an expired result
+    // inside a predicate is not a `null` that `== null` happily matches (ADR-1208).
+    let directory = scratch();
+    let script = format!(
+        "set config limits.history_result_age_ms = 0; let s = [1, null]; {}; \
+         $s | where @1 == null | to json",
+        producing(7)
+    );
+    let run = run_in(&directory, &script);
+    assert!(
+        !run.status().is_success(),
+        "an item of an expired result fails the stage: stdout {:?}",
+        run.stdout()
+    );
+    assert!(
+        run.stderr().contains("result.expired"),
+        "§45.7: the failure is the expiry error: {:?}",
+        run.stderr()
+    );
+    assert!(
+        !run.stdout().contains("[1,null]") && !run.stdout().contains("[null]"),
+        "the predicate never read `null` for the gone item: {:?}",
+        run.stdout()
+    );
+}
+
+#[test]
+fn should_fail_an_item_past_the_end_inside_a_stage_as_not_found() {
+    // ADR-1192 decision 6 inside a stage: an item a live result does not have is not found.
+    let directory = scratch();
+    let script = format!(
+        "let s = [1, null]; {}; $s | where @5 == null | to json",
+        producing(7)
+    );
+    let run = run_in(&directory, &script);
+    assert!(
+        run.stderr().contains("target_not_found"),
+        "an item a live result does not have is not found, not `null`: {:?} {:?}",
+        run.stdout(),
+        run.stderr()
+    );
+}
+
+#[test]
 fn should_keep_a_sensitive_value_out_of_retention() {
     // v0.7 §17.4 under the configured policy (ADR-1193): with
     // `history.exclude_sensitive_results` on, a result holding a secret the history policy names

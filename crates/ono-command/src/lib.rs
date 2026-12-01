@@ -80,8 +80,8 @@ pub use explain::{
 };
 pub use expr::{
     BUILTIN_FUNCTIONS, Scope, builtin_call, check_fields, evaluate, evaluate_binary, evaluate_call,
-    evaluate_to_value, index_into, is_now_call, is_true, nested_pipelines, number_literal,
-    previous_references, unit_literal, values_equal,
+    evaluate_to_value, index_into, is_now_call, is_true, item_references, nested_pipelines,
+    number_literal, previous_references, unit_literal, values_equal,
 };
 pub use help::{
     CommandHelp, HelpPage, ParameterHelp, TargetHelp, TopicHelp, VerbHelp, help, synopsis, topics,
