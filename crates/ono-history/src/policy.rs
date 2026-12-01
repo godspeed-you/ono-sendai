@@ -112,6 +112,77 @@ impl Policy {
         }
         text
     }
+
+    /// The values [`redact`](Self::redact) replaces in `text`, each as it was written.
+    ///
+    /// Structured history keeps text the command line never spelled out — an adapter's argv
+    /// after expansion — so a value redacted from the command is looked for there too (v0.7
+    /// §32.5, ADR-1207).
+    #[must_use]
+    pub fn secrets_in(&self, text: &str) -> Vec<String> {
+        let mut secrets = Vec::new();
+        for pattern in &self.redactions {
+            for captures in pattern.captures_iter(text) {
+                let Some(whole) = captures.get(0) else {
+                    continue;
+                };
+                let secret = (1..captures.len())
+                    .rev()
+                    .find_map(|index| captures.get(index))
+                    .unwrap_or(whole);
+                if !secret.as_str().is_empty() {
+                    secrets.push(secret.as_str().to_owned());
+                }
+            }
+        }
+        secrets
+    }
+
+    /// Whether the value of a variable called `name` is a secret: whether the policy redacts it
+    /// when the variable is assigned on a command line (`API_TOKEN=…`). A value reaches a plan
+    /// through expansion without the command text ever spelling it (ADR-1207).
+    #[must_use]
+    pub fn names_a_secret(&self, name: &str, value: &str) -> bool {
+        // The name decides, not the value: an assignment of a placeholder is asked, so a value
+        // that merely holds a pattern (`cmd` = `psql --password=…`) does not make its name a
+        // secret's — its text is redacted by the patterns as it always was.
+        !value.is_empty() && !self.secrets_in(&format!("{name}=x")).is_empty()
+    }
+
+    /// `text` with every configured secret replaced, and every one of `secrets` too wherever it
+    /// stands as a value of its own — not inside a longer word (ADR-1207).
+    #[must_use]
+    pub fn redact_with(&self, text: &str, secrets: &[String]) -> String {
+        let mut text = self.redact(text);
+        for secret in secrets {
+            text = replace_standalone(&text, secret);
+        }
+        text
+    }
+}
+
+/// `text` with every occurrence of `secret` that no letter or digit adjoins replaced.
+fn replace_standalone(text: &str, secret: &str) -> String {
+    if secret.is_empty() {
+        return text.to_owned();
+    }
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let mut result = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(secret) {
+        let end = start + secret.len();
+        let before = rest[..start].chars().next_back();
+        let after = rest[end..].chars().next();
+        result.push_str(&rest[..start]);
+        if word(before) || word(after) {
+            result.push_str(secret);
+        } else {
+            result.push_str(REDACTED);
+        }
+        rest = &rest[end..];
+    }
+    result.push_str(rest);
+    result
 }
 
 /// The secrets a shell redacts before it has been configured to redact anything.

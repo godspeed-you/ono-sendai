@@ -225,6 +225,15 @@ pub struct ResultSummary {
 }
 
 impl ResultSummary {
+    /// The summary with `redact` applied to its type and schema names (ADR-1207).
+    pub(crate) fn redacted(self, redact: &dyn Fn(&str) -> String) -> Self {
+        Self {
+            type_name: redact(&self.type_name),
+            schema: self.schema.as_deref().map(redact),
+            ..self
+        }
+    }
+
     /// The summary of `values`, of which `kept` were retained.
     #[must_use]
     pub fn of(values: &[Value], kept: usize) -> Self {

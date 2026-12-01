@@ -143,6 +143,9 @@ impl History {
             return None;
         }
         let text = self.policy.redact(command);
+        // Every other field passes the same policy, and loses whatever the command text lost
+        // (v0.7 §32.5, ADR-1207).
+        let outcome = outcome.redacted(&self.policy, &self.policy.secrets_in(command));
         let previous = self.entries.last().map(HistoryEntry::command_text);
         if self.policy.collapses(previous, &text) {
             return None;

@@ -140,3 +140,44 @@ fn should_leave_when_strict_durability_cannot_be_kept() {
         "no prompt was offered for commands that would go unrecorded: {seen:?}"
     );
 }
+
+#[test]
+fn should_keep_no_secret_in_any_field_of_a_history_entry() {
+    // v0.7 §32.5 (ADR-1207): the reviewer's reproduction. The command text was redacted, and the
+    // adapter plan beside it kept the token after expansion.
+    let directory = scratch();
+    let mut executor = Executor::detached();
+    let home = directory.path().display().to_string();
+    let command = Command::new(ono_testkit::ono_binary())
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1")
+        .env("HOME", home.clone())
+        .env("XDG_STATE_HOME", format!("{home}/state"))
+        .env("XDG_CONFIG_HOME", format!("{home}/xdg"))
+        .env("ONO_CONFIG_DIR", format!("{home}/ono"))
+        .env("API_TOKEN", "hunter6")
+        .current_dir(directory.path());
+    let mut shell = executor
+        .run_pty(&command, WindowSize::new(24, 120))
+        .map(|session| ono_testkit::Guarded::new(session, ono_process::PtySession::pid))
+        .expect("a pseudo-terminal must be available");
+    let _ = read_until(&mut shell, PROMPT, BUDGET);
+    shell
+        .write_all(b"ps -C --token=hunter5\nps -C $env.API_TOKEN\necho done-typing\n")
+        .expect("input");
+    let _ = read_until(&mut shell, "\ndone-typing\r\n", BUDGET);
+    let _ = read_until(&mut shell, PROMPT, BUDGET);
+    shell.write_all(b"exit\n").expect("input");
+    let _ = shell.wait().expect("the shell ends");
+    let written = std::fs::read_to_string(history_file(&directory)).expect("history was written");
+    assert!(
+        written.contains("done-typing") && written.contains("\"plans\""),
+        "the commands were recorded, an adapter plan among them: {written}"
+    );
+    for secret in ["hunter5", "hunter6"] {
+        assert!(
+            !written.contains(secret),
+            "§32.5: {secret} is in no field of any entry: {written}"
+        );
+    }
+}

@@ -594,7 +594,8 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
         if let Some(history) = history.as_mut() {
             let outcome = HistoryOutcome::new(status, started.elapsed())
                 .adapted_by(adapters, plans)
-                .with_context(context_snapshot(session));
+                .with_context(context_snapshot(session))
+                .with_variables(expandable_variables(session));
             let outcome = with_result(session, newest_before, outcome);
             history.record(&line, session.cwd(), outcome);
             match history.flush() {
@@ -1337,6 +1338,26 @@ fn context_snapshot(session: &Session) -> ono_history::ContextSnapshot {
         context = context.with_at(at);
     }
     context
+}
+
+/// Every variable a command's expansion could read — the environment and the session's text
+/// bindings — so history can redact a secret-named one's value wherever expansion put it (v0.7
+/// §32.5, ADR-1207).
+fn expandable_variables(session: &Session) -> Vec<(String, String)> {
+    let environment = session.env().iter().map(|(name, value)| {
+        (
+            name.to_string_lossy().into_owned(),
+            value.to_string_lossy().into_owned(),
+        )
+    });
+    let bindings = session
+        .bindings()
+        .into_iter()
+        .filter_map(|(name, value)| match value {
+            ono_value::Value::String(text) => Some((name, text.to_string())),
+            _ => None,
+        });
+    environment.chain(bindings).collect()
 }
 
 /// The reference, summary and mutation summary of the last result the command retained, if it

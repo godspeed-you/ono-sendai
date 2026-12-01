@@ -618,3 +618,124 @@ fn should_count_the_lines_it_could_not_read() {
     assert_eq!(history.entries().len(), 1);
     assert_eq!(history.unreadable(), 2);
 }
+
+/// Every line the file holds, as written — what anyone who can read the file can read.
+fn raw(path: &Path) -> String {
+    std::fs::read_to_string(path).expect("the history file was written")
+}
+
+#[test]
+fn should_redact_every_structured_field_with_the_policy_the_command_text_gets() {
+    // v0.7 §32.5: "Structured history MUST apply the same or stronger secret-handling rules as
+    // legacy command history." The command text was always redacted; the format 2 fields and the
+    // adapter plans beside it must not be the way round that (ADR-1207).
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    let summary: ono_history::ResultSummary =
+        serde_json::from_str(r#"{"type":"API_KEY=hunter9","schema":"x --secret=hunter10"}"#)
+            .expect("a summary as a later build might write it");
+    {
+        let mut history = history_at(&path);
+        history.record(
+            "ps -C --token=hunter5",
+            Path::new("/srv"),
+            Outcome::new(ExitStatus::SUCCESS, Duration::from_millis(3))
+                .adapted_by(
+                    ["ono.procps.ps".to_owned()],
+                    ["ps -o pid,comm -C --token=hunter5".to_owned()],
+                )
+                .with_context(
+                    ono_history::ContextSnapshot::default()
+                        .with_link("db PASSWORD=hunter6")
+                        .with_place("vault/--password=hunter7"),
+                )
+                .with_result(
+                    ono_history::ResultRef::from_number(1).expect("a result number"),
+                    summary,
+                )
+                .with_mutations(vec![ono_history::MutationSummary::new(
+                    "rotate --api-key=hunter8",
+                    1,
+                    1,
+                    0,
+                )]),
+        );
+        history.flush().expect("write");
+    }
+    let written = raw(&path);
+    for secret in [
+        "hunter5", "hunter6", "hunter7", "hunter8", "hunter9", "hunter10",
+    ] {
+        assert!(
+            !written.contains(secret),
+            "§32.5: no field of the entry keeps {secret}: {written}"
+        );
+    }
+    assert!(
+        written.contains("--token=<redacted>"),
+        "the plan keeps its shape and loses only the value: {written}"
+    );
+}
+
+#[test]
+fn should_not_keep_a_value_the_command_redaction_removed_in_a_reshaped_plan() {
+    // An adapter may reshape the argv (`--token hunter5` becomes `-t hunter5`): the value the
+    // command text lost must not survive in the plan under a spelling no pattern names.
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    {
+        let mut history = history_at(&path);
+        history.record(
+            "deploy --token hunter5",
+            Path::new("/srv"),
+            Outcome::new(ExitStatus::SUCCESS, Duration::ZERO).adapted_by(
+                ["ono.example.deploy".to_owned()],
+                ["deploy-tool -t hunter5 --quiet".to_owned()],
+            ),
+        );
+        history.flush().expect("write");
+    }
+    let written = raw(&path);
+    assert!(
+        !written.contains("hunter5"),
+        "§32.5: the redacted value is in no field: {written}"
+    );
+    assert!(
+        written.contains("deploy-tool -t <redacted> --quiet"),
+        "the rest of the plan is kept: {written}"
+    );
+}
+
+#[test]
+fn should_not_keep_the_value_of_a_secret_named_variable_that_expansion_put_in_a_plan() {
+    // `ps -C $env.API_TOKEN` never spells the token in the command text, so legacy history never
+    // held it; the plan holds the argv after expansion, so it must not either (ADR-1207).
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    {
+        let mut history = history_at(&path);
+        history.record(
+            "ps -C $env.API_TOKEN",
+            Path::new("/srv"),
+            Outcome::new(ExitStatus::SUCCESS, Duration::ZERO)
+                .adapted_by(
+                    ["ono.procps.ps".to_owned()],
+                    ["ps -o pid,comm -C hunter11".to_owned()],
+                )
+                .with_variables([
+                    ("API_TOKEN".to_owned(), "hunter11".to_owned()),
+                    ("PATH".to_owned(), "comm".to_owned()),
+                ]),
+        );
+        history.flush().expect("write");
+    }
+    let written = raw(&path);
+    assert!(
+        !written.contains("hunter11"),
+        "§32.5: a secret-named variable's value is in no field: {written}"
+    );
+    assert!(
+        written.contains("ps -o pid,comm -C <redacted>"),
+        "a variable whose name names no secret is not treated as one: {written}"
+    );
+}

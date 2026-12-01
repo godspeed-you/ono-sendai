@@ -92,6 +92,15 @@ impl ContextSnapshot {
         self.at
     }
 
+    /// The projection with `redact` applied to every text it holds (ADR-1207).
+    pub(crate) fn redacted(self, redact: &dyn Fn(&str) -> String) -> Self {
+        Self {
+            link: self.link.as_deref().map(redact),
+            place: self.place.as_deref().map(redact),
+            at: self.at,
+        }
+    }
+
     /// Whether the projection says nothing at all.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -161,6 +170,14 @@ impl MutationSummary {
             }
         }
         summaries
+    }
+
+    /// The summary with `redact` applied to the operation's name (ADR-1207).
+    pub(crate) fn redacted(self, redact: &dyn Fn(&str) -> String) -> Self {
+        Self {
+            operation: redact(&self.operation),
+            ..self
+        }
     }
 
     /// The command id of the operation, e.g. `ono.service.restart`.
@@ -469,6 +486,7 @@ pub struct Outcome {
     context: Option<ContextSnapshot>,
     result: Option<(ResultRef, ResultSummary)>,
     mutations: Vec<MutationSummary>,
+    variables: Vec<(String, String)>,
 }
 
 impl Outcome {
@@ -483,6 +501,45 @@ impl Outcome {
             context: None,
             result: None,
             mutations: Vec::new(),
+            variables: Vec::new(),
+        }
+    }
+
+    /// The variables the command's expansion could read, by name and value. Nothing of them is
+    /// kept: the value of one whose name the policy treats as a secret (`API_TOKEN`) is redacted
+    /// wherever expansion put it in the entry (v0.7 §32.5, ADR-1207).
+    #[must_use]
+    pub fn with_variables(mut self, variables: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.variables = variables.into_iter().collect();
+        self
+    }
+
+    /// The outcome with every free text it carries passed through the history policy: the
+    /// configured patterns, and `secrets` wherever they stand (v0.7 §32.5, ADR-1207).
+    pub(crate) fn redacted(self, policy: &crate::Policy, secrets: &[String]) -> Self {
+        let mut secrets = secrets.to_vec();
+        secrets.extend(
+            self.variables
+                .iter()
+                .filter(|(name, value)| policy.names_a_secret(name, value))
+                .map(|(_, value)| value.clone()),
+        );
+        let redact = |text: &str| policy.redact_with(text, &secrets);
+        Self {
+            status: self.status,
+            duration: self.duration,
+            adapters: self.adapters,
+            plans: self.plans.iter().map(|plan| redact(plan)).collect(),
+            context: self.context.map(|context| context.redacted(&redact)),
+            result: self
+                .result
+                .map(|(reference, summary)| (reference, summary.redacted(&redact))),
+            mutations: self
+                .mutations
+                .into_iter()
+                .map(|mutation| mutation.redacted(&redact))
+                .collect(),
+            variables: Vec::new(),
         }
     }
 
