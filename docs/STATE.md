@@ -188,12 +188,6 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [rfix-v070 | 2026-12-01] Remediation of the independent review R-REV of #230, #236 and #237, and
-  three routed leftovers (one timestamp formatter across DST, the core build's lint,
-  `Layout::render_error`) — branch `implementation-v070-rfix`. Files: `crates/ono-render/`,
-  `crates/ono-cli/src/{progress,terminal,sink,kuang_views,repl}.rs`, `crates/ono-cli/src/change/`,
-  `crates/ono-editor/src/terminal.rs`, `crates/ono-process/src/terminal.rs`,
-  `crates/ono-change-executor/src/execute.rs`, cases 520–525, 548–554, ADR-1244 … ADR-1265.
 - [t2-interaction-v070 | 2026-12-01] v0.7 issues #231 (prompt and context surface) and #232
   (bounded completion and guidance), plus the `@N` expiry follow-up of #233 — branch
   `implementation-v070-interaction`. Files: `crates/ono-editor/`, `crates/ono-cli/src/{repl,complete}.rs`,
@@ -323,6 +317,39 @@ gh issue list --label class-c    # the large ones, a tranche each
   many or large packages, is unmeasured. Exit: a measurement of `get plugin` over a large package
   in a release build, and the digest kept per artifact (or `sha2` optimised in the dev profile, as
   ADR-0927 does for Cranelift) if it shows.
+
+**Left open by the review remediation of #230, #236 and #237 (2026-12-01, `implementation-v070-rfix`).**
+The findings fixed there are in the commits and ADR-1244 … ADR-1254; these R-REV notes were not
+taken up, each for the reason given:
+
+- **The progress ticker holds its lock while it writes, and its owner waits for it.** `ProgressLine`
+  (`crates/ono-cli/src/progress.rs`) writes to standard error inside the state lock, so a terminal
+  stopped with XOFF stalls `report()`; `Drop` joins a ticker that sleeps up to 100 ms; and
+  `std::thread::spawn` panics where the thread cannot be made. Not reproduced as a user-visible
+  defect. Exit: the line drawn outside the lock, the ticker woken on close, `thread::Builder`.
+- **The progress line's width is the width at its start**, and a resize mid-apply leaves residue at
+  a narrower terminal. Exit: the width read per redraw, with a PTY resize during an apply.
+- **The rich overflow loop recomputes every column's natural width per dropped column**
+  (`Layout::kept_columns`), O(columns² × rows). Not measured. Exit: a benchmark, then the widths
+  computed once.
+- **A package lens's Esc, Ctrl-C and crash exits and its `--plain` mounting are untested** (cases 553
+  and 554 leave with `q`). Exit: PTY tests of the two host exits and a crashing package.
+- **`selected_table` guesses the cursor line from the line count** (`crates/ono-render/src/table.rs`).
+  Exit: the selected row's line returned by the layout.
+- **`Region` derives `Default`**, so ADR-1188's "only the profile hands it out" holds by convention.
+  Exit: a private constructor.
+- **A job ended by `kill %1` (143) counts as "failed" in the prompt** (`repl.rs`). Kept: a job a
+  signal ended did not succeed, and the prompt says so in the words ADR-1187 chose. Exit, if
+  wanted: a third word, `killed`, with an ADR.
+- **`cursor_control` is written three times with different meanings** in `progress_pty.rs`,
+  `live_render.rs` and `presentation_pty.rs`. Exit: one helper in `ono-testkit`, in its own `test:`
+  commit.
+- **`restore_after_child` resets DECCKM and DECKPAM even when the user set them before starting
+  `ono`.** ADR-1189 chose idempotent resets over tracking; documented there. Exit, if wanted: the
+  modes read at start-up kept and restored instead.
+- **Two PTY tests fail under this host's load and pass alone**: `files.rs::should_follow_appended_lines_when_tailing`
+  (a deadline in `ono_testkit::run`) and, before `deb4c2ef`, the dumb-terminal Ctrl-C test. Exit:
+  the tail test's deadline taken from `under_load`.
 
 **Left open by the review remediation of #226–#229 (2026-12-01, `implementation-v070-fix1`).**
 The F1-ARC and F1-SEC findings fixed there are in the commits and ADR-1163 … ADR-1170; what they
