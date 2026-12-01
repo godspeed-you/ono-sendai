@@ -3968,9 +3968,17 @@ Conventions this subsection relies on:
       #230) — `crates/ono-render/tests/rich_golden.rs::should_render_the_same_values_richer_at_a_capable_terminal`,
       case `520-rich-table-at-every-width`.
 - [x] **Width loss removes decoration before meaning.** Golden tests at 40, 59, 60, 79, 80, 120 and
-      200 columns show identity fields and safety-critical state kept while secondary columns go,
-      with very wide records switching to a vertical layout rather than horizontal scrolling
-      (§2 invariant 13, §15.2, §15.4, #230) — `crates/ono-render/tests/rich_golden.rs::should_drop_secondary_columns_before_identity`,
+      200 columns show identity fields, the column that stands for the object and safety-critical
+      state — a failure, a risk, an unknown — kept while secondary columns give way first; an
+      identity cut at all is cut in the middle, keeping the end that tells two objects apart, two
+      different objects are never drawn as one row, very wide records switch to a vertical layout
+      rather than horizontal scrolling, and the columns left out are named (§2 invariant 13, §15.2,
+      §15.4, #230; ADR-1246, ADR-1253, ADR-1254) —
+      `crates/ono-render/tests/rich_golden.rs::should_drop_secondary_columns_before_identity`,
+      `crates/ono-render/tests/rich_golden.rs::should_never_draw_two_different_objects_as_the_same_row`,
+      `crates/ono-render/tests/rich_golden.rs::should_cut_a_very_wide_identity_after_the_secondary_columns_and_keep_both_its_ends`,
+      `crates/ono-render/tests/rich_golden.rs::should_keep_a_failure_whole_at_every_width`,
+      `crates/ono-render/tests/rich_golden.rs::should_say_which_columns_the_rich_table_left_out`,
       case `520-rich-table-at-every-width`.
 - [x] **Truncation is always visible.** A shortened value carries the one truncation marker in
       every renderer and view, and no view clips silently (§15.3, #230) —
@@ -3992,8 +4000,10 @@ Conventions this subsection relies on:
       scrollback; the ordinary shell never enters the alternate screen (§2 invariant 8, §4.5, §36.10,
       #230) — `crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output`.
 - [x] **Resize never rewrites committed output.** A PTY resized while the prompt is shown and after
-      output has been committed keeps the committed lines intact and redraws a correct prompt; a
-      burst of resizes is coalesced (§9.6, §45.4, §46.2, #230) —
+      output has been committed keeps the committed lines intact — the cursor never goes above the
+      prompt's row — and the next prompt works; a burst of resizes is coalesced, redrawing nothing
+      while the prompt waits, and case 523 delivers it to `ono` at its prompt (§9.6, §45.4, §46.2,
+      #230) —
       `crates/ono-cli/tests/presentation_pty.rs::should_keep_committed_output_and_the_prompt_across_a_resize`,
       case `523-resize-keeps-scrollback`.
 - [ ] **Height bounds every transient region.** At 10, 24 and 50 or more rows, no transient region
@@ -4201,9 +4211,15 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/live_render.rs::should_show_a_live_jobs_frames_on_fg_where_the_terminal_cannot_be_repainted`,
       case `549-watch-redirected-has-no-cursor-codes`.
 - [x] **Progress never invents a percentage.** Progress fixtures with and without a total show a
-      bounded transient line only where the operation exposes progress, no percentage without a
-      total, and a static form in reduced-motion mode (§7.9, §18.3, §29.3, #236) —
+      bounded transient line only where the operation exposes progress — the foreground operation
+      of an interactive session, never a background job's over the line being edited, never a
+      script's cursor motion — no percentage without a total, and a static form in reduced-motion
+      mode that writes a phase's start and end, however many steps (§4.3, §7.9, §18.2, §18.3,
+      §29.3, #236; ADR-1247, ADR-1248, ADR-1249) —
       `crates/ono-render/tests/view_tree.rs::should_count_progress_with_and_without_a_total_and_never_show_a_percentage`,
+      `crates/ono-cli/tests/progress_pty.rs::should_never_draw_a_background_jobs_progress_over_the_line_being_edited`,
+      `crates/ono-cli/tests/progress_pty.rs::should_draw_no_progress_and_move_no_cursor_for_a_script_at_a_terminal`,
+      `crates/ono-cli/tests/progress_pty.rs::should_write_a_bounded_number_of_static_lines_however_many_actions_there_are`,
       `crates/ono-cli/tests/progress_pty.rs`,
       case `550-progress-is-counted-never-a-percentage`.
 - [x] **Ctrl-C, Ctrl-D and Ctrl-Z are unchanged.** A PTY regression test shows their behaviour is
@@ -4211,9 +4227,15 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/handoff_pty.rs::should_keep_the_signal_keys_identical_in_every_profile`,
       case `551-ctrl-c-d-z-unchanged`.
 - [x] **A child that corrupts the terminal can be recovered.** Ono restores the terminal modes it
-      knows after a child returns, and a documented recovery command restores the rest (§45.8,
-      #236) — `crates/ono-cli/tests/handoff_pty.rs::should_restore_the_modes_a_child_left_behind_before_the_next_prompt`,
+      knows after a child returns — a program an `apply` runs included — and a documented recovery
+      command restores what it lists (the attributes, the screen, the cursor, the keys, mouse and
+      focus reporting, paste, autowrap, attributes, the character set, insert mode, reverse video
+      and the scroll region), names what it leaves to `reset(1)`, and fails rather than claim it
+      restored a terminal another process group holds (§45.8, #236; ADR-1250, ADR-1251) —
+      `crates/ono-cli/tests/handoff_pty.rs::should_restore_the_modes_a_child_left_behind_before_the_next_prompt`,
+      `crates/ono-cli/tests/progress_pty.rs::should_restore_the_modes_a_program_an_apply_ran_left_behind`,
       `crates/ono-cli/tests/handoff_pty.rs::should_recover_the_terminal_after_a_child_left_it_raw`,
+      `crates/ono-cli/tests/handoff_pty.rs::should_fail_set_terminal_sane_when_the_terminal_belongs_to_another_group`,
       `crates/ono-cli/tests/builtins.rs::should_restore_the_terminal_silently_where_there_is_no_terminal`,
       case `552-terminal-recovery-command`.
 - [x] **Jobs stay the shell's.** Exit codes, signals and job lifecycle are those of the shell core;
@@ -4230,8 +4252,13 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/kuang_views.rs::should_render_the_example_lens_in_every_profile`,
       case `553-plugin-lens-rich-plain-no-colour`.
 - [x] **Plugin strings are untrusted value text.** A plugin tree whose labels, keys and values
-      carry control sequences renders sanitised, headers included (§32.1, §35.2, #237) —
+      carry control sequences renders sanitised, headers included, and within the width at every
+      width down to twelve columns — a Tree's and a Graph's labels, keys and relations and a
+      timeline's instants are made inert before they are measured, and the fuzz target draws them
+      (§32.1, §35.2, #237; ADR-1252) —
       `crates/ono-cli/tests/kuang_views.rs::should_render_a_hostile_plugin_tree_sanitised`,
+      `crates/ono-render/tests/view_tree.rs::should_measure_a_tree_and_a_graph_after_making_their_labels_inert_at_a_narrow_width`,
+      `crates/ono-render/tests/view_tree.rs::should_align_a_timeline_whose_instant_is_hostile`,
       case `554-hostile-plugin-lens`.
 - [x] **No new plugin UI surface.** The KUANG/11 contract files gain no component, message or
       capability for v0.7, and any clarification is recorded by ADR (§35.3, §36.8, ADR-1130, #237)
