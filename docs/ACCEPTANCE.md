@@ -3984,10 +3984,10 @@ Conventions this subsection relies on:
       of a meaning (§9.2, §29.1, §29.4, #230) —
       crates/ono-render/tests/rich_golden.rs::should_keep_every_meaning_without_colour_or_unicode,
       case 521-rich-output-in-no-colour-and-ascii.
-- [ ] **A renderer failure falls back to plain.** An injected rich-renderer failure produces plain
+- [x] **A renderer failure falls back to plain.** An injected rich-renderer failure produces plain
       output and a presentation diagnostic, and the command's exit status is unchanged (§5.6, §45.2,
-      #230) — crates/ono-cli/tests/presentation.rs::should_fall_back_to_plain_when_the_rich_renderer_fails,
-      case 522-renderer-failure-falls-back-to-plain.
+      #230) — `crates/ono-cli/tests/presentation.rs::should_fall_back_to_plain_when_the_rich_renderer_fails`,
+      case `522-renderer-failure-falls-back-to-plain`.
 - [ ] **Committed output stays scrollback.** Ordinary results are written once into the terminal's
       scrollback; the ordinary shell never enters the alternate screen (§2 invariant 8, §4.5, §36.10,
       #230) — crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output.
@@ -4414,8 +4414,8 @@ Conventions this subsection relies on:
       xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
 - [x] **§49 item 3.** "schema defaults/render hints/profiles resolve deterministically" (#226) —
       `crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it`.
-- [ ] **§49 item 4.** "rich TTY behavior is progressive enhancement of the normal shell" (#230) —
-      case 522-renderer-failure-falls-back-to-plain.
+- [x] **§49 item 4.** "rich TTY behavior is progressive enhancement of the normal shell" (#230) —
+      case `522-renderer-failure-falls-back-to-plain`.
 - [ ] **§49 item 5.** "plain, scripted, redirected and external-command behavior remain excellent":
       every earlier suite and case passes unchanged with the tranche in the tree (#239) —
       case 558-v07-scripts-unchanged.

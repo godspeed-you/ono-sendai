@@ -445,23 +445,20 @@ fn isolated(render: impl FnOnce() -> Vec<String>) -> Option<Vec<String>> {
     rendered.ok()
 }
 
-/// A debug build's stand-in for a renderer bug, so the fallback can be proven from outside:
+/// A stand-in for a renderer bug, so the fallback can be proven from outside the binary:
 /// `ONO_TEST_RENDER_FAILURE=styled` fails the richer first attempt — a rendering that paints
-/// colour or draws the rich projection — and `always` fails every one (ADR-1167). A release build
-/// never reads the variable.
-#[cfg(debug_assertions)]
+/// colour or draws the rich projection — and `always` fails every one (ADR-1167). Every build
+/// reads it, because the referee runs the release binary, and all it can do is take presentation
+/// away: the result is drawn plain or not at all, and the status stands (ADR-1173).
 fn injected_failure(styled: bool) {
-    let failing = std::env::var("ONO_TEST_RENDER_FAILURE").ok();
-    let fails = match failing.as_deref() {
+    let failing = std::env::var_os("ONO_TEST_RENDER_FAILURE");
+    let fails = match failing.as_ref().and_then(|value| value.to_str()) {
         Some("always") => true,
         Some("styled") => styled,
         _ => false,
     };
     assert!(!fails, "a renderer failure injected for a test");
 }
-
-#[cfg(not(debug_assertions))]
-fn injected_failure(_styled: bool) {}
 
 /// Writes text a builtin produced — a help page, a job list, a link report — to standard output, as
 /// a `Text` node of the host view tree (ADR-1158): line by line, every line through the sanitiser,
