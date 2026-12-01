@@ -3998,9 +3998,13 @@ Conventions this subsection relies on:
       burst of resizes is coalesced (§9.6, §45.4, §46.2, #230) —
       `crates/ono-cli/tests/presentation_pty.rs::should_keep_committed_output_and_the_prompt_across_a_resize`,
       case `523-resize-keeps-scrollback`.
-- [ ] **Height bounds every transient region.** At 10, 24 and 50 or more rows, no transient region
-      takes the whole screen by default (§9.5, §47 Height, #230) —
-      crates/ono-cli/tests/presentation_pty.rs::should_bound_transient_regions_by_the_terminal_height.
+- [x] **Height bounds every transient region.** At 10, 24 and 50 or more rows, no transient region
+      takes the whole screen by default: the guidance region keeps to half of it, and the region of
+      a live view or a foregrounded live job leaves the line that started it on the screen;
+      progress is one line (§9.5, §47 Height, ADR-1186, ADR-1206, ADR-1278, #230, #239) —
+      `crates/ono-cli/tests/presentation_pty.rs::should_bound_transient_regions_by_the_terminal_height`,
+      `crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set`,
+      `crates/ono-cli/tests/progress_pty.rs::should_draw_apply_progress_in_place_and_take_it_away_before_the_result`.
 - [x] **Selection keeps its v0.2 semantics.** `view table` and `view tree` pick, drill down and set
       `@` exactly as before, and the existing selection tests pass unchanged (§3.11, §46.2, #230) —
       `crates/ono-cli/tests/view.rs`, case `524-selection-is-unchanged`.
@@ -4305,8 +4309,9 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/presentation.rs`, case `517-redirected-output-is-ansi-clean`.
 - [x] **§47 Width.** "40, 59, 60, 79, 80, 120, 200 columns": rich goldens at each width (#230) —
       `crates/ono-render/tests/rich_golden.rs`, case `520-rich-table-at-every-width`.
-- [ ] **§47 Height.** "10, 24, 50+ rows": transient regions bounded at each height (#230, #232) —
-      crates/ono-cli/tests/presentation_pty.rs, `crates/ono-cli/tests/guidance_pty.rs`.
+- [x] **§47 Height.** "10, 24, 50+ rows": transient regions bounded at each height (#230, #232,
+      #239) — `crates/ono-cli/tests/presentation_pty.rs::should_bound_transient_regions_by_the_terminal_height`,
+      `crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set`.
 - [x] **§47 Color.** "none, 16, 256, truecolor where supported": one text at every depth (#228,
       #230) — `crates/ono-render/tests/rich_golden.rs`, case `501-no-color-keeps-the-layout`.
 - [ ] **§47 Unicode.** "ASCII, Latin accents, CJK, combining marks, emoji": one width function
