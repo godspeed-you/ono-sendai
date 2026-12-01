@@ -869,6 +869,47 @@ arrive differently.
   `LedgerRead::count_events`, with a default (ADR-1067); and `ono_recorder::StartOutcome` without
   its status (ADR-1068).
 
+## 17. What changes with v0.7 (being built)
+
+*(the milestone `v0.7.0`, not released; so far the rich renderer, progress and external programs,
+and KUANG/11 lenses — #230, #236, #237; ADR-1171 … ADR-1190, ADR-1244 … ADR-1254)*
+
+What the v0.7 rendering and terminal work changes for someone upgrading from v0.6.6. Values,
+pipes, files and `to json` are unchanged; everything here is what a person sees at a terminal.
+
+- **A capable terminal shows a rich projection of the same values** (ADR-1171). At a narrow
+  terminal it shows fewer columns — identity, the column that stands for the object, safety state
+  and a failure, a risk or an unknown are kept (ADR-1246, ADR-1253) — and its last line names the
+  columns it left out: `hidden at this width: owner, note` (ADR-1254). An identity or name it must
+  cut is cut in the middle, `very-long-sha...prefix-alpha`, keeping the end that tells two apart.
+  `--plain`, `render.tty = plain` and a pipe keep every column. A single object is a record
+  labelled by its field names.
+- **A theme that styled `ui.table.header` no longer colours a single object's labels**: a record's
+  labels are `ui.table.key` (v0.7 §14.2, ADR-1171). Style both tokens to keep the old look.
+- **`apply` shows a transient progress line at the prompt** (ADR-1186) — only for the operation you
+  wait for, never a background job's (ADR-1248), and not for `ono -c` or a script at a terminal
+  unless `render.progress = on` asks, which then writes a phase's start and end as plain lines
+  (ADR-1247, ADR-1249). `render.reduced_motion = true` gives the same static form at the prompt.
+- **After a program that had the terminal — one an opaque `apply` action runs included — the shell
+  puts back the cursor, the keys and mouse and focus reporting before the next prompt**
+  (ADR-1189, ADR-1250). `set terminal sane` restores more (the screen, paste, autowrap,
+  attributes, the character set, insert mode, reverse video, the scroll region), leaves tab stops,
+  the palette and the screen's contents to `reset(1)`, and fails with `io.busy` where the
+  terminal belongs to another process group instead of answering 0 (ADR-1251).
+- **A KUANG/11 lens draws through the host's renderer** (ADR-1174, ADR-1252, ADR-1254): a
+  horizontal `Split`'s panes stack rather than sit side by side; a `Gauge` is not coloured by
+  thresholds; a `Tabs` component opens the tab its `active` field names (a `selected` beside it is
+  ignored, as in v0.6.6); under `--plain` a lens mounts and reads keys but appends each frame as
+  plain lines instead of taking the screen; a package's table at a narrow terminal keeps its first
+  column and names the ones it leaves out; every string a package sends is made inert before it
+  is measured, Tree and Graph labels included.
+- **A Rust consumer of the libraries** sees: `ono_render::wall_clock` and `Clock` new, and
+  `ono_temporal_render::RenderOptions::zone` in place of `utc_offset` (ADR-1245);
+  `ono_render::Layout::render_error` and `Detail` removed (ADR-1244); `ono_render::truncate_middle`
+  and `Column::named`/`Column::label` new; `TreeNode::new`, `with_key` and `relation` sanitise their
+  text; `ono_process::note_terminal_shared` and `terminal_held_elsewhere`, and
+  `ono_core::children::is_background_thread`, new.
+
 ## What to read next
 
 - [`SECURITY.md`](../SECURITY.md) — the trust boundaries and how to report a vulnerability.
