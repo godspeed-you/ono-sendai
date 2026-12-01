@@ -219,6 +219,20 @@ pub fn restore_after_child() {
     write_modes(ono_editor::modes_after_child());
 }
 
+/// `set terminal sane` (v0.7 §45.8; ADR-1190): the attributes the shell started with, where it is
+/// the terminal's foreground group, and — at a terminal the line editor drives — every mode switch
+/// of [`restore_after_child`] plus the main screen, bracketed paste off (the editor switches it on
+/// again for the next line), autowrap on and attributes reset. A dumb terminal, or a session with
+/// no terminal, gets no byte.
+pub fn sane() {
+    crate::shutdown::restore_startup_attributes();
+    if !profile().line_editing() {
+        return;
+    }
+    write_modes(ono_editor::modes_after_child());
+    write_modes(ono_editor::modes_to_recover());
+}
+
 /// Writes fixed mode switches to standard output, where the line editor writes its own.
 fn write_modes(switches: &str) {
     use std::io::Write as _;

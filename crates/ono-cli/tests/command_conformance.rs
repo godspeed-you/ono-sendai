@@ -8,11 +8,11 @@
 //! cannot run here is either skipped by its contracts or exempted in
 //! `docs/contracts/conformance/command_examples.yaml`, with the reason.
 //!
-//! 135 examples run; 243 are not run, each for the reason listed at the end of this file.
+//! 135 examples run; 244 are not run, each for the reason listed at the end of this file.
 //! 50 of the examples that run may produce no value in a fresh environment, each with the reason it carries; every other one must produce at least one.
 //! 5 of the examples that run meet a fixture the harness provides instead of the host's own system, each with the reason it carries.
 //!
-//! Commands no example of which runs (143):
+//! Commands no example of which runs (144):
 //!
 //! - `ono.change-plan.inspect` — exempt: names the plan `a82f`, and a fresh state directory holds no plan.
 //! - `ono.change-plan.rebase` — exempt: names the plan `a82f`, and a fresh state directory holds no plan.
@@ -71,6 +71,7 @@
 //! - `ono.assistant.ask` — runs `ono.assistant.ask`, whose capability `assistant.ask` is `mutate` rather than `read`
 //! - `ono.meta.help` — runs `ono.meta.help`, which declares `ono.help-page/1` — a schema schemas/deferred.yaml says a later phase writes
 //! - `ono.config.set` — runs `ono.config.set`, whose verb `set` changes the system (verbs.yaml)
+//! - `ono.terminal.set` — runs `ono.terminal.set`, whose verb `set` changes the system (verbs.yaml)
 //! - `ono.context.leave` — runs `leave`, which no command contract declares — an external program or a shell keyword, whose effects nothing states
 //! - `ono.dns.resolve` — runs `ono.dns.resolve`, whose capability `dns.resolve` reaches the network
 //! - `ono.port.test` — runs `ono.port.test`, whose capability `port.probe` is `observe` rather than `read`
@@ -2032,6 +2033,7 @@ fn should_produce_what_ono_recorder_get_declares_when_example_1_runs() {
 // - `ono.config.set` `set config render.table.max_rows = 200` — runs `ono.config.set`, whose verb `set` changes the system (verbs.yaml)
 // - `ono.config.set` `set config limits.history_bytes_total = 64MiB` — runs `ono.config.set`, whose verb `set` changes the system (verbs.yaml)
 // - `ono.config.set` `set config safety.confirm.bulk_threshold = 100` — runs `ono.config.set`, whose verb `set` changes the system (verbs.yaml)
+// - `ono.terminal.set` `set terminal sane` — runs `ono.terminal.set`, whose verb `set` changes the system (verbs.yaml)
 // - `ono.context.leave` `leave` — runs `leave`, which no command contract declares — an external program or a shell keyword, whose effects nothing states
 // - `ono.context.leave` `leave --all` — runs `leave`, which no command contract declares — an external program or a shell keyword, whose effects nothing states
 // - `ono.socket.get` `get socket | where state == established | group process.name` — runs `ono.socket.get`, which declares privilege `conditional`

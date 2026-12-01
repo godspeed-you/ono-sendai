@@ -443,6 +443,10 @@ provider_capabilities:
     summary: Change a configuration setting in the current scope.
     risk: mutate
     elevation: none
+  - id: terminal.set
+    summary: Put the session's terminal back into the modes the shell knows (v0.7 §45.8).
+    risk: mutate
+    elevation: none
   - id: command.list
     summary: Enumerate native and external commands and their metadata.
     risk: read

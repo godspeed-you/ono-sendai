@@ -220,3 +220,49 @@ fn should_write_no_mode_switch_after_a_child_at_a_dumb_terminal() {
     assert_eq!(shell.stty(), before, "the settings are back");
     shell.leave();
 }
+
+#[test]
+fn should_recover_the_terminal_after_a_child_left_it_raw() {
+    // §45.8: "provide a documented recovery command if restoration cannot be automatic". A
+    // program killed on the alternate screen leaves it, which the shell cannot know; `set
+    // terminal sane` leaves it, and puts the attributes back (ADR-1190).
+    let home = scratch();
+    let mut shell = Shell::start(home.path(), &[], &[("TERM", "xterm-256color")]);
+    let before = shell.stty();
+    let crashing = editor_like(home.path(), false);
+    let mark = shell.seen.len();
+    shell.send(crashing.as_bytes());
+    shell.send(b"\r");
+    assert!(shell.until(|seen| seen[mark..].contains("EDITOR-SCREEN")));
+    shell.send(b"q");
+    let child = shell.seen.len();
+    assert!(shell.until(|seen| seen[child..].contains("> ")));
+    let sane = shell.run("set terminal sane; echo \"sane-$?\"", "sane-0");
+    for (mode, what) in [
+        ("\u{1b}[?1049l", "the main screen is back"),
+        ("\u{1b}[?25h", "the cursor is shown"),
+        ("\u{1b}[?1000l", "mouse reporting is off"),
+    ] {
+        assert!(sane.contains(mode), "{what}: {sane:?}");
+    }
+    assert_eq!(shell.stty(), before, "the attributes are the shell's again");
+    shell.leave();
+}
+
+#[test]
+fn should_write_no_recovery_sequence_at_a_dumb_terminal() {
+    // §4.8: `set terminal sane` at a dumb terminal puts the attributes back and writes no byte.
+    let home = scratch();
+    let mut shell = Shell::start(home.path(), &[], &[("TERM", "dumb")]);
+    let before = shell.stty();
+    let mark = shell.seen.len();
+    shell.run("set terminal sane; echo \"sane-$?\"", "sane-0");
+    let _ = shell.until(|seen| seen.ends_with("> "));
+    assert!(
+        !shell.seen[mark..].contains('\u{1b}'),
+        "no control sequence at a dumb terminal: {:?}",
+        &shell.seen[mark..]
+    );
+    assert_eq!(shell.stty(), before, "the attributes are unchanged");
+    shell.leave();
+}

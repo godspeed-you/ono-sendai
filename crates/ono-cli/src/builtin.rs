@@ -126,6 +126,23 @@ fn set(session: &mut Session, arguments: &[OsString]) -> Eval<ExitStatus> {
             session.set_env(name, value);
             Ok(ExitStatus::SUCCESS)
         }
+        // v0.7 §45.8 (ADR-1190): the recovery command for a terminal a program left corrupted.
+        "terminal" => match rest.as_slice() {
+            ["sane"] => {
+                crate::terminal::sane();
+                Ok(ExitStatus::SUCCESS)
+            }
+            _ => Err(Flow::Failed(
+                ErrorValue::new(
+                    ErrorCode::TypeMismatch,
+                    "`set terminal` takes one word: `sane`",
+                )
+                .with_help(
+                    "`set terminal sane` puts the terminal back into the modes the shell knows \
+                     (v0.7 §45.8)",
+                ),
+            )),
+        },
         // `set config` is answered before this runs (ADR-0094), and every other target reaches
         // the registry first (ADR-0068); only a target that is not a literal word — `set $what …`
         // — can still arrive here.

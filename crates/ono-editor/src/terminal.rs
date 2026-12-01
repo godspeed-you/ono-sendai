@@ -170,6 +170,14 @@ pub const fn modes_after_child() -> &'static str {
     "\x1b[?25h\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l"
 }
 
+/// The switches `set terminal sane` writes beyond [`modes_after_child`]: the main screen, bracketed
+/// paste off, autowrap on and attributes reset (v0.7 §45.8; ADR-1190). Asked for by a person who
+/// sees the terminal is wrong, so leaving an alternate screen nobody entered is theirs to risk.
+#[must_use]
+pub const fn modes_to_recover() -> &'static str {
+    "\x1b[?1049l\x1b[?2004l\x1b[?7h\x1b[0m"
+}
+
 /// The terminal's size in columns and rows.
 ///
 /// # Errors

@@ -116,6 +116,10 @@ const BOUND_ELSEWHERE: &[(&str, &str)] = &[
     ),
     ("ono.env.set", "the evaluator's own scope (ADR-0020 §9)"),
     (
+        "ono.terminal.set",
+        "the shell's own terminal, a `set` builtin (ADR-1190)",
+    ),
+    (
         "ono.meta.explain",
         "the evaluator, which plans with the session's aliases, functions and link (ADR-0942)",
     ),

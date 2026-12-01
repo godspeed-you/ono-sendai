@@ -1,0 +1,47 @@
+# Issue #236, v0.7 §41.3, §45.8 (ADR-1189, ADR-1190): a program killed with the terminal raw, on the
+# alternate screen, its cursor hidden and mouse reporting on, gives the shell back a terminal whose
+# attributes and safe modes the shell restores itself before the next prompt; `set terminal sane`,
+# the documented recovery command, restores the rest — the main screen — and writes no byte where
+# there is no terminal. `help` and completion know it from the registry.
+case: the shell restores what a crashed program left behind, and set terminal sane the rest
+timeout: 120
+run: |
+  prove() {
+    local id="$1" what="$2" check="$3" out
+    if out=$(eval "$check" 2>&1); then
+      printf 'PROVED %s: %s\n' "$id" "$what"
+    else
+      printf 'FAILED %s: %s\n' "$id" "$what"
+      printf '%s\n' "$out" | head -6 | sed 's/^/        /'
+    fi
+  }
+  mkdir -p work && cd work
+  printf "printf '\\\\033[?1049h\\\\033[?25l\\\\033[?1000hCRASHED-SCREEN'\nstty raw -echo\nkill -9 \$\$\n" > crash.sh
+  export TERM=xterm-256color NO_COLOR=1
+  ( sleep 5; printf 'stty -g > before.txt\r'; sleep 1
+    cp /tmp/r.typescript /tmp/before-crash.typescript
+    printf 'sh crash.sh\r'; sleep 2
+    printf 'stty -g > after.txt\r'; sleep 1
+    cp /tmp/r.typescript /tmp/after-crash.typescript
+    printf 'set terminal sane; echo "sane-$?"\r'; sleep 2
+    printf 'exit\r'; sleep 1 ) | script -qfc ono /tmp/r.typescript > /dev/null 2>&1
+  crash_at=$(stat -c %s /tmp/before-crash.typescript)
+  tail -c +"$crash_at" /tmp/after-crash.typescript > /tmp/after.part
+  prove r1 "the program ran and drew on the alternate screen" "grep -aq CRASHED-SCREEN /tmp/after.part"
+  prove r2 "the attributes are the shell's again after the program died (§41.3)" "cmp before.txt after.txt"
+  prove r3 "the cursor is shown and mouse reporting is off before the next prompt (ADR-1189)" \
+    "grep -aq \$'\e\\[?25h' /tmp/after.part && grep -aq \$'\e\\[?1000l' /tmp/after.part"
+  prove r4 "set terminal sane leaves the alternate screen and succeeds (§45.8)" \
+    "tail -c +$(stat -c %s /tmp/after-crash.typescript) /tmp/r.typescript | grep -aq \$'\e\\[?1049l' && grep -aq 'sane-0' /tmp/r.typescript"
+  ono -c 'set terminal sane' > /tmp/pipe.out 2>&1; status=$?
+  prove r5 "with no terminal it writes no byte and succeeds" "test $status -eq 0 && test ! -s /tmp/pipe.out"
+  prove r6 "help and completion know it from the registry" \
+    "ono -c 'help set terminal' | grep -q 'Put the terminal back' && ono --complete 'set t' | grep -q '\"terminal\"'"
+exit: 0
+stdout-contains: PROVED r1
+stdout-contains: PROVED r2
+stdout-contains: PROVED r3
+stdout-contains: PROVED r4
+stdout-contains: PROVED r5
+stdout-contains: PROVED r6
+stdout-not-contains: FAILED

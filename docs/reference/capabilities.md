@@ -99,6 +99,7 @@ Two vocabularies that are not the same thing. A **provider capability** is what 
 | `permission.set` | mutate | none | Apply an access profile or decide one permission of a package (K11P §16.2). |
 | `config.read` | read | none | Read resolved configuration settings with their provenance. |
 | `config.set` | mutate | none | Change a configuration setting in the current scope. |
+| `terminal.set` | mutate | none | Put the session's terminal back into the modes the shell knows (v0.7 §45.8). |
 | `command.list` | read | none | Enumerate native and external commands and their metadata. |
 
 ## KUANG/11 capabilities

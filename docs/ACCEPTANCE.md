@@ -4201,8 +4201,10 @@ Conventions this subsection relies on:
       case 551-ctrl-c-d-z-unchanged.
 - [ ] **A child that corrupts the terminal can be recovered.** Ono restores the terminal modes it
       knows after a child returns, and a documented recovery command restores the rest (§45.8,
-      #236) — crates/ono-cli/tests/handoff_pty.rs::should_recover_the_terminal_after_a_child_left_it_raw,
-      case 552-terminal-recovery-command.
+      #236) — `crates/ono-cli/tests/handoff_pty.rs::should_restore_the_modes_a_child_left_behind_before_the_next_prompt`,
+      `crates/ono-cli/tests/handoff_pty.rs::should_recover_the_terminal_after_a_child_left_it_raw`,
+      `crates/ono-cli/tests/builtins.rs::should_restore_the_terminal_silently_where_there_is_no_terminal`,
+      case `552-terminal-recovery-command`.
 - [ ] **Jobs stay the shell's.** Exit codes, signals and job lifecycle are those of the shell core;
       the prompt's job summary reads job-control state (§18.6, §43.2, §43.3, #236) —
       `crates/ono-cli/tests/jobs.rs`.

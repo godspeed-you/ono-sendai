@@ -143,8 +143,11 @@ pub fn register_job(cancel: &Arc<AtomicBool>) {
 /// The operating system's refusal to install the handlers.
 pub fn on_termination(interactive: bool) -> Result<(), ono_value::ErrorValue> {
     // The terminal's settings now, to put back if a signal ends the shell while the line editor
-    // has the terminal in raw mode.
+    // has the terminal in raw mode — and when `set terminal sane` asks for them (ADR-1190).
     let saved = nix::sys::termios::tcgetattr(std::io::stdin()).ok();
+    if let Some(saved) = &saved {
+        let _ = STARTUP_ATTRIBUTES.set(saved.clone().into());
+    }
     let mut signals = vec![Signal::HUP, Signal::TERM];
     if !interactive {
         signals.push(Signal::INT);
@@ -176,6 +179,18 @@ pub fn on_termination(interactive: bool) -> Result<(), ono_value::ErrorValue> {
         ono_process::die_of(signal);
     })
     .map_err(|error| ono_value::ErrorValue::new(error.code(), error.message().to_owned()))
+}
+
+/// The terminal attributes standard input had when the shell started, as the kernel holds them.
+static STARTUP_ATTRIBUTES: std::sync::OnceLock<nix::libc::termios> = std::sync::OnceLock::new();
+
+/// Puts back the terminal attributes the shell started with, where the shell is the terminal's
+/// foreground group (`set terminal sane`, v0.7 §45.8; ADR-1190). Nothing where it started without
+/// a terminal.
+pub fn restore_startup_attributes() {
+    if let Some(saved) = STARTUP_ATTRIBUTES.get() {
+        ono_process::restore_if_foreground(&nix::sys::termios::Termios::from(*saved));
+    }
 }
 
 /// Waits, without end, while a signal is ending the shell.
