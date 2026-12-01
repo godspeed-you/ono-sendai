@@ -556,8 +556,13 @@ impl Layout {
                 };
                 vec![self.paint_line(&format!("{}: {text}", severity.prefix()), token, paint)]
             }
-            Node::Progress { label, done, total } => vec![self.paint_line(
-                &format!("{label}: {}", view_tree::progress(*done, *total)),
+            Node::Progress {
+                label,
+                done,
+                total,
+                elapsed,
+            } => vec![self.paint_line(
+                &format!("{label}  {}", view_tree::progress(*done, *total, *elapsed)),
                 Token::Foreground,
                 paint,
             )],

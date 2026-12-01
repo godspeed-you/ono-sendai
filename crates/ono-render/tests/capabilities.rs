@@ -402,3 +402,58 @@ fn should_choose_the_safer_value_for_an_unknown_capability() {
     );
     assert!(!unnamed.focus_events() && !unnamed.hyperlinks());
 }
+
+#[test]
+fn should_show_progress_only_at_a_standard_error_that_is_a_terminal() {
+    // v0.7 §18.5 and ADR-1186: progress is written beside the diagnostics, so a standard error
+    // that is a file or a pipe never receives it, whatever `render.progress` says.
+    let mut log = at_a_terminal();
+    log.stderr_is_tty = false;
+    for asked in [
+        ono_render::ProgressPreference::Auto,
+        ono_render::ProgressPreference::On,
+    ] {
+        let mut preferences = Preferences::default();
+        preferences.progress = asked;
+        assert_eq!(
+            profile(log, CAPABLE, preferences).progress(),
+            Progress::Off,
+            "{asked:?} with standard error redirected"
+        );
+    }
+    // A standard output that is redirected does not take a terminal's progress away.
+    let mut piped = at_a_terminal();
+    piped.stdout_is_tty = false;
+    assert_eq!(
+        profile(piped, CAPABLE, Preferences::default()).progress(),
+        Progress::Live
+    );
+}
+
+#[test]
+fn should_show_progress_statically_where_the_terminal_cannot_be_driven_and_it_is_asked_for() {
+    // v0.7 §4.8, §29.3: a dumb terminal and `--plain` never get a line drawn over itself; `on`
+    // gives them the static form, `auto` nothing, and `off` is off everywhere (ADR-1186).
+    let dumb = &[("TERM", "dumb")][..];
+    let mut preferences = Preferences::default();
+    assert_eq!(
+        profile(at_a_terminal(), dumb, preferences).progress(),
+        Progress::Off
+    );
+    preferences.progress = ono_render::ProgressPreference::On;
+    assert_eq!(
+        profile(at_a_terminal(), dumb, preferences).progress(),
+        Progress::Static
+    );
+    preferences.tty = ono_render::TtyPreference::Plain;
+    assert_eq!(
+        profile(at_a_terminal(), CAPABLE, preferences).progress(),
+        Progress::Static
+    );
+    preferences.progress = ono_render::ProgressPreference::Off;
+    preferences.tty = ono_render::TtyPreference::Auto;
+    assert_eq!(
+        profile(at_a_terminal(), CAPABLE, preferences).progress(),
+        Progress::Off
+    );
+}

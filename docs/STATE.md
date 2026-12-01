@@ -183,6 +183,10 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   `implementation-v070-interaction`. Files: `crates/ono-editor/`, `crates/ono-cli/src/{repl,complete}.rs`,
   `crates/ono-command/src/complete.rs`, `crates/ono-cli/src/spatial/complete.rs`,
   `crates/ono-cli/src/temporal/session.rs`, cases 526–535, ADR-1199 … ADR-1210.
+- [l-live-v070 | 2026-12-01] v0.7 issue #236 (progress, jobs, live views and external programs) —
+  branch `implementation-v070-live`. Files: `crates/ono-cli/src/{progress,live,context_jobs,view,
+  builtin,resolve,terminal,shutdown}.rs`, the prompt's job segment in `repl.rs`, the progress callback
+  of `crates/ono-change-executor`, `ono_process::Terminal`, cases 548–552, ADR-1186 … ADR-1190.
 - [r-rich-v070 | 2026-12-01] v0.7 issues #230 (rich TTY renderer), #234 (diagnostics), #235
   (semantic state in results), #237 (KUANG/11 lenses) — branch `implementation-v070-rich`. Files:
   `crates/ono-render/`, `crates/ono-cli/src/{sink,report,kuang_views}.rs`, the domain render crates,
@@ -305,8 +309,9 @@ did not close:
 - **`fg` of a live job at a terminal whose output may not be repainted shows nothing until the
   job ends.** ADR-1166 appends a foreground stream's frames; `context_jobs::attach` still only
   repaints where the cursor may move. Exit: the same appended frames, with a PTY test (#236).
-- **Four settings are reserved, not wired** (ADR-1170): `render.density` (#230/#232),
-  `render.progress` (#236), `render.reduced_motion` (#230/#236), `completion.guidance` (#232).
+- **Settings reserved, not wired** (ADR-1170): `render.density` (#230/#232),
+  `completion.guidance` (#232). `render.progress` and `render.reduced_motion` are read by the
+  progress line since ADR-1186.
 - **The sanitiser's shown form is not injective** (F1-SEC N1): a literal `\u{1b}` reads like an
   escaped ESC. Escaping `\` waits until a cell is sanitised once (F1-ARC N1, three to four passes
   today, each allocating); ADR-1169 says why. Exit: sanitise once at `Cell`, then escape the

@@ -356,6 +356,12 @@ impl CommandImpl for Apply {
             };
             let clock = Timestamp::now;
             let observe = |contract: &_| super::world::observe(&handle, &providers, contract);
+            // v0.7 §18.3, §38.7 (ADR-1186): the counts the apply already keeps, shown at the
+            // terminal while it runs and taken off the screen before its result is reported.
+            let progress_line = crate::progress::ProgressLine::start();
+            let progress = |phase: PlanState, done: usize, total: usize| {
+                progress_line.report(progress_label(phase), done, total);
+            };
             let mut request = ApplyRequest::new(
                 &plan,
                 state.store(),
@@ -368,8 +374,10 @@ impl CommandImpl for Apply {
                 &observe,
             )
             .with_authority(super::session::authority())
-            .stamping_with(&clock);
+            .stamping_with(&clock)
+            .reporting_progress(&progress);
             let outcome = ono_change_executor::apply(&mut request);
+            drop(progress_line);
             // §4.6 and §11.1: an asset that exists is a real object with a lifecycle, and
             // `get recovery` is where an operator finds it. Appendix F.1 keeps the ones a failed
             // preparation created, so they are written whatever the apply reached.
@@ -686,6 +694,15 @@ fn action_result(
             action.map_or("none", |action| action.id().as_str()),
         ))
         .into_value()
+}
+
+/// What the transient progress line calls a phase of the apply (v0.7 §38.7, ADR-1186).
+pub(super) const fn progress_label(phase: PlanState) -> &'static str {
+    match phase {
+        PlanState::Preparing => "Preparing protection",
+        PlanState::Verifying => "Verifying",
+        _ => "Applying",
+    }
 }
 
 /// Appendix E.4's progress, on the diagnostic stream rather than in the values.

@@ -4192,8 +4192,9 @@ Conventions this subsection relies on:
 - [ ] **Progress never invents a percentage.** Progress fixtures with and without a total show a
       bounded transient line only where the operation exposes progress, no percentage without a
       total, and a static form in reduced-motion mode (§7.9, §18.3, §29.3, #236) —
-      crates/ono-cli/tests/live_render.rs::should_show_no_percentage_without_a_total,
-      case 550-progress-without-a-total.
+      `crates/ono-render/tests/view_tree.rs::should_count_progress_with_and_without_a_total_and_never_show_a_percentage`,
+      `crates/ono-cli/tests/progress_pty.rs`,
+      case `550-progress-is-counted-never-a-percentage`.
 - [ ] **Ctrl-C, Ctrl-D and Ctrl-Z are unchanged.** A PTY regression test shows their behaviour is
       identical in rich and plain profiles (§21.1, §43.3, §46.3, #236) —
       crates/ono-cli/tests/handoff_pty.rs::should_keep_the_signal_keys_identical_in_every_profile,
@@ -4396,7 +4397,7 @@ Conventions this subsection relies on:
       symbol/color" (#230, #235) —
       crates/ono-render/tests/rich_golden.rs::should_keep_every_meaning_without_colour_or_unicode.
 - [ ] **§46.6 Reduced motion.** "reduced-motion/static progress is possible" (#236) —
-      case 550-progress-without-a-total.
+      case `550-progress-is-counted-never-a-percentage`.
 - [x] **§46.7 Responsive editing.** "editing and cached local guidance remain responsive" (#232) —
       `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`.
 - [x] **§46.7 Slow providers.** "slow provider-backed completion does not freeze input" (#232) —

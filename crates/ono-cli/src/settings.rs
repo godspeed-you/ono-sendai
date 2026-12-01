@@ -256,14 +256,14 @@ pub const CATALOGUE: &[SettingSpec] = &[
     SettingSpec {
         key: "render.progress",
         ty: SettingType::String,
-        description: "Reserved (v0.7 §18.3, §28.2; ADR-1170): `auto`, `on` or `off`, typed, layered and shown by `get config`; no progress display reads it yet (#236).",
+        description: "Whether an operation that counts its steps — `apply` preparing protection, applying and verifying — shows how far it is while it runs, on standard error and only where that is a terminal (v0.7 §18.3, §28.2; ADR-1186): `auto` draws a transient line redrawn in place at a terminal that can be driven and none elsewhere, `on` also writes it as plain lines at a plain or dumb terminal, `off` never. The line is a count and a time, never a percentage, and it is gone before the result is shown.",
         default: DefaultValue::Str("auto"),
         range: None,
     },
     SettingSpec {
         key: "render.reduced_motion",
         ty: SettingType::Bool,
-        description: "Reserved (v0.7 §29.3; ADR-1170): typed, layered and shown by `get config`; nothing that animates reads it yet (#230, #236). `spatial.reduced_motion` is the setting in effect for the spatial views.",
+        description: "Whether the shell avoids motion it does not need (v0.7 §29.3; ADR-1186): progress is then written once per step as plain lines rather than redrawn in place with a running clock. The rich renderer animates nothing either way; `spatial.reduced_motion` is the setting in effect for the spatial views.",
         default: DefaultValue::Bool(false),
         range: None,
     },

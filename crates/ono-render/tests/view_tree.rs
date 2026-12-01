@@ -79,6 +79,7 @@ fn every_node() -> Vec<Node> {
             label: "copied".to_owned(),
             done: 3,
             total: Some(10),
+            elapsed: None,
         },
     ]
 }
@@ -146,7 +147,7 @@ fn should_render_every_contract_component_and_every_host_form() {
         "[two]",
         "> b",
         "warning: the cache is stale",
-        "copied: 3 of 10 (30%)",
+        "copied  3/10",
         "disk [##########----------] 50%",
         "12:00  started",
     ] {
@@ -275,6 +276,7 @@ fn should_measure_a_nodes_own_text_after_making_it_inert() {
             label: hostile.clone(),
             done: 1,
             total: Some(2),
+            elapsed: Some(std::time::Duration::from_millis(1800)),
         },
     ];
     for node in &nodes {
@@ -307,4 +309,43 @@ fn should_measure_a_nodes_own_text_after_making_it_inert() {
             }
         }
     }
+}
+
+#[test]
+fn should_count_progress_with_and_without_a_total_and_never_show_a_percentage() {
+    // v0.7 §18.3: "The renderer MUST NOT synthesize a fake percentage when no total/progress fact
+    // exists." §38.7 draws the count and the time: `Preparing protection  2/3  00:01.8`
+    // (ADR-1186). Fixtures with a total, without one, with and without the time.
+    let progress = |done: u64, total: Option<u64>, elapsed: Option<u64>| {
+        let node = Node::Progress {
+            label: "Preparing protection".to_owned(),
+            done,
+            total,
+            elapsed: elapsed.map(std::time::Duration::from_millis),
+        };
+        let plain = Layout::new(80).render_nodes(std::slice::from_ref(&node));
+        let styled = Layout::new(80).render_nodes_styled(
+            std::slice::from_ref(&node),
+            &Theme::default(),
+            Presentation::Terminal,
+        );
+        assert_eq!(plain.len(), 1, "progress is one line: {plain:?}");
+        assert_eq!(styled.len(), 1, "progress is one line: {styled:?}");
+        assert!(
+            !plain[0].contains('%') && !styled[0].contains('%'),
+            "no percentage, with or without a total: {plain:?} {styled:?}"
+        );
+        plain[0].trim_end().to_owned()
+    };
+    assert_eq!(
+        progress(2, Some(3), Some(1_800)),
+        "Preparing protection  2/3  00:01.8"
+    );
+    assert_eq!(progress(2, Some(3), None), "Preparing protection  2/3");
+    assert_eq!(
+        progress(2, None, Some(61_250)),
+        "Preparing protection  2 done  01:01.2",
+        "without a total the count is what is done, and nothing is made up beside it"
+    );
+    assert_eq!(progress(0, None, None), "Preparing protection  0 done");
 }

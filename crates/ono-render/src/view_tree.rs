@@ -128,7 +128,9 @@ pub enum Node {
         /// What the reader is told.
         text: String,
     },
-    /// Host-only: the progress an operation already exposes, as a summary (v0.7 §7.9).
+    /// Host-only: the progress an operation already exposes (v0.7 §7.9, §18.3), drawn as
+    /// §38.7 spells it — `Preparing protection  2/3  00:01.8` — and never as a percentage
+    /// (ADR-1186).
     Progress {
         /// What is progressing.
         label: String,
@@ -136,6 +138,8 @@ pub enum Node {
         done: u64,
         /// How much there is, where it is known.
         total: Option<u64>,
+        /// How long the operation has run, where it is shown.
+        elapsed: Option<std::time::Duration>,
     },
 }
 
@@ -268,18 +272,28 @@ pub(crate) fn gauge(ratio: f64) -> String {
     )
 }
 
-/// A progress summary as text: `3 of 10 (30%)`, or `3 done` where the total is unknown.
-pub(crate) fn progress(done: u64, total: Option<u64>) -> String {
-    match total {
-        Some(0) => format!("{done} of 0"),
-        Some(total) => {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "a percentage needs no more than two significant digits"
-            )]
-            let percent = done.min(total) as f64 / total as f64 * 100.0;
-            format!("{done} of {total} ({percent:.0}%)")
-        }
+/// A progress count as text: `3/10` where the total is known, `3 done` where it is not, then the
+/// time the operation has run as `mm:ss.t` where it is shown. Never a percentage: §18.3 forbids
+/// one without a total, and §38.7's line shows the count, which is the fact (ADR-1186).
+pub(crate) fn progress(
+    done: u64,
+    total: Option<u64>,
+    elapsed: Option<std::time::Duration>,
+) -> String {
+    let count = match total {
+        Some(total) => format!("{done}/{total}"),
         None => format!("{done} done"),
+    };
+    match elapsed {
+        Some(elapsed) => {
+            let tenths = elapsed.as_millis() / 100;
+            format!(
+                "{count}  {:02}:{:02}.{}",
+                tenths / 600,
+                tenths / 10 % 60,
+                tenths % 10
+            )
+        }
+        None => count,
     }
 }

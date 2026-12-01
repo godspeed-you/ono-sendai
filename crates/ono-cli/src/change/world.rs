@@ -824,6 +824,9 @@ fn run_program(program: &str, argv: &[Arc<str>], directory: Option<&Path>) -> Ex
     for argument in argv {
         command.arg(argument.as_ref());
     }
+    // The program inherits the terminal, so the progress line of the apply that runs it is
+    // taken off the screen first (v0.7 §19.4, §41.3; ADR-1186).
+    crate::progress::suspend_for_child();
     // Recorded while it runs, so a shell ending on a signal ends it too (ADR-0959).
     let ran = command.spawn().and_then(|mut child| {
         let _recorded = ono_core::children::Recorded::new(child.id());
