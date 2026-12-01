@@ -1079,13 +1079,6 @@ fn streaming_page(document: Option<&Yaml>) -> String {
     page
 }
 
-/// v0.4.1 §19.1's eight terms, rendered from the registry that also drives the gate.
-///
-/// §19.2: *"Where command contracts or capability tables already generate reference
-/// documentation, the security terms SHOULD be generated from the same registries rather than
-/// duplicated in prose."* So this page is the one place a reader is shown the definitions, and
-/// `xtask::terminology` reads the same rows before it judges a document — a paraphrase cannot
-/// drift from the rule because there is no paraphrase.
 /// Every setting the shell declares, and the flags that are a setting's command-line spelling
 /// (spec §30, v0.7 §28.2, §39.1; ADR-1129, ADR-1142).
 ///
@@ -1104,7 +1097,8 @@ fn configuration_page() -> String {
     page.push_str(
         "\n## Command-line flags\n\nThese flags are the invocation layer's spelling of a setting, \
          so they outrank a configuration file and the environment (v0.7 \u{a7}4.6, \u{a7}28.4). \
-         `NO_COLOR`, set to anything, is read as the environment layer's `render.color = never`.\n\n\
+         `NO_COLOR`, set and not empty, is read as the environment layer's `render.color = never` \
+         (ADR-1147).\n\n\
          | Flag | Setting |\n|---|---|\n",
     );
     for (flag, key, word) in ono_cli::invocation::SETTING_FLAGS {
@@ -1145,6 +1139,13 @@ fn configuration_page() -> String {
     page
 }
 
+/// v0.4.1 §19.1's eight terms, rendered from the registry that also drives the gate.
+///
+/// §19.2: *"Where command contracts or capability tables already generate reference
+/// documentation, the security terms SHOULD be generated from the same registries rather than
+/// duplicated in prose."* So this page is the one place a reader is shown the definitions, and
+/// `xtask::terminology` reads the same rows before it judges a document — a paraphrase cannot
+/// drift from the rule because there is no paraphrase.
 fn terminology_page() -> String {
     let mut page = header(
         "Security terminology",

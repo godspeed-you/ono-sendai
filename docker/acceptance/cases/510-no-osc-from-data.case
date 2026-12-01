@@ -2,7 +2,8 @@
 # its keys become table headers, its values cells — never produces an escape sequence: the table,
 # `format table` (the unpainted layout), the list, raw and tree views draw OSC, CSI, C1 and bidi
 # characters inert (ADR-1149, ADR-1150). The boundary is a presentation boundary only: `to json`
-# keeps the value, and `to text` writes the bytes a user asked for (ADR-1149 decision 5).
+# keeps the value — writing C1, DEL and format characters as `\u` escapes, the same JSON value
+# (ADR-1168) — and `to text` writes the bytes a user asked for (ADR-1149 decision 5).
 case: no OSC or CSI from data in any view, and serialisers keep the original bytes
 timeout: 90
 run: |
@@ -18,8 +19,11 @@ run: |
   unset NO_COLOR
   printf '[{"name": "a\\u001b[31mb\\u202ec"}]' > /tmp/value.json
   ono -c 'from json | to json' < /tmp/value.json > /tmp/round.json
-  # JSON writes ESC as \u001b and keeps U+202E as its own bytes: the value round-trips unchanged.
-  grep -qF 'a\u001b[31mb'"$(printf '\342\200\256')"'c' /tmp/round.json \
+  # JSON writes ESC as \u001b and U+202E as \u202e (ADR-1168; until then U+202E went out as its
+  # own bytes): no raw override in the document, and read back it is the value that went in.
+  grep -qF 'a\u001b[31mb\u202ec' /tmp/round.json \
+    && ! grep -q "$(printf '\342\200\256')" /tmp/round.json \
+    && ono -c 'from json | to text --field name' < /tmp/round.json | grep -q "$(printf 'a\033\\[31mb\342\200\256c')" \
     && echo "PROVED to-json-keeps-the-value" || { echo "FAILED to-json-keeps-the-value"; cat -v /tmp/round.json; }
   ono -c 'from json | to text --field name' < /tmp/value.json > /tmp/raw.txt
   grep -q $'a\e\[31mb' /tmp/raw.txt && echo "PROVED to-text-writes-the-bytes" || { echo "FAILED to-text-writes-the-bytes"; cat -v /tmp/raw.txt; }

@@ -170,17 +170,19 @@ impl Reporter {
     }
 }
 
-/// Writes a line the shell composed from data it was given — a package's name, version or
-/// description, a catalog's words, a reference the user typed — to standard error, each line
-/// through the one sanitisation boundary (v0.7 §32.1, ADR-1150).
+/// Writes one line the shell composed from data it was given — a package's name, version or
+/// description, a catalog's words, a reference the user typed — to standard error, through the
+/// one sanitisation boundary (v0.7 §32.1, ADR-1150).
+///
+/// Exactly one line: the composed text is sanitised whole, so a newline a value carries is shown
+/// as an escape and never starts a line of its own (ADR-1149 decision 3, ADR-1164). A dialogue of
+/// several lines is several `say!`s.
 ///
 /// For dialogue that carries no styling of its own; a styled line goes through a [`Reporter`].
 macro_rules! say {
     ($($argument:tt)*) => {{
         let text = format!($($argument)*);
-        for line in text.split('\n') {
-            ono_core::diagnostic!("{}", ono_render::sanitise(line));
-        }
+        ono_core::diagnostic!("{}", ono_render::sanitise(&text));
     }};
 }
 pub(crate) use say;

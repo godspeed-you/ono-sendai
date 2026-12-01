@@ -105,10 +105,10 @@ impl TerminalCapabilities {
                 .map(|(_, value)| *value)
         };
         let term = lookup("TERM");
-        // `dumb` says so, and an empty `TERM` or `unknown` says nothing a terminal can be held to.
-        // An absent `TERM` is not evidence: `docker run`, `script(1)` and `su -` leave a real
-        // terminal without one, and v0.6 treated them as capable (ADR-1141).
-        let dumb = matches!(term, Some("" | "dumb" | "unknown"));
+        // `dumb` says so, and an empty `TERM`, `unknown` or no `TERM` at all says nothing a
+        // terminal can be held to: unknown is the safer answer (v0.7 §20.2, ADR-1165). Every
+        // terminal emulator, `ssh -t`, `docker run -t`, tmux and screen name the terminal.
+        let dumb = matches!(term, None | Some("" | "dumb" | "unknown"));
         let colorterm = lookup("COLORTERM").unwrap_or("");
         let term_depth = if dumb {
             ColorDepth::None
@@ -168,7 +168,7 @@ impl TerminalCapabilities {
     }
 
     /// Whether the terminal declared itself unable to do anything but print lines (`TERM=dumb`,
-    /// empty, or `unknown`; v0.7 §4.8).
+    /// empty, `unknown`, or not named at all; v0.7 §4.8, §20.2, ADR-1165).
     #[must_use]
     pub const fn is_dumb(&self) -> bool {
         self.dumb
@@ -285,9 +285,11 @@ pub enum TtyPreference {
     /// Rich where the terminal can, plain where it cannot.
     #[default]
     Auto,
-    /// Rich at any terminal, even one that calls itself dumb (`--rich`).
+    /// Rich wherever the terminal can be driven (`--rich`); a dumb terminal still wins
+    /// (v0.7 §4.8, ADR-1165).
     Rich,
-    /// Plain, line-oriented, no colour and no cursor movement (`--plain`).
+    /// Conservative formatting: no colour, no rich decoration, no output repainted in place
+    /// (`--plain`). The line editor stays where the terminal can drive it (v0.7 §4.4, ADR-1165).
     Plain,
 }
 
@@ -297,7 +299,8 @@ pub enum ColorPreference {
     /// Where a person reads a capable terminal.
     #[default]
     Auto,
-    /// Everywhere, a pipe included (`--color=always`).
+    /// Everywhere, a pipe included (`--color=always`) — except a dumb terminal, which is never
+    /// coloured (v0.7 §4.8, ADR-1165).
     Always,
     /// Nowhere (`--no-color`, `--color=never`, `NO_COLOR`).
     Never,
@@ -428,6 +431,7 @@ pub struct TerminalProfile {
     color_depth: ColorDepth,
     unicode: bool,
     cursor: bool,
+    line_editing: bool,
     interactive_views: bool,
     bracketed_paste: bool,
     density: Density,
@@ -458,14 +462,15 @@ impl TerminalProfile {
     #[must_use]
     pub fn derive(capabilities: &TerminalCapabilities, preferences: &Preferences) -> Self {
         let facts = capabilities.facts();
+        // A dumb terminal wins over every override (v0.7 §4.8, ADR-1165): `--rich` and
+        // `--color=always` colour and drive only a terminal that can be.
         let rich_at = |is_tty: bool| match preferences.tty {
             TtyPreference::Plain => false,
-            TtyPreference::Rich => is_tty,
-            TtyPreference::Auto => is_tty && !capabilities.is_dumb(),
+            TtyPreference::Rich | TtyPreference::Auto => is_tty && !capabilities.is_dumb(),
         };
         let coloured = |is_tty: bool| match preferences.color {
             ColorPreference::Never => false,
-            ColorPreference::Always => true,
+            ColorPreference::Always => !(is_tty && capabilities.is_dumb()),
             ColorPreference::Auto => rich_at(is_tty) && capabilities.term_depth != ColorDepth::None,
         };
         let presentation = |is_tty: bool| {
@@ -489,6 +494,10 @@ impl TerminalProfile {
             UnicodePreference::Auto => capabilities.unicode() == UnicodeLevel::Unicode,
         };
         let cursor = rich && facts.stdout_is_tty;
+        // The line editor drives the input line wherever the terminal can be driven, whatever
+        // `render.tty` says: plain is conservative formatting, not a lesser editor (v0.7 §4.4,
+        // §16.4, §46.3; ADR-1165).
+        let line_editing = facts.stdin_is_tty && facts.stdout_is_tty && !capabilities.is_dumb();
         let progress = match preferences.progress {
             ProgressPreference::Off => Progress::Off,
             ProgressPreference::On if cursor && !preferences.reduced_motion => Progress::Live,
@@ -504,8 +513,9 @@ impl TerminalProfile {
             color_depth,
             unicode,
             cursor,
+            line_editing,
             interactive_views: cursor && facts.stdin_is_tty,
-            bracketed_paste: cursor && facts.stdin_is_tty,
+            bracketed_paste: line_editing,
             density: preferences.density,
             guidance: preferences.guidance && cursor && facts.stdin_is_tty,
             progress,
@@ -546,12 +556,21 @@ impl TerminalProfile {
         self.unicode
     }
 
-    /// Whether the cursor may be moved and a region cleared: the line editor edits in place, a
-    /// live view repaints, a full-screen view opens. Without it every one of them is
-    /// line-oriented (v0.7 §4.3, §4.8).
+    /// Whether output may be repainted in place: a live view repaints, a picker redraws, a
+    /// full-screen view opens. Without it each takes its line-oriented projection (v0.7 §4.3,
+    /// §4.8; ADR-1166). Rich styling at a standard-output terminal that is not dumb.
     #[must_use]
     pub const fn cursor_movement(&self) -> bool {
         self.cursor
+    }
+
+    /// Whether the line editor may drive the input line — history recall and search,
+    /// completion, Ctrl-C abandoning the statement: standard input and output are a terminal that
+    /// is not dumb, whatever `render.tty` says (v0.7 §4.4, §16.4; ADR-1165). Without it the
+    /// session reads lines through the terminal's own line discipline (ADR-1144).
+    #[must_use]
+    pub const fn line_editing(&self) -> bool {
+        self.line_editing
     }
 
     /// Whether a view that repaints in place and reads keys — `view`, a picker, the full-screen
@@ -562,7 +581,7 @@ impl TerminalProfile {
         self.interactive_views
     }
 
-    /// Whether the line editor switches bracketed paste on (v0.7 §20.5).
+    /// Whether the line editor switches bracketed paste on (v0.7 §20.5): wherever it edits.
     #[must_use]
     pub const fn bracketed_paste(&self) -> bool {
         self.bracketed_paste

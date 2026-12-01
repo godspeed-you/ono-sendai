@@ -17,6 +17,7 @@ stdin: |
   q
   @ | count
   exit
+env: TERM=xterm
 run: |
   # A graph never renders as a table (spec §13.6), so the plain fallback is checked first: a
   # redirected `view tree` writes the same tree the terminal would draw.

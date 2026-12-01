@@ -1812,7 +1812,7 @@ const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 /// call in its body through which value text reaches the stream — or, where the boundary is empty,
 /// why no value text does (ADR-1150, ADR-1155). A function missing here, or one that stops making
 /// its call, is a render path around the sanitiser.
-const TERMINAL_WRITERS: [(&str, &str, &str); 32] = [
+const TERMINAL_WRITERS: [(&str, &str, &str); 35] = [
     // The structured diagnostics, notes and notices of the shell (ADR-0015 T1).
     ("crates/ono-cli/src/report.rs", "note", "sanitise("),
     ("crates/ono-cli/src/report.rs", "error", "sanitise("),
@@ -1845,6 +1845,10 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 32] = [
         "repaint",
         "render_view_styled(",
     ),
+    // A live stream at a terminal whose output may not be repainted appends its frames: the
+    // rows as the host view tree, the identities of rows that left through the sanitiser
+    // (ADR-1166).
+    ("crates/ono-cli/src/live.rs", "write", "render_view_styled("),
     (
         "crates/ono-cli/src/context_jobs.rs",
         "repaint",
@@ -1860,6 +1864,13 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 32] = [
         "crates/ono-cli/src/spatial/interactive.rs",
         "pick",
         "draw_picker(",
+    ),
+    // The same question asked by number where output may not be repainted: the selector and
+    // every row pass the boundary as they are written (ADR-1166).
+    (
+        "crates/ono-cli/src/spatial/interactive.rs",
+        "pick_by_number",
+        "sanitise(",
     ),
     // The editor's frames show typed text grapheme by grapheme through the boundary
     // (`ono_editor::frame::display_cluster`), and the prompt sanitises its segments.
@@ -1877,6 +1888,9 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 32] = [
     ("crates/ono-cli/src/repl.rs", "print_identity_line", ""),
     // Whether a stream is a terminal is asked here; nothing is written.
     ("crates/ono-cli/src/terminal.rs", "facts", ""),
+    // A shell ended by a signal switches off the modes the editor's and the views' guards hold:
+    // fixed control sequences, no value text (ADR-1145).
+    ("crates/ono-cli/src/shutdown.rs", "on_termination", ""),
     // The diagnostic macro itself; every call site is held to the statement rule.
     ("crates/ono-core/src/diagnostic.rs", "diagnostic", ""),
     // An invocation flag's one answer (`--version`, `--complete` words), read by a script.
@@ -1916,7 +1930,13 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 32] = [
 /// Expressions a writer statement interpolates without the boundary because they can only hold
 /// the shell's own words: a constant, a count, a status, an enum's fixed spelling, a duration, a
 /// fingerprint (ADR-1155). Keyed by file, because `name` in one file is not `name` in another.
-const OWN_WORDS: [(&str, &str); 43] = [
+const OWN_WORDS: [(&str, &str); 45] = [
+    // The numbered picker's counts and row numbers (ADR-1166).
+    (
+        "crates/ono-cli/src/spatial/interactive.rs",
+        "candidates.len()",
+    ),
+    ("crates/ono-cli/src/spatial/interactive.rs", "index + 1"),
     // The listening agent's startup summary: its own name, the bound address, key fingerprints,
     // counts and the limits it enforces.
     ("crates/ono-cli/src/main.rs", "name"),

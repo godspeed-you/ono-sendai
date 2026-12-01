@@ -281,7 +281,12 @@ fn should_resolve_one_job_by_its_number() {
 fn should_report_a_finished_job_as_done_with_its_exit_status() {
     // job.v1: `exit_status` is null while running and the status once the job finished; the
     // contract example `get job | where state == running` shows `state` composes with `where`.
-    let run = ono("get process | count &; sleep 0.4; get job | where state == \"done\" | to json");
+    // The script waits for the job by asking for it, up to five seconds, rather than for a fixed
+    // 0.4 s: on a loaded two-core host the bounded pipeline can take longer than that, and the
+    // contract under test is what a finished job reports, not how fast it finishes.
+    let run = ono("get process | count &; let n = 0; \
+         while (get job | where state == \"done\" | count) == 0 and $n < 100 { sleep 0.05; let n = $n + 1 }; \
+         get job | where state == \"done\" | to json");
     run.assert_success();
     let jobs = json_rows(&run);
     assert_eq!(

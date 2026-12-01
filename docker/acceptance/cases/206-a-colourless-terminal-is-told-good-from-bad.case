@@ -8,6 +8,7 @@
 # marker exists for.
 case: a colourless terminal is told good from bad by more than a colour
 timeout: 120
+env: TERM=xterm
 run: |
   plain() {
     printf '%s\n' "$1" > /tmp/marker-script.ono

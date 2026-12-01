@@ -30,6 +30,7 @@ lines: 30
 timeout: 300
 env: NO_COLOR=1
 env: ONO_TEMPORAL_RECORDING_ENABLED=true
+env: TERM=xterm
 run: |
   prove() {
     local id="$1" what="$2" check="$3" out

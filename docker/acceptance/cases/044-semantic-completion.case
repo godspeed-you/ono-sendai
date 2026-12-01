@@ -14,6 +14,7 @@ stdin: |
   get proc	 | count
   get user ro	 | count
   exit
+env: TERM=xterm
 run: |
   ono
 exit: 0

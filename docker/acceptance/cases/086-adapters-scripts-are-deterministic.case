@@ -2,6 +2,7 @@
 # adapter in `-c`, in a script file and at a terminal; redirection keeps the tool's own bytes.
 case: the same adapted invocation answers the same in -c, a script and at a terminal
 env: NO_COLOR=1
+env: TERM=xterm
 run: |
   printf 'ps aux | where pid == 1 | select pid name | to json\n' > /tmp/probe.ono
   ono -c 'ps aux | where pid == 1 | select pid name | to json' > /tmp/a.out

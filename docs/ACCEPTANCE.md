@@ -3822,8 +3822,11 @@ Conventions this subsection relies on:
       case `517-redirected-output-is-ansi-clean`.
 - [x] **A preview is never mistaken for `take`.** A result cut by `render.table.max_rows` ends with
       a note saying the omission is display-only and how many values exist, on stderr or not at all
-      for redirected output; `take 50` produces no such note (§15.5, §15.6, ADR-1129, #227) —
+      for redirected output; `take 50` produces no such note; and a rendering the pipeline carries
+      as a value (`format table`, `format list`) is never cut by the preview bound, only by its own
+      `--max-rows` (§15.5, §15.6, ADR-1129, ADR-1163, #227) —
       `crates/ono-cli/tests/presentation.rs::should_tell_a_display_preview_from_take`,
+      `crates/ono-cli/tests/presentation.rs::should_keep_every_value_in_a_rendering_the_pipeline_carries`,
       case `518-preview-is-not-take`.
 - [ ] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
       `false`; a semantic unknown has one documented marker; every renderer and lens uses the two
@@ -3837,8 +3840,12 @@ Conventions this subsection relies on:
       serializer contract tests pass unchanged (§27.1, §27.2, #227) —
       `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.
 - [x] **Presentation never changes an exit status.** A command whose rendering degrades or fails
-      exits with the status its execution produced (§43.2, #227) —
-      `crates/ono-cli/tests/presentation.rs::should_keep_the_exit_status_when_rendering_degrades`.
+      exits with the status its execution produced: a result the sink cannot render styled is
+      drawn plain, one it cannot render at all leaves a presentation diagnostic, and the status
+      stands; the live views that paint their own frames are #230's (§5.6, §43.2, §45.2,
+      ADR-1167, #227) —
+      `crates/ono-cli/tests/presentation.rs::should_keep_the_exit_status_when_rendering_degrades`,
+      `crates/ono-cli/tests/presentation.rs::should_keep_the_exit_status_when_rendering_fails`.
 
 #### 4.13.3 Terminal capabilities, controls and configuration (§4, §9.4–§9.6, §20, §28, §39.1, §43.4; #228)
 
@@ -3846,16 +3853,23 @@ Conventions this subsection relies on:
       `ono-render` holds colour depth, Unicode level, cursor addressing, region clearing, bracketed
       paste, focus events, hyperlinks, width and height, plus which of stdin, stdout and stderr are
       terminals; it is built from the session environment, and an unknown capability takes the
-      safer value (ADR-1128, §20.1, §20.2, #228) —
-      `crates/ono-render/tests/capabilities.rs::should_choose_the_safer_value_for_an_unknown_capability`.
+      safer value — a terminal nobody named (no `TERM`) included (ADR-1128, ADR-1165, §20.1,
+      §20.2, #228) —
+      `crates/ono-render/tests/capabilities.rs::should_choose_the_safer_value_for_an_unknown_capability`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_treat_a_terminal_without_term_as_unknown`.
 - [x] **Selection is deterministic over its inputs.** `TERM=dumb`, an empty `TERM`, no terminal,
       `NO_COLOR`, `--plain` and `--color=always` each select the documented profile, and the same
       inputs always select the same one (§4.1, §4.7, #228) —
       `crates/ono-render/tests/capabilities.rs::should_select_the_same_profile_from_the_same_facts`,
       case `504-capabilities-from-the-session-environment`.
 - [x] **`TERM=dumb` is plain and line-oriented.** At `TERM=dumb` the shell, the prompt, the editor
-      and every view emit no colour and no cursor movement, whatever `render.*` says (§4.8, #228) —
+      and every view emit no colour and no cursor movement, whatever `render.*` says — `--rich` and
+      `--color=always` included — and Ctrl-C still abandons a continued statement (§4.8, §46.3,
+      ADR-1165, #228) —
       `crates/ono-cli/tests/presentation_pty.rs::should_emit_no_cursor_movement_at_a_dumb_terminal`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_emit_no_colour_or_cursor_movement_at_a_dumb_terminal_whatever_is_forced`,
+      `crates/ono-render/tests/capabilities.rs::should_let_a_dumb_terminal_win_over_every_override`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_abandon_a_continued_statement_on_ctrl_c_at_a_dumb_terminal`,
       case `500-term-dumb-is-plain-and-still`.
 - [x] **`NO_COLOR` removes colour and keeps the layout.** At a `NO_COLOR` terminal, output keeps
       the rich layout and ADR-0558's markers and has no SGR colour (ADR-1128, §29.1, #228) —
@@ -3882,8 +3896,13 @@ Conventions this subsection relies on:
       #228) — `xtask/tests/presentation_evidence.rs::should_find_no_terminal_check_outside_the_capability_layer`.
 - [x] **One grapheme and display-width implementation.** Every renderer, the editor caret and the
       diagnostic caret measure with one function; tests cover ASCII, accented Latin, CJK wide
-      characters, combining marks, emoji and ambiguous-width text (§10.6, §20.3, §45.5, #228) —
+      characters, combining marks, emoji and ambiguous-width text, and the renderers that lay text
+      out — the timeline, a package's view, the prompt's path — measure with it (§10.6, §20.3,
+      §45.5, #228) —
       `crates/ono-render/tests/width.rs::should_measure_every_script_of_the_matrix_the_same_way_everywhere`,
+      `crates/ono-temporal-render/tests/timeline.rs::should_measure_wide_and_combining_text_in_display_cells_at_every_width`,
+      `crates/ono-cli/src/kuang_views.rs::should_measure_wide_text_in_display_cells`,
+      `crates/ono-cli/src/repl.rs::should_measure_the_prompt_path_in_display_cells`,
       case `505-unicode-width-matrix`.
 - [x] **Bracketed paste where the terminal has it.** A pasted multiline text is not executed line
       by line on its newlines; it is parsed and committed by the normal rules (§20.5, #228) —
@@ -4299,14 +4318,23 @@ Conventions this subsection relies on:
       `ResultRef` or `ValueRef`." (#225, #239) —
       xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
 - [x] **§46.1 One resolution path.** "Existing schema `default_view`/renderer hints/presentation
-      profiles feed one deterministic resolution path." (#226) —
-      `crates/ono-render/tests/descriptor.rs::should_compile_the_same_descriptor_from_the_same_inputs`.
+      profiles feed one deterministic resolution path." The sink's compiled descriptor is the one
+      the renderer draws by, and the user's `format table --columns` is its user projection rather
+      than a table built beside it (#226) —
+      `crates/ono-render/tests/descriptor.rs::should_compile_the_same_descriptor_from_the_same_inputs`,
+      `crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it`,
+      `crates/ono-command/tests/conversions.rs::should_draw_asked_for_columns_as_the_descriptor_draws_them`.
 - [x] **§46.1 One host tree.** "Ordinary human output uses the existing host-owned view/render
       concepts rather than a second public tree." (#227) —
       `crates/ono-render/tests/view_tree.rs::should_render_every_contract_component_and_every_host_form`.
 - [x] **§46.1 Renderer-independent semantics.** "Native command/provider semantics remain
-      renderer-independent." (#226, #227) —
-      `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.
+      renderer-independent." No profile changes what a command does or its status: a live
+      stream at a terminal runs under every profile and ends with the same status, and an
+      ambiguous selector is asked about under every profile (ADR-1166, #226, #227) —
+      `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_keep_a_live_stream_running_at_a_terminal_whatever_the_profile`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_end_a_live_stream_with_the_same_status_whatever_the_profile`,
+      `crates/ono-cli/tests/spatial_interactive.rs::should_ask_by_number_when_a_selector_is_ambiguous_at_a_plain_terminal`.
 - [x] **§46.1 Serialisation apart.** "Machine serialization remains value-based and separate from
       human presentation." (#227) —
       `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.

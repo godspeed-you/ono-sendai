@@ -16,6 +16,7 @@ stdin: |
   q
   get link | count
   exit
+env: TERM=xterm
 run: |
   ono
 exit: 0

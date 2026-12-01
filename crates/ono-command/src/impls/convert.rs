@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use ono_core::ErrorCode;
 use ono_pipeline::{Boundedness, StreamEvent, StreamSink};
-use ono_render::{Cell, Column, Layout, Renderer, Table, View};
+use ono_render::{Layout, PresentationDescriptor, Renderer, Request, View, ViewFamily};
 use ono_value::{ErrorValue, Value};
 
 use crate::invoke::{CommandImpl, Invocation, Outcome};
@@ -220,11 +220,13 @@ fn serialize(format: &str, values: &[Value], options: &Options) -> Result<Vec<Va
     let text = match format {
         "json" => {
             let json = ono_value::to_json_data(&Value::list(rendered));
-            if options.pretty {
+            // DEL, C1 and the format characters as `\u` escapes: the same JSON value, and bytes
+            // that hold nothing a terminal acts on, whatever the sink (v0.7 §27; ADR-1168).
+            ono_value::escape_invisible_json(if options.pretty {
                 serde_json::to_string_pretty(&json).map_err(json_failed)?
             } else {
                 serde_json::to_string(&json).map_err(json_failed)?
-            }
+            })
         }
         "yaml" => ono_value::to_yaml_data(&Value::list(rendered))?,
         "csv" => ono_value::to_csv(&rendered)?,
@@ -271,7 +273,10 @@ fn json_lines(
                 StreamEvent::Value(value) => {
                     let value = if human { humanise(&value) } else { value };
                     match serde_json::to_string(&ono_value::to_json_data(&value)) {
-                        Ok(line) => sink.send(Value::string(&line)).await.is_ok(),
+                        Ok(line) => sink
+                            .send(Value::string(&ono_value::escape_invisible_json(line)))
+                            .await
+                            .is_ok(),
                         Err(error) => sink.fail(json_failed(error)).await.is_ok(),
                     }
                 }
@@ -334,7 +339,15 @@ fn render(renderer: &str, values: &[Value], options: &Options) -> Result<Value, 
     }
     let painter = Renderer::new();
     let lines = match (view, columns_of(options)) {
-        (View::Table, Some(columns)) => layout.render(&chosen_columns(&painter, values, &columns)),
+        // The user's columns are the descriptor's user projection: drawn with the units, the
+        // alignment and the roles every other table has (v0.7 §5.5, §6.6; ADR-1156).
+        (View::Table, Some(columns)) => {
+            let request = Request::new()
+                .view(ViewFamily::Table)
+                .columns(columns.iter().map(String::as_str));
+            let descriptor = PresentationDescriptor::compile(values, &request);
+            layout.render_described(&painter, values, &descriptor)
+        }
         _ => layout.render_view(&painter, values, view),
     };
     Ok(Value::string(&lines.join("\n")))
@@ -351,33 +364,6 @@ fn columns_of(options: &Options) -> Option<Vec<String>> {
         ),
         other => ono_value::canonical_text(other).ok().map(|one| vec![one]),
     }
-}
-
-/// A table over exactly the columns the user asked for (spec §13.3).
-///
-/// A field the value does not have renders as the failure of reading it, not as a blank cell:
-/// spec §10.5 keeps "absent" and "unknown" apart, and a renderer is the last place they should be
-/// allowed to merge.
-fn chosen_columns(renderer: &Renderer, values: &[Value], columns: &[String]) -> Table {
-    let mut table = Table::new(
-        columns
-            .iter()
-            .map(|column| Column::new(column.to_uppercase()))
-            .collect(),
-    );
-    for value in values {
-        let cells = columns
-            .iter()
-            .map(
-                |column| match value.follow(&[ono_value::FieldStep::required(column)]) {
-                    Ok(field) => renderer.cell(&field),
-                    Err(error) => Cell::new(error.code().name()),
-                },
-            )
-            .collect();
-        table.push_row(cells);
-    }
-    table
 }
 
 /// The display form of a semantic scalar, for `--human` (spec §33.5).

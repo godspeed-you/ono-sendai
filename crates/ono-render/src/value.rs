@@ -12,10 +12,9 @@
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use ono_value::{FieldDef, FieldType, RecordValue, Schema, Unit, Value, canonical_text};
+use ono_value::{FieldDef, FieldType, RecordValue, Unit, Value, canonical_text};
 
-use crate::descriptor::{PresentationDescriptor, Request};
-use crate::family::ViewFamily;
+use crate::descriptor::{PresentationDescriptor, Request, Shape, Tier};
 use crate::sanitise;
 use crate::table::{Cell, Column, Table};
 use crate::theme::Token;
@@ -140,19 +139,33 @@ impl Renderer {
     /// compiled for them (v0.7 §6; ADR-1156).
     #[must_use]
     pub fn table_for(&self, values: &[Value], descriptor: &PresentationDescriptor) -> Table {
-        match Shape::of(values) {
-            Shape::Empty => Table::new(Vec::new()),
-            Shape::Records(_) => self.record_table(descriptor, values),
-            Shape::Maps(keys) => self.map_table(&keys, values),
+        match descriptor.shape() {
+            Shape::Records => self.record_table(descriptor, values),
+            // Columns the user named over values that are not records: each cell is the field
+            // read from the value, or the failure of reading it (spec §10.5).
+            _ if descriptor.columns_tier() == Tier::UserProjection => {
+                let mut table = Table::new(columns(descriptor));
+                for value in values {
+                    table.push_row(
+                        descriptor
+                            .summary_fields()
+                            .iter()
+                            .map(|name| self.read_cell(value, name))
+                            .collect(),
+                    );
+                }
+                table
+            }
+            Shape::Maps => self.map_table(descriptor, values),
             Shape::Scalars => {
-                let mut table = Table::new(vec![Column::new("VALUE")]);
+                let mut table = Table::new(columns(descriptor));
                 for value in values {
                     table.push_row(vec![self.cell(value)]);
                 }
                 table
             }
             Shape::Mixed => {
-                let mut table = Table::new(vec![Column::new("TYPE"), Column::new("VALUE")]);
+                let mut table = Table::new(columns(descriptor));
                 for value in values {
                     table.push_row(vec![
                         Cell::new(sanitise(&type_label(value))).with_token(Token::Dim),
@@ -161,6 +174,8 @@ impl Renderer {
                 }
                 table
             }
+            // `Shape::Empty`, and any shape a later version adds: nothing to lay out.
+            _ => Table::new(Vec::new()),
         }
     }
 
@@ -171,24 +186,28 @@ impl Renderer {
     /// this draws the table every value can be drawn as.
     #[must_use]
     pub fn nodes(&self, values: &[Value], descriptor: &PresentationDescriptor) -> Vec<Node> {
-        let view = descriptor.view().builtin().unwrap_or(View::Table);
-        self.view_nodes(values, view, false)
+        self.view_nodes(values, descriptor, false)
     }
 
-    /// The nodes of one built-in view; `person` draws a hierarchy as one (ADR-0948).
-    pub(crate) fn view_nodes(&self, values: &[Value], view: View, person: bool) -> Vec<Node> {
-        let descriptor =
-            PresentationDescriptor::compile(values, &Request::new().view(ViewFamily::from(view)));
+    /// The nodes `descriptor` draws `values` as, in its built-in view family (a table where the
+    /// family is not a built-in one); `person` draws a hierarchy as one (ADR-0948).
+    pub(crate) fn view_nodes(
+        &self,
+        values: &[Value],
+        descriptor: &PresentationDescriptor,
+        person: bool,
+    ) -> Vec<Node> {
+        let view = descriptor.view().builtin().unwrap_or(View::Table);
         match view {
             View::Table => {
                 let (table, rows) = person
-                    .then(|| self.hierarchy_rows(values))
+                    .then(|| self.hierarchy_rows(values, descriptor))
                     .flatten()
-                    .unwrap_or_else(|| (self.table_for(values, &descriptor), values.to_vec()));
+                    .unwrap_or_else(|| (self.table_for(values, descriptor), values.to_vec()));
                 vec![Node::Table(TableNode::new(table, rows))]
             }
             View::List => {
-                let table = self.table_for(values, &descriptor);
+                let table = self.table_for(values, descriptor);
                 if table.columns().is_empty() || table.is_empty() {
                     return vec![Node::status("(no results)", Token::Dim)];
                 }
@@ -303,14 +322,23 @@ impl Renderer {
     /// every stream but a hierarchy; the caller then draws the ordinary table (ADR-0948).
     #[must_use]
     pub fn hierarchy(&self, values: &[Value]) -> Option<Table> {
-        self.hierarchy_rows(values).map(|(table, _)| table)
+        self.hierarchy_rows(
+            values,
+            &PresentationDescriptor::compile(values, &Request::new()),
+        )
+        .map(|(table, _)| table)
     }
 
     /// The hierarchy's table and, for each row, the value it was drawn from.
-    fn hierarchy_rows(&self, values: &[Value]) -> Option<(Table, Vec<Value>)> {
-        let Shape::Records(schema) = Shape::of(values) else {
+    fn hierarchy_rows(
+        &self,
+        values: &[Value],
+        descriptor: &PresentationDescriptor,
+    ) -> Option<(Table, Vec<Value>)> {
+        if descriptor.shape() != Shape::Records {
             return None;
-        };
+        }
+        let schema = std::sync::Arc::clone(values.first()?.as_record().ok()?.schema());
         let children_of = |value: &Value| -> Vec<Value> {
             value
                 .as_record()
@@ -334,8 +362,7 @@ impl Renderer {
             return None;
         }
 
-        let descriptor = PresentationDescriptor::compile(values, &Request::new());
-        let mut table = self.record_table(&descriptor, &[]);
+        let mut table = self.record_table(descriptor, &[]);
         let columns = descriptor.summary_fields().to_vec();
         let mut drawn: Vec<Value> = Vec::new();
         let guided = columns
@@ -359,7 +386,7 @@ impl Renderer {
             };
             let mut row: Vec<Cell> = columns
                 .iter()
-                .map(|name| self.field_cell(&descriptor, record, name))
+                .map(|name| self.field_cell(descriptor, record, name))
                 .collect();
             if let Some(cell) = row.get_mut(guided) {
                 *cell = Cell::new(format!("{guide}{}", cell.text())).with_token(cell.token());
@@ -394,23 +421,14 @@ impl Renderer {
     }
 
     fn record_table(&self, descriptor: &PresentationDescriptor, values: &[Value]) -> Table {
-        let columns = descriptor.summary_fields();
-
-        let mut table = Table::new(
-            columns
-                .iter()
-                .map(|name| match descriptor.field(name) {
-                    Some(field) => Column::new(field.header()).align(field.align()),
-                    None => Column::new(name.to_uppercase()),
-                })
-                .collect(),
-        );
+        let names = descriptor.summary_fields();
+        let mut table = Table::new(columns(descriptor));
         for value in values {
             let Ok(record) = value.as_record() else {
                 continue;
             };
             table.push_row(
-                columns
+                names
                     .iter()
                     .map(|name| self.field_cell(descriptor, record, name))
                     .collect(),
@@ -425,6 +443,14 @@ impl Renderer {
         record: &RecordValue,
         name: &str,
     ) -> Cell {
+        // A column the user named that the record does not have is the failure of reading it,
+        // not a blank and not a null (spec §10.5).
+        if descriptor.columns_tier() == Tier::UserProjection
+            && record.get(name).is_none()
+            && record.schema().field(name).is_none()
+        {
+            return self.read_cell(&Value::Record(std::sync::Arc::new(record.clone())), name);
+        }
         // A field the schema does not declare renders as unknown rather than as a blank: the
         // default view is a rendering hint and a stale one must not silently produce empty cells.
         let value = record.get(name).unwrap_or(&Value::Null);
@@ -441,6 +467,14 @@ impl Renderer {
         match record.schema().field(name) {
             Some(field) => self.declared_cell(field, value),
             None => self.cell(value),
+        }
+    }
+
+    /// The cell of field `name` read from `value`, or of the failure of reading it.
+    fn read_cell(&self, value: &Value, name: &str) -> Cell {
+        match value.follow(&[ono_value::FieldStep::required(name)]) {
+            Ok(field) => self.cell(&field),
+            Err(error) => Cell::new(error.code().name()),
         }
     }
 
@@ -476,7 +510,7 @@ impl Renderer {
     /// answers for columns, so it is the same answer: the default view, or every field when the
     /// schema declares none.
     fn record_text(&self, record: &RecordValue) -> String {
-        let fields = columns_of(record.schema())
+        let fields = crate::descriptor::default_fields(record.schema())
             .into_iter()
             .map(|name| {
                 let value = record.get(&name).unwrap_or(&Value::Null);
@@ -487,12 +521,9 @@ impl Renderer {
         format!("{{{fields}}}")
     }
 
-    fn map_table(&self, keys: &[String], values: &[Value]) -> Table {
-        let mut table = Table::new(
-            keys.iter()
-                .map(|key| Column::new(key.to_uppercase()))
-                .collect(),
-        );
+    fn map_table(&self, descriptor: &PresentationDescriptor, values: &[Value]) -> Table {
+        let keys = descriptor.summary_fields();
+        let mut table = Table::new(columns(descriptor));
         for value in values {
             let Ok(map) = value.as_map() else {
                 continue;
@@ -544,80 +575,16 @@ impl Renderer {
     }
 }
 
-/// What a stream of values has in common, which is what decides the table's columns.
-enum Shape {
-    Empty,
-    Records(std::sync::Arc<Schema>),
-    Maps(Vec<String>),
-    Scalars,
-    Mixed,
-}
-
-impl Shape {
-    fn of(values: &[Value]) -> Self {
-        let Some(first) = values.first() else {
-            return Shape::Empty;
-        };
-        match first {
-            Value::Record(record) => {
-                let schema = std::sync::Arc::clone(record.schema());
-                let same = values.iter().all(|value| {
-                    value
-                        .as_record()
-                        .is_ok_and(|other| other.schema_id() == schema.id())
-                });
-                if same {
-                    Shape::Records(schema)
-                } else {
-                    Shape::Mixed
-                }
-            }
-            Value::Map(map) => {
-                let keys: Vec<String> = map.keys().map(str::to_owned).collect();
-                let same = values.iter().all(|value| {
-                    value.as_map().is_ok_and(|other| {
-                        other.len() == keys.len()
-                            && other.keys().zip(keys.iter()).all(|(a, b)| a == b)
-                    })
-                });
-                if same {
-                    Shape::Maps(keys)
-                } else {
-                    Shape::Mixed
-                }
-            }
-            _ => {
-                if values
-                    .iter()
-                    .all(|value| !matches!(value, Value::Record(_) | Value::Map(_)))
-                {
-                    Shape::Scalars
-                } else {
-                    Shape::Mixed
-                }
-            }
-        }
-    }
-}
-
-/// The fields a schema puts on show: its default view, or every field when it declares none.
-///
-/// A table's columns and a nested record's inline fields are the same question asked twice, so
-/// they get the same answer — a schema that names its readable fields names them once.
-fn columns_of(schema: &Schema) -> Vec<String> {
-    if schema.default_view().is_empty() {
-        schema
-            .fields()
-            .iter()
-            .map(|field| field.name().to_owned())
-            .collect()
-    } else {
-        schema
-            .default_view()
-            .iter()
-            .map(|column| column.to_string())
-            .collect()
-    }
+/// The columns `descriptor` shows, headed and aligned as it says.
+fn columns(descriptor: &PresentationDescriptor) -> Vec<Column> {
+    descriptor
+        .summary_fields()
+        .iter()
+        .map(|name| match descriptor.field(name) {
+            Some(field) => Column::new(field.header()).align(field.align()),
+            None => Column::new(name.to_uppercase()),
+        })
+        .collect()
 }
 
 /// A percentage as spec §13.2 prints it: `24.8%`, one decimal.

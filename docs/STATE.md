@@ -178,11 +178,15 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [f1-fix-v070 | 2026-11-30] v0.7: remediation of the independent reviews of the foundation
-  (#226–#229; reviews F1-ARC and F1-SEC) — branch `implementation-v070-fix1`. Files: across
-  `crates/ono-render/`, `crates/ono-cli/src/` (foreground, report, sink, repl, shutdown,
-  spatial/commands, kuang_permissions), `crates/ono-editor/`, `fuzz/`, `docs/ACCEPTANCE.md` §4.13,
-  ADR-1163 … ADR-1170.
+- [t2-interaction-v070 | 2026-12-01] v0.7 issues #231 (prompt and context surface) and #232
+  (bounded completion and guidance), plus the `@N` expiry follow-up of #233 — branch
+  `implementation-v070-interaction`. Files: `crates/ono-editor/`, `crates/ono-cli/src/{repl,complete}.rs`,
+  `crates/ono-command/src/complete.rs`, `crates/ono-cli/src/spatial/complete.rs`,
+  `crates/ono-cli/src/temporal/session.rs`, cases 526–535, ADR-1199 … ADR-1210.
+- [r-rich-v070 | 2026-12-01] v0.7 issues #230 (rich TTY renderer), #234 (diagnostics), #235
+  (semantic state in results), #237 (KUANG/11 lenses) — branch `implementation-v070-rich`. Files:
+  `crates/ono-render/`, `crates/ono-cli/src/{sink,report,kuang_views}.rs`, the domain render crates,
+  cases 520–525, 542–547, 553–554, ADR-1171 … ADR-1190.
 
 ## What is left, and why
 
@@ -289,6 +293,33 @@ gh issue list --limit 100        # the backlog
 gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
+
+**Left open by the review remediation of #226–#229 (2026-12-01, `implementation-v070-fix1`).**
+The F1-ARC and F1-SEC findings fixed there are in the commits and ADR-1163 … ADR-1170; what they
+did not close:
+
+- **`spatial.map.mode = fullscreen` still opens the alternate screen at `TERM=dumb`.** ADR-1144
+  decision 4 kept it as an explicit v0.4 request; v0.7 §4.8 is a MUST and ADR-1165 lets a dumb
+  terminal win over every `render.*` override, not this one. Exit: the map's own mode refused or
+  ignored at a dumb terminal, with a PTY test that sees no `ESC[?1049h`.
+- **`fg` of a live job at a terminal whose output may not be repainted shows nothing until the
+  job ends.** ADR-1166 appends a foreground stream's frames; `context_jobs::attach` still only
+  repaints where the cursor may move. Exit: the same appended frames, with a PTY test (#236).
+- **Four settings are reserved, not wired** (ADR-1170): `render.density` (#230/#232),
+  `render.progress` (#236), `render.reduced_motion` (#230/#236), `completion.guidance` (#232).
+- **The sanitiser's shown form is not injective** (F1-SEC N1): a literal `\u{1b}` reads like an
+  escaped ESC. Escaping `\` waits until a cell is sanitised once (F1-ARC N1, three to four passes
+  today, each allocating); ADR-1169 says why. Exit: sanitise once at `Cell`, then escape the
+  backslash before `u{`.
+- **The session theme is cloned on every profile read** (F1-ARC S1/N1 perf; `terminal::current`,
+  per keystroke in `repl.rs`). Exit: an `Arc<Theme>` in the published state, with the
+  `xtask perf` keystroke figures before and after.
+- **`format table` lays out at a fixed 80 columns** (`REDIRECTED_WIDTH`, `ono-command`), not at a
+  stated `COLUMNS` as ADR-0979 says every view does — a width question, not the preview bound
+  ADR-1163 fixed. Exit: an ADR on whether a rendering value may depend on `COLUMNS`.
+- **Size probes outside the capability layer** (F1-ARC N4): `kuang_views.rs`,
+  `spatial/interactive.rs`, `temporal/timeline_view.rs` call `terminal_size()` with a literal
+  `(80, 24)`; ADR-1141 names `ASSUMED_*` as the one home.
 
 **Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
 issue's scope, found by the three Phase A audits of `9e754878` (the value-to-terminal path, the
@@ -907,6 +938,9 @@ accident:
 - **F19** — `is_executable_file` tests `mode & 0o111` rather than `access(X_OK)`.
 - **F20** — `FdPlan::normalise` opens `/dev/null` in a loop up to the target descriptor, so
   `9999>file` costs ten thousand opens. Self-inflicted.
+- **YAML bidi** (F1-SEC S2, 2026-11-30) — `to yaml` writes a bidi override or another format
+  character as it is: YAML's escapes exist only in double-quoted scalars and the emitter chooses
+  the style. C1 and DEL are escaped by the emitter; `to json` escapes all of them (ADR-1168).
 
 ### What the security review attacked and could not defeat (as of 2026-08-26)
 

@@ -10,6 +10,7 @@ stdin: |
   cd /
   get 		process | count
   exit
+env: TERM=xterm
 run: |
   ono
 exit: 0

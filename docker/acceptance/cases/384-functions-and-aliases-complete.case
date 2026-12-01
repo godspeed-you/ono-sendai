@@ -13,6 +13,7 @@ stdin: |
   fn zqfancy() { where pid > 0 }
   get process | zqfa	| count | to json
   exit 0
+env: TERM=xterm
 run: |
   mkdir -p "$HOME/.config/ono"
   printf 'alias procfancy = get process | sort pid\n' > "$HOME/.config/ono/config.ono"

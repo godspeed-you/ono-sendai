@@ -211,21 +211,222 @@ fn should_honour_the_plain_flag_in_a_note_reported_from_inside_a_pipeline() {
     assert!(!seen.contains('\u{1b}'), "--plain was ignored: {seen:?}");
 }
 
+/// Whether `text` holds an SGR sequence — colour or another rendition — anywhere.
+fn painted(text: &str) -> bool {
+    text.match_indices("\u{1b}[").any(|(at, _)| {
+        let tail = &text[at + 2..];
+        tail.find(|c: char| !c.is_ascii_digit() && c != ';')
+            .is_some_and(|end| tail[end..].starts_with('m'))
+    })
+}
+
 #[test]
-fn should_keep_an_interactive_session_line_oriented_when_plain_is_asked_for() {
+fn should_keep_the_line_editor_without_colour_when_plain_is_asked_for() {
+    // v0.7 §4.4: "Plain TTY presentation is the same interactive shell with conservative human
+    // formatting"; §16.4 keeps history recall; §46.3 keeps Ctrl-C (ADR-1165). Until ADR-1165
+    // `--plain` replaced the editor with the terminal's line discipline, and this test asserted
+    // that no escape sequence at all — the editor's included — was written.
     let dir = scratch();
     let mut shell = at_a_terminal(dir.path(), &["--plain"], &[("TERM", "xterm-256color")]);
-    let prompt = support::read_until(&mut shell, "> ", Duration::from_secs(10));
-    shell.write_all(b"echo plain-line\nexit\n").expect("input");
-    let seen = format!("{prompt}{}", everything(&mut shell));
+    let mut seen = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    shell.write_all(b"echo plain-line\r").expect("input");
+    seen.push_str(&support::read_until(
+        &mut shell,
+        "plain-line\r\n",
+        Duration::from_secs(10),
+    ));
+    seen.push_str(&support::read_until(
+        &mut shell,
+        "> ",
+        Duration::from_secs(10),
+    ));
+    // Up recalls the line from history; Enter runs it again.
+    shell.write_all(b"\x1b[A").expect("input");
+    std::thread::sleep(Duration::from_millis(300));
+    shell.write_all(b"\r").expect("input");
+    let recalled = support::read_until(&mut shell, "plain-line\r\n", Duration::from_secs(10));
+    seen.push_str(&recalled);
+    seen.push_str(&support::read_until(
+        &mut shell,
+        "> ",
+        Duration::from_secs(10),
+    ));
+    // A statement continued over two lines, abandoned with Ctrl-C, is not run.
+    shell.write_all(b"echo (1 +\r").expect("input");
+    std::thread::sleep(Duration::from_millis(300));
+    shell.write_all(b"\x03").expect("input");
+    std::thread::sleep(Duration::from_millis(300));
+    shell.write_all(b"echo after-cancel\r").expect("input");
+    seen.push_str(&support::read_until(
+        &mut shell,
+        "after-cancel\r\n",
+        Duration::from_secs(10),
+    ));
+    shell.write_all(b"exit\r").expect("input");
+    seen.push_str(&everything(&mut shell));
+    let ran = seen
+        .split(['\r', '\n'])
+        .filter(|line| *line == "plain-line")
+        .count();
     assert!(
-        seen.split(['\r', '\n']).any(|line| line == "plain-line"),
-        "the command ran, not only its echo: {seen:?}"
+        ran >= 2,
+        "history recall ran the line a second time under --plain: {seen:?}"
+    );
+    assert!(
+        seen.split(['\r', '\n']).any(|line| line == "after-cancel"),
+        "Ctrl-C abandoned the continued statement and the next one ran: {seen:?}"
+    );
+    assert!(!painted(&seen), "--plain wrote colour: {seen:?}");
+}
+
+#[test]
+fn should_abandon_a_continued_statement_on_ctrl_c_at_a_dumb_terminal() {
+    // v0.7 §46.3: "Ctrl-C/Ctrl-D behavior is not changed by presentation" (ADR-1165 decision 4).
+    // The line discipline flushes only the physical line; the statement gathered across `..`
+    // continuations must go with it.
+    let dir = scratch();
+    let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "dumb")]);
+    let mut seen = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    shell.write_all(b"echo (1 +\n").expect("input");
+    seen.push_str(&support::read_until(
+        &mut shell,
+        ".. ",
+        Duration::from_secs(10),
+    ));
+    shell.write_all(b"\x03").expect("input");
+    std::thread::sleep(Duration::from_millis(300));
+    shell.write_all(b"echo after-cancel\n").expect("input");
+    seen.push_str(&support::read_until(
+        &mut shell,
+        "after-cancel\r\n",
+        Duration::from_secs(10),
+    ));
+    shell.write_all(b"exit\n").expect("input");
+    seen.push_str(&everything(&mut shell));
+    assert!(
+        seen.split(['\r', '\n']).any(|line| line == "after-cancel"),
+        "Ctrl-C abandoned the continued statement and the next one ran: {seen:?}"
+    );
+    assert!(!seen.contains('\u{1b}'), "{seen:?}");
+}
+
+#[test]
+fn should_emit_no_colour_or_cursor_movement_at_a_dumb_terminal_whatever_is_forced() {
+    // v0.7 §4.8 is a MUST: an explicit `--rich` or `--color=always` does not make a dumb
+    // terminal capable (ADR-1165).
+    let dir = scratch();
+    for flags in [
+        &["--color=always"][..],
+        &["--rich"][..],
+        &["--rich", "--color=always"][..],
+    ] {
+        let mut arguments = flags.to_vec();
+        arguments.extend(["-c", "get process | take 1; get nothing-is-called-this"]);
+        let mut shell = at_a_terminal(dir.path(), &arguments, &[("TERM", "dumb")]);
+        let seen = everything(&mut shell);
+        assert!(seen.contains("PID"), "the command ran: {seen:?}");
+        assert!(
+            !seen.contains('\u{1b}'),
+            "{flags:?} drove a dumb terminal: {seen:?}"
+        );
+    }
+}
+
+#[test]
+fn should_treat_a_terminal_without_term_as_unknown() {
+    // v0.7 §20.2: "If a capability is not known, Ono SHOULD choose the safer fallback." A terminal
+    // nobody named is not asked anything, not coloured and not driven (ADR-1165).
+    let dir = scratch();
+    let mut shell = at_a_terminal(dir.path(), &[], &[]);
+    let mut seen = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    shell
+        .write_all(b"echo unnamed-line\nget nothing-is-called-this\nexit\n")
+        .expect("input");
+    seen.push_str(&everything(&mut shell));
+    assert!(
+        seen.split(['\r', '\n']).any(|line| line == "unnamed-line"),
+        "the command ran: {seen:?}"
     );
     assert!(
         !seen.contains('\u{1b}'),
-        "--plain emitted an escape sequence: {seen:?}"
+        "a terminal without TERM received an escape sequence: {seen:?}"
     );
+}
+
+/// What `ono -c 'watch process'` showed at a terminal in its first seconds, whether it was still
+/// running then, and the status Ctrl-C ended it with.
+fn watched(arguments: &[&str], environment: &[(&str, &str)]) -> (String, bool, Option<u8>) {
+    let dir = scratch();
+    let mut all = arguments.to_vec();
+    all.extend(["-c", "watch process"]);
+    let mut shell = at_a_terminal(dir.path(), &all, environment);
+    let mut seen = support::read_until(&mut shell, "PID", Duration::from_secs(20));
+    // Past the first frame, so a stream refused or ended early has had time to say so.
+    std::thread::sleep(Duration::from_millis(1500));
+    let mut buffer = [0u8; 65536];
+    while let Ok(Some(count)) = shell.read_timeout(&mut buffer, Duration::from_millis(200)) {
+        if count == 0 {
+            break;
+        }
+        seen.push_str(&String::from_utf8_lossy(&buffer[..count]));
+    }
+    let running = matches!(shell.try_wait(), Ok(None));
+    shell.write_all(b"\x03").expect("Ctrl-C");
+    seen.push_str(&everything(&mut shell));
+    let status = shell
+        .wait_timeout(Duration::from_secs(10))
+        .ok()
+        .flatten()
+        .map(|status| status.code());
+    (seen, running, status)
+}
+
+#[test]
+fn should_keep_a_live_stream_running_at_a_terminal_whatever_the_profile() {
+    // F1-ARC B1: `--plain`, `TERM=dumb` and an unnamed terminal turned `watch process` at a real
+    // terminal into `stream.unbounded_operation` and exit 1 (v0.7 §2 invariants 3/4, §43.2, §46.3).
+    // The stream runs; only the drawing differs: frames appended, never redrawn (ADR-1166).
+    for (arguments, environment) in [
+        (&["--plain"][..], &[("TERM", "xterm-256color")][..]),
+        (&[][..], &[("TERM", "dumb")][..]),
+        (&[][..], &[][..]),
+    ] {
+        let (seen, running, _) = watched(arguments, environment);
+        assert!(
+            seen.contains("PID"),
+            "{arguments:?} {environment:?}: the stream's rows are shown: {seen:?}"
+        );
+        assert!(
+            !seen.contains("unbounded_operation"),
+            "{arguments:?} {environment:?}: a live stream at a terminal was refused: {seen:?}"
+        );
+        assert!(
+            running,
+            "{arguments:?} {environment:?}: the stream runs until it is interrupted: {seen:?}"
+        );
+        assert_eq!(
+            cursor_control(&seen),
+            None,
+            "{arguments:?} {environment:?}: appended, never redrawn: {seen:?}"
+        );
+    }
+}
+
+#[test]
+fn should_end_a_live_stream_with_the_same_status_whatever_the_profile() {
+    // v0.7 §43.2: presentation never overwrites the semantic exit code (ADR-1166).
+    let (_, _, rich) = watched(&[], &[("TERM", "xterm-256color")]);
+    assert!(rich.is_some(), "Ctrl-C ends the rich live view");
+    for (arguments, environment) in [
+        (&["--plain"][..], &[("TERM", "xterm-256color")][..]),
+        (&[][..], &[("TERM", "dumb")][..]),
+    ] {
+        let (seen, _, status) = watched(arguments, environment);
+        assert_eq!(
+            status, rich,
+            "{arguments:?} {environment:?}: the status a profile leaves: {seen:?}"
+        );
+    }
 }
 
 #[test]
@@ -260,6 +461,43 @@ fn should_not_submit_a_pasted_newline() {
     );
     shell.write_all(b"exit\r").expect("input");
     let _ = everything(&mut shell);
+}
+
+#[test]
+fn should_give_the_terminal_back_its_modes_when_a_signal_ends_the_shell() {
+    // F1-ARC S10: bracketed paste was switched off only by a guard's `Drop`, which a shell ended
+    // by SIGTERM or SIGHUP at the prompt never runs, leaving the parent terminal in mode 2004
+    // (ADR-1145 decision 2: released before anything else owns the terminal).
+    for signal in [ono_process::Signal::TERM, ono_process::Signal::HUP] {
+        let dir = scratch();
+        let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "xterm-256color")]);
+        let prompt = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+        // The prompt that follows a command, which is read with paste mode on.
+        shell.write_all(b"echo ready\r").expect("input");
+        let mut seen = format!(
+            "{prompt}{}",
+            support::read_until(&mut shell, "ready\r\n", Duration::from_secs(10))
+        );
+        seen.push_str(&support::read_until(
+            &mut shell,
+            "> ",
+            Duration::from_secs(10),
+        ));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            seen.ends_with("> ") || seen.contains("\u{1b}[?2004h"),
+            "the prompt is waiting with paste mode on: {seen:?}"
+        );
+        shell.signal(signal).expect("the signal is sent");
+        seen.push_str(&everything(&mut shell));
+        let enabled = seen
+            .rfind("\u{1b}[?2004h")
+            .expect("paste mode was switched on");
+        assert!(
+            seen[enabled..].contains("\u{1b}[?2004l"),
+            "{signal:?} left the terminal in bracketed-paste mode: {seen:?}"
+        );
+    }
 }
 
 #[test]

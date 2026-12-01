@@ -1,7 +1,8 @@
 # Spec §30 (configuration is declarative, layered and inspectable; `get config` returns the
 # source of every value), §6.5 (the resolution order is explicit and inspectable), §13.3
 # (truncation is visible; since ADR-1159 the row limit bounds a display only, so a pipe gets every
-# row and the explicit `format table` shows the preview note), §13.4 (human formatting on request) and §6.1 (a numeric selector
+# row, and since ADR-1163 so does `format table`, whose value only its own `--max-rows` bounds,
+# with the preview note), §13.4 (human formatting on request) and §6.1 (a numeric selector
 # resolves the object it names), through the real binary as an unprivileged user
 # (ADR-0010, ADR-0011, ADR-0093, ADR-0094, ADR-0095).
 case: configuration has provenance, resolution names its stage, settings take effect
@@ -36,7 +37,9 @@ run: |
   echo "== the row limit reaches the renderer, and bounds a display only (spec 13.3, ADR-1159) =="
   rows=$(ono -c 'set config render.table.max_rows = 1; get process' | wc -l)
   [ "$rows" -gt 2 ] && ! ono -c 'set config render.table.max_rows = 1; get process' | grep -q 'hidden from display' && echo "a pipe gets every row"
-  ono -c 'set config render.table.max_rows = 1; get process | format table' | tail -1 | sed 's/[0-9][0-9]*/N/g'
+  rows=$(ono -c 'set config render.table.max_rows = 1; get process | format table' | wc -l)
+  [ "$rows" -gt 2 ] && ! ono -c 'set config render.table.max_rows = 1; get process | format table' | grep -q 'hidden from display' && echo "a rendering in the pipeline gets every row"
+  ono -c 'set config render.table.max_rows = 1; get process | format table --max-rows 1' | tail -1 | sed 's/[0-9][0-9]*/N/g'
 
   echo "== human formatting on request, numeric selectors resolve (spec 13.4, 6.1) =="
   truncate -s 1258292 "$HOME/sparse-041.bin"
@@ -68,6 +71,7 @@ stdout-contains: Ono-Sendai-E0202 type.unknown_field there is no setting `no.suc
 stdout-contains: [{"value":67108864,"type":"bytesize"}]
 stdout-contains: [{"status":"success","changed":true}]
 stdout-contains: a pipe gets every row
+stdout-contains: a rendering in the pipeline gets every row
 stdout-contains: showing N of N values (N more hidden from display only)
 stdout-contains: [{"size":1258292}]
 stdout-contains: [{"size":"1.20 MiB"}]

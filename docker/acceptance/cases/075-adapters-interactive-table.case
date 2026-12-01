@@ -5,6 +5,7 @@ case: at the terminal findmnt renders as a typed table and raw findmnt as itself
 pty: true
 env: NO_COLOR=1
 columns: 120
+env: TERM=xterm
 run: |
   ono -c 'findmnt | where target == "/"' | grep -c 'FILESYSTEM'
   ono -c 'raw findmnt' | grep -c 'FSTYPE'

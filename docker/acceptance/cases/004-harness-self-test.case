@@ -8,6 +8,7 @@ lines: 30
 env: ONO_HARNESS_PROBE=alive
 stdin: |
   from-stdin
+env: TERM=xterm
 run: |
   test -t 1 || { echo "NO-TTY"; exit 1; }
   echo "size: $(stty size)"

@@ -78,14 +78,25 @@ pub fn sanitise(text: &str) -> String {
     }
     for cluster in text.graphemes(true) {
         let first = cluster.chars().next();
-        let last = cluster.char_indices().next_back().map_or(0, |(at, _)| at);
-        for (at, character) in cluster.char_indices() {
+        // A subdivision flag is U+1F3F4, a few tag letters and the cancel tag: a longer run of
+        // tags is text hidden behind a flag, not a flag (F1-SEC N2).
+        let tags = cluster
+            .chars()
+            .filter(|character| ('\u{e0020}'..='\u{e007f}').contains(character))
+            .count();
+        let flag = first == Some('\u{1f3f4}') && tags <= FLAG_TAGS;
+        let mut characters = cluster.chars().peekable();
+        while let Some(character) = characters.next() {
             let kept = match character {
-                // A joiner with something after it in the same cluster is joining an emoji
-                // sequence: UAX #29 (GB11) keeps a following character in the cluster only then.
-                '\u{200d}' => at < last,
+                // A joiner followed, inside its cluster, by a picture is joining an emoji
+                // sequence (UAX #29 GB11). One followed by another joiner, a variation selector
+                // or a mark stays in the cluster by GB9 and joins nothing.
+                '\u{200d}' => characters.peek().is_some_and(|next| {
+                    !unsafe_character(*next)
+                        && crate::grapheme_width(next.encode_utf8(&mut [0u8; 4])) > 0
+                }),
                 // The tag characters of a subdivision flag (U+1F3F4 + tags + U+E007F).
-                '\u{e0020}'..='\u{e007f}' => first == Some('\u{1f3f4}'),
+                '\u{e0020}'..='\u{e007f}' => flag,
                 _ => !unsafe_character(character),
             };
             if kept {
@@ -98,39 +109,27 @@ pub fn sanitise(text: &str) -> String {
     safe
 }
 
+/// The most tag characters a subdivision flag carries: the region, the subdivision and the
+/// cancel tag (`gbsct` and U+E007F).
+const FLAG_TAGS: usize = 7;
+
 /// Whether `character` is one the terminal must never receive raw from a value.
 fn unsafe_character(character: char) -> bool {
-    character.is_control() || format_character(character)
+    character.is_control() || format_character(character) || invisible_letter(character)
 }
 
-/// The Unicode `Cf` (format) characters, and the line and paragraph separators.
-///
-/// The table is Unicode 16's `Cf` list. A format character draws nothing of its own; each of them
-/// either steers how the text around it is drawn or is invisible, and neither is something a value
-/// should be able to do to the screen unannounced.
-fn format_character(character: char) -> bool {
+/// Characters that are not format characters but draw nothing a reader can see: the combining
+/// grapheme joiner and the Hangul fillers, behind which one name can pass for another
+/// (F1-SEC N2, ADR-1169).
+fn invisible_letter(character: char) -> bool {
     matches!(
         character,
-        '\u{00ad}'
-            | '\u{0600}'..='\u{0605}'
-            | '\u{061c}'
-            | '\u{06dd}'
-            | '\u{070f}'
-            | '\u{0890}'..='\u{0891}'
-            | '\u{08e2}'
-            | '\u{180e}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206f}'
-            | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{110bd}'
-            | '\u{110cd}'
-            | '\u{13430}'..='\u{1343f}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0001}'
-            | '\u{e0020}'..='\u{e007f}'
+        '\u{034f}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'
     )
+}
+
+/// The Unicode `Cf` (format) characters, and the line and paragraph separators: the one table,
+/// kept beside the JSON writer that escapes the same characters (ADR-1168).
+fn format_character(character: char) -> bool {
+    ono_value::is_format_character(character)
 }

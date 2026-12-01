@@ -732,9 +732,10 @@ fn should_store_a_string_setting_as_a_string() {
 // --- the settings do something: rendering reads render.table.max_rows (spec §13.3) ----------
 //
 // The row limit bounds a display and only a display (v0.7 §15.5, §15.6, §27.3; ADR-1159): these
-// runs write to a pipe, so `get process` writes every row and `format table` — a rendering the
-// user asked for, whose bound the shell hands in — ends with the preview note. The terminal half
-// is `presentation.rs::should_tell_a_display_preview_from_take` and case 518.
+// runs write to a pipe, so `get process` writes every row, and so does `format table`, whose
+// value is bounded only by its own `--max-rows` (ADR-1163). The terminal half is
+// `presentation.rs::should_tell_a_display_preview_from_take`, case 518, and the user file's
+// setting read at a terminal below.
 
 /// The data rows of a rendered table, and the preview note if one was printed.
 fn table_rows_and_marker(stdout: &str) -> (Vec<&str>, Option<&str>) {
@@ -771,32 +772,61 @@ fn should_write_every_row_to_a_pipe_whatever_the_configured_row_count() {
 }
 
 #[test]
-fn should_apply_the_configured_row_count_to_an_explicit_table_too() {
+fn should_keep_every_row_in_an_explicit_table_whatever_the_configured_row_count() {
+    // ADR-1163: `format table` is a value, and a display preview never applies inside one; until
+    // ADR-1163 it read the configured count (ADR-0094 §6, ADR-1159 decision 1).
     let run = ono("set config render.table.max_rows = 2\nget process | format table");
     run.assert_success();
 
     let (rows, marker) = table_rows_and_marker(run.stdout());
     assert!(
-        rows.len() <= 2 && marker.is_some(),
-        "spec §13.3: `format table` without `--max-rows` truncates at the configured count, visibly:\n{}",
+        rows.len() > 2 && marker.is_none(),
+        "ADR-1163: `format table` without `--max-rows` holds every row and no preview note:\n{}",
         run.stdout()
     );
 }
 
 #[test]
 fn should_read_the_row_count_the_user_file_sets() {
+    // The setting bounds a display, so it is read where there is one: at a terminal. Until
+    // ADR-1163 this was proven through `format table` into a pipe.
     let dir = scratch();
     dir.write("ono/config.ono", "set config render.table.max_rows = 1\n");
-    let run = isolated(&dir)
-        .args(["-c", "get process | format table"])
-        .run();
-    run.assert_success();
-
-    let (rows, marker) = table_rows_and_marker(run.stdout());
+    let command = ono_process::Command::new(ono_testkit::ono_binary())
+        .args(["-c", "get process"])
+        .env("HOME", dir.path().display().to_string())
+        .env(
+            "XDG_CONFIG_HOME",
+            dir.path().join("xdg").display().to_string(),
+        )
+        .env(
+            "ONO_CONFIG_DIR",
+            dir.path().join("ono").display().to_string(),
+        )
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1")
+        .env_remove("ONO_CONFIG")
+        .env_remove("ONO_RENDER_TABLE_MAX_ROWS")
+        .env_remove("COLUMNS");
+    let mut session = ono_process::Executor::detached()
+        .run_pty(&command, ono_process::WindowSize::new(40, 160))
+        .map(|session| ono_testkit::Guarded::new(session, ono_process::PtySession::pid))
+        .expect("a pseudo-terminal must be available");
+    let mut seen = String::new();
+    let mut buffer = [0u8; 4096];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
+        match session.read_timeout(&mut buffer, std::time::Duration::from_millis(200)) {
+            Ok(Some(0)) | Err(_) => break,
+            Ok(Some(count)) => seen.push_str(&String::from_utf8_lossy(&buffer[..count])),
+            Ok(None) => {}
+        }
+    }
+    let seen = seen.replace("\r\n", "\n");
+    let (rows, marker) = table_rows_and_marker(&seen);
     assert!(
-        rows.len() <= 1 && marker.is_some(),
-        "spec §30: a setting from the user's config.ono is read by the renderer, and truncation is visible (§13.3):\n{}",
-        run.stdout()
+        rows.len() <= 1 && marker.is_some_and(|marker| marker.starts_with("showing 1 of ")),
+        "spec §30: a setting from the user's config.ono is read by the renderer, and truncation is visible (§13.3):\n{seen}"
     );
 }
 

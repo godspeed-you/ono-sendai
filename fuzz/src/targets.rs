@@ -907,10 +907,97 @@ fn rendered_values(data: &[u8]) {
             assert_inert(&line, false);
         }
     }
+
+    // A record of a schema the contract describes, drawn through its compiled descriptor: the
+    // text as a process's name and command line, beside a number (F1-SEC S3).
+    if let Some(record) = process_named(&text) {
+        let records = vec![record.clone(), record];
+        for view in [View::Table, View::List, View::Tree] {
+            for presentation in [Presentation::Terminal, Presentation::Plain] {
+                let lines =
+                    layout.render_view_styled(&renderer, &records, view, &theme, presentation);
+                for line in &lines {
+                    assert_inert(line, presentation == Presentation::Terminal);
+                }
+            }
+        }
+    }
+
+    // Every node of the host view tree that carries text of its own, as a package's lens or the
+    // shell's own notices would build it: inert, and cut to the width it is laid out at.
+    let nodes = text_nodes(&text);
+    for node in &nodes {
+        let what = node.component();
+        let one = std::slice::from_ref(node);
+        assert_laid_out(&layout.render_nodes(one), width.max(1), false, what);
+        for presentation in [Presentation::Terminal, Presentation::Plain] {
+            assert_laid_out(
+                &layout.render_nodes_styled(one, &theme, presentation),
+                width.max(1),
+                presentation == Presentation::Terminal,
+                what,
+            );
+        }
+    }
+}
+
+/// A process record named `text`, through the contract's schema.
+fn process_named(text: &str) -> Option<ono_value::Value> {
+    let schemas = ono_value::builtin_schemas();
+    let schema = schemas.get(&"ono.process/1".parse().ok()?)?;
+    let provenance = ono_value::Provenance::local("fuzz", schema.id().clone());
+    let record = ono_value::RecordValue::builder(schema, provenance)
+        .set("pid", ono_value::Value::Int(4242))
+        .and_then(|builder| builder.set("name", ono_value::Value::string(text)))
+        .ok()?
+        .build();
+    Some(ono_value::Value::Record(std::sync::Arc::new(record)))
+}
+
+/// The nodes whose own strings a renderer cuts to a width (ADR-1149, F1-SEC S4).
+fn text_nodes(text: &str) -> Vec<ono_render::Node> {
+    use ono_render::{Cell, Node, Severity, Token};
+    vec![
+        Node::Notice {
+            severity: Severity::Warning,
+            text: text.to_owned(),
+        },
+        Node::ObjectPicker {
+            rows: vec![text.to_owned(), "plain".to_owned()],
+            selected: Some(0),
+        },
+        Node::Tabs {
+            titles: vec![text.to_owned(), "plain".to_owned()],
+            active: 1,
+            body: Box::new(Node::status(text, Token::Dim)),
+        },
+        Node::Timeline(vec![(text.to_owned(), text.to_owned())]),
+        Node::CommandPalette(vec![text.to_owned()]),
+        Node::Sparkline {
+            label: text.to_owned(),
+            points: vec![1.0, 3.0, 2.0],
+        },
+        Node::Gauge {
+            label: text.to_owned(),
+            ratio: 0.5,
+        },
+        Node::Progress {
+            label: text.to_owned(),
+            done: 1,
+            total: Some(3),
+        },
+        Node::LogStream(vec![Cell::new(text)]),
+        Node::StatusLine(Cell::new(text)),
+    ]
 }
 
 /// Panics unless `line` carries no control character, no bidi or invisible format character,
 /// and — where `colour` allows any escape at all — only complete SGR sequences.
+///
+/// The format characters are the whole `Cf` table the sanitiser escapes (ADR-1149 decision 1),
+/// and the two it keeps are allowed only where it keeps them (decision 2): a zero-width joiner
+/// that has something after it inside its grapheme cluster, and tag characters inside a cluster
+/// that a black flag (U+1F3F4) begins.
 fn assert_inert(line: &str, colour: bool) {
     let mut characters = line.chars();
     while let Some(character) = characters.next() {
@@ -937,19 +1024,96 @@ fn assert_inert(line: &str, colour: bool) {
             !character.is_control(),
             "a control character reached the terminal: {line:?}"
         );
+    }
+    for cluster in ono_render::graphemes(line) {
+        let first = cluster.chars().next();
+        let last = cluster.char_indices().next_back().map_or(0, |(at, _)| at);
+        for (at, character) in cluster.char_indices() {
+            if !ono_value::is_format_character(character) {
+                continue;
+            }
+            let kept = match character {
+                '\u{200d}' => at < last,
+                '\u{e0020}'..='\u{e007f}' => first == Some('\u{1f3f4}'),
+                _ => false,
+            };
+            assert!(
+                kept,
+                "a bidi or invisible format character {character:?} reached the terminal: {line:?}"
+            );
+        }
+    }
+}
+
+/// `line` without its SGR sequences: what the terminal draws.
+fn drawn(line: &str) -> String {
+    let mut text = String::with_capacity(line.len());
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' {
+            for next in characters.by_ref() {
+                if next == 'm' {
+                    break;
+                }
+            }
+            continue;
+        }
+        text.push(character);
+    }
+    text
+}
+
+/// Panics unless every line is inert and, measured in the cells the terminal draws, no wider
+/// than `width` (ADR-1151: "a cut wider than its width").
+fn assert_laid_out(lines: &[String], width: usize, colour: bool, what: &str) {
+    for line in lines {
+        assert_inert(line, colour);
+        let cells = ono_render::display_width(&drawn(line));
         assert!(
-            !matches!(
-                character,
-                // A zero-width joiner is allowed: inside an emoji sequence it is one picture.
-                '\u{061c}'
-                    | '\u{200b}'..='\u{200c}'
-                    | '\u{200e}'..='\u{200f}'
-                    | '\u{2028}'..='\u{202e}'
-                    | '\u{2060}'..='\u{2064}'
-                    | '\u{2066}'..='\u{2069}'
-                    | '\u{feff}'
-            ),
-            "a bidi or invisible format character reached the terminal: {line:?}"
+            cells <= width,
+            "{what} drew {cells} cells past {width}: {line:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::assert_inert;
+
+    /// Whether the oracle refuses `line`.
+    fn refused(line: &str) -> bool {
+        std::panic::catch_unwind(|| assert_inert(line, false)).is_err()
+    }
+
+    #[test]
+    fn should_refuse_every_format_character_the_sanitiser_promises_to_show() {
+        // F1-SEC S3: the oracle let the soft hyphen, the Mongolian vowel separator, the
+        // interlinear annotation characters, the language tag, the tag characters outside a flag
+        // and a joiner that joins nothing through, though ADR-1149 says each is shown as an
+        // escape.
+        for hostile in [
+            "a\u{ad}b",
+            "a\u{180e}b",
+            "a\u{fff9}b\u{fffb}",
+            "a\u{e0001}b",
+            "a\u{e0041}\u{e0042}b",
+            "a\u{200d}b",
+            "a\u{200d}",
+            "a\u{2066}b",
+        ] {
+            assert!(refused(hostile), "the oracle let {hostile:?} through");
+        }
+    }
+
+    #[test]
+    fn should_accept_what_the_sanitiser_keeps() {
+        // ADR-1149 decision 2: a joiner inside an emoji sequence and a subdivision flag's tags.
+        for kept in [
+            "family \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f} scotland",
+            "東京 café",
+        ] {
+            assert!(!refused(kept), "the oracle refused {kept:?}");
+        }
     }
 }

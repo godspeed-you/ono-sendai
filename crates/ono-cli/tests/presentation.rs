@@ -102,6 +102,55 @@ fn should_tell_a_display_preview_from_take() {
     assert!(piped.stdout().lines().count() > 3, "{}", piped.stdout());
 }
 
+#[test]
+fn should_keep_every_value_in_a_rendering_the_pipeline_carries() {
+    // F1-ARC B2: `format table` and `format list` produce a value — a string that a variable, a
+    // pipe or a file receives — and a display preview never applies inside a value (v0.7 §15.5,
+    // §15.6; ADR-1159, ADR-1163). Only the user's own `--max-rows` bounds it.
+    let all = run("get process | count | to json");
+    all.assert_success();
+    let total: Vec<usize> = serde_json::from_str(all.stdout().trim()).expect("a count");
+    assert!(
+        total.first().is_some_and(|total| *total > 2),
+        "the machine runs more than two processes"
+    );
+
+    for view in ["table", "list"] {
+        let rendered = run(&format!(
+            "set config render.table.max_rows = 2; get process | format {view}"
+        ));
+        rendered.assert_success();
+        assert!(
+            !rendered.stdout().contains("hidden from display"),
+            "`format {view}` carried a display preview into its value:\n{}",
+            rendered.stdout()
+        );
+    }
+    let table = run("set config render.table.max_rows = 2; get process | format table");
+    let rows = table
+        .stdout()
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    assert!(
+        rows > 3,
+        "`format table` holds every process, not the configured preview of two:\n{}",
+        table.stdout()
+    );
+
+    let bounded =
+        run("set config render.table.max_rows = 2; get process | format table --max-rows 1");
+    bounded.assert_success();
+    assert!(
+        bounded
+            .stdout()
+            .lines()
+            .any(|line| line.starts_with("showing 1 of ")),
+        "the user's own `--max-rows` bounds the rendering and says so:\n{}",
+        bounded.stdout()
+    );
+}
+
 /// Whether `bytes` hold anything a terminal acts on: ESC (and with it every CSI, SGR and OSC), the
 /// C1 controls CSI and OSC, and BEL.
 fn terminal_controls(bytes: &[u8]) -> Vec<String> {
@@ -293,6 +342,69 @@ fn should_keep_the_exit_status_when_rendering_degrades() {
                 run.status().code(),
                 expected,
                 "`{script}` exits with its execution's status when the output is {label}"
+            );
+        }
+    }
+}
+
+/// `ONO_TEST_RENDER_FAILURE` makes the renderer of a debug build fail on purpose — `styled` only
+/// when it paints colour, `always` in every presentation — so a renderer bug can be stood in for.
+/// Release builds do not read it (ADR-1167).
+const RENDER_FAILURE: &str = "ONO_TEST_RENDER_FAILURE";
+
+#[test]
+fn should_keep_the_exit_status_when_rendering_fails() {
+    // v0.7 §5.6, §45.2: "Attempt plain rendering; emit a presentation diagnostic; preserve
+    // command result/exit semantics." §43.2: presentation never overwrites the exit code. Until
+    // ADR-1167 a renderer panic ended `-c` with 101 and the REPL with it.
+    for (script, expected) in [("get process | take 2", 0), ("get file /no/such/file", 1)] {
+        // The rich renderer fails: the plain one draws the result, and one diagnostic says so.
+        let styled = Shell::new()
+            .env(RENDER_FAILURE, "styled")
+            .env_remove("NO_COLOR")
+            .args(["--color=always", "-c", script])
+            .run();
+        assert_eq!(
+            styled.status().code(),
+            expected,
+            "`{script}` keeps its status when the rich renderer fails: {}",
+            styled.stderr()
+        );
+        assert!(
+            !styled.stderr().contains("panicked"),
+            "a renderer failure is a diagnostic, not a crash report: {}",
+            styled.stderr()
+        );
+        if expected == 0 {
+            assert!(
+                styled.stdout().contains("PID") && !styled.stdout().contains('\u{1b}'),
+                "the plain renderer drew the result: {:?}",
+                styled.stdout()
+            );
+            assert!(
+                styled.stderr().contains("presentation"),
+                "a presentation diagnostic says the rich rendering failed: {}",
+                styled.stderr()
+            );
+        }
+
+        // Every renderer fails: nothing is drawn, the diagnostic says so, the status stands.
+        let failed = Shell::new()
+            .env(RENDER_FAILURE, "always")
+            .args(["-c", script])
+            .run();
+        assert_eq!(
+            failed.status().code(),
+            expected,
+            "`{script}` keeps its status when no renderer can draw it: {}",
+            failed.stderr()
+        );
+        assert!(!failed.stderr().contains("panicked"), "{}", failed.stderr());
+        if expected == 0 {
+            assert!(
+                failed.stderr().contains("presentation"),
+                "a presentation diagnostic says nothing could be drawn: {}",
+                failed.stderr()
             );
         }
     }

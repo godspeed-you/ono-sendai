@@ -12,7 +12,7 @@
     reason = "a test states its preconditions directly (AGENTS.md section 16)"
 )]
 
-use ono_temporal_render::{RenderOptions, timeline};
+use ono_temporal_render::{RenderOptions, timeline, timeline_view};
 use ono_value::Value;
 
 mod support;
@@ -235,6 +235,80 @@ fn should_stay_inside_the_terminal_at_every_supported_width() {
             rendered.contains("coverage gap"),
             "§11.7: the gap survives at {width} columns, got {rendered}"
         );
+    }
+}
+
+#[test]
+fn should_measure_wide_and_combining_text_in_display_cells_at_every_width() {
+    // v0.7 §20.3: "Rendering MUST use a consistent implementation for grapheme and display
+    // width" (ADR-1143). A place and a subject in CJK, or with combining marks, are measured in
+    // the cells the terminal draws, so a wide name never pushes the line past the edge and a
+    // combining mark never leaves it short.
+    let mut events = nginx_window();
+    events.push(event(
+        "e18100000000000000000004",
+        "object.changed",
+        "12:19:00.000",
+        "東京サーバー設定ファイル",
+        &[("subject", subject("東京サーバー設定ファイル", "file"))],
+    ));
+    events.push(event(
+        "e18110000000000000000005",
+        "object.changed",
+        "12:19:30.000",
+        "cafe\u{301}-re\u{301}sume\u{301}",
+        &[(
+            "subject",
+            subject("cafe\u{301}-re\u{301}sume\u{301}", "file"),
+        )],
+    ));
+    for place in ["東京/サービス/ウェブサーバー", "local/se\u{301}rvice/nginx"] {
+        let view = support::timeline_of(
+            events.clone(),
+            Vec::new(),
+            &[("place_label", Value::string(place))],
+        );
+        for width in [40usize, 60, 80, 120] {
+            let options = RenderOptions::default();
+            for line in timeline(&view, width, &options)
+                .iter()
+                .chain(&timeline_view(&view, width, &options))
+            {
+                assert!(
+                    ono_render::display_width(line) <= width,
+                    "§20.3: nothing is drawn past column {width}, got {line:?} ({} cells)",
+                    ono_render::display_width(line)
+                );
+            }
+            if width < 60 {
+                continue;
+            }
+            // §19.2's header draws the window as a rule between its two ends: where the place
+            // and both clocks fit, the rule, measured in cells, reaches the edge exactly and the
+            // closing clock is never cut off.
+            let lines = timeline_view(&view, width, &options);
+            let header = lines.first().expect("a header");
+            assert!(
+                header.ends_with("12:25"),
+                "the window's closing clock is drawn at {width}: {header:?}"
+            );
+            // An ASCII place as many cells wide draws a header exactly as wide.
+            let twin = support::timeline_of(
+                events.clone(),
+                Vec::new(),
+                &[(
+                    "place_label",
+                    Value::string(&"x".repeat(ono_render::display_width(place))),
+                )],
+            );
+            let ascii = timeline_view(&twin, width, &options);
+            assert_eq!(
+                ono_render::display_width(header),
+                ono_render::display_width(&ascii[0]),
+                "the window's rule is measured in cells at {width}: {header:?} against {:?}",
+                ascii[0]
+            );
+        }
     }
 }
 

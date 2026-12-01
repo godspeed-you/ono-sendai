@@ -1,6 +1,6 @@
 # ADR-1159: The row limit is a display preview, and a pipe or a file gets every value
 
-- Status: accepted
+- Status: superseded by ADR-1163 (in part: that `format table` without `--max-rows` reads the configured default the shell hands it)
 - Date: 2026-11-30
 - Spec refs: v0.7 §8.1, §15.5, §15.6, §27.1, §27.3, §28.2, §33.5; v0.2 §4.6, §13.3, §30
 - Issues: #227

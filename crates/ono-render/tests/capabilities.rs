@@ -145,9 +145,48 @@ fn should_keep_a_forced_plain_presentation_plain_at_a_capable_terminal() {
     let chosen = profile(at_a_terminal(), CAPABLE, preferences);
     assert_eq!(chosen.styling(), Styling::Plain);
     assert_eq!(chosen.stdout(), Presentation::Plain);
-    assert!(!chosen.cursor_movement());
+    assert!(!chosen.cursor_movement(), "no output is repainted in place");
     assert!(!chosen.guidance());
-    assert!(!chosen.bracketed_paste());
+    // ADR-1165: plain is conservative formatting, not a lesser editor (v0.7 §4.4, §16.4): the
+    // line editor and its bracketed paste stay. Until ADR-1165 `--plain` removed both.
+    assert!(
+        chosen.line_editing(),
+        "the line editor stays at a capable terminal"
+    );
+    assert!(chosen.bracketed_paste());
+}
+
+#[test]
+fn should_let_a_dumb_terminal_win_over_every_override() {
+    // v0.7 §4.8: "For TERM=dumb, Ono MUST ... NOT emit color or cursor movement" — an explicit
+    // `--rich` or `--color=always` included (ADR-1165). A pipe is not that terminal, so a forced
+    // colour still reaches it.
+    let unnamed: &[(&str, &str)] = &[];
+    for environment in [
+        &[("TERM", "dumb")][..],
+        &[("TERM", "")][..],
+        &[("TERM", "unknown")][..],
+        unnamed,
+    ] {
+        let mut preferences = Preferences::default();
+        preferences.tty = TtyPreference::Rich;
+        preferences.color = ColorPreference::Always;
+        let chosen = profile(at_a_terminal(), environment, preferences);
+        assert_eq!(chosen.color_depth(), ColorDepth::None, "{environment:?}");
+        assert_eq!(chosen.stdout(), Presentation::Plain, "{environment:?}");
+        assert_eq!(chosen.stderr(), Presentation::Plain, "{environment:?}");
+        assert_eq!(chosen.styling(), Styling::Plain, "{environment:?}");
+        assert!(!chosen.cursor_movement(), "{environment:?}");
+        assert!(!chosen.line_editing(), "{environment:?}");
+        assert!(!chosen.bracketed_paste(), "{environment:?}");
+
+        let piped = profile(redirected(), environment, preferences);
+        assert_eq!(
+            piped.stdout(),
+            Presentation::Terminal,
+            "a pipe is not the dumb terminal: {environment:?}"
+        );
+    }
 }
 
 #[test]
@@ -201,8 +240,9 @@ fn should_read_the_colour_depth_the_terminal_declares() {
         ColorDepth::TrueColor
     );
     assert_eq!(depth(&[("TERM", "xterm-direct")]), ColorDepth::TrueColor);
-    // An unset TERM is not evidence of a dumb terminal, and not of a capable one: the least.
-    assert_eq!(depth(&[]), ColorDepth::Ansi16);
+    // An unset TERM names no terminal, so it is promised no colour (v0.7 §20.2, ADR-1165; until
+    // then it was given the least colour, sixteen).
+    assert_eq!(depth(&[]), ColorDepth::None);
 }
 
 #[test]
@@ -260,7 +300,11 @@ fn should_draw_ascii_unless_the_locale_promises_utf8_or_unicode_is_forced() {
     let mut preferences = Preferences::default();
     preferences.unicode = ono_render::UnicodePreference::On;
     assert!(TerminalProfile::derive(&ascii, &preferences).unicode());
-    let utf8 = TerminalCapabilities::detect(at_a_terminal(), &[("LC_ALL", "de_DE.utf8")]);
+    // A named terminal: one nobody named draws ASCII whatever the locale (ADR-1165).
+    let utf8 = TerminalCapabilities::detect(
+        at_a_terminal(),
+        &[("TERM", "xterm"), ("LC_ALL", "de_DE.utf8")],
+    );
     assert_eq!(utf8.unicode(), UnicodeLevel::Unicode);
 }
 
@@ -318,9 +362,10 @@ fn should_open_an_interactive_view_only_where_keys_are_read_and_the_cursor_moves
 #[test]
 fn should_choose_the_safer_value_for_an_unknown_capability() {
     // v0.7 §20.2: "If a capability is not known, Ono SHOULD choose the safer fallback."
-    // A terminal that names itself `unknown` promises nothing; one that names nothing at all is
-    // given the least colour; an unknown size is the assumed one; a locale that promises nothing
-    // gets ASCII; a terminal that has not been asked has no focus events or hyperlinks.
+    // A terminal that names itself `unknown` promises nothing; neither does one that names nothing
+    // at all (ADR-1165; until then an absent `TERM` was read as a sixteen-colour terminal that
+    // could be driven); an unknown size is the assumed one; a locale that promises nothing gets
+    // ASCII; a terminal that has not been asked has no focus events or hyperlinks.
     let unknown = TerminalCapabilities::detect(at_a_terminal(), &[("TERM", "unknown")]);
     assert_eq!(unknown.color_depth(), ColorDepth::None);
     assert!(!unknown.cursor_addressing());
@@ -333,8 +378,16 @@ fn should_choose_the_safer_value_for_an_unknown_capability() {
     );
     assert_eq!(
         unnamed.color_depth(),
-        ColorDepth::Ansi16,
-        "the least colour, not the most"
+        ColorDepth::None,
+        "a terminal nobody named is promised no colour"
+    );
+    assert!(
+        !unnamed.cursor_addressing() && !unnamed.bracketed_paste(),
+        "nor cursor addressing or bracketed paste"
+    );
+    assert!(
+        !unnamed.cursor_position_report(),
+        "and it is never asked where its cursor is"
     );
     assert_eq!(
         unnamed.unicode(),

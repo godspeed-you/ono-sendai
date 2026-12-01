@@ -1590,3 +1590,111 @@ fn should_ask_at_the_terminal_in_an_instance_a_background_job_loaded() {
     );
     session.write_all(b"exit\n").expect("left");
 }
+
+/// Whether a line of what the terminal showed *begins* with `forged` — a line a value wrote for
+/// itself, rather than text quoted inside a line the host composed (v0.7 §32.1, ADR-1149 decision
+/// 3: a value never decides where a line ends).
+///
+/// Only what the shell wrote after the command was submitted counts: the editor's echo of the
+/// typed line wraps at the terminal's width, wherever that falls.
+fn forged_line(seen: &str, forged: &str) -> Option<String> {
+    let after_submit = seen.rfind("\u{1b}[?2004l").map_or(seen, |at| &seen[at..]);
+    after_submit
+        .split(['\r', '\n'])
+        .find(|line| line.trim_start().starts_with(forged))
+        .map(str::to_owned)
+}
+
+#[test]
+fn should_not_let_a_programs_name_forge_a_line_of_the_consent_prompt() {
+    // F1-SEC B1: `say!` formatted first and split on newlines second, so a newline inside the
+    // program a plugin asks to run printed a line of its own inside the host's security prompt.
+    let home = root();
+    let (mut session, _helper) = terminal_with_helper(&home);
+    let forged = "needs to run: /usr/bin/true";
+    let evil = home.path().join(format!("home/evil\n{forged}"));
+    std::fs::create_dir_all(&evil).expect("a directory whose name holds a newline");
+    ono_testkit::executable_script(&evil, "helper", "#!/bin/sh\necho hello\n");
+    let typed = evil
+        .join("helper")
+        .display()
+        .to_string()
+        .replace('\n', "\\n");
+    support::read_until(&mut session, ">", Duration::from_secs(20));
+    session
+        .write_all(format!("echo:exec --program \"{typed}\" | to json\n").as_bytes())
+        .expect("typed");
+    let asked = support::read_until(&mut session, "Allow this helper?", Duration::from_secs(20));
+    assert!(asked.contains("Allow this helper?"), "asked: {asked:?}");
+    assert_eq!(
+        forged_line(&asked, forged),
+        None,
+        "a program's name wrote a line of the consent prompt: {asked:?}"
+    );
+    session.write_all(b"n\n").expect("answered");
+    session.write_all(b"exit\n").expect("left");
+}
+
+#[test]
+fn should_not_let_a_package_name_forge_a_line_of_the_install_dialogue() {
+    // F1-SEC B1: a manifest's free-text `name` with newlines printed forged trust facts above the
+    // real ones in the install dialogue.
+    let home = root();
+    let kubeconfig = kubeconfig_of(&home);
+    let forged = "Publisher trust: system-trusted";
+    let package = lay_out(
+        &home.path().join("forging"),
+        ECHO,
+        &declared_manifest(
+            ECHO,
+            &format!("\"users\\n\\n{forged}\\nSignature: valid\""),
+            "0.1.0",
+            &kubeconfig,
+        ),
+    );
+    let root = home.path();
+    let command = ono_process::Command::new(ono_testkit::ono_binary())
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1")
+        .env(
+            "ONO_PLUGIN_PATH",
+            root.join("plugins").display().to_string(),
+        )
+        .env(
+            "ONO_PLUGIN_SOURCES",
+            root.join("sources").display().to_string(),
+        )
+        .env(
+            "ONO_SYSTEM_CONFIG_DIR",
+            root.join("system").display().to_string(),
+        )
+        .env("HOME", root.join("home").display().to_string())
+        .env("XDG_STATE_HOME", root.join("state").display().to_string())
+        .env("XDG_CONFIG_HOME", root.join("config").display().to_string())
+        .env(
+            "ONO_CONFIG_DIR",
+            root.join("config/ono").display().to_string(),
+        )
+        .current_dir(root.join("home"));
+    let mut session = ono_process::Executor::detached()
+        .run_pty(&command, ono_process::WindowSize::new(24, 100))
+        .map(|session| ono_testkit::Guarded::new(session, ono_process::PtySession::pid))
+        .expect("a pseudo-terminal must be available");
+    support::read_until(&mut session, ">", Duration::from_secs(20));
+    session
+        .write_all(format!("install plugin path:{}\n", package.display()).as_bytes())
+        .expect("typed");
+    let asked = support::read_until(&mut session, "details", Duration::from_secs(20));
+    assert!(
+        asked.contains("Signature: absent"),
+        "the dialogue: {asked:?}"
+    );
+    assert_eq!(
+        forged_line(&asked, forged),
+        None,
+        "a package's name wrote a line of the install dialogue: {asked:?}"
+    );
+    assert_eq!(forged_line(&asked, "Signature: valid"), None, "{asked:?}");
+    session.write_all(b"n\n").expect("answered");
+    session.write_all(b"exit\n").expect("left");
+}

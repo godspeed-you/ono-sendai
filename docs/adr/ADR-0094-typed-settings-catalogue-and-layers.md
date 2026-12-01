@@ -1,6 +1,6 @@
 # ADR-0094: Configuration is a typed catalogue, layered with provenance, and `set config` is quiet
 
-- Status: accepted
+- Status: superseded by ADR-1163 (in part: decision 6's clause that `format table` without `--max-rows` reads `render.table.max_rows`)
 - Date: 2026-08-27
 - Spec refs: §4.1, §13.3, §16.5, §30, §43; ADR-0006, ADR-0010, ADR-0068, ADR-0070, ADR-0093
 - Decided by: agent (autonomous)

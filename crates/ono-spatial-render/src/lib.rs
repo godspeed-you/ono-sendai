@@ -112,7 +112,7 @@ pub fn place_view(view: &RecordValue, width: usize) -> Vec<String> {
     if hidden > 0 {
         lines.push(String::new());
         let disclosure = format!(" {hidden} more neighbours not shown — `near` lists them");
-        let line = if disclosure.chars().count() <= width {
+        let line = if ono_render::display_width(&disclosure) <= width {
             disclosure
         } else {
             format!(" {hidden} more neighbours not shown")

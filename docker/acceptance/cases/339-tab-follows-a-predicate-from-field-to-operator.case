@@ -11,6 +11,7 @@ stdin: |
   get filesystem | where size>1GB 		or size >= 0 | count
   get filesystem | where size>0 and re	 == false | count
   exit
+env: TERM=xterm
 run: |
   ono
 exit: 0

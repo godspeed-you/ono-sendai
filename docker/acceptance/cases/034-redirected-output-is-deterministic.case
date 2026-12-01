@@ -6,6 +6,7 @@ pty: true
 columns: 100
 lines: 30
 timeout: 60
+env: TERM=xterm
 run: |
   script='echo alpha; printf "%s\n" one two three; sh -c "exit 3"; echo "status=$?"'
 

@@ -6,7 +6,7 @@
 //! testable without a PTY.
 
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crossterm::cursor;
 use crossterm::event::{Event, KeyEvent, KeyEventKind, KeyModifiers, read};
@@ -121,6 +121,7 @@ impl BracketedPaste {
         let mut out = io::stdout();
         out.queue(event::EnableBracketedPaste)?;
         out.flush()?;
+        PASTE_ON.store(true, Ordering::SeqCst);
         Ok(Self { _private: () })
     }
 }
@@ -130,7 +131,33 @@ impl Drop for BracketedPaste {
         let mut out = io::stdout();
         let _ = out.queue(event::DisableBracketedPaste);
         let _ = out.flush();
+        PASTE_ON.store(false, Ordering::SeqCst);
     }
+}
+
+/// Whether a [`BracketedPaste`] guard holds the terminal in paste mode right now.
+static PASTE_ON: AtomicBool = AtomicBool::new(false);
+
+/// Whether an [`AlternateScreen`] guard holds the terminal on the alternate screen right now.
+static SCREEN_ON: AtomicBool = AtomicBool::new(false);
+
+/// The bytes that switch off every terminal mode a guard of this module holds on right now —
+/// bracketed paste, the alternate screen and its hidden cursor — or nothing.
+///
+/// For a process ending without unwinding, whose guards' `Drop` never runs: a signal that ends the
+/// shell at the prompt must not leave the terminal it goes back to in paste mode or on the
+/// alternate screen (v0.7 §20.5, §43.4; ADR-1145 decision 2). The caller writes them where the
+/// guards wrote, standard output, without taking its lock.
+#[must_use]
+pub fn modes_to_release() -> String {
+    let mut release = String::new();
+    if PASTE_ON.load(Ordering::SeqCst) {
+        release.push_str("\x1b[?2004l");
+    }
+    if SCREEN_ON.load(Ordering::SeqCst) {
+        release.push_str("\x1b[?25h\x1b[?1049l");
+    }
+    release
 }
 
 /// The terminal's size in columns and rows.
@@ -299,6 +326,7 @@ impl AlternateScreen {
         let mut out = io::stdout();
         out.queue(crossterm::terminal::EnterAlternateScreen)?;
         out.queue(cursor::Hide)?;
+        SCREEN_ON.store(true, Ordering::SeqCst);
         Ok(Self { _private: () })
     }
 }
@@ -310,6 +338,7 @@ impl Drop for AlternateScreen {
         let _ = out.queue(cursor::Show);
         let _ = out.queue(crossterm::terminal::LeaveAlternateScreen);
         let _ = out.flush();
+        SCREEN_ON.store(false, Ordering::SeqCst);
     }
 }
 

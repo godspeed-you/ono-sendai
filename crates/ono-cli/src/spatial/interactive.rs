@@ -184,9 +184,10 @@ pub fn live_by_default() -> bool {
     setting_flag("spatial.map.live")
 }
 
-/// A terminal that cannot be driven at all. `TERM=dumb` is the honest case: no cursor
+/// A terminal whose output may not be repainted. `TERM=dumb` is the honest case: no cursor
 /// addressing, no alternate screen, so §23.2's text map is the whole answer (§39.2). `--plain`
-/// asks for the same, and the terminal capability layer answers both (v0.7 §4.8, ADR-1141).
+/// asks for the same, and the terminal capability layer answers both (v0.7 §4.8, ADR-1141); a
+/// question is still asked, by number (ADR-1166).
 ///
 /// Shared with the full-screen timeline of v0.5 §19, which asks the same question about the same
 /// terminal and must not answer it a second way.
@@ -1082,6 +1083,43 @@ pub fn pick(selector: &str, candidates: &[Candidate]) -> Option<usize> {
             _ => {}
         }
     }
+}
+
+/// The picker of a terminal whose output may not be repainted (ADR-1166): the candidates once,
+/// numbered from 1, each with the row the picker shows, then one line read through the terminal's
+/// own line discipline. A number in range chooses; an empty line, anything else, Ctrl-C or the end
+/// of input keeps the selector unresolved, as Esc does in the picker.
+pub fn pick_by_number(selector: &str, candidates: &[Candidate]) -> Option<usize> {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = writeln!(
+        out,
+        "`{}` names {} places — type a number to go, Enter to stay",
+        ono_render::sanitise(selector),
+        candidates.len()
+    );
+    for (index, candidate) in candidates.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "{:>3} {}",
+            index + 1,
+            ono_render::sanitise(&candidate.row())
+        );
+    }
+    let _ = write!(out, "choose 1-{}: ", candidates.len());
+    let _ = out.flush();
+    let line = match crate::repl::read_terminal_line(&mut std::io::stdin().lock()) {
+        crate::repl::TerminalLine::Line(line) => line,
+        crate::repl::TerminalLine::Interrupted | crate::repl::TerminalLine::End => {
+            let _ = writeln!(out);
+            return None;
+        }
+    };
+    line.trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|chosen| (1..=candidates.len()).contains(chosen))
+        .map(|chosen| chosen - 1)
 }
 
 /// Draws the picker where it stands, over its own previous drawing.

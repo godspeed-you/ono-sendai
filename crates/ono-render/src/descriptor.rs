@@ -40,6 +40,23 @@ pub enum Tier {
     Shape,
 }
 
+/// What the values have in common — the question a table's columns answer first (v0.7 §5.5's
+/// shape tier). The descriptor decides it once; every renderer reads it here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Shape {
+    /// No values.
+    Empty,
+    /// Records of one schema.
+    Records,
+    /// Maps that all share one key list.
+    Maps,
+    /// Values that are neither records nor maps.
+    Scalars,
+    /// Anything else: shown as a type and a value, never as the union of the shapes.
+    Mixed,
+}
+
 /// How much a field matters when space is short (v0.7 §6.2, §15.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Importance {
@@ -200,6 +217,7 @@ impl Request {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PresentationDescriptor {
     source: Option<SchemaId>,
+    shape: Shape,
     view: ViewFamily,
     view_tier: Tier,
     identity_fields: Vec<String>,
@@ -302,9 +320,9 @@ impl PresentationDescriptor {
         let (mut summary_fields, columns_tier) = if projected {
             (strings(schema.default_view()), Tier::UserProjection)
         } else if schema.default_view().is_empty() {
-            (field_order.clone(), Tier::Shape)
+            (default_fields(schema), Tier::Shape)
         } else {
-            (strings(schema.default_view()), Tier::Schema)
+            (default_fields(schema), Tier::Schema)
         };
         // v0.4–v0.6 safety and uncertainty state survives every family (§5.5) — unless the user
         // projected it away, which is theirs to do (§6.6; §6.5 makes presentation no safety
@@ -318,6 +336,7 @@ impl PresentationDescriptor {
         }
         Self {
             source: Some(schema.id().clone()),
+            shape: Shape::Records,
             view: ViewFamily::Table,
             view_tier: Tier::Shape,
             identity_fields: identity,
@@ -331,19 +350,20 @@ impl PresentationDescriptor {
     }
 
     fn of_shape(values: &[Value]) -> Self {
-        let names: Vec<String> = match shape_keys(values) {
-            Some(keys) => keys,
-            None if values.is_empty() => Vec::new(),
+        let (shape, names): (Shape, Vec<String>) = match shape_keys(values) {
+            Some(keys) => (Shape::Maps, keys),
+            None if values.is_empty() => (Shape::Empty, Vec::new()),
             None if values
                 .iter()
                 .all(|value| !matches!(value, Value::Record(_) | Value::Map(_))) =>
             {
-                vec!["value".to_owned()]
+                (Shape::Scalars, vec!["value".to_owned()])
             }
-            None => vec!["type".to_owned(), "value".to_owned()],
+            None => (Shape::Mixed, vec!["type".to_owned(), "value".to_owned()]),
         };
         Self {
             source: None,
+            shape,
             view: ViewFamily::Table,
             view_tier: Tier::Shape,
             identity_fields: Vec::new(),
@@ -376,6 +396,12 @@ impl PresentationDescriptor {
     #[must_use]
     pub fn source(&self) -> Option<&SchemaId> {
         self.source.as_ref()
+    }
+
+    /// What the values have in common.
+    #[must_use]
+    pub fn shape(&self) -> Shape {
+        self.shape
     }
 
     /// The view family that draws the values.
@@ -471,6 +497,22 @@ fn shape_keys(values: &[Value]) -> Option<Vec<String>> {
             })
         })
         .then_some(keys)
+}
+
+/// The fields a schema puts on show: its default view, or every field when it declares none.
+///
+/// A table's columns and a nested record's inline fields are the same question asked twice, so
+/// they get the same answer from here.
+pub(crate) fn default_fields(schema: &Schema) -> Vec<String> {
+    if schema.default_view().is_empty() {
+        schema
+            .fields()
+            .iter()
+            .map(|field| field.name().to_owned())
+            .collect()
+    } else {
+        strings(schema.default_view())
+    }
 }
 
 fn strings(names: &[Arc<str>]) -> Vec<String> {

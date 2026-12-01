@@ -345,6 +345,47 @@ async fn should_render_only_the_columns_that_were_asked_for() {
 }
 
 #[tokio::test]
+async fn should_draw_asked_for_columns_as_the_descriptor_draws_them() {
+    // F1-ARC S2: `format table --columns` built a table of its own beside the descriptor, with no
+    // numeric alignment, no units and no roles. The user's columns are the descriptor's user
+    // projection (v0.7 §5.5, §6.6; ADR-1156), so a byte size ends in one column as it does in the
+    // default view.
+    let ran = run(
+        "get process | format table --columns [\"name\", \"size\"]",
+        &providers(FixtureProvider::new()),
+    )
+    .await
+    .expect("the pipeline runs");
+    let text = ran.text();
+    let rows: Vec<&str> = text
+        .lines()
+        .skip(1)
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    assert_eq!(rows.len(), 3, "{text}");
+    let ends: Vec<usize> = rows
+        .iter()
+        .map(|row| ono_render::display_width(row.trim_end()))
+        .collect();
+    assert!(
+        ends.windows(2).all(|pair| pair[0] == pair[1]),
+        "a size column is right-aligned like every numeric column: {text}"
+    );
+    // A column the values do not have says so, rather than drawing a blank or a null.
+    let missing = run(
+        "get process | format table --columns [\"name\", \"colour\"]",
+        &providers(FixtureProvider::new()),
+    )
+    .await
+    .expect("the pipeline runs");
+    assert!(
+        missing.text().contains("unknown_field"),
+        "{}",
+        missing.text()
+    );
+}
+
+#[tokio::test]
 async fn should_refuse_a_column_list_holding_a_bare_name() {
     // ADR-0420's third row, at the second site: `[name]` is a list holding a bare name, and a
     // bare name in an expression is a field of the current value. There is none, so the answer

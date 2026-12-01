@@ -20,7 +20,7 @@ use super::drive::{
 };
 use super::result::{
     Delivery, StreamedOutput, action_records, deliver_segment, live_geometry, report_counts,
-    report_failures, streams_bytes, table_row_limit, write_failed,
+    report_failures, streams_bytes, write_failed,
 };
 use super::segment::{accepts_bytes, each_needs_a_stream, produces_bytes};
 use super::{Seed, implementations};
@@ -53,20 +53,12 @@ pub(super) fn run_native_segment(
     let mut structured = input.is_none() || seed.is_some();
     for index in indices {
         let stage = &list.stages[*index];
-        let Some((contract, mut arguments)) = bind_stage(session, registry, stage, structured)?
-        else {
+        let Some((contract, arguments)) = bind_stage(session, registry, stage, structured)? else {
             return Err(Flow::Failed(ErrorValue::new(
                 ErrorCode::ResolveCommandNotFound,
                 format!("`{}` is not a native command here", stage.span),
             )));
         };
-        // `format table` without `--max-rows` truncates where the sink would (spec §13.3,
-        // ADR-0094 §6): the setting is the session's, so the shell hands it in here.
-        if contract.id() == "ono.data.format"
-            && let Some(limit) = table_row_limit(session)
-        {
-            arguments = arguments.with_option("max-rows", Value::Int(limit as i128));
-        }
         structured = !produces_bytes(contract);
         bound.push((contract, arguments));
     }
@@ -430,9 +422,10 @@ pub(super) fn run_native_segment(
             && !block_shows_itself
             && streamed.is_none()
         {
-            // A live stream at a terminal renders in place (spec §18.3); anywhere else the
-            // representation must be chosen, because an endless unserialised stream into a pipe
-            // or file is a table that never learns its widths. At the end of a background job's
+            // A live stream at a terminal renders in place (spec §18.3), or appends its frames
+            // where the profile forbids repainting (ADR-1166); anywhere else the representation
+            // must be chosen, because an endless unserialised stream into a pipe or file is a
+            // table that never learns its widths. At the end of a background job's
             // own line it is the job's: folded into the table `fg` repaints, and the rest kept as
             // it arrives under the job's capture ceiling (ADR-0958).
             let job_model = session
@@ -445,7 +438,7 @@ pub(super) fn run_native_segment(
                     serialised: final_contract.is_some_and(produces_bytes),
                 });
                 draining = Some(stream);
-            } else if capturing || !crate::terminal::profile().cursor_movement() {
+            } else if capturing || !crate::terminal::capabilities().facts().stdout_is_tty {
                 return Err(Flow::Failed(
                     ErrorValue::new(
                         ErrorCode::StreamUnboundedOperation,
@@ -456,9 +449,18 @@ pub(super) fn run_native_segment(
                          to jsonl` — or bound it with `take` (spec §18.3, ADR-0954)",
                     ),
                 ));
-            } else {
+            } else if crate::terminal::profile().cursor_movement() {
                 let (width, height) = live_geometry();
                 showing = Some(Box::pin(crate::live::show(stream, width, height, &theme))
+                    as std::pin::Pin<
+                        Box<dyn std::future::Future<Output = Vec<ErrorValue>>>,
+                    >);
+            } else {
+                // A terminal whose output may not be repainted — `--plain`, `TERM=dumb`, an
+                // unnamed terminal — still watches: the frames are appended rather than redrawn,
+                // and the stream runs exactly as long (v0.7 §2 invariants 3/4, §43.2; ADR-1166).
+                let (width, _) = live_geometry();
+                showing = Some(Box::pin(crate::live::append(stream, width, &theme))
                     as std::pin::Pin<
                         Box<dyn std::future::Future<Output = Vec<ErrorValue>>>,
                     >);

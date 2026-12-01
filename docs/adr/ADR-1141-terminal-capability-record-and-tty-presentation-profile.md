@@ -1,6 +1,6 @@
 # ADR-1141: One terminal capability record and a derived TTY presentation profile
 
-- Status: accepted
+- Status: superseded by ADR-1165 (in part: decision 1's reading of an absent `TERM` as a capable sixteen-colour terminal)
 - Date: 2026-11-30
 - Spec refs: v0.7 §2 (invariants 3, 4, 9, 12, 19), §3.5, §4.1, §4.3, §4.7, §4.8, §4.10, §9.4,
   §20.1, §20.2, §20.4, §30.5, §45.1, §45.5; v0.2 §4.6, §13.1; v0.8 §13.1–§13.2
