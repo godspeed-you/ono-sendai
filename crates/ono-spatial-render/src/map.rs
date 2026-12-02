@@ -64,8 +64,10 @@ impl Charset {
         }
     }
 
-    /// The dash that separates a fact from its evidence.
-    const fn dash(self) -> &'static str {
+    /// The dash that separates a fact from its evidence, in the map and in the place view's own
+    /// prose: `—`, or `-` where the terminal draws no Unicode (ADR-1303).
+    #[must_use]
+    pub const fn dash(self) -> &'static str {
         match self {
             Charset::Unicode => "—",
             Charset::Ascii => "-",

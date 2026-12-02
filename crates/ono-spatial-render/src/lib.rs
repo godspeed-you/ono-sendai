@@ -52,6 +52,19 @@ pub fn place_view(view: &RecordValue, width: usize) -> Vec<String> {
 /// everything else is ordinary text.
 #[must_use]
 pub fn place_view_cells(view: &RecordValue, width: usize) -> Vec<ono_render::Cell> {
+    place_view_cells_in(view, width, Charset::Unicode)
+}
+
+/// [`place_view_cells`] in `charset`: what the renderer writes itself — the dash between a word
+/// and its detail — takes the ASCII spelling where the terminal draws no Unicode (v0.7 §29.4;
+/// ADR-1303). A value's own text is the value's.
+#[must_use]
+pub fn place_view_cells_in(
+    view: &RecordValue,
+    width: usize,
+    charset: Charset,
+) -> Vec<ono_render::Cell> {
+    let dash = charset.dash();
     let width = width.max(20);
     let mut cells: Vec<ono_render::Cell> = Vec::new();
     let mut lines = Vec::new();
@@ -63,7 +76,10 @@ pub fn place_view_cells(view: &RecordValue, width: usize) -> Vec<ono_render::Cel
         cells.push(fit_cell(
             ono_render::Cell::styled([
                 (" ".to_owned(), ono_render::Token::Foreground),
-                (format!("tombstone — {state}"), ono_render::Token::Warning),
+                (
+                    format!("tombstone {dash} {state}"),
+                    ono_render::Token::Warning,
+                ),
             ]),
             width,
         ));
@@ -84,7 +100,7 @@ pub fn place_view_cells(view: &RecordValue, width: usize) -> Vec<ono_render::Cel
         lines.push(String::new());
         lines.push(" exits".to_owned());
         for group in &groups {
-            lines.push(fit(&exit_line(group), width));
+            lines.push(fit(&exit_line(group, dash), width));
         }
     }
 
@@ -109,7 +125,7 @@ pub fn place_view_cells(view: &RecordValue, width: usize) -> Vec<ono_render::Cel
         lines.push(String::new());
         lines.push(" landmarks".to_owned());
         for landmark in &landmarks {
-            lines.push(fit(&landmark_line(landmark), width));
+            lines.push(fit(&landmark_line(landmark, dash), width));
         }
     }
 
@@ -131,7 +147,7 @@ pub fn place_view_cells(view: &RecordValue, width: usize) -> Vec<ono_render::Cel
         .unwrap_or_default();
     if hidden > 0 {
         lines.push(String::new());
-        let disclosure = format!(" {hidden} more neighbours not shown — `near` lists them");
+        let disclosure = format!(" {hidden} more neighbours not shown {dash} `near` lists them");
         let line = if ono_render::display_width(&disclosure) <= width {
             disclosure
         } else {
@@ -198,7 +214,7 @@ fn tombstone_state(view: &RecordValue) -> Option<String> {
 }
 
 /// One exit: its label, and either how many places lie behind it or why nobody could say (§24.2).
-fn exit_line(group: &RecordValue) -> String {
+fn exit_line(group: &RecordValue, dash: &str) -> String {
     let label = text(group, "label").unwrap_or_default();
     let state = text(group, "state").unwrap_or_default();
     // §35.2: a state that is not `available` or `empty` replaces the count. A number in its place
@@ -207,7 +223,9 @@ fn exit_line(group: &RecordValue) -> String {
         integer(group, "count").unwrap_or_default().to_string()
     } else {
         match text(group, "detail") {
-            Some(detail) if !detail.is_empty() => format!("{} — {detail}", state.replace('_', " ")),
+            Some(detail) if !detail.is_empty() => {
+                format!("{} {dash} {detail}", state.replace('_', " "))
+            }
             _ => state.replace('_', " "),
         }
     };
@@ -342,7 +360,7 @@ fn boundary_lines(boundary: &RecordValue) -> Vec<String> {
 }
 
 /// One landmark, with the reason §3.7 makes mandatory.
-fn landmark_line(landmark: &RecordValue) -> String {
+fn landmark_line(landmark: &RecordValue, dash: &str) -> String {
     let name = text(landmark, "name").unwrap_or_default();
     let reason = text(landmark, "reason")
         .unwrap_or_default()
@@ -351,7 +369,7 @@ fn landmark_line(landmark: &RecordValue) -> String {
     if evidence.is_empty() {
         format!("   {name:<LABEL_WIDTH$} {reason}")
     } else {
-        format!("   {name:<LABEL_WIDTH$} {reason} — {evidence}")
+        format!("   {name:<LABEL_WIDTH$} {reason} {dash} {evidence}")
     }
 }
 

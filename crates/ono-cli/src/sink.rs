@@ -471,7 +471,11 @@ impl Sink {
             // presentation over a structured object, and the renderer that knows them is
             // `ono-spatial-render`, which may not invent an exit the view did not declare (§45.4).
             ViewFamily::Place => {
-                return Some(ono_spatial_render::place_view_cells(single?, width));
+                return Some(ono_spatial_render::place_view_cells_in(
+                    single?,
+                    width,
+                    map_charset(),
+                ));
             }
             // §20.2's plan view is the one that ends in `PLAN NOT EXECUTED`, which §2.1 and §62.3
             // both turn on: an operator who reads a plan and walks away has to know that nothing

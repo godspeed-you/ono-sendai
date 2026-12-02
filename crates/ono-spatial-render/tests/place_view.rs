@@ -151,3 +151,38 @@ fn should_keep_the_disclosure_inside_a_narrow_terminal() {
         );
     }
 }
+
+#[test]
+fn should_spell_its_own_prose_in_ascii_where_the_terminal_draws_no_unicode() {
+    // Dogfood DF-18 (v0.7 §29.4, §46.6): at `TERM=dumb` or `LANG=C` the startup horizon and
+    // `look` printed `199 more neighbours not shown — `near` lists them`. What the renderer writes
+    // itself takes the ASCII spelling where the profile draws no Unicode; a value's own text is
+    // the value's (ADR-1303).
+    let ascii = ono_spatial_render::place_view_cells_in(
+        &root_view(199),
+        100,
+        ono_spatial_render::Charset::Ascii,
+    );
+    let rendered: Vec<&str> = ascii.iter().map(ono_render::Cell::text).collect();
+    assert!(
+        rendered.iter().all(|line| line.is_ascii()),
+        "every line the renderer wrote itself is ASCII: {rendered:#?}"
+    );
+    assert!(
+        rendered
+            .iter()
+            .any(|line| line.contains("199 more neighbours not shown - `near` lists them")),
+        "{rendered:#?}"
+    );
+    let unicode = ono_spatial_render::place_view_cells_in(
+        &root_view(199),
+        100,
+        ono_spatial_render::Charset::Unicode,
+    );
+    assert!(
+        unicode
+            .iter()
+            .any(|cell| cell.text().contains("not shown \u{2014} `near`")),
+        "a terminal that draws Unicode keeps the dash"
+    );
+}
