@@ -285,10 +285,34 @@ fn should_recover_the_terminal_after_a_child_left_it_raw() {
             "\u{1b}7\u{1b}[r\u{1b}8",
             "the scroll region is the whole screen, the cursor kept",
         ),
+        // The rest of the list the contract names (FINAL-TST S15): each switch, written by
+        // `set terminal sane` itself.
+        (
+            "\u{1b}[?2004l",
+            "bracketed paste is off until the next line is read",
+        ),
+        ("\u{1b}[?7h", "autowrap is on"),
+        ("\u{1b}[0m", "the attributes are reset"),
+        ("\u{1b}[?1004l", "focus reporting is off"),
+        ("\u{1b}[?1002l", "button-event mouse reporting is off"),
+        ("\u{1b}[?1003l", "any-event mouse reporting is off"),
+        ("\u{1b}[?1006l", "SGR mouse reporting is off"),
+        ("\u{1b}[?1l", "the cursor keys are normal"),
+        ("\u{1b}>", "the keypad is numeric"),
     ] {
         assert!(sane.contains(mode), "{what}: {sane:?}");
     }
     assert_eq!(shell.stty(), before, "the attributes are the shell's again");
+    // What it leaves to `reset(1)` is said where the command is documented.
+    let documented = shell.run("help set terminal", "reset(1)");
+    // Read as words: the terminal may have wrapped the note anywhere.
+    let documented = documented.split_whitespace().collect::<Vec<_>>().join(" ");
+    for named in ["tab stops", "G1–G3", "palette", "reset(1)"] {
+        assert!(
+            documented.contains(named),
+            "`help set terminal` names {named:?} as left to reset(1): {documented:?}"
+        );
+    }
     shell.leave();
 }
 
