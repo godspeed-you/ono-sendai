@@ -4519,9 +4519,11 @@ Conventions this subsection relies on:
       `crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it`.
 - [x] **§49 item 4.** "rich TTY behavior is progressive enhancement of the normal shell" (#230) —
       case `522-renderer-failure-falls-back-to-plain`.
-- [ ] **§49 item 5.** "plain, scripted, redirected and external-command behavior remain excellent":
-      every earlier suite and case passes unchanged with the tranche in the tree (#239) —
-      case 558-v07-scripts-unchanged.
+- [x] **§49 item 5.** "plain, scripted, redirected and external-command behavior remain excellent":
+      every earlier suite and case passes with the tranche in the tree, and a script file, `-c`
+      commands, pipes in and out, an external program's bytes, exit statuses and stderr write the
+      bytes `ono` 0.6.6 wrote for them under every terminal (ADR-1279, #239) —
+      case `558-v07-scripts-unchanged`.
 - [ ] **§49 item 6.** "v0.4-v0.6 context, uncertainty and safety are visible without being
       re-modeled" (#231, #235) — case `527-prompt-past-and-past-uncertain`,
       case 544-plan-risk-and-partial-protection.
@@ -4600,8 +4602,9 @@ Conventions this subsection relies on:
       `xtask/tests/presentation_evidence.rs::should_spell_no_mouse_capture_in_the_shipped_sources`.
 - [ ] **§50 Safety heuristics.** Rejected: "safety state inferred from presentation heuristics"
       (#235) — crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone.
-- [ ] **§50 Script quality.** Rejected: "sacrificing redirected/script output quality for
-      interactive cosmetics" (#227, #239) — case 558-v07-scripts-unchanged.
+- [x] **§50 Script quality.** Rejected: "sacrificing redirected/script output quality for
+      interactive cosmetics" (#227, #239) — case `558-v07-scripts-unchanged`,
+      case `517-redirected-output-is-ansi-clean`.
 - [ ] **The version is 0.7.0.** The workspace declares `0.7.0` and the release is tagged `v0.7.0`
       on the user's instruction (ADR-1138, #239) — `cargo run -p xtask -- spec-check`.
 - [ ] **The release note is final.** `docs/releases/v0.7.0.md` says what shipped, with the

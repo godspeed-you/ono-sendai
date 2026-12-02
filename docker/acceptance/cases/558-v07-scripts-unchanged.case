@@ -1,0 +1,42 @@
+# Issue #239, v0.7 §49 item 5 ("plain, scripted, redirected and external-command behavior remain
+# excellent"), §50 ("sacrificing redirected/script output quality for interactive cosmetics" is
+# rejected), §2 invariants 9 and 10, §43.1–§43.2 (ADR-1279): a script file, `-c` commands, a pipe
+# into and out of ono, an external program's bytes — escape sequences and a C0 control among them —
+# and the exit statuses and stderr of a failure, a missing file and a missing command write the
+# bytes `ono` 0.6.6 wrote for them, byte for byte, whatever the terminal around them is capable of:
+# a 256-colour TERM with a truecolor COLORTERM, a dumb TERM, NO_COLOR, no TERM at all, and a
+# narrow COLUMNS. The expected bytes in /opt/ono-fixtures/scripts-v066/expected were written by
+# the 0.6.6 build, before the tranche.
+case: scripts, redirects, pipes and external programs write what 0.6.6 wrote, under every terminal
+timeout: 120
+run: |
+  fixtures=/opt/ono-fixtures/scripts-v066
+  check() {
+    local label="$1"; shift
+    rm -rf "/tmp/558-$label"
+    env "$@" "$fixtures/run.sh" "/tmp/558-$label"
+    if diff -r "$fixtures/expected" "/tmp/558-$label" > "/tmp/558-$label.diff"; then
+      echo "PROVED $label: every scenario wrote 0.6.6's bytes"
+    else
+      echo "FAILED $label"; head -20 "/tmp/558-$label.diff"
+    fi
+    if grep -rlq $'\e' "/tmp/558-$label" --exclude=raw.out; then echo "FAILED $label-ansi-clean"; else echo "PROVED $label-ansi-clean"; fi
+  }
+  check capable TERM=xterm-256color COLORTERM=truecolor
+  check dumb TERM=dumb
+  check no-colour TERM=xterm-256color NO_COLOR=1
+  check no-term -u TERM
+  check narrow TERM=xterm-256color COLUMNS=40
+  # The external program's escape sequences are its own bytes, passed through unchanged (§2
+  # invariant 10), and nothing of ono's own drawing surrounds them.
+  cmp -s /tmp/558-capable/raw.out "$fixtures/expected/raw.out" && grep -q $'\e\[31mred' /tmp/558-capable/raw.out \
+    && echo "PROVED external-bytes-untouched" || echo "FAILED external-bytes-untouched"
+exit: 0
+stdout-contains: PROVED capable: every scenario
+stdout-contains: PROVED capable-ansi-clean
+stdout-contains: PROVED dumb: every scenario
+stdout-contains: PROVED no-colour: every scenario
+stdout-contains: PROVED no-term: every scenario
+stdout-contains: PROVED narrow: every scenario
+stdout-contains: PROVED external-bytes-untouched
+stdout-not-contains: FAILED
