@@ -29,6 +29,7 @@
 mod descriptor;
 mod family;
 mod presentation;
+mod provenance;
 mod sanitise;
 mod table;
 mod terminal;
@@ -52,8 +53,9 @@ pub use descriptor::{
 };
 pub use family::ViewFamily;
 pub use presentation::Presentation;
+pub use provenance::provenance_note;
 pub use sanitise::sanitise;
-pub use table::{Align, Arrangement, Cell, Column, Detail, Layout, Table, WidthBudget};
+pub use table::{Align, Arrangement, Cell, Column, Layout, Table, WidthBudget};
 pub use terminal::{
     ASSUMED_HEIGHT, ASSUMED_WIDTH, ColorDepth, ColorPreference, Density, NARROWEST_USABLE_WIDTH,
     Preferences, Progress, ProgressPreference, Styling, TerminalCapabilities, TerminalFacts,
@@ -61,8 +63,9 @@ pub use terminal::{
 };
 pub use theme::{Color, Style, Theme, Token};
 pub use tree::{Confidence, TreeNode, natural_width};
-pub use value::{Renderer, View};
+pub use value::{Clock, Renderer, View, wall_clock};
 pub use view_tree::{CONTRACT_COMPONENTS, HOST_ONLY_FORMS, Node, Severity, TableNode};
 pub use width::{
-    TRUNCATION_MARKER, display_width, fit, grapheme_width, graphemes, pad, truncate, truncate_start,
+    TRUNCATION_MARKER, display_width, fit, grapheme_width, graphemes, pad, truncate,
+    truncate_middle, truncate_start,
 };

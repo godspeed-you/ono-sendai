@@ -1816,11 +1816,17 @@ const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 /// why no value text does (ADR-1150, ADR-1155). A function missing here, or one that stops making
 /// its call, is a render path around the sanitiser.
 const TERMINAL_WRITERS: [(&str, &str, &str); 40] = [
-    // The structured diagnostics, notes and notices of the shell (ADR-0015 T1).
+    // The notes and notices of the shell (ADR-0015 T1).
     ("crates/ono-cli/src/report.rs", "note", "sanitise("),
-    ("crates/ono-cli/src/report.rs", "error", "sanitise("),
     ("crates/ono-cli/src/report.rs", "notice", "sanitise("),
-    ("crates/ono-cli/src/report.rs", "diagnostic", "sanitise("),
+    // A structured error and a parse diagnostic: lines whose every value-borne part passed the
+    // sanitiser as they were composed, colour added after it (v0.7 §26, ADR-1236).
+    ("crates/ono-cli/src/report.rs", "error", "self.error_lines("),
+    (
+        "crates/ono-cli/src/report.rs",
+        "diagnostic",
+        "self.diagnostic_lines(",
+    ),
     // A warning the shell carries on through (v0.7 §45.6, ADR-1195).
     ("crates/ono-cli/src/report.rs", "warning", "sanitise("),
     (
@@ -1959,7 +1965,7 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 40] = [
 /// Expressions a writer statement interpolates without the boundary because they can only hold
 /// the shell's own words: a constant, a count, a status, an enum's fixed spelling, a duration, a
 /// fingerprint (ADR-1155). Keyed by file, because `name` in one file is not `name` in another.
-const OWN_WORDS: [(&str, &str); 45] = [
+const OWN_WORDS: [(&str, &str); 48] = [
     // The numbered picker's counts and row numbers (ADR-1166).
     (
         "crates/ono-cli/src/spatial/interactive.rs",
@@ -1997,17 +2003,31 @@ const OWN_WORDS: [(&str, &str); 45] = [
     // The reporter paints with the theme what already passed the boundary, or what the error
     // contract and the refusal census spell (`explained` sanitises each value it shows).
     ("crates/ono-cli/src/report.rs", "label"),
-    ("crates/ono-cli/src/report.rs", "code"),
-    ("crates/ono-cli/src/report.rs", "rest"),
-    ("crates/ono-cli/src/report.rs", "key"),
     ("crates/ono-cli/src/report.rs", "value"),
-    ("crates/ono-cli/src/report.rs", "hint"),
     ("crates/ono-cli/src/report.rs", "body"),
     ("crates/ono-cli/src/report.rs", "line_number"),
     ("crates/ono-cli/src/report.rs", "column"),
+    ("crates/ono-cli/src/report.rs", "rest"),
+    ("crates/ono-cli/src/report.rs", "key"),
+    // The severity word, a code and its dotted name, both painted (ADR-1135, ADR-1236), and the
+    // indentation of a cause.
+    ("crates/ono-cli/src/report.rs", "self.severity()"),
     (
         "crates/ono-cli/src/report.rs",
-        "marker( &shown, column.saturating_sub(shift), diagnostic.span().len() )",
+        "self.identity(error.code())",
+    ),
+    (
+        "crates/ono-cli/src/report.rs",
+        "self.identity(cause.code())",
+    ),
+    (
+        "crates/ono-cli/src/report.rs",
+        "self.identity(diagnostic.code())",
+    ),
+    ("crates/ono-cli/src/report.rs", "pad"),
+    (
+        "crates/ono-cli/src/report.rs",
+        "marker(&shown, column.saturating_sub(shift), covered)",
     ),
     // A plan's short id and its risk class.
     ("crates/ono-cli/src/change/gates.rs", "plan.id().short()"),
@@ -2170,6 +2190,19 @@ fn enclosing_item(lines: &[String], at: usize) -> Option<(String, usize)> {
         floor = indent(line);
     }
     None
+}
+
+/// The line a function named `name` is declared on, where `lines` declare one.
+fn item_start(lines: &[String], name: &str) -> Option<usize> {
+    let declaration = format!("fn {name}(");
+    lines.iter().position(|line| {
+        let code = line.trim_start();
+        code.find(&declaration).is_some_and(|at| {
+            code[..at]
+                .split_whitespace()
+                .all(|word| ["pub", "pub(crate)", "pub(super)", "const"].contains(&word))
+        })
+    })
 }
 
 /// The text of the item that starts on line `start`, to the brace that closes it.
@@ -2440,6 +2473,29 @@ fn render_paths_around_the_sanitiser(root: &Path) -> Vec<String> {
                     }
                 }
             }
+            // A writer whose boundary is a composer of its own file — `self.error_lines(` — writes
+            // what that composer formatted, so every line the composer formats is held to the
+            // statement rule (ADR-1236).
+            if let Some(composer) = boundary
+                .strip_prefix("self.")
+                .and_then(|call| call.strip_suffix('('))
+                && let Some(composed) = item_start(&lines, composer)
+            {
+                let body = item_body(&lines, composed);
+                for (offset, arguments) in invocations(&body, "format!(") {
+                    if let Some((format, values)) = arguments.split_first() {
+                        check_statement(
+                            &relative,
+                            composed + line_of(&body, offset) + 1,
+                            "format!(",
+                            format,
+                            values,
+                            &mut found,
+                            &mut words_seen,
+                        );
+                    }
+                }
+            }
         }
 
         // No second sanitiser.
@@ -2681,6 +2737,119 @@ fn should_use_the_protocols_sanitiser_only_to_store_text() {
          `ono_render::sanitise` instead (ADR-1178):\n{}",
         found.join("\n")
     );
+}
+
+// --- §50: no second view tree beside the host one ----------------------------------------------
+
+/// The component names of the constrained view tree, as `VIEW_COMPONENTS` lists them.
+fn view_component_names() -> Vec<&'static str> {
+    VIEW_COMPONENTS
+        .trim_start_matches("values: [")
+        .trim_end_matches(']')
+        .split(", ")
+        .collect()
+}
+
+/// The text between the brace that opens at `open` and the one that closes it.
+fn braced(text: &str, open: usize) -> Option<&str> {
+    let mut depth = 0usize;
+    for (at, character) in text[open..].char_indices() {
+        match character {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return text.get(open + 1..open + at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Every recursive enum under `root/crates` — one with a variant that holds the enum itself —
+/// that names three or more of the view components as variants: a tree of view components. The
+/// host's own, `ono_render::Node` in `crates/ono-render/src/view_tree.rs`, is the one allowed.
+fn second_view_trees(root: &Path) -> String {
+    let components = view_component_names();
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    files.sort();
+    let mut found = String::new();
+    for file in files {
+        let relative = file
+            .strip_prefix(root)
+            .unwrap_or(&file)
+            .display()
+            .to_string();
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        for (at, _) in text.match_indices("enum ") {
+            let name: String = text[at + 5..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            let Some(open) = text[at..].find('{').map(|offset| at + offset) else {
+                continue;
+            };
+            let Some(body) = braced(&text, open) else {
+                continue;
+            };
+            let variants = body
+                .lines()
+                .map(str::trim_start)
+                .filter(|line| {
+                    components.iter().any(|component| {
+                        line.strip_prefix(component).is_some_and(|rest| {
+                            rest.starts_with(['(', '{', ',', ' ']) || rest.is_empty()
+                        })
+                    })
+                })
+                .count();
+            let recursive = body.contains(&format!("<{name}>"))
+                || body.contains("<Self>")
+                || body.contains(&format!("Box<{name}"));
+            let allowed = relative == "crates/ono-render/src/view_tree.rs" && name == "Node";
+            if variants >= 3 && recursive && !allowed {
+                found.push_str(&format!(
+                    "{relative}: `enum {name}` is a second tree of view components beside \
+                     `ono_render::Node` (v0.7 §50)\n"
+                ));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_find_no_second_view_tree_beside_the_host_one() {
+    // v0.7 §50 rejects "a new public render/widget tree beside the v0.2 constrained view tree";
+    // ADR-1130 makes `ono_render::Node` the one host view tree. A recursive enum of view
+    // components anywhere else in the workspace is that second tree (R-REV: the box cited a
+    // contract scan that could not see one).
+    assert_clean(
+        &second_view_trees(&repo()),
+        "a second view tree beside the host one",
+    );
+}
+
+#[test]
+fn should_report_a_second_view_tree_in_a_mutated_copy() {
+    let tree = scratch();
+    let root = repo();
+    let host = std::fs::read_to_string(root.join("crates/ono-render/src/view_tree.rs"))
+        .expect("the host view tree");
+    tree.write("crates/ono-render/src/view_tree.rs", &host);
+    assert_clean(&second_view_trees(tree.path()), "the host tree alone");
+    tree.write(
+        "crates/ono-cli/src/widgets.rs",
+        "pub enum Widget {\n    Text(String),\n    Table(Vec<String>),\n    Split(Vec<Widget>),\n}\n",
+    );
+    assert_reports(
+        &second_view_trees(tree.path()),
+        "crates/ono-cli/src/widgets.rs",
+    );
+    assert_reports(&second_view_trees(tree.path()), "`enum Widget`");
 }
 
 // --- #238: no syntax for presentation ------------------------------------------------------------

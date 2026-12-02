@@ -43,6 +43,7 @@ fields:
     doc: What the effect does to its object. `emit` is inherently irreversible (§35.1).
   confidence:
     type: enum
+    roles: {guaranteed: ui.accent, expected: ui.accent, possible: ui.accent, unknown: ui.unknown}
     annotation: proposed
     required: true
     values: [guaranteed, expected, possible, unknown]

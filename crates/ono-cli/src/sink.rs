@@ -429,16 +429,71 @@ impl Sink {
             #[cfg(feature = "change")]
             _ => self
                 .render_tier_family(family, values, single, timeline)
-                .map(|lines| vec![Node::text(lines)]),
+                .map(|lines| vec![Node::Text(lines)]),
             #[cfg(not(feature = "change"))]
             _ => None,
         }
     }
 
     /// The views of the spatial, change and temporal tiers (spec v0.4 §23, v0.5 §39.3, v0.6
-    /// §39.3).
+    /// §39.3), each line with the roles its semantic words play where the view names them
+    /// (v0.7 §14.6–§14.8, §25.3; ADR-1237).
     #[cfg(feature = "change")]
     fn render_tier_family(
+        &self,
+        family: ViewFamily,
+        values: &[Value],
+        single: Option<&RecordValue>,
+        timeline: Option<RecordValue>,
+    ) -> Option<Vec<ono_render::Cell>> {
+        let plain = |lines: Vec<String>| lines.into_iter().map(ono_render::Cell::new).collect();
+        let width = self.width;
+        match family {
+            // A place view never renders as a table (spec v0.4 §6.1, §23.1): its headings are
+            // presentation over a structured object, and the renderer that knows them is
+            // `ono-spatial-render`, which may not invent an exit the view did not declare (§45.4).
+            ViewFamily::Place => {
+                return Some(ono_spatial_render::place_view_cells(single?, width));
+            }
+            // §20.2's plan view is the one that ends in `PLAN NOT EXECUTED`, which §2.1 and §62.3
+            // both turn on: an operator who reads a plan and walks away has to know that nothing
+            // has happened yet.
+            ViewFamily::ChangePlan => {
+                return Some(crate::change::render::plan_cells(single?, &[], width));
+            }
+            ViewFamily::RecoveryAsset if single.is_some() => {
+                return Some(ono_change_render::recovery_asset_cells(
+                    single?,
+                    width,
+                    crate::change::render::charset(),
+                ));
+            }
+            // §13.3 renders a whole comparison at once: the classes are headings and the objects
+            // are grouped under them, so a stream of `ono.temporal-change/1` is one rendering
+            // rather than one per row.
+            ViewFamily::Changes => {
+                return Some(ono_temporal_render::changes_cells(
+                    &every_change(values)?,
+                    width,
+                    &temporal_options(),
+                ));
+            }
+            ViewFamily::CausalExplanation => {
+                return Some(ono_temporal_render::causal_explanation_cells(
+                    single?,
+                    width,
+                    &temporal_options(),
+                ));
+            }
+            _ => {}
+        }
+        self.render_tier_lines(family, values, single, timeline)
+            .map(plain)
+    }
+
+    /// The tier views that draw no roles, as lines.
+    #[cfg(feature = "change")]
+    fn render_tier_lines(
         &self,
         family: ViewFamily,
         values: &[Value],
@@ -448,10 +503,6 @@ impl Sink {
         let width = self.width;
         let charset = crate::change::render::charset();
         match family {
-            // A place view never renders as a table (spec v0.4 §6.1, §23.1): its headings are
-            // presentation over a structured object, and the renderer that knows them is
-            // `ono-spatial-render`, which may not invent an exit the view did not declare (§45.4).
-            ViewFamily::Place => Some(ono_spatial_render::place_view(single?, width)),
             // Nor does a map (spec v0.4 §23.2): "Every terminal MUST have a non-fullscreen textual
             // map representation", and §39.3 makes that representation adapt to the width rather
             // than wrap — the width every view is laid out for (ADR-0979).
@@ -475,10 +526,6 @@ impl Sink {
                     map_charset(),
                 ))
             }
-            // §20.2's plan view is the one that ends in `PLAN NOT EXECUTED`, which §2.1 and §62.3
-            // both turn on: an operator who reads a plan and walks away has to know that nothing
-            // has happened yet.
-            ViewFamily::ChangePlan => Some(crate::change::render::plan_lines(single?, &[], width)),
             ViewFamily::RecoveryPlan => {
                 Some(ono_change_render::recovery_view(single?, width, charset))
             }
@@ -486,23 +533,10 @@ impl Sink {
             // One asset is a block; §37.5's inventory is a table over the whole stream, because
             // the question it answers — what is retained, what does it cost, when does it expire
             // — is a comparison between assets.
-            ViewFamily::RecoveryAsset => match single {
-                Some(record) => Some(ono_change_render::recovery_asset_block(
-                    record, width, charset,
-                )),
-                None => Some(ono_change_render::recovery_assets(
-                    &every_asset(values)?,
-                    jiff::Timestamp::now(),
-                    width,
-                )),
-            },
-            // §13.3 renders a whole comparison at once: the classes are headings and the objects
-            // are grouped under them, so a stream of `ono.temporal-change/1` is one rendering
-            // rather than one per row.
-            ViewFamily::Changes => Some(ono_temporal_render::changes(
-                &every_change(values)?,
+            ViewFamily::RecoveryAsset => Some(ono_change_render::recovery_assets(
+                &every_asset(values)?,
+                jiff::Timestamp::now(),
                 width,
-                &temporal_options(),
             )),
             // §11.7 obliges a timeline to draw a coverage gap inside its window: the events at
             // hand — filtered or not — are drawn against the interval they came from (ADR-0778).
@@ -521,11 +555,6 @@ impl Sink {
             // The temporal views are presentation over one record each, and the options — the
             // session's UTC offset and `temporal.ui.show_source_tags` — are handed over rather
             // than read, because §39.2 gives a renderer its settings (ADR-0694).
-            ViewFamily::CausalExplanation => Some(ono_temporal_render::causal_explanation(
-                single?,
-                width,
-                &temporal_options(),
-            )),
             ViewFamily::RecorderStatus => Some(ono_temporal_render::recorder_status(
                 single?,
                 width,
@@ -678,15 +707,13 @@ fn timeline_view_of(values: &[Value]) -> Option<RecordValue> {
 
 /// The render options the temporal renderers are handed (v0.5 §39.2, §33).
 ///
-/// The session's zone offset and `temporal.ui.show_source_tags` reach the renderer as data. §39.2
+/// The session's zone and `temporal.ui.show_source_tags` reach the renderer as data. §39.2
 /// keeps the clock out of pure logic and the same discipline applies to settings: a renderer that
 /// read the configuration itself could not be tested and could not be told what to draw.
 #[cfg(feature = "temporal")]
 pub(crate) fn temporal_options() -> ono_temporal_render::RenderOptions {
-    let now = jiff::Timestamp::now();
-    let offset = i128::from(jiff::tz::TimeZone::system().to_offset(now).seconds());
     ono_temporal_render::RenderOptions {
-        utc_offset: ono_value::Duration::from_nanoseconds(offset.saturating_mul(1_000_000_000)),
+        zone: jiff::tz::TimeZone::system(),
         show_source_tags: crate::temporal::session::show_source_tags(),
         ..ono_temporal_render::RenderOptions::default()
     }

@@ -832,6 +832,12 @@ fn run_program(program: &str, argv: &[Arc<str>], directory: Option<&Path>) -> Ex
         let _recorded = ono_core::children::Recorded::new(child.id());
         child.wait()
     });
+    // It ran in the shell's own group, on the shell's terminal, so whatever modes it set are the
+    // shell's to put back before the next prompt — unless a background job ran it, whose program
+    // never had the foreground (v0.7 §41.3; ADR-1189, ADR-1250).
+    if !ono_core::children::is_background_thread() {
+        ono_process::note_terminal_shared();
+    }
     match ran {
         Ok(status) if status.success() => ExecutionOutcome::Succeeded,
         Ok(status) => ExecutionOutcome::Failed(error::tool_failed(

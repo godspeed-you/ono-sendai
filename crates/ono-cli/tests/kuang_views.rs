@@ -457,3 +457,92 @@ fn should_parse_a_package_tree_into_the_host_tree() {
     assert_eq!(parsed, ono_render::CONTRACT_COMPONENTS);
     assert!(trees.iter().all(|tree| !node(tree).is_host_only()));
 }
+
+#[test]
+fn should_open_the_tab_a_package_names_active() {
+    // ADR-1174 decision 2: the host reads `Tabs.active`, as v0.6.6 did. R-REV item 11: a
+    // `selected` beside it was read first. A package's `selected` is not a field of Tabs.
+    let tabs = json!({
+        "component": "Tabs",
+        "active": 1,
+        "selected": 0,
+        "tabs": [
+            {"title": "one", "body": {"component": "Text", "text": "first body"}},
+            {"title": "two", "body": {"component": "Text", "text": "second body"}},
+        ],
+    });
+    let ono_render::Node::Tabs { active, .. } = node(&tabs) else {
+        panic!("tabs");
+    };
+    assert_eq!(active, 1, "the active tab is the one `active` names");
+}
+
+#[test]
+fn should_draw_a_graph_as_the_trees_its_edges_make_in_the_order_given() {
+    // ADR-1174: `Graph.nodes` and `.edges` of `{from, to, label}`: each node, listed or first
+    // named by an edge, with its outgoing edges as children in the order the package gave them.
+    let graph = json!({
+        "component": "Graph",
+        "nodes": ["b", "a"],
+        "edges": [
+            {"from": "a", "to": "b", "label": "calls"},
+            {"from": "c", "to": "a"},
+            {"from": "a", "to": "c"},
+        ],
+    });
+    let ono_render::Node::Graph(trees) = node(&graph) else {
+        panic!("a graph");
+    };
+    let shape: Vec<(String, Vec<(String, Option<String>)>)> = trees
+        .iter()
+        .map(|tree| {
+            (
+                tree.label().to_owned(),
+                tree.children()
+                    .iter()
+                    .map(|child| {
+                        (
+                            child.label().to_owned(),
+                            child.relationship().map(str::to_owned),
+                        )
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("b".to_owned(), vec![]),
+            (
+                "a".to_owned(),
+                vec![
+                    ("b".to_owned(), Some("calls".to_owned())),
+                    ("c".to_owned(), None)
+                ]
+            ),
+            ("c".to_owned(), vec![("a".to_owned(), None)]),
+        ]
+    );
+}
+
+#[test]
+fn should_parse_a_large_graph_frame_in_time_linear_in_its_edges() {
+    // R-REV item 10: every edge searched every name, and every name filtered every edge — about
+    // 10^9 comparisons for a 1 MiB frame on the thread that reads Esc and Ctrl-C (ADR-0572: "the
+    // host owns the exits"). Forty thousand edges between forty thousand nodes parse at once.
+    let edges: Vec<serde_json::Value> = (0..40_000)
+        .map(|at| json!({"from": format!("n{at}"), "to": format!("n{}", (at + 1) % 40_000)}))
+        .collect();
+    let graph = json!({"component": "Graph", "nodes": [], "edges": edges});
+    let started = std::time::Instant::now();
+    let ono_render::Node::Graph(trees) = node(&graph) else {
+        panic!("a graph");
+    };
+    let took = started.elapsed();
+    assert_eq!(trees.len(), 40_000);
+    assert!(
+        took < ono_testkit::under_load(std::time::Duration::from_secs(2)),
+        "40 000 edges took {took:?}"
+    );
+}

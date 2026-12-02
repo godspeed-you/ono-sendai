@@ -67,5 +67,5 @@ exit: 0
 stdout-contains: before: ["wiped r1"]
 stdout-contains: before: [1]
 stdout-contains: after: ["wiped r1"]
-stdout-contains: false: ono: Ono-Sendai-E0701 safety.confirmation_required
+stdout-contains: false: ono: error: Ono-Sendai-E0701 safety.confirmation_required
 stdout-not-contains: panicked

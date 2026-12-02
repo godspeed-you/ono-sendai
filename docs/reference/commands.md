@@ -3440,7 +3440,7 @@ Put the terminal back into the modes the shell knows after a program left it cor
 |---|---|---|
 | `state` | `string` | `sane`, the one state the shell can put back. |
 
-**Note.** The shell already puts back the attributes and the safe modes after every program that had the terminal (ADR-1189); this restores the rest: the attributes the shell started with, and, at a terminal that can be driven, the main screen, a visible cursor, normal cursor keys and keypad, mouse and focus reporting off, bracketed paste off until the next line is read, autowrap on and attributes reset. At a dumb terminal, or where nothing is a terminal, it writes no byte. `reset(1)` keeps working: Ono adds no `reset` verb that would hide it (ADR-1190).
+**Note.** The shell already puts back the attributes and the safe modes after every program that had the terminal (ADR-1189, ADR-1250); this restores more: the attributes the shell started with, and, at a terminal that can be driven, the main screen, a visible cursor, normal cursor keys and keypad, mouse and focus reporting off, bracketed paste off until the next line is read, autowrap on, attributes reset, the G0 character set ASCII and shifted in, insert mode and reverse video off, and the scroll region the whole screen with the cursor kept. It does not reset tab stops, the G1–G3 designations or the palette and does not clear the screen; that is `reset(1)`, which keeps working: Ono adds no `reset` verb that would hide it. At a dumb terminal, or where nothing is a terminal, it writes no byte; where the terminal belongs to another process group it writes nothing and fails with `io.busy` (ADR-1190, ADR-1251).
 
 **Examples**
 

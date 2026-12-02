@@ -809,8 +809,10 @@ fn read_line(
     *cursor_reports &= column.is_some();
     let _ = renderer.start_prompt(column);
 
-    // The size the last frame was drawn for, and whether the next input needs a frame at all.
+    // The size the last frame was drawn for, how many rows it held, and whether the next input
+    // needs a frame at all.
     let mut drawn_for = None;
+    let mut drawn_rows = 0;
     let mut resized = false;
     loop {
         // The region is bounded by the terminal as it is now, not as it was when the prompt was
@@ -818,12 +820,16 @@ fn read_line(
         // scrollback (v0.7 §10.5, §45.4; ADR-1233).
         let size = (terminal_width(), crate::terminal::profile().height());
         // A resize the frame already fits — one a view handled before the prompt came back —
-        // draws nothing again.
-        if !resized || drawn_for != Some(size) {
+        // draws nothing again, and neither does one under a frame of a single row: a prompt
+        // waiting on the keyboard lays nothing out until a key needs it, so a burst of resizes
+        // writes nothing at all (v0.7 §45.4, §46.2; ADR-1290). The next key draws the line for
+        // the size the terminal has then.
+        if !resized || (drawn_for != Some(size) && drawn_rows > 1) {
             editor.set_height(size.1);
             let frame = editor.frame(size.0, presentation, theme);
             let _ = renderer.draw(&frame);
             drawn_for = Some(size);
+            drawn_rows = frame.lines.len();
         }
         resized = false;
 

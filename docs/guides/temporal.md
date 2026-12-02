@@ -95,7 +95,7 @@ it was, and says why:
 
 ```text
 local:// > at -3d
-ono: Ono-Sendai-E1302 temporal.not_recorded nothing recorded 2026-10-13T11:08:02.843174649Z for host:workstation
+ono: error: Ono-Sendai-E1302 temporal.not_recorded nothing recorded 2026-10-13T11:08:02.843174649Z for host:workstation
   ono.session did not answer; ono.recorder did not answer (disabled)
 ```
 

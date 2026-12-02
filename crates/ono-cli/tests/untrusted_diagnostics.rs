@@ -8,7 +8,7 @@
     reason = "a test states its preconditions directly (AGENTS.md section 16)"
 )]
 
-use ono_testkit::{Shell, scratch};
+use ono_testkit::Shell;
 
 fn inert(stderr: &str) {
     assert!(
@@ -28,7 +28,7 @@ fn should_name_a_hostile_unrecognised_argument_inert() {
 #[cfg(feature = "remote")]
 #[test]
 fn should_name_a_hostile_identity_path_inert_when_it_cannot_be_used() {
-    let dir = scratch();
+    let dir = ono_testkit::scratch();
     let file = dir.write("not-a-directory", "");
     let run = Shell::new()
         .env(

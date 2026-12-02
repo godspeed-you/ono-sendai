@@ -37,6 +37,8 @@ pub enum Align {
 #[derive(Debug, Clone)]
 pub struct Column {
     header: String,
+    /// The field's name, where it differs from what the header shows: a record is labelled by it.
+    name: Option<String>,
     align: Align,
     rank: usize,
     protected: bool,
@@ -54,12 +56,28 @@ impl Column {
     pub fn new(header: impl Into<String>) -> Self {
         Self {
             header: crate::sanitise(&header.into()),
+            name: None,
             align: Align::Left,
             rank: usize::MAX,
             protected: false,
             identity: false,
             labelled: false,
         }
+    }
+
+    /// Names the field the column shows, where the header spells it otherwise (`PID` for `pid`):
+    /// a record and the rich table's note of hidden columns say the name (ADR-1254). Sanitised,
+    /// as the header is.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(crate::sanitise(&name.into()));
+        self
+    }
+
+    /// What a record labels the column's value with: the field's name, else the header as given.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.header)
     }
 
     /// Sets the column's alignment.
@@ -129,6 +147,8 @@ impl Column {
 pub struct Cell {
     text: String,
     token: Token,
+    /// The byte ranges of `text` that play a role of their own, in order and disjoint (ADR-1237).
+    roles: Vec<(std::ops::Range<usize>, Token)>,
 }
 
 /// Two cells are the same cell when they show the same text. The token is how it is painted,
@@ -148,6 +168,98 @@ impl Cell {
         Self {
             text: crate::sanitise(&text.into()),
             token: Token::Foreground,
+            roles: Vec::new(),
+        }
+    }
+
+    /// One line made of `segments`, each painted with its own token where colour is allowed and
+    /// nothing anywhere else (v0.7 §7.4, §2 invariant 12; ADR-1237).
+    ///
+    /// A domain view lays its line out itself and names the role each semantic word plays — a
+    /// risk class, a partial protection, an unknown. Every segment passes the sanitiser on its
+    /// own, so a role's range is measured on the text that is drawn.
+    ///
+    /// ```
+    /// use ono_render::{Cell, Token};
+    /// let cell = Cell::styled([("risk  ", Token::Foreground), ("HIGH", Token::Risk)]);
+    /// assert_eq!(cell.text(), "risk  HIGH");
+    /// assert_eq!(cell.roles(), &[(6..10, Token::Risk)]);
+    /// ```
+    #[must_use]
+    pub fn styled<I, S>(segments: I) -> Self
+    where
+        I: IntoIterator<Item = (S, Token)>,
+        S: AsRef<str>,
+    {
+        let mut text = String::new();
+        let mut roles = Vec::new();
+        for (segment, token) in segments {
+            let start = text.len();
+            text.push_str(&crate::sanitise(segment.as_ref()));
+            if token != Token::Foreground && text.len() > start {
+                roles.push((start..text.len(), token));
+            }
+        }
+        Self {
+            text,
+            token: Token::Foreground,
+            roles,
+        }
+    }
+
+    /// The same cell with `prefix` before it, its roles moved along.
+    ///
+    /// ```
+    /// use ono_render::{Cell, Token};
+    /// let cell = Cell::styled([("HIGH", Token::Risk)]).prefixed("  ");
+    /// assert_eq!(cell.text(), "  HIGH");
+    /// assert_eq!(cell.roles(), &[(2..6, Token::Risk)]);
+    /// ```
+    #[must_use]
+    pub fn prefixed(self, prefix: &str) -> Self {
+        let prefix = crate::sanitise(prefix);
+        let shift = prefix.len();
+        Self {
+            text: format!("{prefix}{}", self.text),
+            token: self.token,
+            roles: self
+                .roles
+                .into_iter()
+                .map(|(range, token)| (range.start + shift..range.end + shift, token))
+                .collect(),
+        }
+    }
+
+    /// The ranges of the text that play a role of their own, and the token each plays.
+    #[must_use]
+    pub fn roles(&self) -> &[(std::ops::Range<usize>, Token)] {
+        &self.roles
+    }
+
+    /// The same cell showing `text` instead — its own text shortened, a prefix of it with perhaps
+    /// a truncation marker after. A role keeps the part of its word the shortened text still
+    /// shows; a role past the cut is gone, and the marker plays none.
+    #[must_use]
+    pub fn shortened_to(self, text: String) -> Self {
+        let text = crate::sanitise(&text);
+        let kept = self
+            .text
+            .char_indices()
+            .zip(text.chars())
+            .find(|((_, old), new)| old != new)
+            .map_or_else(|| self.text.len().min(text.len()), |((at, _), _)| at);
+        let roles = self
+            .roles
+            .into_iter()
+            .filter_map(|(range, token)| {
+                let end = range.end.min(kept);
+                (range.start < end).then_some((range.start..end, token))
+            })
+            .collect();
+        Self {
+            text,
+            token: self.token,
+            roles,
         }
     }
 
@@ -183,6 +295,9 @@ impl Cell {
 pub struct Table {
     columns: Vec<Column>,
     rows: Vec<Vec<Cell>>,
+    /// Rows of the result left out before they were built, because a display preview does not
+    /// show them (ADR-1241). They count towards the preview note and nothing else.
+    withheld: usize,
 }
 
 impl Table {
@@ -192,7 +307,16 @@ impl Table {
         Self {
             columns,
             rows: Vec::new(),
+            withheld: 0,
         }
+    }
+
+    /// The same table, counting `rows` more that were left out before they were built because a
+    /// display preview does not show them (v0.7 §30.4; ADR-1241). The preview note counts them.
+    #[must_use]
+    pub fn with_withheld(mut self, rows: usize) -> Self {
+        self.withheld = rows;
+        self
     }
 
     /// Appends a row, in builder style.
@@ -258,12 +382,141 @@ pub struct Layout {
 /// Which columns one pass of the rich fitting may cut.
 #[derive(Debug, Clone, Copy)]
 enum Pass {
-    /// A column wider than half the terminal that is not safety state, down to half.
-    Wide,
-    /// A column that is neither identity nor safety state, down to the readable width.
-    Unprotected,
+    /// A column that is neither identity, a label's field nor safety state, down to the readable
+    /// width and never below its header.
+    Secondary,
+    /// Identity and the label's fields, down to the readable width, cut in the middle.
+    Key,
     /// Any column, down to the readable width: a single column.
     Any,
+}
+
+/// The roles §44.2 reserves emphasis for that are state a reader must not lose to the width: an
+/// error or failure, a degraded state, a risk and a semantic unknown (§2 invariant 13).
+const ALARMS: [Token; 4] = [Token::Danger, Token::Warning, Token::Risk, Token::Unknown];
+
+/// `table`'s columns with every column that holds an alarmed value among `rows` marked as safety
+/// state, so it is neither dropped nor cut (ADR-1253); `None` where no column needs it.
+fn with_alarms_protected(table: &Table, rows: &[Vec<Cell>]) -> Option<Table> {
+    let alarmed: Vec<usize> = (0..table.columns.len())
+        .filter(|index| {
+            !table.columns[*index].protected
+                && rows
+                    .iter()
+                    .filter_map(|row| row.get(*index))
+                    .any(|cell| ALARMS.contains(&cell.token()))
+        })
+        .collect();
+    if alarmed.is_empty() {
+        return None;
+    }
+    Some(Table {
+        columns: table
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| {
+                if alarmed.contains(&index) {
+                    column.clone().protected()
+                } else {
+                    column.clone()
+                }
+            })
+            .collect(),
+        rows: Vec::new(),
+        withheld: 0,
+    })
+}
+
+/// The column that stands for the object where no identity field is shown: the first field the
+/// schema's labels name, else the first column — `ono.file/1`'s name, whose identity (`device`,
+/// `inode`) and label (`{path}`) are not shown, or a package table's first column (ADR-1246).
+fn standing_identity(table: &Table) -> Option<usize> {
+    if table.columns.is_empty() || table.columns.iter().any(|column| column.identity) {
+        return None;
+    }
+    Some(
+        table
+            .columns
+            .iter()
+            .position(|column| column.labelled)
+            .unwrap_or(0),
+    )
+}
+
+/// Whether column `index` tells the object apart: identity, a field the labels name, or the
+/// column that stands for the object.
+fn is_key(table: &Table, index: usize) -> bool {
+    let column = &table.columns[index];
+    column.identity || column.labelled || standing_identity(table) == Some(index)
+}
+
+/// The rows with every identity and label cell that `widths` cuts already cut — in the middle,
+/// marked, so both its beginning and the end that tells two objects apart stay (ADR-1246).
+fn cut_keys(rows: &[Vec<Cell>], widths: &[usize], keys: &[bool]) -> Vec<Vec<Cell>> {
+    rows.iter()
+        .map(|row| {
+            row.iter()
+                .enumerate()
+                .map(|(index, cell)| match widths.get(index) {
+                    Some(width) if keys.get(index) == Some(&true) && cell.width() > *width => {
+                        let cut = crate::width::truncate_middle(cell.text(), *width);
+                        cell.clone().shortened_to(cut)
+                    }
+                    _ => cell.clone(),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Whether two rows that hold different values would be drawn as the same line once `widths`
+/// cuts them (v0.7 §15.3: a cut value is never indistinguishable; ADR-1246).
+fn draws_two_rows_alike(rows: &[Vec<Cell>], shown: &[Vec<Cell>], widths: &[usize]) -> bool {
+    let cut = rows.iter().any(|row| {
+        row.iter()
+            .zip(widths)
+            .any(|(cell, width)| cell.width() > *width)
+    });
+    if !cut {
+        return false;
+    }
+    let mut seen: std::collections::HashMap<Vec<String>, &Vec<Cell>> =
+        std::collections::HashMap::with_capacity(rows.len());
+    for (row, drawn) in rows.iter().zip(shown) {
+        let line: Vec<String> = drawn
+            .iter()
+            .zip(widths)
+            .map(|(cell, width)| shorten(cell.text(), *width))
+            .collect();
+        match seen.get(&line) {
+            Some(earlier) if *earlier != row => return true,
+            Some(_) => {}
+            None => {
+                seen.insert(line, row);
+            }
+        }
+    }
+    false
+}
+
+/// `text` in pieces of at most `width` cells, never splitting a grapheme cluster: a value shown
+/// whole on as many lines as it needs.
+fn chop(text: &str, width: usize) -> Vec<String> {
+    let mut pieces = vec![String::new()];
+    let mut used = 0;
+    for cluster in crate::graphemes(text) {
+        let cells = crate::grapheme_width(cluster);
+        if used + cells > width && used > 0 {
+            pieces.push(String::new());
+            used = 0;
+        }
+        if let Some(piece) = pieces.last_mut() {
+            piece.push_str(cluster);
+        }
+        used += cells;
+    }
+    pieces
 }
 
 /// What the rich projection may use (v0.7 §9; ADR-1171).
@@ -397,7 +650,7 @@ impl Layout {
     /// Lays `values` out in one of the built-in views of spec §13.6.
     #[must_use]
     pub fn render_view(&self, renderer: &Renderer, values: &[Value], view: View) -> Vec<String> {
-        self.view_lines(renderer, values, &Self::described(values, view), None)
+        self.view_lines(renderer, values, &Self::described(values, view), None, None)
     }
 
     /// Lays `values` out as `descriptor` — compiled once, by whoever knows the request — says,
@@ -409,7 +662,7 @@ impl Layout {
         values: &[Value],
         descriptor: &PresentationDescriptor,
     ) -> Vec<String> {
-        self.view_lines(renderer, values, descriptor, None)
+        self.view_lines(renderer, values, descriptor, None, None)
     }
 
     /// Lays `values` out as `descriptor` says and paints them: the sink's one resolution path,
@@ -423,15 +676,19 @@ impl Layout {
         theme: &Theme,
         presentation: Presentation,
     ) -> Vec<String> {
-        self.view_lines(
-            renderer,
-            values,
-            descriptor,
-            Some(Paint {
-                theme,
-                presentation,
-            }),
-        )
+        let paint = Some(Paint {
+            theme,
+            presentation,
+        });
+        let mut lines = self.view_lines(renderer, values, descriptor, paint, self.max_rows);
+        // v0.7 §14.5, §24.4: provenance that matters for trust gets one compact line under the
+        // rows, where a person reads them; a pipe and a file get the rows alone (ADR-1240).
+        if matches!(presentation, Presentation::Terminal | Presentation::Plain)
+            && let Some(note) = crate::provenance_note(values)
+        {
+            lines.extend(self.nodes_with(&[Node::status(note, Token::Dim)], paint));
+        }
+        lines
     }
 
     /// The descriptor of a request for nothing but `view`.
@@ -457,48 +714,8 @@ impl Layout {
                 theme,
                 presentation,
             }),
+            None,
         )
-    }
-
-    /// Renders a structured error for a human (spec §16.2).
-    ///
-    /// [`Detail::Terse`] is what a failing command prints: the message, what it was about and
-    /// what to do. [`Detail::Full`] is what `inspect @error` shows: the stable code of spec §43,
-    /// the metadata and the whole causal chain.
-    #[must_use]
-    pub fn render_error(
-        &self,
-        error: &ono_value::ErrorValue,
-        detail: Detail,
-        theme: &Theme,
-        presentation: Presentation,
-    ) -> Vec<String> {
-        // The error's own lines, never its joined text split again: a newline a message, target
-        // or help quoted from a value stays inside its line, shown as an escape (v0.7 §32.1,
-        // ADR-1149 decision 3).
-        let lines = match detail {
-            Detail::Terse => error.terse_lines(),
-            Detail::Full => error.full_lines(),
-        };
-        lines
-            .iter()
-            .map(|line| {
-                let token = if line.starts_with(' ') || line.contains("caused by") {
-                    Token::Dim
-                } else if detail == Detail::Full && line.contains(error.code().code()) {
-                    Token::ErrorCode
-                } else if line == error.help().unwrap_or_default() {
-                    Token::ErrorHint
-                } else {
-                    Token::ErrorCode
-                };
-                theme.paint(
-                    &shorten(&crate::sanitise(line), self.width),
-                    token,
-                    presentation,
-                )
-            })
-            .collect()
     }
 
     fn view_lines(
@@ -507,6 +724,7 @@ impl Layout {
         values: &[Value],
         descriptor: &PresentationDescriptor,
         paint: Option<Paint<'_>>,
+        preview: Option<usize>,
     ) -> Vec<String> {
         // A hierarchy is drawn as one for a person reading it; a pipe, a file and a script get
         // the table of what the stream holds, which is deterministic and what every reader of a
@@ -517,7 +735,7 @@ impl Layout {
                 Presentation::Terminal | Presentation::Plain
             )
         });
-        let nodes = renderer.view_nodes(values, descriptor, person);
+        let nodes = renderer.view_nodes(values, descriptor, person, preview);
         self.nodes_with(&nodes, paint)
     }
 
@@ -559,7 +777,10 @@ impl Layout {
             // reaches a terminal (spec §49).
             Node::Text(lines) => lines
                 .iter()
-                .map(|line| self.paint_full(&crate::sanitise(line.text()), line.token(), paint))
+                .map(|line| match paint {
+                    Some(paint) if !line.roles().is_empty() => roles_painted(line, paint),
+                    _ => self.paint_full(&crate::sanitise(line.text()), line.token(), paint),
+                })
                 .collect(),
             Node::Table(table) => match table.selected() {
                 None => self.render_with(table.table(), paint),
@@ -638,6 +859,12 @@ impl Layout {
             Node::ObjectPicker { rows, selected } => self.selectable(rows, *selected, paint),
             Node::StatusLine(cell) => vec![self.paint_line(cell.text(), cell.token(), paint)],
             Node::Timeline(entries) => {
+                // An instant is text from a value or a package: made inert before it is
+                // measured, so the padding is the width of what is drawn (ADR-1252).
+                let entries: Vec<(String, &String)> = entries
+                    .iter()
+                    .map(|(instant, what)| (crate::sanitise(instant), what))
+                    .collect();
                 let at = entries
                     .iter()
                     .map(|(instant, _)| display_width(instant))
@@ -943,7 +1170,15 @@ impl Layout {
                 let label = shorten(label, label_width);
                 let padding = label_width.saturating_sub(display_width(&label));
                 let available = self.width.saturating_sub(label_width + 1);
-                let value = shorten(cell.text(), available);
+                // Marked before it is measured, as a table cell is (ADR-0558): without colour the
+                // marker is what says `failed` is a failure (§2 invariant 12, §29.4).
+                let marked = match paint {
+                    Some(paint) => paint
+                        .theme
+                        .mark(cell.text(), cell.token(), paint.presentation),
+                    None => crate::sanitise(cell.text()),
+                };
+                let value = shorten(&marked, available);
                 let label = self.colour_full(&label, Token::TableKey, paint);
                 let value = self.colour_full(&value, cell.token(), paint);
                 format!("{label}{} {value}", " ".repeat(padding))
@@ -1020,11 +1255,12 @@ impl Layout {
             return vec![self.paint_line("(no results)", Token::Dim, paint)];
         }
 
+        let total = table.rows.len() + table.withheld;
         let shown = self
             .max_rows
             .unwrap_or(table.rows.len())
             .min(table.rows.len());
-        let omitted = table.rows.len() - shown;
+        let omitted = total - shown;
         // A marker is part of what the cell says, so it is added before the widths are measured
         // and the colour is added after (ADR-0558). Doing it the other way round would let a
         // theme move a column, which is exactly what the escapes-added-last rule prevents.
@@ -1040,7 +1276,7 @@ impl Layout {
         };
 
         if omitted > 0 {
-            lines.push(self.preview_note(shown, table.rows.len(), paint));
+            lines.push(self.preview_note(shown, total, paint));
         }
         lines
     }
@@ -1061,13 +1297,15 @@ impl Layout {
         )
     }
 
-    /// The rich projection of a table (v0.7 §14.1, §14.2, §15.2, §15.4; ADR-1171).
+    /// The rich projection of a table (v0.7 §14.1, §14.2, §15.2, §15.4; ADR-1171, ADR-1246).
     ///
     /// One object is a compact record: a label per field, every value on its own line. Otherwise
     /// the columns are chosen before a single cell is cut: the width tier's field set first
     /// (§9.4), then, while the natural widths overflow, the lowest-ranked column that is neither
-    /// identity nor safety state goes. What is left is fitted with identity cut last; where even
-    /// that does not fit, the records stack — a vertical layout, never horizontal scrolling.
+    /// identity, a label's field nor safety state goes. What is left is fitted: the secondary
+    /// columns give way first, identity and the label's fields last and in the middle, safety
+    /// state never. Where even that does not fit, or where the cut would draw two different
+    /// rows as the same line, the records stack — a vertical layout, never horizontal scrolling.
     fn render_rich(
         &self,
         table: &Table,
@@ -1077,67 +1315,74 @@ impl Layout {
         paint: Option<Paint<'_>>,
     ) -> Vec<String> {
         if rows.len() == 1 && omitted == 0 && table.columns.len() > 1 {
-            let pairs: Vec<(String, Cell)> = table
+            let pairs: Vec<(String, Cell, bool)> = table
                 .columns
                 .iter()
-                .map(|column| column.header.to_lowercase())
+                .enumerate()
+                .map(|(index, column)| (column.label().to_owned(), is_key(table, index)))
                 .zip(rows[0].iter().cloned())
+                .map(|((label, key), cell)| (label, cell, key))
                 .collect();
             return self.rich_record(&pairs, paint);
         }
-        let kept = self.kept_columns(table, rows, rich);
-        let projected = Table {
-            columns: kept
-                .iter()
-                .map(|index| table.columns[*index].clone())
-                .collect(),
-            rows: Vec::new(),
-        };
-        let projected_rows: Vec<Vec<Cell>> = rows
-            .iter()
-            .map(|row| {
-                kept.iter()
-                    .map(|index| row.get(*index).cloned().unwrap_or_else(|| Cell::new("")))
-                    .collect()
-            })
-            .collect();
-        match self.rich_widths(&projected, &projected_rows) {
-            Some(widths) => self.render_table(&projected, &projected_rows, &widths, paint),
+        let projection = self.rich_projection(table, rows, rich);
+        let table = &projection.table;
+        let kept = &projection.budget.kept;
+        let mut lines = match &projection.fitted {
+            Some((widths, shown)) => self.render_table(&projection.projected, shown, widths, paint),
             None => {
                 let mut lines = Vec::new();
-                for row in &projected_rows {
+                for row in &projection.rows {
                     if !lines.is_empty() {
                         lines.push(String::new());
                     }
-                    let pairs: Vec<(String, Cell)> = projected
+                    let pairs: Vec<(String, Cell, bool)> = projection
+                        .projected
                         .columns
                         .iter()
-                        .map(|column| column.header.to_lowercase())
+                        .zip(&projection.keys)
                         .zip(row.iter().cloned())
+                        .map(|((column, key), cell)| (column.label().to_owned(), cell, *key))
                         .collect();
                     lines.extend(self.rich_record(&pairs, paint));
                 }
                 lines
             }
+        };
+        // What the width left out is said, by name, in one quiet line (R-REV item 8, ADR-1254):
+        // a column dropped silently reads as a value the object does not have.
+        let hidden: Vec<&str> = (0..table.columns.len())
+            .filter(|index| !kept.contains(index))
+            .map(|index| table.columns[index].label())
+            .collect();
+        if !hidden.is_empty() {
+            let note = format!("hidden at this width: {}", hidden.join(", "));
+            for piece in wrap(&crate::sanitise(&note), self.width) {
+                lines.push(self.paint_line(&piece, Token::Dim, paint));
+            }
         }
+        lines
     }
 
     /// One record as labelled lines (v0.7 §14.2, §15.4): a value too wide to stand beside its
-    /// label goes on the line below it, indented, rather than being cut beside it.
-    fn rich_record(&self, pairs: &[(String, Cell)], paint: Option<Paint<'_>>) -> Vec<String> {
+    /// label goes on the line below it, indented, rather than being cut beside it. A value that
+    /// identifies the object (`whole`) is never cut: it continues on further indented lines
+    /// (§2 invariant 13, ADR-1246).
+    fn rich_record(&self, pairs: &[(String, Cell, bool)], paint: Option<Paint<'_>>) -> Vec<String> {
         const INDENT: usize = 2;
         let label_width = pairs
             .iter()
-            .map(|(label, _)| display_width(label))
+            .map(|(label, _, _)| display_width(label))
             .max()
             .unwrap_or(0)
             .min(self.width.saturating_sub(2));
         let mut lines = Vec::new();
-        for (label, cell) in pairs {
+        for (label, cell, whole) in pairs {
             let label = shorten(label, label_width);
             let padding = label_width.saturating_sub(display_width(&label));
             let beside = self.width.saturating_sub(label_width + 1);
-            if cell.width() <= beside || beside >= self.width.saturating_sub(INDENT) {
+            let below = self.width.saturating_sub(INDENT);
+            if cell.width() <= beside || (!whole && beside >= below) {
                 let value = shorten(cell.text(), beside);
                 lines.push(format!(
                     "{}{} {}",
@@ -1147,20 +1392,73 @@ impl Layout {
                 ));
             } else {
                 lines.push(self.colour_full(&label, Token::TableKey, paint));
-                let value = shorten(cell.text(), self.width.saturating_sub(INDENT));
-                lines.push(format!(
-                    "{}{}",
-                    " ".repeat(INDENT),
-                    self.colour_full(&value, cell.token(), paint)
-                ));
+                let pieces = if *whole {
+                    chop(cell.text(), below.max(1))
+                } else {
+                    vec![shorten(cell.text(), below)]
+                };
+                for piece in pieces {
+                    lines.push(format!(
+                        "{}{}",
+                        " ".repeat(INDENT),
+                        self.colour_full(&piece, cell.token(), paint)
+                    ));
+                }
             }
         }
         lines
     }
 
-    /// The indices of the columns a rich table keeps, in their own order.
-    fn kept_columns(&self, table: &Table, rows: &[Vec<Cell>], rich: Rich) -> Vec<usize> {
-        self.column_budget(table, rows, rich).kept
+    /// The rich projection of more than one row: the columns kept and why the others went, with
+    /// every column holding an alarm protected (ADR-1253), and the widths and cut cells of the
+    /// table drawn — or `None` there, where the records stack because no table fits or a cut
+    /// would draw two different rows alike (ADR-1246). [`render_rich`](Self::render_rich) draws
+    /// it and [`budget`](Self::budget) reports it, so the two cannot disagree.
+    fn rich_projection(&self, table: &Table, rows: &[Vec<Cell>], rich: Rich) -> RichProjection {
+        let table = with_alarms_protected(table, rows).unwrap_or_else(|| Table {
+            columns: table.columns.clone(),
+            rows: Vec::new(),
+            withheld: 0,
+        });
+        let budget = self.column_budget(&table, rows, rich);
+        let projected = Table {
+            columns: budget
+                .kept
+                .iter()
+                .map(|index| table.columns[*index].clone())
+                .collect(),
+            rows: Vec::new(),
+            withheld: 0,
+        };
+        let keys: Vec<bool> = budget
+            .kept
+            .iter()
+            .map(|index| is_key(&table, *index))
+            .collect();
+        let projected_rows: Vec<Vec<Cell>> = rows
+            .iter()
+            .map(|row| {
+                budget
+                    .kept
+                    .iter()
+                    .map(|index| row.get(*index).cloned().unwrap_or_else(|| Cell::new("")))
+                    .collect()
+            })
+            .collect();
+        let fitted = self
+            .rich_widths(&projected, &projected_rows, &keys)
+            .and_then(|widths| {
+                let shown = cut_keys(&projected_rows, &widths, &keys);
+                (!draws_two_rows_alike(&projected_rows, &shown, &widths)).then_some((widths, shown))
+            });
+        RichProjection {
+            table,
+            budget,
+            projected,
+            keys,
+            rows: projected_rows,
+            fitted,
+        }
     }
 
     /// The columns a rich table keeps, in their own order, and why each of the others went: the
@@ -1168,7 +1466,9 @@ impl Layout {
     fn column_budget(&self, table: &Table, rows: &[Vec<Cell>], rich: Rich) -> ColumnBudget {
         let mut by_importance: Vec<usize> = (0..table.columns.len()).collect();
         by_importance.sort_by_key(|index| (table.columns[*index].rank, *index));
-        let protected = |index: usize| table.columns[index].protected;
+        let protected = |index: usize| {
+            table.columns[index].protected || standing_identity(table) == Some(index)
+        };
         // The width tier's field set (§9.4): identity and safety state always, then the best
         // ranked of the rest while the set has room.
         let room = WidthTier::of(self.width, rich.density).fields();
@@ -1207,7 +1507,7 @@ impl Layout {
             // take, down to the readable width, before a whole column goes.
             if column.is_safety_state() {
                 natural
-            } else if column.protected || column.labelled {
+            } else if is_key(table, index) {
                 natural.min(half)
             } else {
                 natural
@@ -1244,9 +1544,11 @@ impl Layout {
         }
     }
 
-    /// The width of each kept column, cutting the other columns before identity and safety state;
-    /// `None` when even that does not fit and the records stack instead.
-    fn rich_widths(&self, table: &Table, rows: &[Vec<Cell>]) -> Option<Vec<usize>> {
+    /// The width of each kept column: the secondary columns give way first, never below their
+    /// header or the readable width; then identity and the label's fields (`keys`); safety state
+    /// never, while there is more than one column. `None` when even that does not fit and the
+    /// records stack instead (§2 invariant 13, ADR-1246).
+    fn rich_widths(&self, table: &Table, rows: &[Vec<Cell>], keys: &[bool]) -> Option<Vec<usize>> {
         let count = table.columns.len();
         let mut widths: Vec<usize> = table
             .columns
@@ -1272,16 +1574,10 @@ impl Layout {
         } else {
             MIN_COLUMN_WIDTH
         };
-        // Identity and safety state are never cut while another column can give way, and a table
-        // whose protected columns do not fit stacks instead (§2 invariant 13).
-        let half = self.wide_floor();
-        // First a very wide value gives up what lies beyond half the terminal (§15.4), then
-        // the unprotected columns give way down to the readable width; a single column has
-        // nothing to stack against, so it is cut further.
         let passes: &[Pass] = if count == 1 {
-            &[Pass::Wide, Pass::Unprotected, Pass::Any]
+            &[Pass::Secondary, Pass::Key, Pass::Any]
         } else {
-            &[Pass::Wide, Pass::Unprotected]
+            &[Pass::Secondary, Pass::Key]
         };
         for pass in passes {
             while widths.iter().sum::<usize>() > budget {
@@ -1291,8 +1587,12 @@ impl Layout {
                     .filter(|(index, width)| {
                         let column = &table.columns[*index];
                         match pass {
-                            Pass::Wide => !column.is_safety_state() && **width > half,
-                            Pass::Unprotected => !column.protected && **width > floor,
+                            Pass::Secondary => {
+                                !keys[*index]
+                                    && !column.is_safety_state()
+                                    && **width > floor.max(display_width(&column.header))
+                            }
+                            Pass::Key => keys[*index] && **width > floor,
                             Pass::Any => **width > floor,
                         }
                     })
@@ -1454,20 +1754,32 @@ impl Layout {
     }
 }
 
-/// How much of a level of detail an error is rendered at (spec §16.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Detail {
-    /// The message, its target and its help line — what a failing command prints.
-    Terse,
-    /// Code, kind, metadata and the whole causal chain — what `inspect @error` shows.
-    Full,
-}
-
 /// The theme and destination a layout paints with, when it paints at all.
 #[derive(Debug, Clone, Copy)]
 struct Paint<'a> {
     theme: &'a Theme,
     presentation: Presentation,
+}
+
+/// A line whose words play roles, each coloured in its token where colour is allowed (ADR-1237).
+///
+/// Colour only: the words are the meaning, so no marker is set beside them — a reader without
+/// colour reads the same words, at the same columns, the line's own layout depends on.
+fn roles_painted(line: &Cell, paint: Paint<'_>) -> String {
+    let text = line.text();
+    let mut painted = String::new();
+    let mut at = 0;
+    for (range, token) in line.roles() {
+        let (Some(before), Some(word)) = (text.get(at..range.start), text.get(range.clone()))
+        else {
+            continue;
+        };
+        painted.push_str(before);
+        painted.push_str(&paint.theme.colour(word, *token, paint.presentation));
+        at = range.end;
+    }
+    painted.push_str(text.get(at..).unwrap_or_default());
+    painted
 }
 
 /// The rows with every value cell carrying its token's marker, where the destination has no
@@ -1563,6 +1875,22 @@ struct ColumnBudget {
     for_width: Vec<usize>,
 }
 
+/// What the rich projection of more than one row decided (ADR-1246, ADR-1253).
+struct RichProjection {
+    /// The table's columns, those holding an alarm protected.
+    table: Table,
+    /// The columns kept and why the others went, by index into `table`.
+    budget: ColumnBudget,
+    /// The kept columns.
+    projected: Table,
+    /// Whether each kept column tells the object apart.
+    keys: Vec<bool>,
+    /// The rows, kept columns only, uncut.
+    rows: Vec<Vec<Cell>>,
+    /// The widths and the rows as a table draws them, or `None` where the records stack.
+    fitted: Option<(Vec<usize>, Vec<Vec<Cell>>)>,
+}
+
 impl Layout {
     /// What this layout decides when it draws `values` as `descriptor` says at `presentation`
     /// (v0.7 §5.8, §9.4, §14.2, §15.2–§15.4; ADR-1267): the arrangement, the columns kept, those
@@ -1585,7 +1913,7 @@ impl Layout {
             presentation,
         });
         let person = matches!(presentation, Presentation::Terminal | Presentation::Plain);
-        let nodes = renderer.view_nodes(values, descriptor, person);
+        let nodes = renderer.view_nodes(values, descriptor, person, self.max_rows);
         let table = match nodes.as_slice() {
             [Node::Table(node)] => node.table(),
             _ => return WidthBudget::of(Arrangement::Lines, Vec::new()),
@@ -1611,7 +1939,8 @@ impl Layout {
             .max_rows
             .unwrap_or(table.rows.len())
             .min(table.rows.len());
-        let omitted = table.rows.len() - shown;
+        // A display preview builds only the rows it shows and counts the rest (ADR-1241).
+        let omitted = table.rows.len() + table.withheld - shown;
         let marked = marked_rows(&table.rows[..shown], paint);
         let rows = marked.as_deref().unwrap_or(&table.rows[..shown]);
         let natural = |columns: &[usize], index: usize| {
@@ -1641,26 +1970,10 @@ impl Layout {
         if rows.len() == 1 && omitted == 0 && table.columns.len() > 1 {
             return WidthBudget::of(Arrangement::Record, names(&every));
         }
-        let decided = self.column_budget(table, rows, rich);
-        let projected = Table::new(
-            decided
-                .kept
-                .iter()
-                .map(|index| table.columns[*index].clone())
-                .collect(),
-        );
-        let projected_rows: Vec<Vec<Cell>> = rows
-            .iter()
-            .map(|row| {
-                decided
-                    .kept
-                    .iter()
-                    .map(|index| row.get(*index).cloned().unwrap_or_else(|| Cell::new("")))
-                    .collect()
-            })
-            .collect();
-        let mut budget = match self.rich_widths(&projected, &projected_rows) {
-            Some(widths) => {
+        let projection = self.rich_projection(table, rows, rich);
+        let decided = &projection.budget;
+        let mut budget = match &projection.fitted {
+            Some((widths, _)) => {
                 let cut: Vec<usize> = (0..widths.len())
                     .filter(|index| widths[*index] < natural(&decided.kept, *index))
                     .map(|index| decided.kept[index])

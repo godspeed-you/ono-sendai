@@ -1,0 +1,57 @@
+# Issue #235, v0.7 §14.6, §23.3, §23.5, §38.5, §44.2, §46.4, §47 "Safety": a sealed plan with
+# moderate risk, partial protection and an unknown boundary — §38.5's plan — reads its risk class,
+# its protection level and its unknown as words at a colour terminal, without colour and in a file;
+# colour, where there is any, comes from the role the plan's own contract gives each value. A
+# validated recovery asset is shown compactly as validated. The fixtures are typed records read
+# with `from json`, so every label has a field it comes from (ADR-1238). Terminal runs under
+# script(1) with TERM stated.
+case: a plan shows moderate risk, partial protection and an unknown boundary as words with roles
+timeout: 120
+run: |
+  export LANG=C.UTF-8
+  unset NO_COLOR
+  scripted() { script -qfec "$1" /tmp/t.ts > /dev/null 2>&1; tr -d '\r' < /tmp/t.ts | sed -e '1{/^S[ck]ript /d}' -e '${/^S[ck]ript /d}'; }
+  sgr() { sed 's/\x1b\[[0-9;]*m//g'; }
+  cat > /tmp/plan.json <<'JSON'
+  {"$record":{"schema":"ono.change-plan/1","fields":{"id":"91ab5c0d9e4b7a63","revision":1,"state":"sealed","intent":"restart service nginx","risk":"moderate","protection_level":"partially-protected","targets":[{"label":"service nginx"}],"impact_summary":{"direct_targets":1,"dependents":4,"boundaries":1,"complete":true}}}}
+  JSON
+  cat > /tmp/asset.json <<'JSON'
+  {"$record":{"schema":"ono.recovery-asset/1","fields":{"id":"b8174e2a9c3d5f60","type":"file-copy","reference":"recovery/b817","consistency":"byte-consistent","state":"ready","restore_method":"selective-file-restore","validation":{"exists":true,"identity_matches":true,"scope_matches":true,"restore_available":true,"permissions_present":true,"detail":"the copy exists"}}}}
+  JSON
+  sed -i 's/^  //' /tmp/plan.json /tmp/asset.json
+  printf '%s\n' "cat /tmp/plan.json | from json" "cat /tmp/asset.json | from json" > /tmp/show.ono
+  ono --no-config /tmp/show.ono > /tmp/plain.txt 2>&1
+  TERM=xterm-256color scripted "ono --no-config /tmp/show.ono" > /tmp/rich.txt
+  TERM=xterm-256color NO_COLOR=1 scripted "ono --no-config /tmp/show.ono" > /tmp/nocolour.txt
+  for profile in plain nocolour rich; do
+    text=$(sgr < /tmp/$profile.txt)
+    printf '%s\n' "$text" | grep -A1 -x 'risk' | grep -qx '  MODERATE' && echo "PROVED risk-word-$profile" || echo "FAILED risk-word-$profile"
+    printf '%s\n' "$text" | grep -A1 -x 'protection' | grep -q '^  PARTIALLY_PROTECTED ' && echo "PROVED partial-says-partial-$profile" || echo "FAILED partial-says-partial-$profile"
+    printf '%s\n' "$text" | grep -qE '^  unknown +\? 1 unknown boundary$' && echo "PROVED unknown-boundary-$profile" || echo "FAILED unknown-boundary-$profile"
+    printf '%s\n' "$text" | grep -qE '^  validated +5 of 5 checks passed$' && echo "PROVED validated-asset-$profile" || echo "FAILED validated-asset-$profile"
+    printf '%s\n' "$text" | grep -qx 'PLAN NOT EXECUTED' && echo "PROVED nothing-happened-$profile" || echo "FAILED nothing-happened-$profile"
+  done
+  # A terminal may be given glyphs a file is not (`½` against `1/2`, v0.4 §39.2), so the words are
+  # compared between the two terminals: colour is the only difference.
+  diff <(sgr < /tmp/nocolour.txt) <(sgr < /tmp/rich.txt) > /dev/null && echo "PROVED same-words-rich" || { echo "FAILED same-words-rich"; diff <(sgr < /tmp/nocolour.txt) <(sgr < /tmp/rich.txt) | head -5; }
+  grep -q $'\e' /tmp/plain.txt /tmp/nocolour.txt && echo "FAILED colour-only-at-a-colour-terminal" || echo "PROVED colour-only-at-a-colour-terminal"
+  grep -q $'\e\\[1;38;5;209mMODERATE\e\\[0m' /tmp/rich.txt && echo "PROVED risk-role" || { echo "FAILED risk-role"; grep -A1 risk /tmp/rich.txt | cat -v; }
+  grep -q $'\e\\[38;5;179mPARTIALLY_PROTECTED\e\\[0m' /tmp/rich.txt && echo "PROVED partial-protection-role" || echo "FAILED partial-protection-role"
+  grep -q $'\e\\[2;38;5;244m? 1 unknown boundary\e\\[0m' /tmp/rich.txt && echo "PROVED unknown-role" || echo "FAILED unknown-role"
+exit: 0
+stdout-contains: PROVED risk-word-plain
+stdout-contains: PROVED risk-word-nocolour
+stdout-contains: PROVED risk-word-rich
+stdout-contains: PROVED partial-says-partial-plain
+stdout-contains: PROVED partial-says-partial-rich
+stdout-contains: PROVED unknown-boundary-plain
+stdout-contains: PROVED unknown-boundary-rich
+stdout-contains: PROVED validated-asset-plain
+stdout-contains: PROVED validated-asset-rich
+stdout-contains: PROVED nothing-happened-rich
+stdout-contains: PROVED same-words-rich
+stdout-contains: PROVED colour-only-at-a-colour-terminal
+stdout-contains: PROVED risk-role
+stdout-contains: PROVED partial-protection-role
+stdout-contains: PROVED unknown-role
+stdout-not-contains: FAILED

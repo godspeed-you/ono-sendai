@@ -431,6 +431,28 @@ fn should_show_progress_only_at_a_standard_error_that_is_a_terminal() {
 }
 
 #[test]
+fn should_move_no_cursor_for_the_progress_of_a_script_at_a_terminal() {
+    // v0.7 §4.3: non-interactive execution "MUST NOT emit cursor-motion control sequences unless
+    // an explicit human-rendering command intentionally targets a terminal sink" (R-REV item 1,
+    // ADR-1247). `ono -c` and a script at a terminal get no progress by default, and the static
+    // lines — which move no cursor — when `render.progress = on` asks for them.
+    let mut script = at_a_terminal();
+    script.interactive = false;
+    assert_eq!(
+        profile(script, CAPABLE, Preferences::default()).progress(),
+        Progress::Off,
+        "auto, in a script"
+    );
+    let mut preferences = Preferences::default();
+    preferences.progress = ono_render::ProgressPreference::On;
+    assert_eq!(
+        profile(script, CAPABLE, preferences).progress(),
+        Progress::Static,
+        "on, in a script"
+    );
+}
+
+#[test]
 fn should_show_progress_statically_where_the_terminal_cannot_be_driven_and_it_is_asked_for() {
     // v0.7 §4.8, §29.3: a dumb terminal and `--plain` never get a line drawn over itself; `on`
     // gives them the static form, `auto` nothing, and `off` is off everywhere (ADR-1186).

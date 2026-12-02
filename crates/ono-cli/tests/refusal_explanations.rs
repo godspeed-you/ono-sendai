@@ -38,7 +38,11 @@ fn explanation(stderr: &str) -> Vec<String> {
         .filter_map(|line| line.strip_prefix("  "))
         .filter(|line| {
             line.split_once(": ").is_some_and(|(key, _)| {
-                !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                !key.is_empty()
+                    && key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                    // The reporter's own labels for an error's `help` and `target` fields, which
+                    // are not census metadata (v0.7 §26.2, ADR-1236).
+                    && !["help", "target"].contains(&key)
             })
         })
         .map(str::to_owned)

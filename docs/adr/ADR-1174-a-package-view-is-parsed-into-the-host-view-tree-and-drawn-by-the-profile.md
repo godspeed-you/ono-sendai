@@ -1,6 +1,6 @@
 # ADR-1174: A package's view is parsed into the host view tree and drawn as the profile says
 
-- Status: accepted
+- Status: accepted — amended by ADR-1254 (a package's table at a narrow terminal keeps its first column and names those it leaves out)
 - Date: 2026-12-01
 - Spec refs: v0.7 §2 invariant 18, §7.1–§7.3, §7.10, §14.3, §29.4, §32.1, §35.1–§35.3, §36.8, §45.5,
   §47 "Plugin regression"; v0.2 §31.27, §31.28

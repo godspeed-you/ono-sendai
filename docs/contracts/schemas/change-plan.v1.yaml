@@ -103,6 +103,7 @@ fields:
       boolean, and §62.1 is what happens when someone does.
   protection_level:
     type: enum
+    roles: {unprotected: ui.warning, compensatable: ui.warning, partially-protected: ui.warning, unknown: ui.unknown}
     annotation: protection
     required: true
     values: [unprotected, compensatable, partially-protected, protected, transactional, unknown]
@@ -122,6 +123,7 @@ fields:
       uncovered (§10.3, §2.13). Appendix A.5 requires this beside the class, always.
   risk:
     type: enum
+    roles: {moderate: ui.risk, high: ui.risk, critical: ui.risk, unknown: ui.unknown}
     annotation: risk
     required: true
     values: [low, moderate, high, critical, unknown]

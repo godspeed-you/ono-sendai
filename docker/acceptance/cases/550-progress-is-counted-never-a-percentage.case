@@ -1,8 +1,10 @@
-# Issue #236, v0.7 §7.9, §18.3, §18.5, §29.3, §38.7, §46.6 (ADR-1186): `apply` shows the counts its
-# executor keeps — `Applying  0/1  00:00.0` — as a transient line at a real terminal, redrawn in
-# place and erased before the result; never a percentage; once per step as plain lines under
-# reduced motion; nothing at all in a pipe or with `render.progress = off`.
-case: apply shows counted progress at a terminal, statically under reduced motion, never in a pipe
+# Issue #236, v0.7 §4.3, §7.9, §18.2, §18.3, §18.5, §29.3, §38.7, §46.6 (ADR-1186, ADR-1247):
+# `apply` at the prompt of an interactive session shows the counts its executor keeps —
+# `Applying  0/1  00:00.0` — as a transient line at a real terminal, redrawn in place and erased
+# before the result; never a percentage; once per phase boundary as plain lines under reduced
+# motion; nothing with `render.progress = off`, nothing in a pipe, and nothing in a script at a
+# terminal, which moves no cursor (§4.3). Each session runs under script(1).
+case: apply shows counted progress at the prompt, statically under reduced motion, never in a pipe or a script
 timeout: 150
 run: |
   prove() {
@@ -20,7 +22,12 @@ run: |
     ono -c "plan copy file $HOME/p/source $HOME/p/target --overwrite | to json" > /tmp/plan.json 2>&1
     plan_id /tmp/plan.json | cut -c1-8
   }
-  at_terminal() { script -qfc "ono -c 'apply $1'" "$2" > /dev/null 2>&1; tr -d '\r' < "$2" > "$2.lines"; }
+  # An interactive session at a terminal: the apply is typed at its prompt, then `exit`.
+  at_terminal() {
+    ( sleep 3; printf 'apply %s\r' "$1"; sleep 6; printf 'exit\r' ) \
+      | script -qfc "ono" "$2" > /dev/null 2>&1
+    tr -d '\r' < "$2" > "$2.lines"
+  }
   mkdir -p "$HOME/p" && printf 'source\n' > "$HOME/p/source"
   export NO_COLOR=1
 
@@ -38,7 +45,7 @@ run: |
   TERM=xterm-256color ONO_RENDER_REDUCED_MOTION=true at_terminal "$id" /tmp/static.typescript
   prove p4 "each step is a plain line of its own, without a clock (§29.3)" \
     "grep -qx 'Applying  0/1' /tmp/static.typescript.lines && grep -qx 'Applying  1/1' /tmp/static.typescript.lines"
-  prove p5 "nothing is redrawn or erased (§29.3)" "! grep -aq \$'\e\\[K' /tmp/static.typescript"
+  prove p5 "no step is redrawn over another (§29.3)" "! grep -aq \$'\rApplying' /tmp/static.typescript && ! grep -aq \$'Applying  0/1\e\\[K' /tmp/static.typescript"
 
   echo '== switched off, and a pipe =='
   id=$(fresh_plan)
@@ -49,6 +56,12 @@ run: |
   TERM=xterm-256color ONO_RENDER_PROGRESS=on ono -c "apply $id" > /tmp/pipe.out 2>&1
   prove p7 "a pipe gets no progress even when it is asked for (§18.5)" \
     "grep -q 'PREPARE' /tmp/pipe.out && ! grep -q 'Applying  ' /tmp/pipe.out && ! grep -aq \$'\e' /tmp/pipe.out"
+
+  echo '== a script at a terminal (§4.3) =='
+  id=$(fresh_plan)
+  TERM=xterm-256color script -qfc "ono -c 'apply $id'" /tmp/script.typescript > /dev/null 2>&1
+  prove p8 "a script draws no progress by default and moves no cursor (§4.3)" \
+    "grep -aq 'PREPARE' /tmp/script.typescript && ! grep -aq 'Applying  ' /tmp/script.typescript && ! grep -aq \$'\e\\[K' /tmp/script.typescript"
 exit: 0
 stdout-contains: PROVED p1
 stdout-contains: PROVED p2
@@ -57,4 +70,5 @@ stdout-contains: PROVED p4
 stdout-contains: PROVED p5
 stdout-contains: PROVED p6
 stdout-contains: PROVED p7
+stdout-contains: PROVED p8
 stdout-not-contains: FAILED

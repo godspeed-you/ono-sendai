@@ -35,8 +35,8 @@
 #![forbid(unsafe_code)]
 
 pub(crate) use field::{
-    Fields, Item, byte_size, count, duration_seconds, flag, items, list_len, nested, strings, text,
-    timestamp,
+    Fields, Item, byte_size, count, duration_seconds, flag, items, list_len, nested, role, strings,
+    text, timestamp,
 };
 
 mod field;
@@ -60,9 +60,13 @@ pub use collapsed::{ActionGroup, action_groups, collapsed_plan};
 pub use impact::{blast_radius, boundaries, impact_block};
 pub use keys::{BINDINGS, Binding, InspectorAction, binding_for, key_help};
 pub use overlay::plan_overlay;
-pub use plan::{OUTSTANDING_ACKNOWLEDGEMENTS, PLAN_NOT_EXECUTED, QUESTIONS, Section, plan_view};
+pub use plan::{
+    OUTSTANDING_ACKNOWLEDGEMENTS, PLAN_NOT_EXECUTED, QUESTIONS, Section, plan_view, plan_view_cells,
+};
 pub use progress::{Phase, apply_failure, apply_progress, failure_display, next_steps};
-pub use protection::{coverage_matrix, protection_block, recovery_asset_block};
+pub use protection::{
+    coverage_matrix, protection_block, recovery_asset_block, recovery_asset_cells,
+};
 pub use recovery::{NEWER_STATE_AT_RISK, RECOVERY_NOT_EXECUTED, recovery_view};
 pub use symbols::{Charset, Symbol, legend};
 pub use verify::{NO_FULL_EQUIVALENCE, recovery_verification, verification_view};
@@ -112,11 +116,45 @@ pub(crate) fn fit(line: &str, width: usize) -> String {
     format!("{kept}{}", ono_render::TRUNCATION_MARKER)
 }
 
+/// A line whose words play roles, cut to `width` cells as [`fit`] cuts a plain one: a role keeps
+/// the part of its word the cut line still shows (ADR-1237).
+pub(crate) fn fit_cell(cell: ono_render::Cell, width: usize) -> ono_render::Cell {
+    let fitted = fit(cell.text(), width);
+    cell.shortened_to(fitted)
+}
+
+/// Lines that play no role, as cells.
+pub(crate) fn cells(lines: Vec<String>) -> Vec<ono_render::Cell> {
+    lines.into_iter().map(ono_render::Cell::new).collect()
+}
+
+/// The text of each line, for the callers that draw no roles.
+pub(crate) fn texts(cells: Vec<ono_render::Cell>) -> Vec<String> {
+    cells
+        .into_iter()
+        .map(|cell| cell.text().to_owned())
+        .collect()
+}
+
 /// `  label      value` — the indented two-column shape §20.2 uses inside a block.
 pub(crate) fn labelled(label: &str, value: &str, column: usize) -> String {
     format!("  {}", column_pair(label, value, column))
         .trim_end()
         .to_owned()
+}
+
+/// [`labelled`], with the value playing `token`'s role (ADR-1238).
+pub(crate) fn labelled_cell(
+    label: &str,
+    value: &str,
+    token: ono_render::Token,
+    column: usize,
+) -> ono_render::Cell {
+    let padding = " ".repeat(column.saturating_sub(display_width(label)).max(1));
+    ono_render::Cell::styled([
+        (format!("  {label}{padding}"), ono_render::Token::Foreground),
+        (value.trim_end().to_owned(), token),
+    ])
 }
 
 /// `label      value` at column zero — the shape Appendix E.2 and E.4 use for a top-level row.

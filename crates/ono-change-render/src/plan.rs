@@ -22,10 +22,11 @@
 //! unknown is never an empty string applies to a block as much as to a cell: a missing `targets`
 //! section is indistinguishable from a plan with no targets, and one of those readings is wrong.
 
+use ono_render::{Cell, Token};
 use ono_value::RecordValue;
 
 use crate::symbols::{Charset, Symbol};
-use crate::{Fields, Item, count, fit, flag, heading, items, labelled, text};
+use crate::{Fields, Item, cells, count, fit, fit_cell, flag, items, labelled, role, text, texts};
 
 /// The line §2.1 and §62.3 both turn on: nothing has happened yet.
 ///
@@ -145,16 +146,33 @@ pub fn plan_view(
     width: usize,
     charset: Charset,
 ) -> Vec<String> {
-    let mut lines = vec![fit(&title(plan), width)];
+    texts(plan_view_cells(plan, assets, width, charset))
+}
+
+/// [`plan_view`], with the role each semantic word plays (v0.7 §14.6, §14.8, §23.3, §23.5; ADR-1238).
+///
+/// The words are the same; what this adds is which of them a terminal may colour — the risk class,
+/// a protection level short of protected, an unknown, a proposed effect's confidence class — each
+/// by the role its own contract gives the value (ADR-1157), and nothing else, so routine lines stay
+/// quiet (§44.2).
+#[must_use]
+pub fn plan_view_cells(
+    plan: &RecordValue,
+    assets: &[RecordValue],
+    width: usize,
+    charset: Charset,
+) -> Vec<Cell> {
+    let mut lines = vec![Cell::new(fit(&title(plan), width))];
     for section in Section::ORDER {
-        heading(&mut lines, section.heading());
+        lines.push(Cell::new(""));
+        lines.push(Cell::new(section.heading()));
         lines.extend(body(*section, plan, assets, width, charset));
     }
     // Appendix F: everything before the first mutation is told as "nothing happened", and
     // everything at or after it is not. The state is §4.1's, read off the record.
     if !has_mutated(plan) {
-        lines.push(String::new());
-        lines.push(PLAN_NOT_EXECUTED.to_owned());
+        lines.push(Cell::new(""));
+        lines.push(Cell::styled([(PLAN_NOT_EXECUTED, Token::Accent)]));
     }
     lines
 }
@@ -215,16 +233,16 @@ fn body(
     assets: &[RecordValue],
     width: usize,
     charset: Charset,
-) -> Vec<String> {
+) -> Vec<Cell> {
     match section {
-        Section::Intent => vec![fit(
+        Section::Intent => vec![Cell::new(fit(
             &format!(
                 "  {}",
                 text(plan, "intent").unwrap_or_else(|| "no intent was recorded".to_owned())
             ),
             width,
-        )],
-        Section::Targets => or_else(
+        ))],
+        Section::Targets => cells(or_else(
             items(plan, "targets")
                 .iter()
                 .filter_map(|target| text(target, "label").or_else(|| text(target, "identity")))
@@ -232,41 +250,110 @@ fn body(
                 .collect(),
             "no selector has been resolved to an object yet",
             width,
-        ),
-        Section::Planned => or_else(
-            items(plan, "actions")
-                .iter()
-                .map(|action| fit(&action_line(action, charset), width))
-                .collect(),
-            "the plan carries no action",
-            width,
-        ),
-        Section::Impact => crate::impact::impact_rows(plan, width, charset),
-        Section::Protection => crate::protection::protection_block(plan, assets, width, charset),
-        Section::NotRecoverable => or_else(
-            unrecoverable(plan, width, charset),
-            "nothing was recorded as irreversible",
-            width,
-        ),
+        )),
+        Section::Planned => {
+            let mut lines = Vec::new();
+            for action in items(plan, "actions") {
+                lines.push(Cell::new(fit(&action_line(&action, charset), width)));
+                lines.extend(effect_lines(&action, width, charset));
+            }
+            if lines.is_empty() {
+                return cells(or_else(Vec::new(), "the plan carries no action", width));
+            }
+            lines
+        }
+        Section::Impact => crate::impact::impact_cells(plan, width, charset),
+        Section::Protection => crate::protection::protection_cells(plan, assets, width, charset),
+        Section::NotRecoverable => {
+            let lines = unrecoverable(plan, width, charset);
+            if lines.is_empty() {
+                return cells(or_else(
+                    Vec::new(),
+                    "nothing was recorded as irreversible",
+                    width,
+                ));
+            }
+            lines
+        }
         Section::Risk => risk_lines(plan, width),
-        Section::Reboot => vec![fit(&format!("  {}", reboot(plan, assets)), width)],
-        Section::Verification => or_else(
+        Section::Reboot => vec![Cell::new(fit(
+            &format!("  {}", reboot(plan, assets)),
+            width,
+        ))],
+        Section::Verification => cells(or_else(
             items(plan, "verification_contracts")
                 .iter()
                 .map(|contract| fit(&contract_line(contract), width))
                 .collect(),
             "no verification contract is attached",
             width,
-        ),
-        Section::Approval => or_else(
+        )),
+        Section::Approval => cells(or_else(
             approvals(plan)
                 .into_iter()
                 .map(|line| fit(&line, width))
                 .collect(),
             "none required",
             width,
-        ),
+        )),
     }
+}
+
+/// What an action is expected to do, one proposed effect a line, each with its §8.1 confidence
+/// class as v0.6 spells it — `GUARANTEED`, `EXPECTED`, `POSSIBLE`, `UNKNOWN` (v0.7 §14.8).
+///
+/// `proposed` says what the line is: an expectation, not a fact. The class is read off the effect
+/// and never defaulted, so an effect whose record carries none shows none; where the effect knows
+/// its object's value now and the value proposed for it, both are shown, the proposed one marked.
+fn effect_lines(action: &Item, width: usize, charset: Charset) -> Vec<Cell> {
+    let mut lines = Vec::new();
+    for effect in items(action, "proposed_effects") {
+        let kind = text(&effect, "kind");
+        let mark = kind
+            .as_deref()
+            .map_or(" ", |kind| Symbol::for_effect(kind).glyph(charset));
+        let subject = text(&effect, "object").or_else(|| text(&effect, "explanation"));
+        let mut head = format!("        proposed  {mark}");
+        if let Some(kind) = &kind {
+            head.push_str(&format!(" {kind}"));
+        }
+        if let Some(subject) = &subject {
+            head.push_str(&format!(" {subject}"));
+        }
+        if let Some(values) = proposed_values(&effect) {
+            head.push_str(&format!("  {values}"));
+        }
+        let mut segments: Vec<(String, Token)> = vec![(head, Token::Foreground)];
+        if let Some(class) = text(&effect, "confidence") {
+            segments.push(("  ".to_owned(), Token::Foreground));
+            segments.push((class.to_uppercase(), role(&effect, "confidence", &class)));
+        }
+        lines.push(fit_cell(Cell::styled(segments), width));
+    }
+    lines
+}
+
+/// `0644 -> proposed 0600` where the effect knows both sides, `proposed 0600` where it knows only
+/// the proposed one (§8.2, §10.5); nothing where it knows no proposed value.
+fn proposed_values(effect: &Item) -> Option<String> {
+    let known = |value: &str, flag_name: &str| -> Option<String> {
+        let held = effect.field(value)?;
+        let stated = match effect.field(flag_name) {
+            Some(ono_value::Value::Bool(known)) => *known,
+            _ => !held.is_null(),
+        };
+        if !stated {
+            return None;
+        }
+        Some(ono_render::sanitise(
+            &ono_value::canonical_text(held).unwrap_or_else(|_| held.type_name().to_owned()),
+        ))
+    };
+    let proposed = known("proposed", "proposed_known")?;
+    Some(match known("before", "before_known") {
+        Some(before) => format!("{before} -> proposed {proposed}"),
+        None => format!("proposed {proposed}"),
+    })
 }
 
 /// `  nginx.service == running  (advisory)` — a contract and what a failure of it would mean.
@@ -361,7 +448,7 @@ fn action_line(action: &Item, charset: Charset) -> String {
 /// Two sources say it and both are read rather than derived — an exclusion the protection matrix
 /// marked irreversible, and an effect the provider declared irreversible. A subject named by both
 /// appears once, because a reader counting the list would otherwise read one loss as two.
-fn unrecoverable(plan: &RecordValue, width: usize, charset: Charset) -> Vec<String> {
+fn unrecoverable(plan: &RecordValue, width: usize, charset: Charset) -> Vec<Cell> {
     let mark = Symbol::Risk.glyph(charset);
     let mut seen: Vec<String> = Vec::new();
     for exclusion in items(plan, "coverage_exclusions") {
@@ -384,9 +471,18 @@ fn unrecoverable(plan: &RecordValue, width: usize, charset: Charset) -> Vec<Stri
             unique.push(subject);
         }
     }
-    let mut lines: Vec<String> = unique
+    let mut lines: Vec<Cell> = unique
         .into_iter()
-        .map(|subject| fit(&format!("  {mark} {subject}"), width))
+        .map(|subject| {
+            fit_cell(
+                Cell::styled([
+                    ("  ".to_owned(), Token::Foreground),
+                    (mark.to_owned(), Token::Risk),
+                    (format!(" {subject}"), Token::Foreground),
+                ]),
+                width,
+            )
+        })
         .collect();
     // §6.3 and §2.4: an effect whose kind or confidence nobody could establish has an unknown
     // reversibility, and §19.4 does not gate it as irreversible. It still belongs here unless a
@@ -401,8 +497,12 @@ fn unrecoverable(plan: &RecordValue, width: usize, charset: Charset) -> Vec<Stri
             continue;
         }
         if let Some(subject) = text(&effect, "object").or_else(|| text(&effect, "explanation")) {
-            lines.push(fit(
-                &format!("  {unknown} reversibility unknown: {subject}"),
+            lines.push(fit_cell(
+                Cell::styled([
+                    ("  ".to_owned(), Token::Foreground),
+                    (format!("{unknown} reversibility unknown"), Token::Unknown),
+                    (format!(": {subject}"), Token::Foreground),
+                ]),
                 width,
             ));
         }
@@ -422,9 +522,21 @@ fn domain_is_protected(plan: &RecordValue, domain: Option<&str>) -> bool {
 }
 
 /// §19.2's class and the findings that produced it, which §40.2 shows instead of "Are you sure?".
-fn risk_lines(plan: &RecordValue, width: usize) -> Vec<String> {
-    let class = text(plan, "risk").unwrap_or_else(|| "unknown".to_owned());
-    let mut lines = vec![fit(&format!("  {}", class.to_uppercase()), width)];
+///
+/// The class is the record's `risk`, upper-cased as v0.6 spells it and playing the role its
+/// contract gives it (v0.7 §14.6, ADR-1238). A plan that carries no class shows none: the section
+/// still answers, in words, that nothing was recorded (§10.5, v0.7 §1.5).
+fn risk_lines(plan: &RecordValue, width: usize) -> Vec<Cell> {
+    let Some(class) = text(plan, "risk") else {
+        return vec![Cell::new(fit("  no risk class was recorded", width))];
+    };
+    let mut lines = vec![fit_cell(
+        Cell::styled([
+            ("  ".to_owned(), Token::Foreground),
+            (class.to_uppercase(), role(plan, "risk", &class)),
+        ]),
+        width,
+    )];
     for finding in items(plan, "risk_findings") {
         // §40.2 shows the findings at the plan's own class rather than every rule that ran: a
         // gate that recites ten reasons teaches the operator to skip all ten.
@@ -434,7 +546,10 @@ fn risk_lines(plan: &RecordValue, width: usize) -> Vec<String> {
         let dimension = text(&finding, "dimension").unwrap_or_else(|| "unknown".to_owned());
         let reason =
             text(&finding, "reason").unwrap_or_else(|| "no reason was recorded".to_owned());
-        lines.push(fit(&format!("    {dimension} - {reason}"), width));
+        lines.push(Cell::new(fit(
+            &format!("    {dimension} - {reason}"),
+            width,
+        )));
     }
     lines
 }

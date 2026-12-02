@@ -121,6 +121,16 @@ held to the tree by `xtask/tests/presentation_evidence.rs`; ADR-1127 is its cano
 crosswalk and inventory, and ADR-1128 … ADR-1138 are the Phase A decisions the later issues build
 on. The workspace declares `0.7.0` while it is built (ADR-1138); nothing of it is released.
 
+**A process deviation in the tranche (review R-REV item 13, recorded 2026-12-01).** Commit
+`ea8c0342` (#236) changed what Ctrl-C does in `view` — from ignored to leaving with nothing picked
+and status 130 (`crates/ono-cli/src/view.rs`, `eval/native/result.rs`, `docs/contracts/commands/data.yaml`)
+— without an ADR in that commit, although AGENTS.md §7 and §8 put the decision beside the change;
+ADR-1216 (its part g row) recorded it only afterwards. The behaviour is the intended one and
+`crates/ono-cli/tests/view.rs::should_leave_the_view_on_ctrl_c_with_the_interrupt_status_and_no_pick`
+holds it. `docs/ACCEPTANCE.md` §4.13.11's "Ctrl-C, Ctrl-D and Ctrl-Z are unchanged" is about the
+line editor's keys at the prompt, which case 551 exercises; it makes no claim about `view`, the
+progress line or a live region.
+
 **v0.8 arrived on `main` the same day** as
 `docs/specs/ono_sendai_shell_spec_v0.8_deck_workspace_composition.md` — Deck Workspace Composition &
 Terminal Ownership, 2 897 lines. It adds a persistent Deck host that composes the views,
@@ -178,28 +188,14 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [t2-interaction-v070 | 2026-12-01] v0.7 issues #231 (prompt and context surface) and #232
-  (bounded completion and guidance), plus the `@N` expiry follow-up of #233 — branch
-  `implementation-v070-interaction`. Files: `crates/ono-editor/`, `crates/ono-cli/src/{repl,complete}.rs`,
-  `crates/ono-command/src/complete.rs`, `crates/ono-cli/src/spatial/complete.rs`,
-  `crates/ono-cli/src/temporal/session.rs`, cases 526–535, ADR-1199 … ADR-1210.
-- [r-rich-v070 | 2026-12-01] v0.7 issues #230 (rich TTY renderer), #234 (diagnostics), #235
-  (semantic state in results), #237 (KUANG/11 lenses) — branch `implementation-v070-rich`. Files:
-  `crates/ono-render/`, `crates/ono-cli/src/{sink,report,kuang_views}.rs`, the domain render crates,
-  cases 520–525, 542–547, 553–554, ADR-1171 … ADR-1190.
-
-- [t3-introspect-v070 | 2026-12-01] v0.7 issue #238 (presentation introspection and tracing) —
-  branch `implementation-v070-introspect`. Files: `crates/ono-core/src/trace.rs`,
-  `crates/ono-cli/src/{presentation,introspection,sink,terminal}.rs`, `crates/ono-render/src/table.rs`
-  (`Layout::budget`), cases 555–556, ADR-1266 … ADR-1271. Delivered on the branch; it awaits the merge.
-- [p-proof-v070 | 2026-12-01] v0.7 issue #239, the verification half: the §47 matrix rows still
-  open, tmux/screen/SSH (§46.3), hostile input across remote/plugin/agent text, and the §49/§50
-  scans — branch `implementation-v070-proof`. Files: `xtask/tests/{presentation_evidence,architecture}.rs`,
-  `crates/ono-cli/tests/{multiplexer_pty,presentation_pty,presentation,presentation_security}.rs`,
-  `crates/ono-testkit/src/screen.rs`, `crates/ono-cli/src/live.rs`, `docker/Dockerfile`, cases
-  557–558, ADR-1276 … ADR-1290. Delivered on the branch (ADR-1276 … ADR-1280); it awaits the
-  merge. Open for the rest of #239: §47 Unicode and Safety, §46.4, §50 Safety heuristics and §49
-  item 6 (the #235 branch), §4.13.15's performance boxes, and the release-delivery boxes.
+- [t4-proof-v070 | 2026-12-02] v0.7 issue #239 (the release proof: the verification of the tranche
+  against `docs/ACCEPTANCE.md` §4.13) — branch `implementation-v070-proof`. Everything else of the
+  tranche — #225–#238 and the review remediation of the interaction (#231–#233) and rich (#230,
+  #234–#237) work — is delivered and merged into `implementation`, and `implementation` is merged
+  into this branch with #239's verification half (ADR-1276 … ADR-1281: the §49/§50 scans,
+  tmux/screen/SSH, cases 557–558). Open for the rest of #239: §4.13.15's three performance boxes
+  and §4.13.17's release-delivery boxes (release note, migration, reference, documentation
+  examples, run record, independent reviews, `scripts/release-check.sh`).
 
 ## What is left, and why
 
@@ -307,6 +303,13 @@ gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
 
+**Found by #234 and #235 (2026-12-01, `implementation-v070-semantic`).**
+
+- **A census key named `help` or `target` would read as the reporter's own label.** The reporter
+  writes a refusal's census metadata as `key: value` lines and an error's `help`/`target` fields
+  with the same shape (ADR-1236); no census key uses either name today. Exit: `spec-check` refuses
+  those two names in `refusals.yaml` `explains`.
+
 **Found by #238 (2026-12-01, `implementation-v070-introspect`).**
 
 - **The core build warns about an unused macro.** `cargo build -p ono-cli --no-default-features`
@@ -324,6 +327,39 @@ gh issue list --label class-c    # the large ones, a tranche each
   many or large packages, is unmeasured. Exit: a measurement of `get plugin` over a large package
   in a release build, and the digest kept per artifact (or `sha2` optimised in the dev profile, as
   ADR-0927 does for Cranelift) if it shows.
+
+**Left open by the review remediation of #230, #236 and #237 (2026-12-01, `implementation-v070-rfix`).**
+The findings fixed there are in the commits and ADR-1244 … ADR-1254; these R-REV notes were not
+taken up, each for the reason given:
+
+- **The progress ticker holds its lock while it writes, and its owner waits for it.** `ProgressLine`
+  (`crates/ono-cli/src/progress.rs`) writes to standard error inside the state lock, so a terminal
+  stopped with XOFF stalls `report()`; `Drop` joins a ticker that sleeps up to 100 ms; and
+  `std::thread::spawn` panics where the thread cannot be made. Not reproduced as a user-visible
+  defect. Exit: the line drawn outside the lock, the ticker woken on close, `thread::Builder`.
+- **The progress line's width is the width at its start**, and a resize mid-apply leaves residue at
+  a narrower terminal. Exit: the width read per redraw, with a PTY resize during an apply.
+- **The rich overflow loop recomputes every column's natural width per dropped column**
+  (`Layout::kept_columns`), O(columns² × rows). Not measured. Exit: a benchmark, then the widths
+  computed once.
+- **A package lens's Esc, Ctrl-C and crash exits and its `--plain` mounting are untested** (cases 553
+  and 554 leave with `q`). Exit: PTY tests of the two host exits and a crashing package.
+- **`selected_table` guesses the cursor line from the line count** (`crates/ono-render/src/table.rs`).
+  Exit: the selected row's line returned by the layout.
+- **`Region` derives `Default`**, so ADR-1188's "only the profile hands it out" holds by convention.
+  Exit: a private constructor.
+- **A job ended by `kill %1` (143) counts as "failed" in the prompt** (`repl.rs`). Kept: a job a
+  signal ended did not succeed, and the prompt says so in the words ADR-1187 chose. Exit, if
+  wanted: a third word, `killed`, with an ADR.
+- **`cursor_control` is written three times with different meanings** in `progress_pty.rs`,
+  `live_render.rs` and `presentation_pty.rs`. Exit: one helper in `ono-testkit`, in its own `test:`
+  commit.
+- **`restore_after_child` resets DECCKM and DECKPAM even when the user set them before starting
+  `ono`.** ADR-1189 chose idempotent resets over tracking; documented there. Exit, if wanted: the
+  modes read at start-up kept and restored instead.
+- **Two PTY tests fail under this host's load and pass alone**: `files.rs::should_follow_appended_lines_when_tailing`
+  (a deadline in `ono_testkit::run`) and, before `deb4c2ef`, the dumb-terminal Ctrl-C test. Exit:
+  the tail test's deadline taken from `under_load`.
 
 **Left open by the review remediation of #226–#229 (2026-12-01, `implementation-v070-fix1`).**
 The F1-ARC and F1-SEC findings fixed there are in the commits and ADR-1163 … ADR-1170; what they
@@ -370,8 +406,9 @@ ADR-1226 … ADR-1235; what they did not close:
   `ono-cli/src/guidance.rs`), ignoring quotes: `echo 'a|b' | wh` reads the wrong stage. Exit: the
   lexer's stage boundary, as completion's `StageContext` uses.
 - **`prompt.path` reads an unknown word as `smart`** with no diagnostic, and the prompt is not
-  refitted on a resize until the next prompt (T-REV N4). Exit: the settings catalogue's enum, and a
-  redraw of the prompt on `Input::Resize` (ADR-1233 now redraws the frame).
+  refitted on a resize until the next prompt (T-REV N4). Exit: the settings catalogue's enum, and the
+  prompt refitted at the first frame after a resize (ADR-1290: a resize redraws a frame of more
+  than one row at once, a bare prompt at the next key).
 - **Guidance facts are computed on every Tab even with guidance off** (T-REV N6, `repl.rs`
   `Completer::complete`), and the provider-value cache is keyed by target, not by command. Bounded
   and correct; a cost only. Exit: compute facts only when the region is drawn.

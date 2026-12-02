@@ -2339,6 +2339,7 @@ dependencies = [
 name = "ono-temporal-render"
 version = "0.7.0"
 dependencies = [
+ "jiff",
  "ono-render",
  "ono-testkit",
  "ono-value",

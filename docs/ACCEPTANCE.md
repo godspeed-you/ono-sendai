@@ -3985,9 +3985,17 @@ Conventions this subsection relies on:
       #230) — `crates/ono-render/tests/rich_golden.rs::should_render_the_same_values_richer_at_a_capable_terminal`,
       case `520-rich-table-at-every-width`.
 - [x] **Width loss removes decoration before meaning.** Golden tests at 40, 59, 60, 79, 80, 120 and
-      200 columns show identity fields and safety-critical state kept while secondary columns go,
-      with very wide records switching to a vertical layout rather than horizontal scrolling
-      (§2 invariant 13, §15.2, §15.4, #230) — `crates/ono-render/tests/rich_golden.rs::should_drop_secondary_columns_before_identity`,
+      200 columns show identity fields, the column that stands for the object and safety-critical
+      state — a failure, a risk, an unknown — kept while secondary columns give way first; an
+      identity cut at all is cut in the middle, keeping the end that tells two objects apart, two
+      different objects are never drawn as one row, very wide records switch to a vertical layout
+      rather than horizontal scrolling, and the columns left out are named (§2 invariant 13, §15.2,
+      §15.4, #230; ADR-1246, ADR-1253, ADR-1254) —
+      `crates/ono-render/tests/rich_golden.rs::should_drop_secondary_columns_before_identity`,
+      `crates/ono-render/tests/rich_golden.rs::should_never_draw_two_different_objects_as_the_same_row`,
+      `crates/ono-render/tests/rich_golden.rs::should_cut_a_very_wide_identity_after_the_secondary_columns_and_keep_both_its_ends`,
+      `crates/ono-render/tests/rich_golden.rs::should_keep_a_failure_whole_at_every_width`,
+      `crates/ono-render/tests/rich_golden.rs::should_say_which_columns_the_rich_table_left_out`,
       case `520-rich-table-at-every-width`.
 - [x] **Truncation is always visible.** A shortened value carries the one truncation marker in
       every renderer and view, and no view clips silently (§15.3, #230) —
@@ -4009,8 +4017,10 @@ Conventions this subsection relies on:
       scrollback; the ordinary shell never enters the alternate screen (§2 invariant 8, §4.5, §36.10,
       #230) — `crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output`.
 - [x] **Resize never rewrites committed output.** A PTY resized while the prompt is shown and after
-      output has been committed keeps the committed lines intact and redraws a correct prompt; a
-      burst of resizes is coalesced (§9.6, §45.4, §46.2, #230) —
+      output has been committed keeps the committed lines intact — the cursor never goes above the
+      prompt's row — and the next prompt works; a burst of resizes is coalesced, redrawing nothing
+      while the prompt waits, and case 523 delivers it to `ono` at its prompt (§9.6, §45.4, §46.2,
+      #230) —
       `crates/ono-cli/tests/presentation_pty.rs::should_keep_committed_output_and_the_prompt_across_a_resize`,
       case `523-resize-keeps-scrollback`.
 - [x] **Height bounds every transient region.** At 10, 24 and 50 or more rows, no transient region
@@ -4187,52 +4197,60 @@ Conventions this subsection relies on:
 
 #### 4.13.9 Diagnostics (§26, §10.6; #234)
 
-- [ ] **Each diagnostic kind renders in rich, plain and no-colour output.** Golden tests cover
+- [x] **Each diagnostic kind renders in rich, plain and no-colour output.** Golden tests cover
       parse, type, provider and execution diagnostics with severity as text, stable code, message,
       span, causes, hints and related references wherever the diagnostic carries them (§7.8, §26.1,
-      §26.2, ADR-1135, #234) — crates/ono-cli/tests/diagnostics_golden.rs::should_render_every_diagnostic_kind_in_every_profile,
-      case 542-diagnostics-in-plain-and-rich.
-- [ ] **The caret lands under the span.** Caret alignment uses the shared display width over CJK
+      §26.2, ADR-1135, ADR-1236, #234) —
+      `crates/ono-cli/tests/diagnostics_golden.rs::should_render_every_diagnostic_kind_in_every_profile`,
+      case `542-diagnostics-in-plain-and-rich`.
+- [x] **The caret lands under the span.** Caret alignment uses the shared display width over CJK
       and combining-mark input, with a plain textual form (§10.6, §26.3, #234) —
-      crates/ono-cli/tests/diagnostics_golden.rs::should_place_the_caret_under_wide_and_combining_text,
-      case 543-caret-under-wide-text.
-- [ ] **Several diagnostics keep their order.** A fixture with several diagnostics renders them in
+      `crates/ono-cli/tests/diagnostics_golden.rs::should_place_the_caret_under_wide_and_combining_text`,
+      case `543-caret-under-wide-text`.
+- [x] **Several diagnostics keep their order.** A fixture with several diagnostics renders them in
       the order their producer defines (§26.5, #234) —
-      crates/ono-cli/tests/diagnostics_golden.rs::should_keep_the_order_of_several_diagnostics.
-- [ ] **Missing stays missing.** A diagnostic without a hint renders no hint text, and no field is
+      `crates/ono-cli/tests/diagnostics_golden.rs::should_keep_the_order_of_several_diagnostics`.
+- [x] **Missing stays missing.** A diagnostic without a hint renders no hint text, and no field is
       synthesised for symmetry (§26.2, §26.4, #234) —
-      crates/ono-cli/tests/diagnostics_golden.rs::should_render_no_hint_where_none_exists.
+      `crates/ono-cli/tests/diagnostics_golden.rs::should_render_no_hint_where_none_exists`.
 
 #### 4.13.10 Semantic state in rendered results (§14.5–§14.8, §23, §24.2, §25.2–§25.3; #235)
 
-- [ ] **Plans show risk and partial protection as words.** A sealed plan with moderate risk,
+- [x] **Plans show risk and partial protection as words.** A sealed plan with moderate risk,
       partial protection and an unknown boundary renders `RISK`, `PARTIALLY_PROTECTED` and the
       unknown boundary as text with their roles; a validated recovery asset is shown compactly
-      (§14.6, §23.3, §23.5, §47 Safety, #235) —
-      crates/ono-change-render/tests/presentation.rs::should_render_risk_and_partial_protection_as_words,
-      case 544-plan-risk-and-partial-protection.
-- [ ] **Proposed values carry their confidence class.** Proposed values render as proposed with
-      `GUARANTEED`, `EXPECTED`, `POSSIBLE` or `UNKNOWN` (§14.8, #235) —
-      crates/ono-change-render/tests/presentation.rs::should_mark_every_confidence_class,
-      case 545-proposed-values-carry-confidence.
-- [ ] **Historical values show their time.** A historical value that could pass for present state
-      shows its timestamp or context (§14.7, #235) —
-      crates/ono-temporal-render/tests/presentation.rs::should_show_the_time_of_a_historical_value,
-      case 546-historical-value-shows-its-time.
-- [ ] **A hypothesis never looks like evidence.** A causal hypothesis beside an evidenced edge keeps
-      its confidence and evidence label in text, in every profile (§25.3, #235) —
-      crates/ono-temporal-render/tests/presentation.rs::should_keep_a_hypothesis_apart_from_an_evidenced_edge,
-      case 547-causal-hypothesis-beside-evidence.
-- [ ] **Every label has a source field.** Removing the source field from a semantic object removes
+      (§14.6, §23.3, §23.5, §47 Safety, ADR-1238, #235) —
+      `crates/ono-change-render/tests/presentation.rs::should_render_risk_and_partial_protection_as_words`,
+      `crates/ono-change-render/tests/presentation.rs::should_show_a_validated_recovery_asset_compactly`,
+      case `544-plan-risk-and-partial-protection`.
+- [x] **Proposed values carry their confidence class.** Proposed values render as proposed with
+      `GUARANTEED`, `EXPECTED`, `POSSIBLE` or `UNKNOWN` (§14.8, ADR-1238, #235) —
+      `crates/ono-change-render/tests/presentation.rs::should_mark_every_confidence_class`,
+      case `545-proposed-values-carry-confidence`.
+- [x] **Historical values show their time.** A historical value that could pass for present state
+      shows its timestamp or context (§14.7, ADR-1239, #235) —
+      `crates/ono-temporal-render/tests/presentation.rs::should_show_the_time_of_a_historical_value`,
+      case `546-historical-value-shows-its-time`.
+- [x] **A hypothesis never looks like evidence.** A causal hypothesis beside an evidenced edge keeps
+      its confidence and evidence label in text, in every profile (§25.3, ADR-1239, #235) —
+      `crates/ono-temporal-render/tests/presentation.rs::should_keep_a_hypothesis_apart_from_an_evidenced_edge`,
+      case `547-causal-hypothesis-beside-evidence`.
+- [x] **Every label has a source field.** Removing the source field from a semantic object removes
       its label; no label is inferred from a verb, a name or a colour (§6.5, §23.1, §23.3, #235) —
-      crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone.
-- [ ] **Provenance, scope and relationships stay honest.** Provenance is collapsed but inspectable
+      `crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone`,
+      `crates/ono-temporal-render/tests/presentation.rs::should_drop_the_time_label_whose_field_is_gone`,
+      `crates/ono-spatial-render/tests/presentation.rs::should_draw_no_state_a_link_does_not_carry`.
+- [x] **Provenance, scope and relationships stay honest.** Provenance is collapsed but inspectable
       with a compact indicator where it affects trust; host or link scope appears where ambiguous;
       a relationship renders as a tree or edge list only where that is semantically valid (§14.5,
-      §24.2, §24.4, §25.2, #235) — crates/ono-render/tests/rich_golden.rs::should_keep_provenance_inspectable.
-- [ ] **Semantic state survives `--no-color`.** Every fixture of this subsection reads the same
-      meaning with colour off (§2 invariant 12, §29.1, #235) —
-      crates/ono-change-render/tests/presentation.rs::should_read_the_same_without_colour.
+      §24.2, §24.4, §25.2, ADR-1240, #235) —
+      `crates/ono-render/tests/rich_golden.rs::should_keep_provenance_inspectable`,
+      `crates/ono-render/tests/view_tree.rs::should_not_indent_a_value_without_hierarchy`.
+- [x] **Semantic state survives `--no-color`.** Every fixture of this subsection reads the same
+      meaning with colour off (§2 invariant 12, §29.1, ADR-1237, #235) —
+      `crates/ono-change-render/tests/presentation.rs::should_read_the_same_without_colour`,
+      `crates/ono-render/tests/styled_text.rs::should_read_the_same_words_without_colour`,
+      case `544-plan-risk-and-partial-protection`, case `547-causal-hypothesis-beside-evidence`.
 
 #### 4.13.11 Progress, jobs, live views and external programs (§18, §19, §41.3, §45.8; #236)
 
@@ -4254,9 +4272,15 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/live_render.rs::should_show_a_live_jobs_frames_on_fg_where_the_terminal_cannot_be_repainted`,
       case `549-watch-redirected-has-no-cursor-codes`.
 - [x] **Progress never invents a percentage.** Progress fixtures with and without a total show a
-      bounded transient line only where the operation exposes progress, no percentage without a
-      total, and a static form in reduced-motion mode (§7.9, §18.3, §29.3, #236) —
+      bounded transient line only where the operation exposes progress — the foreground operation
+      of an interactive session, never a background job's over the line being edited, never a
+      script's cursor motion — no percentage without a total, and a static form in reduced-motion
+      mode that writes a phase's start and end, however many steps (§4.3, §7.9, §18.2, §18.3,
+      §29.3, #236; ADR-1247, ADR-1248, ADR-1249) —
       `crates/ono-render/tests/view_tree.rs::should_count_progress_with_and_without_a_total_and_never_show_a_percentage`,
+      `crates/ono-cli/tests/progress_pty.rs::should_never_draw_a_background_jobs_progress_over_the_line_being_edited`,
+      `crates/ono-cli/tests/progress_pty.rs::should_draw_no_progress_and_move_no_cursor_for_a_script_at_a_terminal`,
+      `crates/ono-cli/tests/progress_pty.rs::should_write_a_bounded_number_of_static_lines_however_many_actions_there_are`,
       `crates/ono-cli/tests/progress_pty.rs`,
       case `550-progress-is-counted-never-a-percentage`.
 - [x] **Ctrl-C, Ctrl-D and Ctrl-Z are unchanged.** A PTY regression test shows their behaviour is
@@ -4264,9 +4288,15 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/handoff_pty.rs::should_keep_the_signal_keys_identical_in_every_profile`,
       case `551-ctrl-c-d-z-unchanged`.
 - [x] **A child that corrupts the terminal can be recovered.** Ono restores the terminal modes it
-      knows after a child returns, and a documented recovery command restores the rest (§45.8,
-      #236) — `crates/ono-cli/tests/handoff_pty.rs::should_restore_the_modes_a_child_left_behind_before_the_next_prompt`,
+      knows after a child returns — a program an `apply` runs included — and a documented recovery
+      command restores what it lists (the attributes, the screen, the cursor, the keys, mouse and
+      focus reporting, paste, autowrap, attributes, the character set, insert mode, reverse video
+      and the scroll region), names what it leaves to `reset(1)`, and fails rather than claim it
+      restored a terminal another process group holds (§45.8, #236; ADR-1250, ADR-1251) —
+      `crates/ono-cli/tests/handoff_pty.rs::should_restore_the_modes_a_child_left_behind_before_the_next_prompt`,
+      `crates/ono-cli/tests/progress_pty.rs::should_restore_the_modes_a_program_an_apply_ran_left_behind`,
       `crates/ono-cli/tests/handoff_pty.rs::should_recover_the_terminal_after_a_child_left_it_raw`,
+      `crates/ono-cli/tests/handoff_pty.rs::should_fail_set_terminal_sane_when_the_terminal_belongs_to_another_group`,
       `crates/ono-cli/tests/builtins.rs::should_restore_the_terminal_silently_where_there_is_no_terminal`,
       case `552-terminal-recovery-command`.
 - [x] **Jobs stay the shell's.** Exit codes, signals and job lifecycle are those of the shell core;
@@ -4283,8 +4313,13 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/kuang_views.rs::should_render_the_example_lens_in_every_profile`,
       case `553-plugin-lens-rich-plain-no-colour`.
 - [x] **Plugin strings are untrusted value text.** A plugin tree whose labels, keys and values
-      carry control sequences renders sanitised, headers included (§32.1, §35.2, #237) —
+      carry control sequences renders sanitised, headers included, and within the width at every
+      width down to twelve columns — a Tree's and a Graph's labels, keys and relations and a
+      timeline's instants are made inert before they are measured, and the fuzz target draws them
+      (§32.1, §35.2, #237; ADR-1252) —
       `crates/ono-cli/tests/kuang_views.rs::should_render_a_hostile_plugin_tree_sanitised`,
+      `crates/ono-render/tests/view_tree.rs::should_measure_a_tree_and_a_graph_after_making_their_labels_inert_at_a_narrow_width`,
+      `crates/ono-render/tests/view_tree.rs::should_align_a_timeline_whose_instant_is_hostile`,
       case `554-hostile-plugin-lens`.
 - [x] **No new plugin UI surface.** The KUANG/11 contract files gain no component, message or
       capability for v0.7, and any clarification is recorded by ADR (§35.3, §36.8, ADR-1130, #237)
@@ -4333,9 +4368,11 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set`.
 - [x] **§47 Color.** "none, 16, 256, truecolor where supported": one text at every depth (#228,
       #230) — `crates/ono-render/tests/rich_golden.rs`, case `501-no-color-keeps-the-layout`.
-- [ ] **§47 Unicode.** "ASCII, Latin accents, CJK, combining marks, emoji": one width function
-      across renderers, editor and carets (#228, #234) — crates/ono-render/tests/width.rs,
-      case `505-unicode-width-matrix`.
+- [x] **§47 Unicode.** "ASCII, Latin accents, CJK, combining marks, emoji": one width function
+      across renderers, editor and carets (#228, #234) — `crates/ono-render/tests/width.rs`,
+      `crates/ono-editor/tests/graphemes_and_paste.rs::should_place_the_caret_by_the_renderers_display_width`,
+      `crates/ono-cli/tests/diagnostics_golden.rs::should_place_the_caret_under_wide_and_combining_text`,
+      case `505-unicode-width-matrix`, case `543-caret-under-wide-text`.
 - [x] **§47 Context.** "local, remote, spatial, historical, proposed/change": prompt PTY tests with
       and without colour (#231) — `crates/ono-cli/tests/prompt_context.rs`,
       case `526-prompt-names-local-and-remote`, case `527-prompt-past-and-past-uncertain`.
@@ -4374,9 +4411,9 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_tmux`,
       case `506-bracketed-paste-is-not-enter`, case `523-resize-keeps-scrollback`,
       case `540-history-recall-and-search`, case `557-multiplexer-smoke`.
-- [ ] **§47 Safety.** "risk, partial protection, unknown effect, recovery asset": goldens from
-      semantic fixtures (#235) — crates/ono-change-render/tests/presentation.rs,
-      case 544-plan-risk-and-partial-protection.
+- [x] **§47 Safety.** "risk, partial protection, unknown effect, recovery asset": goldens from
+      semantic fixtures (#235) — `crates/ono-change-render/tests/presentation.rs`,
+      case `544-plan-risk-and-partial-protection`.
 - [x] **§47 Security.** "embedded CSI/OSC/control chars, hostile labels/filenames": fixtures in
       every profile — local names, a link's far side, a package's text, an agent's diagnostic — and
       the fuzz target, which the scheduled fuzzing tier runs with its persisted corpus (#229, #239)
@@ -4400,10 +4437,10 @@ Conventions this subsection relies on:
 - [x] **Slow providers cannot freeze input.** A completion provider slower than the hard budget
       leaves keystroke echo within budget (§30.3, #232) —
       `crates/ono-cli/tests/guidance_pty.rs::should_keep_typing_responsive_beside_a_slow_provider`.
-- [ ] **Large results stay within preview and memory bounds.** Rendering a huge result under the
+- [x] **Large results stay within preview and memory bounds.** Rendering a huge result under the
       preview limit allocates in proportion to the preview, not the result, and builds no terminal
-      string for rows it does not show (§30.4, #227, #239) —
-      crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview.
+      string for rows it does not show (§30.4, ADR-1241, #227, #239) —
+      `crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview`.
 - [ ] **Rich initialisation does not slow startup.** `shell.cold_start` with the capability record
       and the rich profile does not regress against the baseline (§30.5, #228, #239) —
       `cargo run -p xtask -- perf`, case `507-startup-is-not-slower`.
@@ -4477,14 +4514,14 @@ Conventions this subsection relies on:
 - [x] **§46.4 Place and remote.** "v0.4 place/remote boundaries are projected without inventing a
       second context record" (#231) — case `526-prompt-names-local-and-remote`,
       case `529-context-inspection-is-not-the-prompt`.
-- [ ] **§46.4 Historical state.** "v0.5 historical/gap/uncertainty state is textually
+- [x] **§46.4 Historical state.** "v0.5 historical/gap/uncertainty state is textually
       distinguishable when relevant" (#231, #235) — case `527-prompt-past-and-past-uncertain`,
-      case 546-historical-value-shows-its-time.
-- [ ] **§46.4 Proposed state.** "v0.6 proposed/protection/risk states are displayed only from
+      case `546-historical-value-shows-its-time`.
+- [x] **§46.4 Proposed state.** "v0.6 proposed/protection/risk states are displayed only from
       semantic facts" (#235) —
-      crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone.
-- [ ] **§46.4 Colour not required.** "color is not required to understand important state" (#230,
-      #235) — crates/ono-change-render/tests/presentation.rs::should_read_the_same_without_colour,
+      `crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone`.
+- [x] **§46.4 Colour not required.** "color is not required to understand important state" (#230,
+      #235) — `crates/ono-change-render/tests/presentation.rs::should_read_the_same_without_colour`,
       case `521-rich-output-in-no-colour-and-ascii`.
 - [x] **§46.5 HistoryEntry.** "implementation uses/evolves `HistoryEntry`, not `SessionEntry`"
       (#233) — `crates/ono-history/tests/history.rs::should_read_every_earlier_history_line_into_a_history_entry`.
@@ -4511,9 +4548,9 @@ Conventions this subsection relies on:
       `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`.
 - [x] **§46.7 Slow providers.** "slow provider-backed completion does not freeze input" (#232) —
       case `532-slow-completion-keeps-typing`.
-- [ ] **§46.7 Large results.** "large human results obey preview/width policies without excessive
+- [x] **§46.7 Large results.** "large human results obey preview/width policies without excessive
       allocation" (#227, #230) —
-      crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview.
+      `crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview`.
 - [x] **§46.7 Startup.** "rich TTY initialization does not materially regress startup" (#228) —
       case `507-startup-is-not-slower`.
 
@@ -4535,9 +4572,9 @@ Conventions this subsection relies on:
       commands, pipes in and out, an external program's bytes, exit statuses and stderr write the
       bytes `ono` 0.6.6 wrote for them under every terminal (ADR-1279, #239) —
       case `558-v07-scripts-unchanged`.
-- [ ] **§49 item 6.** "v0.4-v0.6 context, uncertainty and safety are visible without being
+- [x] **§49 item 6.** "v0.4-v0.6 context, uncertainty and safety are visible without being
       re-modeled" (#231, #235) — case `527-prompt-past-and-past-uncertain`,
-      case 544-plan-risk-and-partial-protection.
+      case `544-plan-risk-and-partial-protection`.
 - [x] **§49 item 7.** "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11
       lenses remain valid" (#230, #233, #236, #237, #239) — case `524-selection-is-unchanged`,
       case `536-result-reference-survives-the-next-command`, case `553-plugin-lens-rich-plain-no-colour`,
@@ -4572,7 +4609,8 @@ Conventions this subsection relies on:
       `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
 - [x] **§50 Second tree.** Rejected: "a new public render/widget tree beside the v0.2 constrained
       view tree" (#227, #237) —
-      `xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged`.
+      `xtask/tests/presentation_evidence.rs::should_find_no_second_view_tree_beside_the_host_one`,
+      `xtask/tests/presentation_evidence.rs::should_report_a_second_view_tree_in_a_mutated_copy`.
 - [x] **§50 Duplicated registries.** Rejected: "duplicated schema/command registries for
       presentation" (#226) —
       `xtask/tests/presentation_evidence.rs::should_find_no_presentation_table_outside_the_schema_contract`.
@@ -4618,8 +4656,8 @@ Conventions this subsection relies on:
       no mouse capture is enabled (§36.6, #232, #236, #239) —
       `crates/ono-cli/tests/presentation_pty.rs::should_enable_no_mouse_capture`,
       `xtask/tests/presentation_evidence.rs::should_spell_no_mouse_capture_in_the_shipped_sources`.
-- [ ] **§50 Safety heuristics.** Rejected: "safety state inferred from presentation heuristics"
-      (#235) — crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone.
+- [x] **§50 Safety heuristics.** Rejected: "safety state inferred from presentation heuristics"
+      (#235) — `crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone`.
 - [x] **§50 Script quality.** Rejected: "sacrificing redirected/script output quality for
       interactive cosmetics" (#227, #239) — case `558-v07-scripts-unchanged`,
       case `517-redirected-output-is-ansi-clean`.

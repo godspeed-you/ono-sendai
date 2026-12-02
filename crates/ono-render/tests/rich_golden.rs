@@ -248,8 +248,9 @@ fn should_render_the_same_values_richer_at_a_capable_terminal() {
             "   3647  claude-desktop    3.21 GiB",
             "2573964  rustc           815.50 MiB",
             "1719281  postgres        651.30 MiB",
+            "hidden at this width: cpu",
         ],
-        "§38.2 at 58 columns"
+        "§38.2 at 58 columns, and the column left out named (ADR-1254)"
     );
     // The plain renderer, given the same values and the same width, keeps every field: rich is
     // the richer projection of the same values, not another command (§1.3).
@@ -304,6 +305,12 @@ fn should_drop_secondary_columns_before_identity() {
             let text = lines.join("\n");
             // Identity and safety state are never removed before decoration: every id, every
             // risk and every protection state is on screen, whole, at every width.
+            for id in ["1", "2", "3"] {
+                assert!(
+                    text.split_whitespace().any(|word| word == id),
+                    "{width}x{height}: the id `{id}` was dropped:\n{text}"
+                );
+            }
             for kept in [
                 "LOW",
                 "HIGH",
@@ -350,27 +357,29 @@ fn should_drop_secondary_columns_before_identity() {
     for width in [79, 60] {
         assert_eq!(
             headers(&golden(width)),
-            ["ID", "ACTION", "RISK", "PROTECTION"].map(str::to_owned),
-            "{width} columns: the compact field set is four — identity, safety state, and the \
-             label's best-ranked field"
+            ["ID", "STATUS", "RISK", "PROTECTION"].map(str::to_owned),
+            "{width} columns: the compact field set is four — identity and safety state, the \
+             failed status among it (ADR-1253)"
         );
     }
-    // The full tier at 80: the plain columns go for width, and the label's path is cut, marked,
-    // rather than dropped.
+    // The full tier at 80: the plain columns go for width, the failed status stays whole
+    // (ADR-1253), and the label's path is cut — in the middle, marked, keeping the file name that
+    // ends it — rather than dropped (ADR-1246).
     assert_eq!(
         golden(80),
         [
-            "ID  ACTION   TARGET                                 RISK     PROTECTION",
-            " 1  restart  /etc/nginx/nginx.conf                  LOW      PROTECTED",
-            " 2  restart  /var/lib/postgresql/16/main/postgr...  HIGH     PARTIALLY_PROTECTED",
-            " 3  restart  /srv/www                               UNKNOWN  UNPROTECTED",
+            "ID  ACTION   TARGET                         STATUS  RISK     PROTECTION",
+            " 1  restart  /etc/nginx/nginx.conf          ok      LOW      PROTECTED",
+            " 2  restart  /var/lib/post...sql.auto.conf  failed  HIGH     PARTIALLY_PROTECTED",
+            " 3  restart  /srv/www                       ok      UNKNOWN  UNPROTECTED",
+            "hidden at this width: owner, note",
         ]
     );
     for width in [59, 40] {
         assert_eq!(
             headers(&golden(width)),
-            ["ID", "RISK", "PROTECTION"].map(str::to_owned),
-            "{width} columns: identity and safety state, nothing else"
+            ["ID", "STATUS", "RISK", "PROTECTION"].map(str::to_owned),
+            "{width} columns: identity and safety state, the failed status among it, nothing else"
         );
     }
     // A record whose protected fields alone do not fit stacks rather than scrolls.
@@ -399,9 +408,86 @@ fn should_drop_secondary_columns_before_identity() {
             "risk       LOW",
             "protection",
             "  PARTIALLY_PROTECTED",
+            "hidden at this width:",
+            "action, target, owner,",
+            "note, status",
         ]
         .map(str::to_owned),
-        "stacked, every field on its own line, a wide value below its label and never cut"
+        "stacked, every field on its own line, a wide value below its label and never cut, and \
+         the fields left out named (ADR-1254)"
+    );
+}
+
+#[test]
+fn should_keep_a_failure_whole_at_every_width() {
+    // §2 invariant 13 keeps "safety-critical state"; §44.2 reserves emphasis for an error. R-REV
+    // item 9: a `status` field whose `failed` value plays `ui.danger` was an ordinary column, and
+    // at 80 columns the golden dropped STATUS while it cut TARGET. A column holding a value that
+    // plays the danger, warning, risk or unknown role ranks with safety state: never dropped,
+    // never cut (ADR-1253).
+    let values = steps();
+    for width in WIDTHS {
+        let lines = read(&values, &[], &rich_profile(width));
+        let failed = lines
+            .iter()
+            .filter(|line| line.split_whitespace().any(|word| word == "failed"))
+            .count();
+        assert_eq!(failed, 1, "{width}: the failure is shown, whole: {lines:?}");
+    }
+}
+
+#[test]
+fn should_say_which_columns_the_rich_table_left_out() {
+    // §15.5's spirit for columns, R-REV item 8: the width tier and the overflow drop columns, and
+    // nothing on screen said so. The table ends with one quiet line naming them by field name;
+    // where nothing was left out there is no such line (§44.5).
+    let values = steps();
+    let wide = read(&values, &[], &rich_profile(200));
+    assert_eq!(
+        wide.len(),
+        values.len() + 1,
+        "nothing hidden, no line: {wide:?}"
+    );
+    let standard = read(&values, &[], &rich_profile(80));
+    assert_eq!(
+        standard.last().map(String::as_str),
+        Some("hidden at this width: owner, note"),
+        "{standard:?}"
+    );
+    let compact = read(&values, &[], &rich_profile(79));
+    assert_eq!(
+        compact.last().map(String::as_str),
+        Some("hidden at this width: action, target, owner, note"),
+        "{compact:?}"
+    );
+    // The line is painted as metadata, never as a value.
+    let painted = shown(&values, &[], &rich_profile(80));
+    assert!(
+        painted.last().is_some_and(|line| line.contains("\u{1b}[2")),
+        "dim: {painted:?}"
+    );
+}
+
+#[test]
+fn should_label_a_record_by_its_field_names() {
+    // R-REV item 8: a single row became a record labelled by its headers lowercased, so a
+    // camelCase name lost its case and a package's `ID` and `Id` columns read the same. A record
+    // is labelled by the field's name — a package column's own name (ADR-1254).
+    let table = ono_render::Table::new(vec![
+        ono_render::Column::new("ID"),
+        ono_render::Column::new("Id"),
+        ono_render::Column::new("lastSeen"),
+    ])
+    .with_row(vec![
+        ono_render::Cell::new("1"),
+        ono_render::Cell::new("2"),
+        ono_render::Cell::new("now"),
+    ]);
+    let lines = Layout::new(80).rich(false, Density::Normal).render(&table);
+    assert_eq!(
+        lines,
+        ["ID       1", "Id       2", "lastSeen now"],
+        "{lines:?}"
     );
 }
 
@@ -416,11 +502,20 @@ fn should_mark_every_truncated_value() {
     for width in WIDTHS {
         for line in read(&values, &[], &rich_profile(width)) {
             for word in line.split_whitespace() {
-                let whole = long.starts_with(word) && word.len() < long.len();
-                assert!(
-                    !whole || word.ends_with("..."),
-                    "{width}: `{word}` is a cut path without the marker"
-                );
+                // A piece of the path shown without the marker reads as a whole, shorter path;
+                // with it, the piece before the marker begins the path and the piece after it
+                // ends it (ADR-1246 cuts an identity or label field in the middle).
+                let bare = word != long && (long.starts_with(word) || long.ends_with(word));
+                assert!(!bare, "{width}: `{word}` is a cut path without the marker");
+                if let Some((head, tail)) = word
+                    .split_once("...")
+                    .filter(|(head, _)| head.starts_with('/'))
+                {
+                    assert!(
+                        long.starts_with(head) && long.ends_with(tail),
+                        "{width}: `{word}` is not a marked cut of the path"
+                    );
+                }
             }
         }
     }
@@ -645,6 +740,44 @@ fn should_keep_every_meaning_without_colour_or_unicode() {
             severity: ono_render::Severity::Warning,
             text: "degraded".to_owned(),
         },
+        // The four views the review found left out (R-REV note): a tree with an inferred
+        // relation, a graph, tabs with the active one, and a key-value record with a failure.
+        Node::Tree(
+            TreeNode::new("nginx").with_child(
+                TreeNode::new("worker")
+                    .relation("spawned")
+                    .confidence(ono_render::Confidence::Inferred),
+            ),
+        ),
+        Node::Graph(vec![
+            TreeNode::new("web").with_child(TreeNode::new("db").relation("connects")),
+        ]),
+        Node::Tabs {
+            titles: vec!["summary".to_owned(), "events".to_owned()],
+            active: 1,
+            body: Box::new(Node::text(["the events tab"])),
+        },
+        Node::KeyValue(vec![(
+            "state".to_owned(),
+            ono_render::Cell::new("failed").with_token(Token::Danger),
+        )]),
+        // And the rest of the host view tree, so "every rich view" is every view.
+        Node::CommandPalette {
+            query: "re".to_owned(),
+            entries: vec!["restart".to_owned(), "reload".to_owned()],
+            selected: Some(1),
+        },
+        Node::LogStream(vec![
+            ono_render::Cell::new("disk full").with_token(Token::Danger),
+        ]),
+        Node::Progress {
+            label: "Applying".to_owned(),
+            done: 1,
+            total: Some(3),
+            elapsed: None,
+        },
+        Node::Split(vec![Node::text(["left pane"]), Node::text(["right pane"])]),
+        Node::StatusLine(ono_render::Cell::new("2 of 9")),
     ];
     let drawn = layout.render_nodes_styled(&nodes, &theme, Presentation::Plain);
     for line in lines.iter().chain(drawn.iter()) {
@@ -662,6 +795,18 @@ fn should_keep_every_meaning_without_colour_or_unicode() {
         "> > postgres",
         "12:00 * started",
         "warning: degraded",
+        "+~~ spawned -> worker",
+        "+-- connects -> db",
+        "summary  [events]",
+        "the events tab",
+        "state !! failed",
+        "filter: re",
+        "> reload",
+        "!! disk full",
+        "Applying  1/3",
+        "left pane",
+        "right pane",
+        "2 of 9",
     ] {
         assert!(drawn.contains(meaning), "`{meaning}` is lost:\n{drawn}");
     }
@@ -727,10 +872,12 @@ fn should_emphasise_only_what_section_44_reserves_emphasis_for() {
 }
 
 #[test]
-fn should_cut_a_very_wide_value_at_half_the_terminal_rather_than_drop_every_column() {
+fn should_cut_a_very_wide_identity_after_the_secondary_columns_and_keep_both_its_ends() {
     // §15.4: a very wide value gets column reduction or a vertical layout, never horizontal
-    // scrolling. A mount table whose identity is one 110-cell path keeps its other columns at
-    // 120 columns: the path is cut — marked — at no less than half the terminal (ADR-1171).
+    // scrolling. §2 invariant 13: secondary columns give way before identity is obscured. A
+    // mount table whose identity is one 110-cell path keeps its other columns at 120 columns:
+    // they are cut first, never below their header, and only then the path — in the middle,
+    // marked, so its beginning and the end that tells two mounts apart both stay (ADR-1246).
     let schema = Arc::new(
         Schema::builder(SchemaId::new("ono.test.mount", 1), "Mount")
             .field(FieldDef::new("target", FieldType::Path).required())
@@ -766,10 +913,12 @@ fn should_cut_a_very_wide_value_at_half_the_terminal_rather_than_drop_every_colu
         "{lines:?}"
     );
     let cut = lines[2].split_whitespace().next().expect("the path");
+    let (head, tail) = cut.split_once("...").expect("the path is cut, marked");
     assert!(
-        cut.ends_with("...") && display_width(cut) >= 60,
-        "{lines:?}"
+        long.starts_with(head) && long.ends_with(tail) && !tail.is_empty(),
+        "the path keeps its beginning and its end: {lines:?}"
     );
+    assert!(display_width(cut) >= 60, "{lines:?}");
     assert!(lines.iter().all(|line| display_width(line) <= 120));
 
     // The same for a very wide value that is not identity: a long file name keeps the other
@@ -807,5 +956,322 @@ fn should_cut_a_very_wide_value_at_half_the_terminal_rather_than_drop_every_colu
     assert!(
         lines.iter().all(|line| display_width(line) <= 60),
         "{lines:?}"
+    );
+}
+
+/// A file as `ono.file/1` shows one: identified by device and inode, neither shown, and labelled
+/// by its path, which is not shown either — the name column is what tells two files apart.
+fn listed_file(inode: i128, name: &str) -> Value {
+    let schema = Arc::new(
+        Schema::builder(SchemaId::new("ono.test.listed-file", 1), "File")
+            .field(FieldDef::new("device", FieldType::Int).required())
+            .field(FieldDef::new("inode", FieldType::Int).required())
+            .field(FieldDef::new("path", FieldType::Path).required())
+            .field(FieldDef::new("name", FieldType::String).required())
+            .field(FieldDef::new("kind", FieldType::String).required())
+            .field(FieldDef::new("size", FieldType::ByteSize).required())
+            .field(FieldDef::new("modified", FieldType::String).required())
+            .field(FieldDef::new("owner", FieldType::String).required())
+            .identity(["device", "inode"])
+            .default_view(["name", "kind", "size", "modified", "owner"])
+            .label(["{path}"])
+            .build()
+            .expect("a valid schema"),
+    );
+    let builder = RecordValue::builder(
+        Arc::clone(&schema),
+        Provenance::local("test", schema.id().clone()),
+    )
+    .set("device", Value::Int(2049))
+    .expect("device")
+    .set("inode", Value::Int(inode))
+    .expect("inode")
+    .set(
+        "path",
+        Value::Path(std::path::PathBuf::from(format!("/srv/{name}")).into()),
+    )
+    .expect("path")
+    .set("name", Value::string(name))
+    .expect("name")
+    .set("kind", Value::string("file"))
+    .expect("kind")
+    .set("size", Value::ByteSize(ByteSize::from_bytes(0)))
+    .expect("size")
+    .set("modified", Value::string("2026-12-01 10:00:00 +00:00"))
+    .expect("modified")
+    .set("owner", Value::string("william"))
+    .expect("owner");
+    Value::Record(Arc::new(builder.build()))
+}
+
+#[test]
+fn should_never_draw_two_different_objects_as_the_same_row() {
+    // §2 invariant 13 and §15.3: R-REV B1. Two files whose long names share a prefix read
+    // `very-long-shared-prefix-very...  file  0 B  <modified>  william` character for character
+    // at 60, 80 and 120 columns, the name cut while MODIFIED and OWNER stayed whole. The name
+    // column stands for the object where its identity is not shown, so it outlasts the secondary
+    // columns, and a cut keeps the end that tells the two apart (ADR-1246).
+    let prefix = "very-long-shared-prefix-".repeat(3);
+    let alpha = format!("{prefix}alpha");
+    let omega = format!("{prefix}omega");
+    let values = vec![listed_file(1, &alpha), listed_file(2, &omega)];
+    for width in WIDTHS {
+        let lines = read(&values, &[], &rich_profile(width));
+        assert!(
+            lines.iter().all(|line| display_width(line) <= width),
+            "{width}: {lines:?}"
+        );
+        let text = lines.join("\n");
+        for end in ["alpha", "omega"] {
+            assert!(
+                text.contains(end),
+                "{width}: the end that tells the files apart is gone:\n{text}"
+            );
+        }
+        assert!(lines[0].starts_with("NAME"), "{width}: a table:\n{text}");
+        assert_ne!(
+            lines[1], lines[2],
+            "{width}: two rows read the same:\n{text}"
+        );
+    }
+    // At 120 columns the names fit beside the other columns whole: nothing is cut at all.
+    let wide = read(&values, &[], &rich_profile(120)).join("\n");
+    assert!(
+        wide.contains(&alpha) && wide.contains(&omega),
+        "the names are whole at 120 columns:\n{wide}"
+    );
+    // At 80 the secondary columns give way first — MODIFIED down to its header — and only then
+    // the name, in the middle, keeping the end that tells the two apart.
+    let standard = read(&values, &[], &rich_profile(80));
+    for (row, end) in standard[1..].iter().zip(["alpha", "omega"]) {
+        let name = row.split_whitespace().next().expect("a name");
+        assert!(
+            name.starts_with("very-long-shared-prefix")
+                && name.contains("...")
+                && name.ends_with(end),
+            "the name keeps both ends at 80 columns: {standard:?}"
+        );
+        assert!(
+            row.contains(" 2026-... "),
+            "MODIFIED gave way to its header's width before the name was cut: {standard:?}"
+        );
+    }
+
+    // Two names that differ only in the middle cannot both be cut and still differ: where every
+    // cut would draw the two the same, the records stack and the name is shown whole, wrapped.
+    let middle_a = format!("{prefix}alpha-{prefix}");
+    let middle_b = format!("{prefix}omega-{prefix}");
+    let values = vec![listed_file(1, &middle_a), listed_file(2, &middle_b)];
+    for width in [40, 59, 60, 79, 80] {
+        let lines = read(&values, &[], &rich_profile(width));
+        assert!(
+            lines.iter().all(|line| display_width(line) <= width),
+            "{width}: {lines:?}"
+        );
+        let joined: String = lines.iter().map(|line| line.trim()).collect();
+        for end in ["alpha", "omega"] {
+            assert!(
+                joined.contains(end),
+                "{width}: the part that tells the files apart is gone:\n{}",
+                lines.join("\n")
+            );
+        }
+    }
+}
+
+/// The §38.1 process from `link`, as `adapter` decoded it where one did.
+fn process_from(pid: i128, name: &str, link: Option<&str>, adapter: Option<&str>) -> Value {
+    let schema = process_schema();
+    let mut provenance = match link {
+        Some(host) => Provenance::remote("test", host, schema.id().clone()),
+        None => Provenance::local("test", schema.id().clone()),
+    };
+    if let Some(adapter) = adapter {
+        provenance = provenance.adapted_by(
+            ono_value::AdapterTrace::new(adapter, "1.0.0", std::path::Path::new("/usr/bin/ss"))
+                .decoded_by("lines", "version-constrained"),
+        );
+    }
+    let builder = RecordValue::builder(Arc::clone(&schema), provenance)
+        .set("pid", Value::Int(pid))
+        .expect("pid")
+        .set("name", Value::string(name))
+        .expect("name");
+    Value::Record(Arc::new(builder.build()))
+}
+
+fn drawn_for(values: &[Value], presentation: Presentation) -> Vec<String> {
+    let descriptor = PresentationDescriptor::compile(values, &Request::new());
+    Layout::new(100).render_described_styled(
+        &Renderer::in_zone(TimeZone::UTC),
+        values,
+        &descriptor,
+        &Theme::default(),
+        presentation,
+    )
+}
+
+#[test]
+fn should_keep_provenance_inspectable() {
+    // §14.5: provenance stays collapsed — no column of it — and is inspectable through `inspect`.
+    // Where it matters for trust, one compact line says so, at a terminal a person reads only.
+    let local = vec![
+        process_from(1, "nginx", None, None),
+        process_from(2, "postgres", None, None),
+    ];
+    for presentation in [Presentation::Terminal, Presentation::Plain] {
+        let lines = drawn_for(&local, presentation);
+        assert!(
+            !lines
+                .iter()
+                .any(|line| strip(line).starts_with("provenance:")),
+            "routine local values carry no provenance line (§44.2): {lines:#?}"
+        );
+    }
+
+    // §24.4: rows from two links cannot be told apart by their cells, so the scope is named.
+    let mixed = vec![
+        process_from(1, "nginx", None, None),
+        process_from(1, "nginx", Some("web01"), None),
+    ];
+    let lines = drawn_for(&mixed, Presentation::Plain);
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("provenance: from 2 links (local, web01); see `inspect`"),
+        "{lines:#?}"
+    );
+    let rich = drawn_for(&mixed, Presentation::Terminal);
+    assert_eq!(
+        strip(rich.last().expect("a line")),
+        "provenance: from 2 links (local, web01); see `inspect`"
+    );
+
+    // v0.3: values an adapter read off a program's text are as good as that program's text.
+    let adapted = vec![process_from(1, "nginx", None, Some("ono.adapter.ss"))];
+    let lines = drawn_for(&adapted, Presentation::Plain);
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(
+            "provenance: adapted from /usr/bin/ss by ono.adapter.ss (lines, version-constrained); \
+             see `inspect`"
+        ),
+        "{lines:#?}"
+    );
+
+    // A pipe and a file get the rows and nothing about them (§6.6, ADR-1159).
+    for presentation in [Presentation::Pipe, Presentation::Redirect] {
+        let lines = drawn_for(&mixed, presentation);
+        assert!(
+            !lines.iter().any(|line| line.starts_with("provenance:")),
+            "{presentation:?}: {lines:#?}"
+        );
+    }
+
+    // The line is derived from the provenance and nothing else: the same rows from one link say
+    // nothing.
+    let one = vec![
+        process_from(1, "nginx", Some("web01"), None),
+        process_from(2, "postgres", Some("web01"), None),
+    ];
+    assert!(
+        !drawn_for(&one, Presentation::Plain)
+            .iter()
+            .any(|line| line.starts_with("provenance:"))
+    );
+}
+
+/// Counts the bytes this thread allocates while [`allocated_by`] runs its closure.
+struct Counting;
+
+thread_local! {
+    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// SAFETY: every call is forwarded to the system allocator unchanged; the counter only reads the
+// requested size, through thread-locals that are const-initialised and so never allocate.
+#[allow(
+    unsafe_code,
+    reason = "a global allocator is the one way to count allocations; test-only (ADR-1241)"
+)]
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        let _ = COUNTING.try_with(|counting| {
+            if counting.get() {
+                let _ = BYTES.try_with(|bytes| bytes.set(bytes.get() + layout.size()));
+            }
+        });
+        // SAFETY: the caller's contract is passed through unchanged.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: the pointer came from `System.alloc` above with this layout.
+        unsafe { std::alloc::System.dealloc(pointer, layout) }
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
+        let _ = COUNTING.try_with(|counting| {
+            if counting.get() {
+                let _ = BYTES.try_with(|bytes| bytes.set(bytes.get() + size));
+            }
+        });
+        // SAFETY: the caller's contract is passed through unchanged.
+        unsafe { std::alloc::System.realloc(pointer, layout, size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// The bytes this thread allocated while `work` ran.
+fn allocated_by(work: impl FnOnce()) -> usize {
+    BYTES.with(|bytes| bytes.set(0));
+    COUNTING.with(|counting| counting.set(true));
+    work();
+    COUNTING.with(|counting| counting.set(false));
+    BYTES.with(std::cell::Cell::get)
+}
+
+#[test]
+fn should_allocate_in_proportion_to_the_preview() {
+    // v0.7 §30.4, §46.7: a huge result under the preview limit is drawn without building cells or
+    // terminal strings for the rows the preview does not show.
+    let rendered = |count: i128| -> (usize, Vec<String>) {
+        let values: Vec<Value> = (0..count)
+            .map(|pid| process(pid, "worker", 1.5, 4_096))
+            .collect();
+        let descriptor = PresentationDescriptor::compile(&values, &Request::new());
+        let mut lines = Vec::new();
+        let bytes = allocated_by(|| {
+            lines = Layout::new(100)
+                .rich(true, Density::Normal)
+                .max_rows(50)
+                .render_described_styled(
+                    &Renderer::in_zone(TimeZone::UTC),
+                    &values,
+                    &descriptor,
+                    &Theme::default(),
+                    Presentation::Terminal,
+                );
+        });
+        (bytes, lines)
+    };
+    let (small, small_lines) = rendered(1_000);
+    let (huge, huge_lines) = rendered(100_000);
+    println!("preview of 50: {small} bytes for 1 000 values, {huge} bytes for 100 000 values");
+    assert_eq!(
+        huge_lines.len(),
+        small_lines.len(),
+        "the same preview is drawn"
+    );
+    assert!(
+        strip(huge_lines.last().expect("a note")).starts_with("showing 50 of 100000 values"),
+        "the note still counts every value: {huge_lines:#?}"
+    );
+    assert!(
+        huge < small * 2,
+        "rendering a hundred times the values under the same preview allocates {huge} bytes \
+         against {small}: allocation must follow the preview, not the result"
     );
 }

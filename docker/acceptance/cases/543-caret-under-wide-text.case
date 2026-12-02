@@ -1,0 +1,23 @@
+# Issue #234, v0.7 §10.6, §26.3, §20.3, §47 "Unicode": the caret under a parse error starts after
+# the display cells of what precedes it and covers the cells of what the span covers — a CJK
+# character is two cells, a decomposed accent none — with the renderers' one display width, in a
+# plain textual form (ADR-1143, ADR-1236).
+case: the caret lands under the span after CJK and combining text
+timeout: 60
+run: |
+  export LANG=C.UTF-8
+  export NO_COLOR=1
+  src=$(printf 'echo "日本e\xcc\x81" | where 語 >')
+  ono --no-config -c "$src" > /tmp/out.txt 2>&1
+  # The echoed line, then the caret: 2 cells of indent, 21 cells before `語`, and `語`'s 2 cells.
+  want=$(printf '%23s^^' '')
+  grep -qxF "  $src" /tmp/out.txt && echo "PROVED line-echoed" || echo "FAILED line-echoed"
+  grep -qxF "$want" /tmp/out.txt && echo "PROVED caret-under-the-wide-character" || { echo "FAILED caret-under-the-wide-character"; cat /tmp/out.txt; }
+  ono --no-config -c 'echo 1 | where 日本 >' > /tmp/out2.txt 2>&1
+  want=$(printf '%17s^^' '')
+  head -3 /tmp/out2.txt | grep -qxF "$want" && echo "PROVED run-covers-one-character" || { echo "FAILED run-covers-one-character"; cat /tmp/out2.txt; }
+exit: 0
+stdout-contains: PROVED line-echoed
+stdout-contains: PROVED caret-under-the-wide-character
+stdout-contains: PROVED run-covers-one-character
+stdout-not-contains: FAILED

@@ -1,0 +1,45 @@
+# Issue #235, v0.7 §14.8, §46.4, §47 "Safety": a plan's proposed effects are drawn as proposed,
+# each with the v0.6 §8.1 confidence class its record carries — GUARANTEED, EXPECTED, POSSIBLE or
+# UNKNOWN — in words at a colour terminal, without colour and in a file. The class is read off the
+# effect, never defaulted, and its colour is the role `proposed-effect.v1.yaml` gives it (ADR-1238).
+# The fixture is a typed plan read with `from json`; terminal runs under script(1), TERM stated.
+case: proposed effects carry their confidence class in every profile
+timeout: 120
+run: |
+  export LANG=C.UTF-8
+  unset NO_COLOR
+  scripted() { script -qfec "$1" /tmp/t.ts > /dev/null 2>&1; tr -d '\r' < /tmp/t.ts | sed -e '1{/^S[ck]ript /d}' -e '${/^S[ck]ript /d}'; }
+  sgr() { sed 's/\x1b\[[0-9;]*m//g'; }
+  cat > /tmp/plan.json <<'JSON'
+  {"$record":{"schema":"ono.change-plan/1","fields":{"id":"91ab5c0d9e4b7a63","revision":1,"state":"sealed","intent":"restart service nginx","risk":"moderate","protection_level":"partially-protected","targets":[{"label":"service nginx"}],"impact_summary":{"direct_targets":1,"dependents":4,"boundaries":1,"complete":true},"actions":[{"$record":{"schema":"ono.plan-action/1","fields":{"id":"a1","ordinal":1,"role":"apply","summary":"restart nginx.service","status":"pending","proposed_effects":[{"$record":{"schema":"ono.proposed-effect/1","fields":{"id":"e1","action_id":"a1","object":"nginx.service","domain":"process-runtime","kind":"interrupt","confidence":"guaranteed","evidence":[],"explanation":"a restart stops the service"}}},{"$record":{"schema":"ono.proposed-effect/1","fields":{"id":"e2","action_id":"a1","object":"client sessions","domain":"network-runtime","kind":"interrupt","confidence":"expected","evidence":[],"explanation":"open connections are dropped"}}},{"$record":{"schema":"ono.proposed-effect/1","fields":{"id":"e3","action_id":"a1","object":"worker cache","domain":"process-runtime","kind":"remove","confidence":"possible","evidence":[],"explanation":"workers may drop their cache"}}},{"$record":{"schema":"ono.proposed-effect/1","fields":{"id":"e4","action_id":"a1","object":"upstream retries","domain":"external-side-effect","kind":"unknown","confidence":"unknown","evidence":[],"explanation":"what clients do is not known"}}}]}}}]}}}
+  JSON
+  sed -i 's/^  //' /tmp/plan.json
+  printf '%s\n' "cat /tmp/plan.json | from json" > /tmp/show.ono
+  ono --no-config /tmp/show.ono > /tmp/plain.txt 2>&1
+  TERM=xterm-256color scripted "ono --no-config /tmp/show.ono" > /tmp/rich.txt
+  TERM=xterm-256color NO_COLOR=1 scripted "ono --no-config /tmp/show.ono" > /tmp/nocolour.txt
+  for profile in plain nocolour rich; do
+    text=$(sgr < /tmp/$profile.txt)
+    printf '%s\n' "$text" | grep -qE '^ +proposed +! interrupt nginx.service +GUARANTEED$' && echo "PROVED guaranteed-$profile" || echo "FAILED guaranteed-$profile"
+    printf '%s\n' "$text" | grep -qE '^ +proposed +! interrupt client sessions +EXPECTED$' && echo "PROVED expected-$profile" || echo "FAILED expected-$profile"
+    printf '%s\n' "$text" | grep -qE '^ +proposed +(-|−) remove worker cache +POSSIBLE$' && echo "PROVED possible-$profile" || echo "FAILED possible-$profile"
+    printf '%s\n' "$text" | grep -qE '^ +proposed +\? unknown upstream retries +UNKNOWN$' && echo "PROVED unknown-$profile" || echo "FAILED unknown-$profile"
+  done
+  # A terminal may be given glyphs a file is not (`½` against `1/2`, v0.4 §39.2), so the words are
+  # compared between the two terminals: colour is the only difference.
+  diff <(sgr < /tmp/nocolour.txt) <(sgr < /tmp/rich.txt) > /dev/null && echo "PROVED same-words-rich" || { echo "FAILED same-words-rich"; diff <(sgr < /tmp/nocolour.txt) <(sgr < /tmp/rich.txt) | head -5; }
+  grep -q $'\e\\[1;38;5;38mGUARANTEED\e\\[0m' /tmp/rich.txt && echo "PROVED proposed-role" || { echo "FAILED proposed-role"; grep proposed /tmp/rich.txt | cat -v; }
+  grep -q $'\e\\[2;38;5;244mUNKNOWN\e\\[0m' /tmp/rich.txt && echo "PROVED unknown-role" || echo "FAILED unknown-role"
+  grep -q $'\e' /tmp/plain.txt /tmp/nocolour.txt && echo "FAILED colour-only-at-a-colour-terminal" || echo "PROVED colour-only-at-a-colour-terminal"
+exit: 0
+stdout-contains: PROVED guaranteed-plain
+stdout-contains: PROVED expected-plain
+stdout-contains: PROVED possible-plain
+stdout-contains: PROVED unknown-plain
+stdout-contains: PROVED guaranteed-rich
+stdout-contains: PROVED unknown-nocolour
+stdout-contains: PROVED same-words-rich
+stdout-contains: PROVED proposed-role
+stdout-contains: PROVED unknown-role
+stdout-contains: PROVED colour-only-at-a-colour-terminal
+stdout-not-contains: FAILED

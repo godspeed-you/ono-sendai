@@ -6,14 +6,20 @@
 //! host view tree's `Progress` node: `Preparing protection  2/3  00:01.8` (§38.7), a count and
 //! the time since the operation began, never a percentage. Where it goes is the profile's
 //! (`TerminalProfile::progress`): redrawn in place on standard error at a terminal that may be
-//! driven, written once per change as plain lines under reduced motion or `render.progress = on`
-//! at a terminal that may not (v0.7 §29.3), and nowhere at all when standard error is not a
-//! terminal (§18.5).
+//! driven, written as plain lines — a phase's start and its end — under reduced motion or
+//! `render.progress = on` at a terminal that may not (v0.7 §29.3; ADR-1249), and nowhere at all
+//! when standard error is not a terminal (§18.5) or the session is a script (§4.3; ADR-1247).
 //!
 //! A program that inherits the terminal while the line is up suspends it first (§19.4, §41.3):
 //! the line is cleared and stays down for the rest of the operation, because the program's output
 //! is now on the screen and a line redrawn over it would erase it.
+//!
+//! Only the operation the person is waiting for has a line (§18.2's "foreground execution
+//! progress"): a background job's apply reports into nothing, because its line would be drawn
+//! over the line being edited at the prompt (ADR-1248). Each line belongs to the operation, and
+//! to the thread, that started it.
 
+use std::cell::RefCell;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -23,8 +29,11 @@ use ono_render::{Layout, Node, Presentation, Progress, Theme};
 /// How often a line drawn in place is redrawn while nothing is reported, so its clock moves.
 const TICK: Duration = Duration::from_millis(100);
 
-/// The operation whose line is up, so a program about to inherit the terminal can suspend it.
-static ACTIVE: Mutex<Option<Weak<Shared>>> = Mutex::new(None);
+thread_local! {
+    /// The lines of the operations this thread runs, so a program one of them is about to hand
+    /// the terminal to can suspend them — and only them (ADR-1248).
+    static ACTIVE: RefCell<Vec<Weak<Shared>>> = const { RefCell::new(Vec::new()) };
+}
 
 /// What the line says now, and what is on the screen.
 #[derive(Default)]
@@ -69,8 +78,12 @@ impl Shared {
                 draw(self, report, true);
                 state.drawn = true;
             }
+            // A phase's start and its end, and nothing between: at most two lines a phase,
+            // however many steps it counts (§18.3 "bounded"; ADR-1249).
             Progress::Static => {
-                if state.written != Some(report) {
+                let (label, done, total) = report;
+                let starts = state.written.is_none_or(|(written, ..)| written != label);
+                if (starts || done == total) && state.written != Some(report) {
                     draw(self, report, false);
                     state.written = Some(report);
                 }
@@ -125,7 +138,13 @@ impl ProgressLine {
     #[must_use]
     pub fn start() -> Self {
         let profile = crate::terminal::profile();
-        let mode = profile.progress();
+        // A background job's operation is not the one the person waits for, and the line under
+        // the cursor is theirs (§18.2; R-REV B2).
+        let mode = if ono_core::children::is_background_thread() {
+            Progress::Off
+        } else {
+            profile.progress()
+        };
         if mode == Progress::Off {
             return Self {
                 shared: None,
@@ -142,7 +161,7 @@ impl ProgressLine {
             presentation: profile.stderr(),
             state: Mutex::new(State::default()),
         });
-        *ACTIVE.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::downgrade(&shared));
+        ACTIVE.with(|active| active.borrow_mut().push(Arc::downgrade(&shared)));
         let ticker = (mode == Progress::Live).then(|| {
             let shared = Arc::clone(&shared);
             std::thread::spawn(move || {
@@ -190,30 +209,25 @@ impl Drop for ProgressLine {
         if drawn {
             clear();
         }
-        let mut active = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
-        if active
-            .as_ref()
-            .is_some_and(|active| active.as_ptr() == Arc::as_ptr(&shared))
-        {
-            *active = None;
-        }
+        ACTIVE.with(|active| {
+            active
+                .borrow_mut()
+                .retain(|line| line.strong_count() > 0 && line.as_ptr() != Arc::as_ptr(&shared));
+        });
     }
 }
 
-/// Takes the progress line, if one is up, off the screen before a program inherits the terminal,
-/// and keeps it down for the rest of the operation (v0.7 §19.4, §41.3; ADR-1186).
+/// Takes the progress lines of the operations this thread runs off the screen before a program
+/// one of them starts inherits the terminal, and keeps them down for the rest of the operation
+/// (v0.7 §19.4, §41.3; ADR-1186, ADR-1248).
 pub fn suspend_for_child() {
-    let active = ACTIVE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
-        .and_then(Weak::upgrade);
-    let Some(shared) = active else {
-        return;
-    };
-    let mut state = shared.state();
-    state.suspended = true;
-    if std::mem::take(&mut state.drawn) {
-        clear();
+    let lines: Vec<Arc<Shared>> =
+        ACTIVE.with(|active| active.borrow().iter().filter_map(Weak::upgrade).collect());
+    for shared in lines {
+        let mut state = shared.state();
+        state.suspended = true;
+        if std::mem::take(&mut state.drawn) {
+            clear();
+        }
     }
 }

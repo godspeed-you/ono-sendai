@@ -50,6 +50,49 @@ colour, cursor or OSC bytes. Byte sizes, durations and percentages read in their
 `4d 03h`, `24.8%`); `to json`, `to yaml`, `to csv` and `to jsonl` write the typed values themselves,
 byte for byte the same whatever the terminal, width, theme or `render.*` setting.
 
+## Reading a diagnostic
+
+Something that went wrong is reported on standard error, one headline and then only the lines the
+error carries (v0.7 §26, ADR-1236):
+
+```text
+ono: error: Ono-Sendai-E0201 type.mismatch `a` holds a map and CSV cannot nest
+  caused by: Ono-Sendai-E0201 type.mismatch a map has no single text form
+  help: use `to json`, or `select` the leaf fields you want as columns
+```
+
+- `error` is the severity, as a word; colour, where there is any, only repeats it.
+- `Ono-Sendai-E0201` is the stable code and `type.mismatch` the name a script catches by
+  (`catch e { $e.name }`).
+- `target:` names the object the error is about, `caused by:` each error it was raised from
+  (outermost first), and `help:` what to do about it — each only where the error has one. Nothing
+  is made up to fill a gap: an error without help shows no help line.
+- A parse error shows the line and a caret under the part it is about, measured in display cells,
+  so it lines up after wide (CJK) and combining characters.
+
+The text is the same at a colour terminal, at a terminal with `NO_COLOR`, and in a file.
+
+## Safety, time and confidence are words first
+
+Where a result carries v0.4–v0.6 state, the view says it in words, and colour — where there is any —
+only repeats the word (v0.7 §14.5–§14.8, §23, §25):
+
+- a plan shows its risk class (`MODERATE`) and protection level (`PARTIALLY_PROTECTED`) as v0.6
+  spells them, its unknowns as `?` lines, and under each planned action the effects Ono expects,
+  each marked `proposed` with its confidence class: `GUARANTEED`, `EXPECTED`, `POSSIBLE` or
+  `UNKNOWN`;
+- a recovery asset that was validated says `validated  5 of 5 checks passed`;
+- `changes` opens with the window it compares — `since 2026-08-31 12:17:00  until …` — because the
+  earlier side of every change is a value from then, not from now;
+- `why` keeps a correlation apart from a cause, names its evidence and strength
+  (`evidence ono.recorder   correlated`), and never colours it like a proven edge;
+- a link that is not connected reads `disconnected` or `stale` in the place view;
+- a table whose rows come from more than one link, or that an adapter read from a program's text,
+  ends with one `provenance:` line saying so; `inspect` shows the whole provenance of any value.
+
+A label appears only when the record carries the field it comes from: a plan without a risk class
+says `no risk class was recorded` rather than inventing one.
+
 ## Asking how output is drawn
 
 `inspect presentation` answers, as one record, how the shell draws its standard output: the

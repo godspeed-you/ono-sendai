@@ -1,6 +1,6 @@
 # ADR-1171: The rich projection spends the width by rank, and never drops identity or safety state
 
-- Status: accepted
+- Status: accepted — decision 2(d) superseded by ADR-1246 (secondary columns give way before identity, which is cut in the middle; two different rows never draw alike); amended by ADR-1253 (a column holding a failure, risk or unknown is safety state) and ADR-1254 (the table names what it left out; a record is labelled by field name)
 - Date: 2026-12-01
 - Spec refs: v0.7 §1.3, §2 invariants 7, 12, 13, §6.1, §6.3, §9.1–§9.4, §14.1, §14.2, §15.2–§15.4,
   §29.4, §38.1, §38.2, §43.5, §44.2, §44.5; v0.2 §13.2, §22.4

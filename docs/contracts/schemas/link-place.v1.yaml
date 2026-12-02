@@ -33,6 +33,7 @@ fields:
     doc: How the bytes travel (`ono.link/1`'s `transport`).
   state:
     type: enum
+    roles: {disconnected: ui.warning, stale: ui.warning}
     required: true
     values: [connected, disconnected, stale]
     doc: >-

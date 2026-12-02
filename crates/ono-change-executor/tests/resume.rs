@@ -661,6 +661,68 @@ fn should_continue_after_a_failure_midway_without_rerunning_what_succeeded() {
 }
 
 #[test]
+fn should_count_what_already_succeeded_toward_the_progress_of_a_resumed_apply() {
+    // v0.7 §18.3, ADR-1186: the progress line counts the mutating actions done of all of them.
+    // R-REV item 3: a resumed apply skipped what had already succeeded without counting it, so
+    // its line never reached its total — `Applying 2/3` was the last it said of three done.
+    let now = instant(1_000);
+    let (_directory, store) = store();
+    let plan = stored(
+        &PlanSpec::over(3).declaring(Idempotency::Idempotent),
+        &store,
+        now,
+    );
+    let first = common::Script::healthy().failing("svc-2");
+    let execute = first.execute();
+    let failed = applying(&plan, &store, &execute, now);
+    assert_eq!(
+        failed.state(),
+        PlanState::ApplyFailed,
+        "the fixture fails midway"
+    );
+    let plan = store.get(plan.id()).expect("the failed plan reads back");
+
+    let second = common::Script::healthy();
+    let execute = second.execute();
+    let seen = std::cell::RefCell::new(Vec::new());
+    let progress = |phase: PlanState, done: usize, total: usize| {
+        seen.borrow_mut().push((phase, done, total));
+    };
+    let providers = common::empty_registry();
+    let protection = Vec::new();
+    let drift = common::no_drift();
+    let observe = common::observing(ono_change_core::VerificationStatus::Passed);
+    let mut request = ono_change_executor::ApplyRequest::new(
+        &plan,
+        &store,
+        "session-b",
+        now,
+        &protection,
+        &providers,
+        &drift,
+        &execute,
+        &observe,
+    )
+    .resuming()
+    .reporting_progress(&progress);
+    let outcome = ono_change_executor::apply(&mut request);
+
+    assert!(outcome.error().is_none(), "{:?}", outcome.error());
+    let applying: Vec<(usize, usize)> = seen
+        .into_inner()
+        .into_iter()
+        .filter(|(phase, _, _)| *phase == PlanState::Applying)
+        .map(|(_, done, total)| (done, total))
+        .collect();
+    assert_eq!(
+        applying,
+        [(1, 3), (2, 3), (3, 3)],
+        "the action done before the interruption counts from the start, and the line ends at \
+         its total"
+    );
+}
+
+#[test]
 fn should_verify_a_plan_whose_every_action_succeeded_before_the_crash() {
     let now = instant(1_000);
     let (_directory, store) = store();

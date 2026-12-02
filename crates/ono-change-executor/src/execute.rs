@@ -2043,7 +2043,8 @@ fn mutate(
         .filter(|action| action.role().mutates_target())
         .collect();
     let recovery = plan.kind() == PlanKind::Recovery;
-    // How many mutating actions this run has started, for the progress callback (ADR-1186).
+    // How many mutating actions are done or started, for the progress callback (ADR-1186): a
+    // resumed apply counts what had already succeeded, so its count still reaches its total.
     let started_count = Cell::new(0usize);
 
     let record = |action: &PlanAction, status: ActionStatus, detail: Option<&str>| {
@@ -2084,6 +2085,7 @@ fn mutate(
                 if prior.get(action.id().as_str()).copied() == Some(ActionStatus::Succeeded) {
                     // §41.3: a resumed apply continues after what already succeeded.
                     status = ActionStatus::Succeeded;
+                    started_count.set(started_count.get() + 1);
                     continue;
                 }
                 // §42.3: renewed before the action, so the claim cannot lapse under it. §41.2 and

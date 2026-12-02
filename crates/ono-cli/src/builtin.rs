@@ -128,6 +128,18 @@ fn set(session: &mut Session, arguments: &[OsString]) -> Eval<ExitStatus> {
         }
         // v0.7 §45.8 (ADR-1190): the recovery command for a terminal a program left corrupted.
         "terminal" => match rest.as_slice() {
+            // A shell that does not hold the terminal can put nothing back, and says so rather
+            // than succeed with nothing done (ADR-1251).
+            ["sane"] if ono_process::terminal_held_elsewhere() => Err(Flow::Failed(
+                ErrorValue::new(
+                    ErrorCode::IoBusy,
+                    "the terminal belongs to another process group, so nothing was restored",
+                )
+                .with_help(
+                    "run `set terminal sane` from the shell that has the terminal — `fg` this \
+                     one first, or use `stty sane` and `reset` from the foreground",
+                ),
+            )),
             ["sane"] => {
                 crate::terminal::sane();
                 Ok(ExitStatus::SUCCESS)

@@ -53,6 +53,13 @@ pub fn mark_background_thread() {
     BACKGROUND.with(|background| background.set(true));
 }
 
+/// Whether the calling thread evaluates a background job — work the person at the prompt did not
+/// wait for, which must not draw on the line they are editing (v0.7 §18.2, R-REV B2).
+#[must_use]
+pub fn is_background_thread() -> bool {
+    BACKGROUND.with(Cell::get)
+}
+
 /// Calls `interrupt` with every group a foreground command has recorded and not yet waited for.
 ///
 /// Async-signal-safe: it reads a fixed array of atomics, takes no lock and allocates nothing, so

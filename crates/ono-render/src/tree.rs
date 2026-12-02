@@ -32,10 +32,14 @@ pub struct TreeNode {
 
 impl TreeNode {
     /// A node showing `label`, with no relationship and no children.
+    ///
+    /// The label is sanitised here, before anything measures it, as a column header is: a
+    /// package's or a process's text is data, and a line cut to the width of a raw escape would
+    /// grow past the width once the escape is made visible (v0.7 §32.1; ADR-1149, ADR-1252).
     #[must_use]
     pub fn new(label: impl Into<String>) -> Self {
         Self {
-            label: label.into(),
+            label: crate::sanitise(&label.into()),
             key: None,
             token: Token::Foreground,
             relation: None,
@@ -47,7 +51,7 @@ impl TreeNode {
     /// Names the field or key this node stands for, drawn before the label as `key: label`.
     #[must_use]
     pub fn with_key(mut self, key: impl Into<String>) -> Self {
-        self.key = Some(key.into());
+        self.key = Some(crate::sanitise(&key.into()));
         self
     }
 
@@ -73,7 +77,7 @@ impl TreeNode {
     /// Names the relationship that leads from the parent to this node.
     #[must_use]
     pub fn relation(mut self, relation: impl Into<String>) -> Self {
-        self.relation = Some(relation.into());
+        self.relation = Some(crate::sanitise(&relation.into()));
         self
     }
 

@@ -993,6 +993,16 @@ fn text_nodes(text: &str) -> Vec<ono_render::Node> {
         },
         Node::LogStream(vec![Cell::new(text)]),
         Node::StatusLine(Cell::new(text)),
+        // A package's tree and graph: labels, keys and relations (R-REV item 6, ADR-1252).
+        Node::Tree(
+            ono_render::TreeNode::new(text)
+                .with_key(text)
+                .with_child(ono_render::TreeNode::new(text).relation(text)),
+        ),
+        Node::Graph(vec![
+            ono_render::TreeNode::new(text)
+                .with_child(ono_render::TreeNode::new(text).relation(text)),
+        ]),
     ]
 }
 
