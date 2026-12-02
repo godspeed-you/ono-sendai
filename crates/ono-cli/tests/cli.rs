@@ -64,3 +64,46 @@ fn should_stop_quietly_when_the_reader_of_its_output_goes_away() {
         "a closed reader is not an error to report: {written:?}"
     );
 }
+
+#[test]
+fn should_describe_rich_output_as_the_terminal_profile_decides_it() {
+    // Dogfood DF-17 (v0.7 §4.8, §39.1): `ono --help` said `--rich` gives "rich output at any
+    // terminal, even one that says it is dumb", while `TERM=dumb ono --rich` is plain — §4.8's
+    // MUST — as `docs/reference/configuration.md` says ("a dumb terminal still wins"). The help
+    // says what the flag does.
+    let run = Shell::new().args(["--help"]).run();
+    run.assert_success();
+    let lines: Vec<&str> = run.stdout().lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("--rich"))
+        .unwrap_or_else(|| panic!("`--rich` is described: {}", run.stdout()));
+    let rich = format!(
+        "{} {}",
+        lines[at].trim(),
+        lines.get(at + 1).map_or("", |line| line.trim())
+    );
+    assert!(
+        !rich.contains("even one that says it is dumb"),
+        "the help promises nothing a dumb terminal refuses: {rich:?}"
+    );
+    assert!(
+        rich.contains("dumb terminal stays plain"),
+        "and says that a dumb terminal wins: {rich:?}"
+    );
+    let dumb = Shell::new()
+        .env("TERM", "dumb")
+        .args([
+            "--rich",
+            "--no-config",
+            "-c",
+            "inspect presentation | to json",
+        ])
+        .run();
+    assert!(
+        dumb.stdout().contains("\"styling\":\"plain\""),
+        "{} {}",
+        dumb.stdout(),
+        dumb.stderr()
+    );
+}
