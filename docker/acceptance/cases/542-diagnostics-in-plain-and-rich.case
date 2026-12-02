@@ -40,6 +40,10 @@ run: |
   grep -q $'\e' /tmp/plain.txt && echo "FAILED plain-has-no-escape" || echo "PROVED plain-has-no-escape"
   grep -q $'\e' /tmp/nocolour.txt && echo "FAILED nocolour-has-no-escape" || echo "PROVED nocolour-has-no-escape"
   grep -q $'ono: \e\\[[0-9;]*merror\e\\[0m: ' /tmp/rich.txt && echo "PROVED rich-colours-the-word" || { echo "FAILED rich-colours-the-word"; head -2 /tmp/rich.txt | cat -v; }
+  # A failure every value raised alike is one diagnostic with a count (§26.5, ADR-1296).
+  ono --no-config -c 'get process | where pid > "x"' > /dev/null 2> /tmp/alike.txt
+  n=$(grep -c 'type.mismatch' /tmp/alike.txt)
+  [ "$n" = 1 ] && grep -q 'the same error for [0-9]* more value' /tmp/alike.txt && echo "PROVED one-diagnostic-for-every-value-alike" || { echo "FAILED one-diagnostic-for-every-value-alike ($n)"; head -4 /tmp/alike.txt; }
 exit: 0
 stdout-contains: PROVED parse-headline-plain
 stdout-contains: PROVED parse-headline-nocolour
@@ -61,4 +65,5 @@ stdout-contains: PROVED no-invented-fields
 stdout-contains: PROVED plain-has-no-escape
 stdout-contains: PROVED nocolour-has-no-escape
 stdout-contains: PROVED rich-colours-the-word
+stdout-contains: PROVED one-diagnostic-for-every-value-alike
 stdout-not-contains: FAILED

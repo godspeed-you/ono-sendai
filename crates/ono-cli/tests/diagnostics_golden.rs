@@ -325,3 +325,51 @@ fn strip(lines: &[String]) -> Vec<String> {
         .map(|line| line.replace(RED, "").replace(DIM, "").replace(RESET, ""))
         .collect()
 }
+
+#[test]
+fn should_report_an_error_every_value_raised_alike_once_with_its_count() {
+    // Dogfood DF-7 (v0.7 §26.5, §44.1): `get process | where cpu > "x"` printed `type.mismatch
+    // cannot compare float and string` 539 times, a `target:` line each. A failure that differs
+    // only in the value it is about is one diagnostic, with the first value it was about and how
+    // many more raised it (ADR-1296) — whether or not any value survived the stage.
+    let mut rows = String::from("let rows = [");
+    for index in 0..40 {
+        rows.push_str(&format!("{{a: {index}}}, "));
+    }
+    rows.push_str("{a: 99}]; $rows");
+    for (script, survivors) in [
+        (format!("{rows} | where a > \"x\""), false),
+        (
+            "let rows = [{a: 5}, {a: \"y\"}, {a: \"z\"}, {a: \"w\"}]; $rows | where a > 2"
+                .to_owned(),
+            true,
+        ),
+    ] {
+        let run = Shell::new()
+            .env("NO_COLOR", "1")
+            .args(["--no-config", "-c", &script])
+            .run();
+        let stderr = run.stderr();
+        let errors = stderr
+            .lines()
+            .filter(|line| line.contains("type.mismatch"))
+            .count();
+        assert_eq!(errors, 1, "`{script}`: one diagnostic:\n{stderr}");
+        let more = if survivors { 2 } else { 40 };
+        assert!(
+            stderr.contains(&format!("the same error for {more} more values")),
+            "`{script}`: the count of the values it stands for:\n{stderr}"
+        );
+        assert_eq!(
+            stderr
+                .lines()
+                .filter(|line| line.contains("target:"))
+                .count(),
+            0,
+            "`{script}`: maps have no identity to name:\n{stderr}"
+        );
+        if survivors {
+            assert!(run.stdout().contains('5'), "{}", run.stdout());
+        }
+    }
+}

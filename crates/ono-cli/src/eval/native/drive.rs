@@ -299,6 +299,25 @@ pub(super) struct Drained {
     pub(super) reported: usize,
     pub(super) first_reported: Option<ErrorValue>,
     pub(super) unanswered: bool,
+    /// The failure reported last as it arrived, and how many arrived after it alike: one
+    /// diagnostic with a count, never one a value (§26.5, ADR-1296).
+    last_reported: Option<ErrorValue>,
+    repeated: usize,
+}
+
+impl Drained {
+    /// Says how many values raised the failure reported last, after it, and forgets it.
+    fn report_repeats(&mut self) {
+        if self.repeated > 0 {
+            crate::terminal::reporter().note(&format!(
+                "the same error for {} more {}",
+                self.repeated,
+                super::result::plural(self.repeated as u64, "value", "values")
+            ));
+        }
+        self.repeated = 0;
+        self.last_reported = None;
+    }
 }
 
 /// The driver. It is the only thing holding the session, so it is the only thing that can run a
@@ -447,7 +466,17 @@ pub(super) fn drive_segment(
             // reported now, as a line is written now.
             Driven::Event(StreamEvent::Failure(error)) => match output.as_deref() {
                 Some(_) => {
-                    crate::terminal::reporter().error(&error);
+                    if drained
+                        .last_reported
+                        .as_ref()
+                        .is_some_and(|last| super::result::alike(last, &error))
+                    {
+                        drained.repeated += 1;
+                    } else {
+                        drained.report_repeats();
+                        crate::terminal::reporter().error(&error);
+                        drained.last_reported = Some(error.clone());
+                    }
                     drained.reported += 1;
                     drained.unanswered |= error.kind() == ono_core::ErrorKind::Provider;
                     if drained.first_reported.is_none() {
@@ -467,6 +496,7 @@ pub(super) fn drive_segment(
             }
         }
     }
+    drained.report_repeats();
     Ok(drained)
 }
 

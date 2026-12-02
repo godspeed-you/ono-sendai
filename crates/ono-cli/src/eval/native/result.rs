@@ -33,6 +33,9 @@ pub(super) fn report_failures(produced: bool, failures: Vec<ErrorValue>) -> Eval
         return Ok(());
     }
     let reporter = crate::terminal::reporter();
+    // A failure every value raised alike — the same code, message and help, about a different
+    // value each time — is one diagnostic with a count, not one per value (§26.5, ADR-1296).
+    let failures = alike_once(failures);
     if !produced {
         // Nothing survived, so the failure is the answer rather than a note beside one. It
         // travels as the error the run failed with — reported once, by the caller that
@@ -58,6 +61,57 @@ pub(super) fn report_failures(produced: bool, failures: Vec<ErrorValue>) -> Eval
         reporter.error(failure);
     }
     Ok(())
+}
+
+/// `failures` with every failure that repeats an earlier one but for the value it is about folded
+/// into that earlier one, which then says how many more values raised it (§26.5, §44.1;
+/// ADR-1296). The order is the order each distinct failure first arrived in.
+pub(super) fn alike_once(failures: Vec<ErrorValue>) -> Vec<ErrorValue> {
+    if failures.len() < 2 {
+        return failures;
+    }
+    let mut kept: Vec<(ErrorValue, usize)> = Vec::new();
+    for failure in failures {
+        match kept
+            .iter_mut()
+            .find(|(earlier, _)| alike(earlier, &failure))
+        {
+            Some((_, more)) => *more += 1,
+            None => kept.push((failure, 0)),
+        }
+    }
+    kept.into_iter()
+        .map(|(failure, more)| {
+            if more == 0 {
+                return failure;
+            }
+            // The lines the error already lists, then the count: details of the error, not
+            // values of the pipeline.
+            let mut details = match failure.metadata().get("details") {
+                Some(Value::List(items)) => items.to_vec(),
+                _ => Vec::new(),
+            };
+            details.push(Value::string(&format!(
+                "the same error for {more} more {}",
+                plural(more as u64, "value", "values")
+            )));
+            failure.with_metadata("details", Value::list(details))
+        })
+        .collect()
+}
+
+/// Whether two failures say the same thing about different values: their code, message, help
+/// and causes agree, whatever object each names.
+pub(super) fn alike(left: &ErrorValue, right: &ErrorValue) -> bool {
+    left.code() == right.code()
+        && left.message() == right.message()
+        && left.help() == right.help()
+        && left.chain().count() == right.chain().count()
+        && left
+            .chain()
+            .skip(1)
+            .zip(right.chain().skip(1))
+            .all(|(a, b)| a.code() == b.code() && a.message() == b.message())
 }
 
 /// Where a finished segment's values go.
