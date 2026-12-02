@@ -188,6 +188,12 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
+- [dogfood-fix-v070 | 2026-12-02] the defects the v0.7 dogfooding session found
+  (`docs/dogfood/v0.7-2026-12-02.md`, DF-1 … DF-27) — branch `implementation-v070-dogfood`; files:
+  `crates/ono-render`, `crates/ono-cli`, `crates/ono-spatial-render`, `crates/ono-parser`,
+  `crates/ono-command` (bind), `crates/ono-editor` (modes after a child), acceptance cases 520–523,
+  555, ADR-1291 … ADR-1310.
+
 - [t4-proof-v070 | 2026-12-02] v0.7 issue #239 (the release proof: the verification of the tranche
   against `docs/ACCEPTANCE.md` §4.13) — branch `implementation-v070-proof`. Everything else of the
   tranche — #225–#238 and the review remediation of the interaction (#231–#233) and rich (#230,
@@ -298,6 +304,31 @@ gh issue list --limit 100        # the backlog
 gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
+
+**Found by the v0.7 dogfooding session (2026-12-02, `docs/dogfood/v0.7-2026-12-02.md`).** The
+session's other findings are fixed on `implementation-v070-dogfood` (ADR-1291 … ADR-1310); these
+three are left, each for the reason given.
+
+- **Completion offers file paths for a service selector (DF-8).** `stop service ` + Tab Tab shows
+  `usage stop service [name]`, `mutation yes`, above the working directory's files as candidates;
+  `get service cr` + Tab offers nothing. v0.6.6 lists the same paths. Not fixed in v0.7: v0.7 §12.1
+  forbids changing what candidates are generated ("Completion semantics are inherited"), and which
+  source answers a `service` selector is that semantics (v0.2 §12.2, §12.4, §13.1). Exit: the
+  systemd provider's unit names offered for a service selector, or nothing — never paths — with a
+  `--complete` test for `stop service `.
+- **The git-log adapter prefixes every hash but the first with a newline (DF-11).** In a repository
+  with four commits, `git log | select hash | to json` →
+  `[{"hash":"ac0d…"},{"hash":"\n097b…"},{"hash":"\nf68a…"},{"hash":"\nc733…"}]`, shown as
+  `{hash: \u{a}097b…}` in diagnostics, so `where hash == "<full hash>"` never matches. The record
+  splitting of `org.ono.compat.git.git-log` leaves the separator newline on the next record (v0.3
+  adapter semantics, outside v0.7's presentation scope). Exit: the adapter's fixture with several
+  commits decodes every hash without a leading newline.
+- **Committed command lines carry the editor's hard breaks (DF-24).** At 40 columns the committed
+  line is written `… sort mem\r\nory desc …`; copying it from scrollback yields two lines (v0.6.6
+  breaks at a word boundary, also hard). Declined for v0.7 by ADR-1310: removing the breaks changes
+  how the editor positions its cursor over a wrapped frame, which the v0.7 redraw and scrollback
+  proofs rest on. Exit: the committed line written unbroken and wrapped by the terminal, with PTY
+  proofs at 40, 80 and 120 columns and under tmux.
 
 **Found by #234 and #235 (2026-12-01, `implementation-v070-semantic`).**
 
