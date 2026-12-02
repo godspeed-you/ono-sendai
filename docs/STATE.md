@@ -197,7 +197,9 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   scans — branch `implementation-v070-proof`. Files: `xtask/tests/{presentation_evidence,architecture}.rs`,
   `crates/ono-cli/tests/{multiplexer_pty,presentation_pty,presentation,presentation_security}.rs`,
   `crates/ono-testkit/src/screen.rs`, `crates/ono-cli/src/live.rs`, `docker/Dockerfile`, cases
-  557–558, ADR-1276 … ADR-1290.
+  557–558, ADR-1276 … ADR-1290. Delivered on the branch (ADR-1276 … ADR-1280); it awaits the
+  merge. Open for the rest of #239: §47 Unicode and Safety, §46.4, §50 Safety heuristics and §49
+  item 6 (the #235 branch), §4.13.15's performance boxes, and the release-delivery boxes.
 
 ## What is left, and why
 
@@ -304,6 +306,20 @@ gh issue list --limit 100        # the backlog
 gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
+
+**Found by #239 (2026-12-01, `implementation-v070-proof`).**
+
+- **Under tmux, every keystroke's redraw of a prompt on the screen's first row lands in tmux's
+  history.** After Ctrl-L (or in any pane where the prompt line is row 0), typing `echo hi` into
+  `ono` inside tmux 3.3a/3.4 leaves `local://… >`, `… > e`, `… > ec`, … one line per keystroke in
+  `tmux capture-pane -p -S -`. `Terminal::draw` (`crates/ono-editor/src/terminal.rs`) starts each
+  frame with `MoveToColumn(0)` and `Clear(FromCursorDown)` — at the home position that is a whole-
+  screen erase, which tmux's `scroll-on-clear` (on by default) moves into the history. The live
+  view had the same cause and is fixed (ADR-1278); the editor is not. Reproduce:
+  `tmux -f /dev/null new-session -d -x 100 -y 20 ono; tmux send-keys C-l; tmux send-keys -l 'echo hi';
+  tmux capture-pane -p -S - | grep -c '://'` prints 9, not 1. Exit: a frame redraws without erasing
+  from the home position — erase the line, then below it — and `multiplexer_pty.rs` counts one
+  prompt line in tmux's history after typing at row 0.
 
 **Found by #238 (2026-12-01, `implementation-v070-introspect`).**
 
