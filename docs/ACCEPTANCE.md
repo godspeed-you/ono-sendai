@@ -4670,11 +4670,11 @@ Conventions this subsection relies on:
 - [ ] **The release note is final.** `docs/releases/v0.7.0.md` says what shipped, with the
       traceability of #225–#239, and no longer calls the tranche in progress (#239) —
       `cargo run -p xtask -- spec-check`.
-- [ ] **The migration is written.** `docs/MIGRATION.md` has a v0.7 section: `NO_COLOR` keeps the
+- [x] **The migration is written.** `docs/MIGRATION.md` has a v0.7 section: `NO_COLOR` keeps the
       layout, the new flags and settings, the preview note, the expired-reference error and the
       prompt's changes, each with its `ono` invocation checked (#239) —
       `cargo run -p xtask -- spec-check`.
-- [ ] **The reference is regenerated.** The flags, settings, introspection command, schemas and
+- [x] **The reference is regenerated.** The flags, settings, introspection command, schemas and
       error codes of the tranche are in `docs/reference/`, checked against their registries by
       `xtask/src/reference.rs::check_committed` (#238, #239) — `cargo run -p xtask -- spec-check`.
 - [ ] **The documentation examples run.** Every v0.7 example in the user documentation parses and

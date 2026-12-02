@@ -354,6 +354,35 @@ newer snapshot it would have to destroy before it will destroy one.
 → [`docs/guides/change.md`](docs/guides/change.md): plans, protection, apply, verify and recovery,
 step by step.
 
+### A richer terminal, the same answer
+
+v0.7 makes the ordinary terminal a better window onto the values without making it a second
+mode. One profile, decided once from what the terminal really is, draws a table fitted to the
+width — and says what it left out — while a pipe, a file and `ono -c` keep getting every column
+and every value as plain text. At 72 columns:
+
+```text
+local://~/proj > read file hosts.json | from json
+NAME    ROLE      STATE     OWNER
+web-01  frontend  running   ops
+web-02  frontend  running   ops
+db-01   database  degraded  data
+hidden at this width: note
+```
+
+A display preview is only a preview: `showing 3 of 489 values (486 more hidden from display
+only)` means the result still holds all 489, and `result 1 (@-1)` names the result you can reuse.
+A reference that has expired fails as `result.expired`, never as `null`. The second Tab opens a
+guidance region with what the registry knows about the command being typed — its usage, its types,
+whether it mutates — and Esc closes it without touching the line. The prompt says `[PAST?]`,
+`disconnected` or `+1 (1 failed)` in words; `NO_COLOR` removes the colour and keeps the layout;
+`TERM=dumb` gets a line-oriented session; `--plain`, `--rich`, `--no-color` and `--color=…` are
+spellings of `render.*` settings; and `inspect presentation` says which of all this applies and
+why.
+
+→ [`docs/guides/output.md`](docs/guides/output.md): profiles, controls, tables, the prompt,
+guidance, reusable results, diagnostics and accessibility, with examples that run.
+
 ### KUANG/11
 
 The extension runtime is named after the icebreaker Case rides through Straylight's ICE. It loads
@@ -464,7 +493,7 @@ Inside the shell itself: `help`, `help <command>`, `type <pipeline>`, `inspect` 
 | | |
 |---|---|
 | [`docs/guides/change.md`](docs/guides/change.md) | prospective change: `plan`, `impact`, `protect`, `apply`, `verify`, `recover`, and what each protection word promises |
-| [`docs/guides/output.md`](docs/guides/output.md) | reading the output: how a view is chosen, the display preview against `take`, `null` against `unknown`, plain text in pipes and files |
+| [`docs/guides/output.md`](docs/guides/output.md) | the terminal and its output (v0.7): profiles and controls, tables at every width, the prompt, guidance, reusable results, diagnostics, accessibility |
 | [`docs/guides/temporal.md`](docs/guides/temporal.md) | time as a coordinate: `at`, `now`, timeline, changes, `why`, the recorder, and what Ono refuses to claim |
 | [`docs/reference/`](docs/reference/README.md) | generated reference: every command, verb, target, schema, error, capability |
 | [`docs/specs/ono_sendai_shell_spec_v0.2.md`](docs/specs/ono_sendai_shell_spec_v0.2.md) | the immutable base specification, plus the `docs/specs/ono_sendai_*spec_v*.md` enhancements layered on it |
@@ -521,11 +550,15 @@ probed when a view shows its latency, `watch host` reports whether the held link
 links` draws a second hop and correlates a connection with the host it reaches, the ledger says
 what happened and bounds its work, and a plan observes the machine once and holds a package name to
 one package (`docs/releases/v0.6.6.md`). Every ticked box of `docs/ACCEPTANCE.md` names an
-automated proof, and no box is open. Primary platform is Linux (x86_64 and aarch64). The three
-stabilization milestones are done. Four
-further enhancement specifications follow them — Presentation Consolidation & Rich TTY (v0.7), Deck
-Workspace Composition (v0.8), Live View Integration (v0.9) and Native AI Assistance (v0.10) — and
-are specified but not yet implemented. v0.10 builds on [Security Specification
+automated proof, and no box of a released tranche is open. Primary platform is Linux (x86_64 and aarch64). The three
+stabilization milestones are done. **v0.7.0,
+Presentation Consolidation & Rich TTY, is built on the `implementation` branch and not yet
+released**: a rich terminal profile with tables fitted to the width, a prompt that shows the
+context in words, a guidance region on the second Tab, reusable results that expire explicitly,
+and one diagnostic format (`docs/guides/output.md`, `docs/MIGRATION.md` §17,
+`docs/releases/v0.7.0.md`). Three further enhancement specifications follow it — Deck Workspace
+Composition (v0.8), Live View Integration (v0.9) and Native AI Assistance (v0.10) — and are
+specified but not yet implemented. v0.10 builds on [Security Specification
 01](docs/architecture/security-spec-01-governed-execution.md), Governed Execution: a Core sandbox,
 Credential Broker and operation policy that shells, plugins, automation and the assistant are all
 held to — specified as well, and not yet implemented.

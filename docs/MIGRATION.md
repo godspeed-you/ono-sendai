@@ -25,6 +25,8 @@ declared risk, the session's shared instances and the contributed places and rel
 16 is v0.6.6: one more recompile, a listening agent that reads its configuration and refuses what
 it cannot read, refusals that say why over the wire, links that are probed when a view shows them,
 a ledger that says what happened and bounds its work, and package names held to one package.
+Section 17 is v0.7: no recompile and no required step, and what the presentation tranche changes
+for a script, a file and a person at a terminal.
 
 ## 1. Ordinary local use — nothing to do
 
@@ -869,46 +871,288 @@ arrive differently.
   `LedgerRead::count_events`, with a default (ADR-1067); and `ono_recorder::StartOutcome` without
   its status (ADR-1068).
 
-## 17. What changes with v0.7 (being built)
+## 17. What changes with v0.7
 
-*(the milestone `v0.7.0`, not released; so far the rich renderer, progress and external programs,
-and KUANG/11 lenses — #230, #236, #237; ADR-1171 … ADR-1190, ADR-1244 … ADR-1254)*
+*(the milestone `v0.7.0`, #225–#239, built on `implementation` and not yet released; ADR-1127 …
+ADR-1290; `docs/guides/output.md` is the user guide to everything below)*
 
-What the v0.7 rendering and terminal work changes for someone upgrading from v0.6.6. Values,
-pipes, files and `to json` are unchanged; everything here is what a person sees at a terminal.
+What v0.7 changes for someone upgrading from v0.6.6. **Nothing is required**: wasmtime is
+unchanged, so no KUANG/11 component needs `kuang-compile` again, configuration files parse as they
+did, and the history file migrates itself. Values, schemas, field types and what `to yaml`, `to
+csv` and `to text` write are unchanged under every terminal (case `558-v07-scripts-unchanged`
+holds a script's, a pipe's and `-c`'s bytes to v0.6.6's under five terminals). The first group
+below is what a script, a pipe or a file can see differently; the rest is what a person at a
+terminal sees.
 
-- **A capable terminal shows a rich projection of the same values** (ADR-1171). At a narrow
-  terminal it shows fewer columns — identity, the column that stands for the object, safety state
-  and a failure, a risk or an unknown are kept (ADR-1246, ADR-1253) — and its last line names the
-  columns it left out: `hidden at this width: owner, note` (ADR-1254). An identity or name it must
-  cut is cut in the middle, `very-long-sha...prefix-alpha`, keeping the end that tells two apart.
-  `--plain`, `render.tty = plain` and a pipe keep every column. A single object is a record
-  labelled by its field names.
-- **A theme that styled `ui.table.header` no longer colours a single object's labels**: a record's
-  labels are `ui.table.key` (v0.7 §14.2, ADR-1171). Style both tokens to keep the old look.
-- **`apply` shows a transient progress line at the prompt** (ADR-1186) — only for the operation you
-  wait for, never a background job's (ADR-1248), and not for `ono -c` or a script at a terminal
-  unless `render.progress = on` asks, which then writes a phase's start and end as plain lines
-  (ADR-1247, ADR-1249). `render.reduced_motion = true` gives the same static form at the prompt.
-- **After a program that had the terminal — one an opaque `apply` action runs included — the shell
-  puts back the cursor, the keys and mouse and focus reporting before the next prompt**
-  (ADR-1189, ADR-1250). `set terminal sane` restores more (the screen, paste, autowrap,
-  attributes, the character set, insert mode, reverse video, the scroll region), leaves tab stops,
-  the palette and the screen's contents to `reset(1)`, and fails with `io.busy` where the
-  terminal belongs to another process group instead of answering 0 (ADR-1251).
+### What a script, a pipe or a file can see differently
+
+- **An error report reads `ono: error: <code> <name> <message>`** (ADR-1236). v0.6.6 wrote
+  `ono: <code> <name> <message>`. Under the headline come only the parts the error carries,
+  each labelled: `target: <object>`, one `caused by: <code> <name> <message>` per cause, outermost
+  first, and `help: <text>`, which v0.6.6 printed unlabelled. A parse error adds its dotted name
+  after the code, and its caret is measured in display cells. A script that matches the code
+  (`Ono-Sendai-E0301`) or the name (`io.not_found`, `catch e { $e.name }`) is unaffected; one that
+  matches the whole stderr line is not. The two reports below are the ones case
+  `558-v07-scripts-unchanged` holds, first as the v0.6.6 build wrote them, then as v0.7 does:
+
+  ```sh
+  # fails: io.not_found
+  ono --no-config -c 'get file /no/such/file'
+  # fails: resolve.command_not_found
+  ono --no-config -c 'no-such-command-anywhere'
+  ```
+
+  ```text
+  ono: Ono-Sendai-E0301 io.not_found /no/such/file: No such file or directory
+  ono: Ono-Sendai-E0101 resolve.command_not_found command not found: no-such-command-anywhere
+    no keyword, native command or executable on PATH answers to this name
+  ```
+
+  ```text
+  ono: error: Ono-Sendai-E0301 io.not_found /no/such/file: No such file or directory
+    target: /no/such/file
+  ono: error: Ono-Sendai-E0101 resolve.command_not_found command not found: no-such-command-anywhere
+    help: no keyword, native command or executable on PATH answers to this name
+  ```
+
+- **`render.table.max_rows` no longer cuts a pipe, a file or `ono -c` writing to either**
+  (ADR-1159). v0.6.6 cut every table at the setting (default 1000) wherever it went and ended it
+  with `... N more`. Now it bounds what a terminal shows, and only there the note reads
+  `showing 1000 of 8241 values (7241 more hidden from display only)`. A script that relied on the
+  cut to bound a file gets every value; bound it with `take`. `format table` and `format list` no
+  longer read the setting at all (ADR-1163): they are cut only by their own `--max-rows`:
+
+  ```sh
+  ono -c 'get process | format table --max-rows 20'
+  ```
+
+- **A result reference past retention fails instead of answering** (ADR-1191, ADR-1192,
+  ADR-1199, ADR-1208). `@-N` naming a result that was evicted or aged out fails
+  `Ono-Sendai-E2001 result.expired`, where v0.6.6 failed `resolve.target_not_found` at the head of
+  a pipeline and answered `null` inside a stage (so `where @-9 == null` passed). A reference to a
+  result that never had values, or before the first one, fails
+  `Ono-Sendai-E2002 result.not_retained`. Nothing is run again to answer either. `@N` inside a
+  stage now reads item N of the current result, where v0.6.6 read `null`. Results now also expire
+  by age: the new `limits.history_result_age_ms` (default 86400000, one day; 0 keeps nothing
+  reusable) joins the count and byte limits, so `inspect limits` lists 16 limits where it listed
+  15:
+
+  ```sh
+  # fails: result.expired
+  ono -c 'set config limits.history_results = 1; get process 1; get process 1; @-2'
+  ```
+
+- **A result or item number that does not fit is a syntax error** (779e55e9). `@-N` or `@N` with a
+  number above 4294967295 is refused where it is written — `parse.syntax … is out of range: a
+  result or item number is at most 4294967295` — where an earlier build read an overflowing
+  `@-N` as `@-1`.
+- **`to json`, `to json --pretty` and `to jsonl` escape DEL, the C1 controls and every format
+  character** (ADR-1168): U+007F–U+009F, U+200B, U+2028/2029, the bidirectional controls and the
+  rest of Unicode's `Cf` class are written as `\uXXXX`, with a surrogate pair above the BMP, where
+  v0.6.6 wrote them raw. The document parses to the same value. `to yaml` is unchanged:
+
+  ```sh
+  ono -c 'get process | take 3 | to json'
+  ```
+
+- **No `TERM` at all is a dumb terminal** (ADR-1165). v0.6.6 treated a missing `TERM` as a
+  capable 16-colour terminal. Now it is read like `TERM=unknown` and `TERM=dumb`: no colour, no
+  cursor movement, no bracketed paste, ASCII, and a line-oriented session that reads lines through
+  the terminal's own line discipline (no completion, no recall, no highlighting). Output to a
+  pipe or a file was already plain and is unchanged. A dumb terminal also wins over `--rich`,
+  `render.tty = rich` and `--color=always`; `--color=always` still colours a pipe.
+- **An interactive session whose output is redirected writes no escape sequence into the file**
+  (ADR-1144). `ono > file` read from a terminal writes its prompt to standard error, so the file
+  holds only the answers.
+- **The history file is format 2, and migrates itself** (ADR-1194, ADR-1195, ADR-1207). New lines
+  carry `"format": 2` and, beside the command, `context` (`link`, `place`, `at`), `result_ref`,
+  `result_summary` and, for a mutation, `mutations`. No result value is written, and every field
+  passes the redaction the command text passes. Lines without `format` are format 1 and read as
+  before; they are rewritten as format 2 when the file is next trimmed. Keys of a newer format are
+  kept. A line that cannot be read is skipped with one warning at startup —
+  `ono: warning: 2 history entries in <path> could not be read and were skipped; the rest of the
+  history is intact` — where v0.6.6 skipped it silently, and a history that cannot be opened or
+  written warns rather than failing silently. `history.strict_durability = true` turns either into
+  an error that ends the interactive shell with status 74.
+- **A renderer that fails falls back to plain and keeps the command's status** (ADR-1167,
+  ADR-1173), with the notice `presentation: the styled rendering failed, so the result is shown
+  plain`. v0.6.6 exited with status 101.
+- **Ctrl-C at a live view ends it without an error line.** The status stays 130; v0.6.6 printed
+  `ono: Ono-Sendai-E0802 stream.cancelled interrupted`. A `stream.cancelled` that is not the user's
+  own Ctrl-C is reported as before, and `catch` still sees it. *(Delivered by the dogfood fixes.)*
+- **A failure every value raises alike is reported once**, with a line counting the others
+  (`the same error for N more values`), where v0.6.6 printed it once per value. Failures that say
+  different things are each still reported. *(Delivered by the dogfood fixes.)*
+- **An unknown target of a native verb is refused alike in a pipeline**: `get frobnicate | take 1`
+  fails `resolve.target_not_found`, as `get frobnicate` does, where v0.6.6 reported
+  `adapter.required_for_structured_pipeline`. *(Delivered by the dogfood fixes.)*
+- **A one-value result stands for its value in a reference argument**: `impact @-1` after a
+  `plan` that made one plan works, where v0.6.6 refused it as a list. *(Delivered by the dogfood
+  fixes.)*
+- **An instant in an error message reads as the wall clock in the session's zone**, as the prompt
+  and the tables read it, where v0.6.6 wrote the machine form (`2026-12-02T04:13:47.87…Z`). The
+  message `catch` sees is unchanged. *(Delivered by the dogfood fixes.)*
+
+### What a person at a terminal sees differently
+
+- **`NO_COLOR` removes colour and keeps the layout** (ADR-1128, ADR-1141, ADR-1147). In v0.6.6
+  it also meant the plain layout. Now the table is fitted to the width as at any capable
+  terminal, and every word that carried meaning stays. `NO_COLOR` counts only when set and not
+  empty, and it is honoured under `--no-config`. To get v0.6.6's look back, also ask for plain:
+
+  ```sh
+  ono --plain
+  ono -c 'inspect presentation | select styling color color_setting tty_setting'
+  ```
+
+- **Four new flags, and the settings they spell** (ADR-1129, ADR-1142): `--plain`
+  (`render.tty = plain`), `--rich` (`render.tty = rich`), `--no-color` (`render.color = never`)
+  and `--color=auto|always|never`; an unknown word is a usage error with status 2. New settings,
+  each with its `ONO_*` variable: `render.tty`, `render.color`, `render.unicode`,
+  `render.density`, `render.progress`, `render.reduced_motion`, `render.result_footer`,
+  `completion.guidance`, `history.exclude_sensitive_results`, `history.strict_durability` and
+  `limits.history_result_age_ms`. A flag outranks the environment and the configuration file, and
+  `get config` names its layer `invocation`. `--plain` is a formatting choice: no colour, nothing
+  repainted in place, and the line editor (history, Ctrl-R, completion) is kept. `prompt.path`,
+  declared in v0.6.6 and read by nothing, is now read (`smart`, `full`, `name`; ADR-1200):
+
+  ```sh
+  ono --no-color -c 'get config render.color'
+  ono --plain -c 'get config render.'
+  ono --rich -c 'inspect presentation'
+  ```
+
+- **A capable terminal fits tables to its width** (ADR-1171, ADR-1246, ADR-1253, ADR-1254). Under
+  80 columns a rich table starts from the compact (four fields) or narrow (three) field set, but
+  only where the whole table does not fit; identity, safety state and outcome columns are never
+  dropped, the column you last sorted by is kept, and the last line names what was left out:
+  `hidden at this width: owner, note`. A name or identity is cut in the middle,
+  `ono-sendai-0....rch64.tar.gz`. A single object is a record labelled by its field names, in
+  their own case. `--plain`, a pipe and a file keep every column as before. *(The rule that a tier
+  applies only where the whole table does not fit, and the protected outcome columns, are
+  delivered by the dogfood fixes.)*
+- **Truncation is marked `...` everywhere** (ADR-1143). `…` is no longer a cut marker, and the
+  spatial, temporal and change views, which cut without a marker, now show one.
+- **The display preview is a terminal's alone, and a reusable result names itself** (ADR-1159,
+  ADR-1196). At an interactive terminal a result of objects ends with
+  `2 Process values  result 17 (@-1)`. `result 17` is a label, not syntax; `@-1` is what reaches
+  it. The line is not shown for an answer about the session — `now`, `at`, `inspect`,
+  `inspect presentation`, a place's view — nor by `-c`, a script, a pipe or a file, and
+  `render.result_footer = false` turns it off. *(Which results get the footer is delivered by the
+  dogfood fixes.)*
+- **The prompt changed** (ADR-1136, ADR-1187, ADR-1200, ADR-1210, ADR-1226, ADR-1227).
+  - The jobs segment counts native background pipelines too, and says in words when a job is
+    stopped or failed: ` +3 (1 stopped, 1 failed)`.
+  - A link frame whose connection died reads `one disconnected://~ >`.
+  - `[PAST]` and `[PAST?]` are painted as a warning, never collapsed: the temporal HUD and the map
+    header now show `[PAST?]` unless the context states `[PAST]`, where v0.6.6 showed `[PAST]`.
+  - Under `NO_COLOR` the prompt carries no `!` theme marker.
+  - Under width pressure the prompt drops, in order, the branch, the clock, the jobs, then the
+    directory and the place; the link, ` root`, the historical marker and the terminator are
+    never dropped. v0.6.6 only shortened the directory to 32 characters.
+  - The `git:` segment reads `.git` and `HEAD` only when each is a small regular file; a FIFO
+    there no longer hangs the shell.
+
+  The context the prompt summarises, and the setting that spells its directory, can be asked for:
+
+  ```sh
+  ono -c 'get context'
+  ono -c 'get config prompt.path'
+  ```
+
+- **The second Tab opens the guidance region** (ADR-1202, ADR-1206, ADR-1209, ADR-1228, ADR-1230,
+  ADR-1231): the command's usage, types and mutation facts, then the candidates with their kind,
+  type and description, paged with PageUp and PageDown; Esc dismisses it and leaves the line as
+  it was. The candidates are the ones v0.6.6 offered. `completion.guidance = false` gives back
+  v0.6.6's plain listing. `ono --complete` documents gain the optional keys `display`, `source`,
+  `expected_type` and `result_type`, and the kinds `builtin`, `program`, `path`, `place` and
+  `relation` (ADR-1201), with no version bump.
+- **A pasted newline does not run the line** (ADR-1145). Bracketed paste is on while a line is
+  read; the pasted text waits for Enter, and Ctrl-C discards it.
+- **`apply` shows a progress line** — a count and a clock, never a percentage, on standard error,
+  erased before the result (ADR-1186, ADR-1247 … ADR-1249). Only for the operation you wait for,
+  never for a background job. `ono -c` and scripts show none unless `render.progress = on`, which
+  writes a phase's start and end as plain lines; `render.reduced_motion = true` gives that form
+  at the prompt too:
+
+  ```sh
+  ono -c 'get config render.progress'
+  ```
+
+- **After a program that had the terminal, Ono puts back the cursor, the keypad and mouse and focus
+  reporting** before the next prompt, including after a program an `apply` ran (ADR-1189,
+  ADR-1250). `set terminal sane` restores more — the main screen, bracketed paste, autowrap, the
+  attributes, the character set, insert mode, reverse video and the scroll region — and fails
+  with `io.busy` where the terminal belongs to another process group (ADR-1190, ADR-1251):
+
+  ```sh
+  ono -c 'set terminal sane'
+  ```
+
+- **`watch` at a plain or dumb terminal runs** and appends the rows that changed, with
+  `removed <identity>` for a row that went away (ADR-1166, ADR-1188); off a terminal it is refused
+  as before. At a rich terminal its table shows the terminal's height less four rows (ADR-1278),
+  updated in place. An ambiguous selector at a terminal that cannot be driven lists the
+  candidates numbered from 1 and reads a number. `view` can be left with Ctrl-C (status 130,
+  nothing picked). At a dumb terminal `map` draws the text map whatever `spatial.map.mode` says
+  (ADR-1176).
+- **Colour follows the terminal's depth** (ADR-1141). `COLORTERM=truecolor` or a `-direct` `TERM`
+  gives truecolor, a `TERM` with `256color` gives 256, and any other terminal 16, where a theme's
+  colours are mapped to `3x`/`9x` codes rather than sent as `38;5;N`. Session notes, warnings and
+  errors, which v0.6.6 wrote uncoloured at every terminal, are now coloured where the terminal is
+  and obey `NO_COLOR`, `--plain` and the theme.
+- **For theme authors** (ADR-1133, ADR-1171): every theme gains the tokens `ui.identity`,
+  `ui.risk` and `ui.unknown`; a single object's labels are `ui.table.key`, so a theme that styled
+  `ui.table.header` to colour them should style both.
+- **Words for state, in every view** (ADR-1237 … ADR-1242). A plan's risk and protection are
+  painted with the roles their contracts give, and a missing one reads `no risk class was
+  recorded` instead of `UNKNOWN`; each proposed effect has a line
+  `proposed  <mark> <kind> <object>  …  <CLASS>`; `changes` opens with its `since … until …`
+  window; a correlation names `evidence <source>   <strength>`; at a terminal a table from more
+  than one link, or from an adapter, ends with one `provenance:` line. A plan's list and record
+  views spell risk and protection alike. *(The last is delivered by the dogfood fixes.)*
+- **Text from outside is shown inert** (ADR-1149, ADR-1150, ADR-1164, ADR-1169, ADR-1252): a C0 or
+  C1 control, DEL, a bidirectional override or an invisible format character in a value is drawn
+  as `\u{1b}`-style escapes — a KUANG/11 view used to blank it — and a newline in a consent or
+  install dialogue can no longer start a forged line.
+- **A result holding a secret is kept redacted** (ADR-1193, ADR-1235). A string under a field
+  whose name the history policy treats as secret (`password`, `token`, `AWS_SECRET_ACCESS_KEY`, …)
+  is retained as `<redacted>`; the command's own output is complete. With
+  `history.exclude_sensitive_results = true` such a result is not retained at all, a notice says
+  so, and `@-N` fails `result.not_retained`.
+- **New introspection** (ADR-1266 … ADR-1271): `inspect presentation` describes the profile and,
+  for piped values, how they are drawn and which source decided; `ONO_PRESENTATION_TRACE=<file>`
+  appends each presentation decision to that file as JSON lines, with no value of a result.
+
+  ```sh
+  ono -c 'get process | take 3 | inspect presentation'
+  ```
+
 - **A KUANG/11 lens draws through the host's renderer** (ADR-1174, ADR-1252, ADR-1254): a
   horizontal `Split`'s panes stack rather than sit side by side; a `Gauge` is not coloured by
   thresholds; a `Tabs` component opens the tab its `active` field names (a `selected` beside it is
   ignored, as in v0.6.6); under `--plain` a lens mounts and reads keys but appends each frame as
   plain lines instead of taking the screen; a package's table at a narrow terminal keeps its first
-  column and names the ones it leaves out; every string a package sends is made inert before it
-  is measured, Tree and Graph labels included.
-- **A Rust consumer of the libraries** sees: `ono_render::wall_clock` and `Clock` new, and
-  `ono_temporal_render::RenderOptions::zone` in place of `utc_offset` (ADR-1245);
-  `ono_render::Layout::render_error` and `Detail` removed (ADR-1244); `ono_render::truncate_middle`
-  and `Column::named`/`Column::label` new; `TreeNode::new`, `with_key` and `relation` sanitise their
-  text; `ono_process::note_terminal_shared` and `terminal_held_elsewhere`, and
-  `ono_core::children::is_background_thread`, new.
+  column and names the ones it leaves out; a null reads `null` where it read as an empty string.
+  The KUANG/11 view contract is unchanged.
+- **A Rust consumer of the libraries** sees:
+  - `ono_history::Entry` renamed `HistoryEntry`, with `ContextSnapshot` and `MutationSummary`
+    beside it and `result_ref_in(session)`/`result_number()`; `ResultRef`, and
+    `ResultHistory::relative`, `resolve` and `inspect` in place of `previous(n)` and
+    `was_truncated(n)`; `Cursor`, `Direction` and `search_before` removed (ADR-1132, ADR-1191,
+    ADR-1197);
+  - `ono_core::ErrorCode` with the two `result.*` codes, `session::DEEPEST_REFERENCE` removed
+    (ADR-1192); `Candidate` and `CandidateKind` moved to `ono_core::complete` and re-exported by
+    `ono_command` (ADR-1201);
+  - in `ono_render`: `Presentation::choose`, `allows_interaction` and `must_be_deterministic`
+    removed, `TerminalCapabilities`, `TerminalProfile`, `WidthTier`, `PresentationDescriptor`,
+    `Node`, the `sanitise` module and the width functions (`display_width`, `truncate`,
+    `truncate_middle`, …) new (ADR-1141, ADR-1143, ADR-1149, ADR-1156, ADR-1158);
+    `Layout::render_error` and `Detail` removed (ADR-1244); `wall_clock` and `Clock` new, and
+    `ono_temporal_render::RenderOptions::zone` in place of `utc_offset` (ADR-1245);
+    `TreeNode::new`, `with_key` and `relation` sanitise their text (ADR-1252);
+  - `ono_process::note_terminal_shared` and `terminal_held_elsewhere`, and
+    `ono_core::children::is_background_thread`, new (ADR-1250, ADR-1251).
 
 ## What to read next
 
