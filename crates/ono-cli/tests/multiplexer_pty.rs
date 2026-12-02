@@ -1,0 +1,611 @@
+//! `ono` inside tmux, inside GNU screen and at the far end of an SSH session (v0.7 §4.10, §33.4,
+//! §46.3, §47 "Interaction"; ADR-1277).
+//!
+//! Each test runs the real multiplexer or the real `ssh` and `sshd` at a pseudo-terminal this test
+//! controls, and the real `ono` inside it. What is asserted is what the person at the outer
+//! terminal sees — the screen the multiplexer draws, replayed onto a screen model — and what the
+//! shell inside reports about the terminal it was given:
+//!
+//! * the capability record describes the effective terminal — the size of the pane or window
+//!   and the colours its `TERM` declares — not a brand (§4.10), and a terminal that declares itself
+//!   dumb inside the same multiplexer gets plain output;
+//! * line editing, completion guidance, Ctrl-C at a line and in a live view, and a resize all work
+//!   through it;
+//! * a full-screen child (`less`) gets the terminal and gives it back as it was.
+//!
+//! A host without the tool announces the skip through the expected-skip register (v0.4.1 §38.2)
+//! rather than passing; CI installs all three.
+
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test states its preconditions directly (AGENTS.md section 16)"
+)]
+
+#[path = "support/terminal.rs"]
+mod terminal;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use ono_testkit::{Scratch, SkipReason, scratch_outside_any_checkout, skipped};
+use terminal::Terminal;
+
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The outer terminal the person sits at, and the one a resize leaves them with.
+const OUTER: (u16, u16) = (30, 100);
+const RESIZED: (u16, u16) = (24, 80);
+
+/// The first `name` on `PATH`, or in the system directories a daemon lives in.
+fn tool(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(["/usr/sbin", "/usr/local/sbin", "/sbin"].map(PathBuf::from))
+        .map(|directory| directory.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// The environment `ono` runs in, wherever it runs: a home of its own, nothing of the
+/// developer's configuration, and a UTF-8 locale. A multiplexer and `ssh` pass it on.
+fn inner_environment(home: &Path) -> Vec<(String, String)> {
+    vec![
+        ("HOME".to_owned(), home.display().to_string()),
+        (
+            "ONO_CONFIG_DIR".to_owned(),
+            home.join("ono").display().to_string(),
+        ),
+        (
+            "XDG_STATE_HOME".to_owned(),
+            home.join("state").display().to_string(),
+        ),
+        ("LANG".to_owned(), "C.UTF-8".to_owned()),
+    ]
+}
+
+/// The capability facts `ono` reports inside the multiplexer, read off the screen.
+#[derive(Debug)]
+struct Reported {
+    term: String,
+    width: u64,
+    height: u64,
+    color: String,
+    dumb: bool,
+    styling: String,
+}
+
+/// The line of the screen that starts with `prefix`, the last one if there are several.
+fn line_starting(terminal: &Terminal, prefix: &str) -> Option<String> {
+    terminal
+        .screen()
+        .lines()
+        .into_iter()
+        .rev()
+        .find(|line| line.trim_start().starts_with(prefix))
+}
+
+/// The visible rows below the one the cursor stands on — where the guidance region is drawn.
+fn rows_below_the_cursor(screen: &ono_testkit::Screen) -> Vec<String> {
+    screen
+        .lines()
+        .get(screen.cursor_row() + 1..)
+        .unwrap_or_default()
+        .to_vec()
+}
+
+/// Waits until the shell is at a prompt with an empty line: the cursor line ends with `>`.
+fn at_prompt(terminal: &mut Terminal) -> bool {
+    terminal.wait_for(PATIENCE, |screen| {
+        screen.cursor_line().trim_end().ends_with('>')
+    })
+}
+
+/// Runs `line` and waits for `answer` on the screen and a fresh prompt after it.
+fn run(terminal: &mut Terminal, line: &str, answer: &str) {
+    terminal.send(&format!("{line}\r"));
+    let shown = terminal.wait_for(PATIENCE, |screen| {
+        screen.text().contains(answer) && screen.cursor_line().trim_end().ends_with('>')
+    });
+    assert!(
+        shown,
+        "`{line}` showed {answer:?} and gave the prompt back; the screen:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(200));
+}
+
+/// What `ono` says about its terminal, asked for with a marker so each answer is told apart.
+fn reported(terminal: &mut Terminal, marker: &str) -> Reported {
+    terminal.send("\u{c}");
+    terminal.settle(Duration::from_millis(300));
+    run(
+        terminal,
+        &format!("echo \"{marker}-term=$env.TERM\""),
+        &format!("{marker}-term="),
+    );
+    let term = line_starting(terminal, &format!("{marker}-term="))
+        .and_then(|line| line.split_once('=').map(|(_, term)| term.trim().to_owned()))
+        .expect("the TERM line");
+    run(
+        terminal,
+        "inspect presentation | select width height color dumb styling | to json",
+        "\"styling\"",
+    );
+    let json = line_starting(terminal, "[{\"width\"").unwrap_or_else(|| {
+        panic!(
+            "the capability record is on the screen:\n{}",
+            terminal.screen().text()
+        )
+    });
+    let record: serde_json::Value = serde_json::from_str(json.trim()).expect("one JSON line");
+    let record = &record[0];
+    Reported {
+        term,
+        width: record["width"].as_u64().unwrap_or_default(),
+        height: record["height"].as_u64().unwrap_or_default(),
+        color: record["color"].as_str().unwrap_or_default().to_owned(),
+        dumb: record["dumb"].as_bool().unwrap_or(true),
+        styling: record["styling"].as_str().unwrap_or_default().to_owned(),
+    }
+}
+
+/// The colour depth a `TERM` declares, by what it says rather than by whose it is (v0.7 §4.10,
+/// §20.1): a 256-colour terminal says so in its name; any other that is not dumb gets sixteen.
+fn declared_depth(term: &str) -> &'static str {
+    if term.contains("256color") {
+        "ansi256"
+    } else {
+        "ansi16"
+    }
+}
+
+/// The interactive scenario of §46.3 and §33.4, through whatever stands between the outer
+/// terminal and `ono`. `inner` says how big the multiplexer makes the inner terminal for an outer
+/// one of a given size.
+fn scenario(
+    label: &str,
+    terminal: &mut Terminal,
+    home: &Scratch,
+    inner: &dyn Fn(&mut Terminal, (u16, u16)) -> (u64, u64),
+) {
+    assert!(
+        at_prompt(terminal),
+        "{label}: the shell reaches a prompt; the screen:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(500));
+
+    // The capability record is the effective terminal's (§4.10, §20.1).
+    let facts = reported(terminal, "first");
+    let (width, height) = inner(terminal, OUTER);
+    assert_eq!(
+        (facts.width, facts.height),
+        (width, height),
+        "{label}: the record has the size of the terminal ono was given: {facts:?}"
+    );
+    assert!(
+        !facts.dumb && facts.styling == "rich",
+        "{label}: a capable terminal is drawn rich: {facts:?}"
+    );
+    assert_eq!(
+        facts.color,
+        declared_depth(&facts.term),
+        "{label}: the colour depth is what TERM={} declares: {facts:?}",
+        facts.term
+    );
+
+    // The same multiplexer, a terminal that declares itself dumb: plain (§4.8, §46.3).
+    let ono = ono_testkit::ono_binary();
+    run(
+        terminal,
+        &format!(
+            "/usr/bin/env TERM=dumb {} --no-config -c \"inspect presentation | select dumb styling color | to json\"",
+            ono.display()
+        ),
+        "\"styling\":\"plain\"",
+    );
+    let plain = line_starting(terminal, "[{\"dumb\"").expect("the dumb record");
+    assert!(
+        plain.contains("\"dumb\":true") && plain.contains("\"color\":\"none\""),
+        "{label}: a dumb terminal inside the multiplexer is plain and colourless: {plain}"
+    );
+
+    // Editing: a typo mended with the arrow keys and Backspace before Enter (§10.4).
+    terminal.send("\u{c}");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("echo mended-lXne");
+    terminal.send("\u{1b}[D\u{1b}[D");
+    terminal.send("\u{7f}i");
+    terminal.send("\u{1b}[C\u{1b}[C");
+    terminal.settle(Duration::from_millis(300));
+    assert!(
+        terminal
+            .screen()
+            .cursor_line()
+            .ends_with("echo mended-line"),
+        "{label}: the edit is drawn where it was made: {:?}",
+        terminal.screen().cursor_line()
+    );
+    terminal.send("\r");
+    assert!(
+        terminal.wait_for(PATIENCE, |screen| screen
+            .lines()
+            .iter()
+            .any(|line| line.trim_end() == "mended-line")),
+        "{label}: the mended line ran; the screen:\n{}",
+        terminal.screen().text()
+    );
+    assert!(at_prompt(terminal), "{label}: and the prompt came back");
+
+    // Completion guidance: two Tabs open the region below the line, Escape closes it (§12, §13).
+    terminal.send("\u{c}");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("get process | sort ");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\t");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\t");
+    let shown = terminal.wait_for(PATIENCE, |screen| {
+        let below = rows_below_the_cursor(screen);
+        below.iter().any(|row| row.contains("cpu")) && below.iter().any(|row| row.contains(" of "))
+    });
+    assert!(
+        shown,
+        "{label}: the guidance region lists the fields below the line; the screen:\n{}",
+        terminal.screen().text()
+    );
+    // A multiplexer holds a lone Escape for its `escape-time` (tmux: 500 ms) to tell the key from
+    // the start of a sequence; a person's next key comes later than that, and so does this one.
+    terminal.send("\u{1b}");
+    std::thread::sleep(Duration::from_millis(800));
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\u{3}");
+    assert!(
+        at_prompt(terminal),
+        "{label}: Ctrl-C abandons the line; the screen:\n{}",
+        terminal.screen().text()
+    );
+    let below = rows_below_the_cursor(terminal.screen())
+        .iter()
+        .filter(|row| row.contains("cpu"))
+        .count();
+    assert_eq!(
+        below,
+        0,
+        "{label}: and the region is gone; the screen:\n{}",
+        terminal.screen().text()
+    );
+
+    // Ctrl-C in a live view: the stream ends with its interrupt, the prompt comes back (§43.3).
+    terminal.send("watch process --every 200ms\r");
+    assert!(
+        terminal.wait_text("PID", PATIENCE),
+        "{label}: the live view draws; the screen:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(600));
+    terminal.send("\u{3}");
+    assert!(
+        terminal.wait_for(PATIENCE, |screen| screen.text().contains("interrupted")
+            && screen.cursor_line().trim_end().ends_with('>')),
+        "{label}: Ctrl-C ends the live view; the screen:\n{}",
+        terminal.screen().text()
+    );
+
+    // A resize reaches `ono` through the multiplexer, and the next record has the new size.
+    terminal.resize(RESIZED.0, RESIZED.1);
+    terminal.settle(Duration::from_millis(800));
+    let resized = reported(terminal, "second");
+    let (width, height) = inner(terminal, RESIZED);
+    assert_eq!(
+        (resized.width, resized.height),
+        (width, height),
+        "{label}: after a resize the record has the new size: {resized:?}"
+    );
+
+    // A full-screen child gets the terminal and gives it back as it was (§19.5, §33.4).
+    let pages = home.path().join("pages");
+    let text: String = (1..=200).map(|n| format!("page line {n}\n")).collect();
+    std::fs::write(&pages, text).expect("the pager's file");
+    let before = home.path().join("before.stty");
+    let after = home.path().join("after.stty");
+    run(
+        terminal,
+        &format!(
+            "/bin/sh -c 'stty -g > {}; echo saved-before'",
+            before.display()
+        ),
+        "saved-before",
+    );
+    terminal.send(&format!("less {}\r", pages.display()));
+    assert!(
+        terminal.wait_text("page line 1", PATIENCE),
+        "{label}: less shows the file; the screen:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("q");
+    assert!(
+        at_prompt(terminal),
+        "{label}: q gives the prompt back; the screen:\n{}",
+        terminal.screen().text()
+    );
+    run(
+        terminal,
+        &format!(
+            "/bin/sh -c 'stty -g > {}; echo saved-after'",
+            after.display()
+        ),
+        "saved-after",
+    );
+    assert_eq!(
+        std::fs::read_to_string(&before).expect("the modes before"),
+        std::fs::read_to_string(&after).expect("the modes after"),
+        "{label}: the terminal's modes are as they were before the pager"
+    );
+    run(terminal, "echo still-answering", "still-answering");
+}
+
+/// Waits for the outer terminal to close, or ends it.
+fn finish(mut terminal: Terminal) {
+    terminal.send("\u{15}exit\r");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        terminal.settle(Duration::from_millis(200));
+        if !terminal.alive() {
+            return;
+        }
+    }
+}
+
+#[test]
+fn should_render_and_edit_inside_tmux() {
+    let Some(tmux) = tool("tmux") else {
+        skipped(
+            SkipReason::ExternalToolUnavailable,
+            "running the shell inside tmux needs `tmux`",
+        );
+        return;
+    };
+    let home = scratch_outside_any_checkout();
+    let socket = home.path().join("tmux.sock");
+    let socket_text = socket.display().to_string();
+    let ono = ono_testkit::ono_binary().display().to_string();
+    let environment = inner_environment(home.path());
+    let environment: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let arguments = [
+        "-S",
+        &socket_text,
+        "-f",
+        "/dev/null",
+        "new-session",
+        &ono,
+        "--no-config",
+    ];
+    let mut terminal = Terminal::start_program(
+        home.path(),
+        OUTER.0,
+        OUTER.1,
+        &tmux,
+        &arguments,
+        &environment,
+    );
+    // The pane tmux gives the shell: its size, as tmux itself reports it.
+    let pane = |_: &mut Terminal, _: (u16, u16)| {
+        let output = std::process::Command::new(&tmux)
+            .args([
+                "-S",
+                &socket_text,
+                "display-message",
+                "-p",
+                "#{pane_width} #{pane_height}",
+            ])
+            .output()
+            .expect("tmux answers");
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut numbers = text
+            .split_whitespace()
+            .map(|n| n.parse::<u64>().unwrap_or(0));
+        (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0))
+    };
+    scenario("tmux", &mut terminal, &home, &pane);
+    // tmux moves a screen cleared from its first row into its history; a live view that never
+    // paints from there leaves its table in the history once, not once a frame (ADR-1278).
+    let history = std::process::Command::new(&tmux)
+        .args(["-S", &socket_text, "capture-pane", "-p", "-S", "-"])
+        .output()
+        .expect("tmux answers");
+    let history = String::from_utf8_lossy(&history.stdout).into_owned();
+    let tables = history
+        .lines()
+        .filter(|line| line.split_whitespace().take(2).eq(["PID", "NAME"]))
+        .count();
+    assert_eq!(
+        tables, 1,
+        "tmux: the live view's table is in the history once:\n{history}"
+    );
+    finish(terminal);
+    let _ = std::process::Command::new(&tmux)
+        .args(["-S", &socket_text, "kill-server"])
+        .output();
+}
+
+#[test]
+fn should_render_and_edit_inside_gnu_screen() {
+    let Some(screen) = tool("screen") else {
+        skipped(
+            SkipReason::ExternalToolUnavailable,
+            "running the shell inside GNU screen needs `screen`",
+        );
+        return;
+    };
+    let home = scratch_outside_any_checkout();
+    // Screen keeps its sockets in a directory only its user may enter.
+    let sockets = home.path().join("screens");
+    std::fs::create_dir(&sockets).expect("the socket directory");
+    std::fs::set_permissions(
+        &sockets,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("a private socket directory");
+    let sockets_text = sockets.display().to_string();
+    let mut environment = inner_environment(home.path());
+    environment.push(("SCREENDIR".to_owned(), sockets_text));
+    // Neither the system's nor the developer's screenrc: screen as it ships.
+    environment.push(("SYSSCREENRC".to_owned(), "/dev/null".to_owned()));
+    let environment: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let ono = ono_testkit::ono_binary().display().to_string();
+    let mut terminal = Terminal::start_program(
+        home.path(),
+        OUTER.0,
+        OUTER.1,
+        &screen,
+        &["-c", "/dev/null", "-S", "ono-proof", &ono, "--no-config"],
+        &environment,
+    );
+    // Screen draws no status line of its own: the window is the outer terminal.
+    let window =
+        |_: &mut Terminal, (rows, columns): (u16, u16)| (u64::from(columns), u64::from(rows));
+    scenario("GNU screen", &mut terminal, &home, &window);
+    finish(terminal);
+}
+
+/// An `sshd` of this user's own, on a loopback port, with keys made for the test — no network
+/// leaves the host, and no privilege is needed (ADR-1277).
+struct Daemon {
+    child: std::process::Child,
+    port: u16,
+    key: PathBuf,
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Daemon {
+    fn start(sshd: &Path, keygen: &Path, home: &Path) -> Self {
+        let keys = home.join("ssh");
+        std::fs::create_dir(&keys).expect("a key directory");
+        for name in ["host", "client"] {
+            let status = std::process::Command::new(keygen)
+                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                .arg(keys.join(name))
+                .status()
+                .expect("ssh-keygen runs");
+            assert!(status.success(), "ssh-keygen made the {name} key");
+        }
+        std::fs::copy(keys.join("client.pub"), keys.join("authorized_keys"))
+            .expect("the client's key is authorised");
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .map(|address| address.port())
+            .expect("a free loopback port");
+        let config = keys.join("sshd_config");
+        std::fs::write(
+            &config,
+            format!(
+                "Port {port}\nListenAddress 127.0.0.1\nHostKey {host}\nAuthorizedKeysFile {keys}\n\
+                 PidFile none\nUsePAM no\nStrictModes no\nPasswordAuthentication no\n\
+                 KbdInteractiveAuthentication no\nPubkeyAuthentication yes\nLogLevel ERROR\n",
+                host = keys.join("host").display(),
+                keys = keys.join("authorized_keys").display(),
+            ),
+        )
+        .expect("the daemon's configuration");
+        let child = std::process::Command::new(sshd)
+            .args(["-D", "-e", "-f"])
+            .arg(&config)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("sshd starts");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(Instant::now() < deadline, "sshd listens on {port}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Self {
+            child,
+            port,
+            key: keys.join("client"),
+        }
+    }
+}
+
+#[test]
+fn should_render_and_edit_over_ssh() {
+    let (Some(ssh), Some(sshd), Some(keygen)) = (tool("ssh"), tool("sshd"), tool("ssh-keygen"))
+    else {
+        skipped(
+            SkipReason::ExternalToolUnavailable,
+            "running the shell at the far end of an SSH session needs `ssh`, `sshd` and \
+             `ssh-keygen`",
+        );
+        return;
+    };
+    let home = scratch_outside_any_checkout();
+    let daemon = Daemon::start(&sshd, &keygen, home.path());
+    let port = daemon.port.to_string();
+    let key = daemon.key.display().to_string();
+    // The far side's environment is the account's, not this process's: it is set on the command.
+    let remote = inner_environment(home.path())
+        .into_iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let command = format!(
+        "/usr/bin/env {remote} {} --no-config",
+        ono_testkit::ono_binary().display()
+    );
+    let user = std::process::Command::new("id")
+        .arg("-un")
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .expect("the account's name");
+    let destination = format!("{user}@127.0.0.1");
+    let mut terminal = Terminal::start_program(
+        home.path(),
+        OUTER.0,
+        OUTER.1,
+        &ssh,
+        &[
+            "-tt",
+            "-F",
+            "/dev/null",
+            "-i",
+            &key,
+            "-p",
+            &port,
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "LogLevel=ERROR",
+            &destination,
+            &command,
+        ],
+        &[],
+    );
+    // SSH carries the outer terminal's size and TERM to the far side unchanged.
+    let window =
+        |_: &mut Terminal, (rows, columns): (u16, u16)| (u64::from(columns), u64::from(rows));
+    scenario("ssh", &mut terminal, &home, &window);
+    finish(terminal);
+    drop(daemon);
+}

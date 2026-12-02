@@ -90,6 +90,15 @@ jobs:
           # gate (ADR-0121), and xtask/tests/supply_chain.rs runs the dependency policy over its
           # fixtures (ADR-0449).
           tool: cargo-deb@3.7.0,cargo-generate-rpm@0.21.0,cargo-deny@0.20.2
+      # v0.7 §46.3 (ADR-1277): the multiplexer suite runs the shell inside tmux and GNU screen and
+      # at the far end of a loopback SSH session, with the real programs; the runner image does
+      # not promise them, and a missing one would be a skip the canonical environment does not
+      # expect.
+      - if: matrix.part.key == 'ono-cli'
+        name: install the multiplexers and the SSH daemon the PTY suite drives
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends tmux screen openssh-client openssh-server
       - name: run the gate's tests
         env:
           SELECTION: ${{ matrix.part.selection }}

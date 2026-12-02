@@ -4333,10 +4333,22 @@ Conventions this subsection relies on:
 - [x] **§47 External programs.** "stdout/stderr, pager/editor/TUI, child terminal restoration":
       PTY handoff tests (#236) — `crates/ono-cli/tests/handoff_pty.rs`,
       case `548-editor-and-pager-get-the-terminal`.
-- [ ] **§47 Interaction.** "completion, inherited selection, cancel, resize, paste, history search":
-      one PTY test each (#228, #230, #232, #233) — `crates/ono-cli/tests/guidance_pty.rs`,
+- [x] **§47 Interaction.** "completion, inherited selection, cancel, resize, paste, history search":
+      one PTY test each, and the same keys through tmux, screen and SSH (#228, #230, #232, #233,
+      #239) — completion
+      `crates/ono-cli/tests/guidance_pty.rs::should_show_navigate_accept_and_clear_guidance`;
+      inherited selection
+      `crates/ono-cli/tests/view.rs::should_pick_a_row_and_leave_it_addressable_as_the_current_value`;
+      cancel `crates/ono-cli/tests/guidance_pty.rs::should_leave_the_buffer_unchanged_on_escape`,
+      `crates/ono-cli/tests/handoff_pty.rs::should_keep_the_signal_keys_identical_in_every_profile`;
+      resize
+      `crates/ono-cli/tests/presentation_pty.rs::should_keep_committed_output_and_the_prompt_across_a_resize`;
+      paste `crates/ono-cli/tests/presentation_pty.rs::should_not_submit_a_pasted_newline`;
+      history search
+      `crates/ono-cli/tests/history_pty.rs::should_recall_and_search_history_at_a_plain_terminal`;
+      `crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_tmux`,
       case `506-bracketed-paste-is-not-enter`, case `523-resize-keeps-scrollback`,
-      case `540-history-recall-and-search`.
+      case `540-history-recall-and-search`, case `557-multiplexer-smoke`.
 - [ ] **§47 Safety.** "risk, partial protection, unknown effect, recovery asset": goldens from
       semantic fixtures (#235) — crates/ono-change-render/tests/presentation.rs,
       case 544-plan-risk-and-partial-protection.
@@ -4412,13 +4424,21 @@ Conventions this subsection relies on:
       case `517-redirected-output-is-ansi-clean`.
 - [x] **§46.3 Terminal ownership.** "external interactive editors/TUIs retain expected terminal
       ownership" (#236) — case `548-editor-and-pager-get-the-terminal`.
-- [ ] **§46.3 Multiplexers.** "tmux/screen/SSH basic scenarios pass integration tests": a PTY
+- [x] **§46.3 Multiplexers.** "tmux/screen/SSH basic scenarios pass integration tests": a PTY
       suite runs the shell inside tmux, GNU screen and an SSH session where CI provides them and
-      announces a skip where it does not (#239) —
-      crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_tmux_screen_and_ssh,
-      case 557-multiplexer-smoke.
-- [ ] **§46.3 Dumb terminal.** "`TERM=dumb` produces usable output" (#228) —
-      case `500-term-dumb-is-plain-and-still`.
+      announces a skip where it does not — the real programs, with the capability record held to
+      the effective terminal, editing, guidance, Ctrl-C, a live view, a resize and `less`; CI
+      installs all three, and the container runs them with its network disabled (§4.10, ADR-1277,
+      #239) — `crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_tmux`,
+      `crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_gnu_screen`,
+      `crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_over_ssh`,
+      case `557-multiplexer-smoke`.
+- [x] **§46.3 Dumb terminal.** "`TERM=dumb` produces usable output": a line-oriented session
+      whose commands run and whose errors are shown, with no escape sequence — and a terminal that
+      declares itself dumb inside tmux, screen or SSH gets the same (#228, #239) —
+      case `500-term-dumb-is-plain-and-still`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_emit_no_cursor_movement_at_a_dumb_terminal`,
+      case `557-multiplexer-smoke`.
 - [x] **§46.3 Signal keys.** "Ctrl-C/Ctrl-D behavior is not changed by presentation" (#236) —
       case `551-ctrl-c-d-z-unchanged`.
 - [x] **§46.3 Live views.** "existing `watch`/live-view behavior is not regressed" (#236) —
@@ -4485,8 +4505,11 @@ Conventions this subsection relies on:
 - [ ] **§49 item 7.** "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11
       lenses remain valid" (#230, #233, #236, #237) — case `524-selection-is-unchanged`,
       case `536-result-reference-survives-the-next-command`, case `553-plugin-lens-rich-plain-no-colour`.
-- [ ] **§49 item 8.** "terminal differences degrade gracefully and safely" (#228, #229) —
-      case `504-capabilities-from-the-session-environment`, case `508-hostile-filenames-stay-inert`.
+- [x] **§49 item 8.** "terminal differences degrade gracefully and safely": the record follows the
+      session's facts, inside tmux, screen and SSH as at a terminal of its own, and hostile text is
+      inert in every profile (#228, #229, #239) —
+      case `504-capabilities-from-the-session-environment`, case `508-hostile-filenames-stay-inert`,
+      case `557-multiplexer-smoke`.
 - [x] **§49 item 9.** "future Deck Mode can compose these existing contracts rather than forcing a
       semantic migration": the profile, the capability record, the host tree, the descriptor,
       `HistoryEntry` and `ResultRef` are public types of library crates whose dependencies reach
