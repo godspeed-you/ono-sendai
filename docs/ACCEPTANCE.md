@@ -4330,8 +4330,14 @@ Conventions this subsection relies on:
 - [x] **§47 Context.** "local, remote, spatial, historical, proposed/change": prompt PTY tests with
       and without colour (#231) — `crates/ono-cli/tests/prompt_context.rs`,
       case `526-prompt-names-local-and-remote`, case `527-prompt-past-and-past-uncertain`.
-- [ ] **§47 Results.** "scalar, record, list, empty, huge list, null/unknown-heavy": plain and rich
-      goldens for each shape (#227, #230) — crates/ono-render/tests/plain_golden.rs,
+- [x] **§47 Results.** "scalar, record, list, empty, huge list, null/unknown-heavy": plain and rich
+      goldens for each shape (#227, #230, #239) — `crates/ono-render/tests/plain_golden.rs`,
+      `crates/ono-render/tests/results_matrix.rs::should_render_a_scalar_plainly_and_richly`,
+      `crates/ono-render/tests/results_matrix.rs::should_render_one_record_as_a_row_plainly_and_as_a_record_richly`,
+      `crates/ono-render/tests/results_matrix.rs::should_render_a_list_as_a_table_plainly_and_richly`,
+      `crates/ono-render/tests/results_matrix.rs::should_say_there_is_nothing_plainly_and_richly`,
+      `crates/ono-render/tests/results_matrix.rs::should_bound_a_huge_list_and_say_so_plainly_and_richly`,
+      `crates/ono-render/tests/results_matrix.rs::should_keep_null_and_unknown_visible_plainly_and_richly`,
       case `516-plain-results-matrix`.
 - [x] **§47 History.** "`HistoryEntry`, `ResultRef`, expiry, sensitive exclusion": each with its
       own test (#233) — `crates/ono-cli/tests/results.rs`,
