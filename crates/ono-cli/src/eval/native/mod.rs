@@ -385,6 +385,18 @@ fn run_from(
             "the command registry could not be read",
         ))
     })?;
+    // A native verb with an unknown target is not a program: the registry's refusal is the answer
+    // wherever the stage stands, as it is when the stage stands alone — before anything runs, so
+    // no stage before it is fed into a program that does not exist (ADR-1297).
+    for segment in &segments {
+        if let Segment::External(indices) = segment
+            && let Some(refusal) = indices.iter().find_map(|index| {
+                crate::eval::pipeline::unknown_native_target(session, &list.stages[*index])
+            })
+        {
+            return Err(Flow::Failed(refusal));
+        }
+    }
 
     let mut carried: Option<Vec<u8>> = None;
     // The hold `carried` keeps against the capture ceiling, released when dropped (reviews Y1, Z1).

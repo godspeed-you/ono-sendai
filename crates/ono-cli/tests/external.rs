@@ -332,3 +332,33 @@ fn should_run_the_program_under_raw_even_where_structure_reaches_it() {
         counted.stdout()
     );
 }
+
+#[test]
+fn should_refuse_an_unknown_target_of_a_native_verb_alike_alone_and_in_a_pipeline() {
+    // Dogfood DF-9 (v0.7 §26.2, §26.4): `get history` alone is `resolve.target_not_found`;
+    // `get history | take 3` was `adapter.required_for_structured_pipeline … no adapter can give
+    // `get history` structured output`, as if `get` were a program on `PATH`. A native verb with
+    // a target it has no command for is refused the same way wherever it stands (ADR-0217,
+    // ADR-1297).
+    for script in [
+        "get frobnicate",
+        "get frobnicate | take 1",
+        "get frobnicate | where x > 1 | count",
+        "count | get frobnicate",
+    ] {
+        let run = Shell::new()
+            .env("PATH", "/usr/bin:/bin")
+            .args(["--no-config", "-c", script])
+            .run();
+        assert!(!run.status().is_success(), "`{script}` fails");
+        let stderr = run.stderr();
+        assert!(
+            stderr.contains("resolve.target_not_found") && stderr.contains("`get` has no target"),
+            "`{script}`: the registry's refusal names the target: {stderr}"
+        );
+        assert!(
+            !stderr.contains("adapter.required_for_structured_pipeline"),
+            "`{script}`: there is no program `get` to adapt: {stderr}"
+        );
+    }
+}

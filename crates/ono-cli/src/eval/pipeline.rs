@@ -1184,6 +1184,23 @@ pub(super) fn registry_target_refusal(head: &str, arguments: &[Argument]) -> Opt
     (error.code() == ErrorCode::ResolveTargetNotFound).then_some(error)
 }
 
+/// The registry's refusal for a stage whose head is a native verb with a target it has no command
+/// for, and which no function, alias, builtin or program answers to either: `get history` is
+/// refused alike alone and inside a pipeline, never taken for a program `get` to adapt (ADR-0217,
+/// ADR-1297).
+pub(super) fn unknown_native_target(session: &Session, stage: &Stage) -> Option<ErrorValue> {
+    let StageHead::Command(name) = &stage.head else {
+        return None;
+    };
+    if name.namespace.is_some() {
+        return None;
+    }
+    let refusal = registry_target_refusal(&name.name, &stage.arguments)?;
+    resolve::resolve(session, Namespace::Any, &name.name)
+        .is_err()
+        .then_some(refusal)
+}
+
 pub(super) fn first_word(stage: &Stage) -> Option<&str> {
     stage
         .arguments
