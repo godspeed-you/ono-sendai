@@ -3830,13 +3830,18 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/presentation.rs::should_tell_a_display_preview_from_take`,
       `crates/ono-cli/tests/presentation.rs::should_keep_every_value_in_a_rendering_the_pipeline_carries`,
       case `518-preview-is-not-take`.
-- [ ] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
+- [x] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
       `false`; a semantic unknown has one documented marker; every renderer and lens uses the two
-      (§14.3, #227) — crates/ono-render/tests/plain_golden.rs::should_spell_null_and_unknown_one_way_each,
+      — the plain and the rich renderer, a package's lens (§14.3, ADR-1160, #227, #239) —
+      `crates/ono-render/tests/plain_golden.rs::should_spell_null_and_unknown_one_way_each`,
+      `crates/ono-render/tests/results_matrix.rs::should_keep_null_and_unknown_visible_plainly_and_richly`,
+      `crates/ono-cli/tests/kuang_views.rs::should_draw_a_timeline_spell_null_and_fall_back_to_ascii`,
       case `519-one-null-and-one-unknown-spelling`.
-- [ ] **Quantities keep their units.** Byte sizes, durations and percentages render unit-aware in
-      plain and rich output, and the typed value underneath is unchanged (§14.4, #227) —
-      crates/ono-render/tests/plain_golden.rs::should_render_quantities_with_their_units.
+- [x] **Quantities keep their units.** Byte sizes, durations and percentages render unit-aware in
+      plain and rich output, and the typed value underneath is unchanged (§14.4, #227, #239) —
+      `crates/ono-render/tests/plain_golden.rs::should_render_quantities_with_their_units`,
+      `crates/ono-render/tests/results_matrix.rs::should_render_a_list_as_a_table_plainly_and_richly`,
+      `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.
 - [x] **Machine serialisation ignores presentation.** `to json`, `to yaml`, `to csv` and `to jsonl`
       produce byte-identical output with any profile, width, theme or `render.*` setting, and the
       serializer contract tests pass unchanged (§27.1, §27.2, #227) —
@@ -4510,8 +4515,10 @@ Conventions this subsection relies on:
 
 #### 4.13.17 Definition of done (§49), anti-requirements (§50), release criteria and delivery
 
-- [ ] **§49 item 1.** "earlier presentation contracts have one coherent implementation path": every
-      box of §4.13.2 is ticked (#226, #227) — crates/ono-render/tests/descriptor.rs.
+- [x] **§49 item 1.** "earlier presentation contracts have one coherent implementation path": every
+      box of §4.13.2 is ticked, and a test refuses this box while one of them is open (#226, #227,
+      #239) — `crates/ono-render/tests/descriptor.rs`,
+      `xtask/tests/presentation_evidence.rs::should_tick_the_coherent_path_only_when_every_box_of_4_13_2_is`.
 - [x] **§49 item 2.** "no parallel `SessionEntry`, `ResultReference`, semantic UI-mode enum or
       second view ontology was introduced": §4.1's and §5.2's spellings included (#239) —
       `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
@@ -4527,9 +4534,12 @@ Conventions this subsection relies on:
 - [ ] **§49 item 6.** "v0.4-v0.6 context, uncertainty and safety are visible without being
       re-modeled" (#231, #235) — case `527-prompt-past-and-past-uncertain`,
       case 544-plan-risk-and-partial-protection.
-- [ ] **§49 item 7.** "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11
-      lenses remain valid" (#230, #233, #236, #237) — case `524-selection-is-unchanged`,
-      case `536-result-reference-survives-the-next-command`, case `553-plugin-lens-rich-plain-no-colour`.
+- [x] **§49 item 7.** "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11
+      lenses remain valid" (#230, #233, #236, #237, #239) — case `524-selection-is-unchanged`,
+      case `536-result-reference-survives-the-next-command`, case `553-plugin-lens-rich-plain-no-colour`,
+      case `549-watch-redirected-has-no-cursor-codes`,
+      `crates/ono-history/tests/history.rs::should_read_every_earlier_history_line_into_a_history_entry`,
+      `crates/ono-cli/tests/watch_live.rs`.
 - [x] **§49 item 8.** "terminal differences degrade gracefully and safely": the record follows the
       session's facts, inside tmux, screen and SSH as at a terminal of its own, and hostile text is
       inert in every profile (#228, #229, #239) —
@@ -4568,8 +4578,12 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`,
       `crates/ono-cli/tests/presentation.rs::should_give_a_command_the_same_output_type_under_every_profile`,
       `xtask/tests/presentation_evidence.rs::should_name_the_terminal_record_only_where_values_are_drawn`.
-- [ ] **§50 Selection in a component.** Rejected: "storing the only semantic copy of
-      selection/context inside a visual component" (#230, #231) — `crates/ono-cli/tests/view.rs`,
+- [x] **§50 Selection in a component.** Rejected: "storing the only semantic copy of
+      selection/context inside a visual component": a pick leaves the browser as `@`, which the
+      next command reads after the browser is gone, and the context is inspected by a command, not
+      read off the prompt (#230, #231, #239) —
+      `crates/ono-cli/tests/view.rs::should_pick_a_row_and_leave_it_addressable_as_the_current_value`,
+      `crates/ono-cli/tests/prompt_context.rs::should_inspect_context_independently_of_the_prompt`,
       case `529-context-inspection-is-not-the-prompt`.
 - [x] **§50 Fake structure.** Rejected: "converting arbitrary external output into fake native
       structure" (#236) — `crates/ono-cli/tests/handoff_pty.rs::should_pass_external_output_through_unwrapped`.

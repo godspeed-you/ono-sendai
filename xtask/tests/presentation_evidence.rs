@@ -3643,3 +3643,62 @@ fn should_name_the_terminal_record_only_where_values_are_drawn() {
         "the renderer owns the record:\n{mutated}"
     );
 }
+
+// --- #239: the definition of done that is made of other boxes ----------------------------------------
+
+/// What keeps §49 item 1 honest: it may be ticked only when every box of §4.13.2 — the one
+/// resolution path, the one view tree and the plain renderer — is.
+fn check_coherent_path(passage: &str) -> String {
+    let item = checkboxes(passage)
+        .into_iter()
+        .find(|checkbox| checkbox.title.starts_with("§49 item 1."));
+    let Some(item) = item else {
+        return "§49 item 1 has no box".to_owned();
+    };
+    if !item.ticked {
+        return String::new();
+    }
+    boxes_of(passage, "4.13.2")
+        .into_iter()
+        .filter(|checkbox| !checkbox.ticked)
+        .map(|checkbox| {
+            format!(
+                "§49 item 1 is ticked while §4.13.2's {:?} is open — the one implementation path \
+                 is every box of §4.13.2",
+                checkbox.title
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn should_tick_the_coherent_path_only_when_every_box_of_4_13_2_is() {
+    // v0.7 §49 item 1: "earlier presentation contracts have one coherent implementation path";
+    // §4.13.17 defines the item as every box of §4.13.2 ticked, so the item is held to them.
+    assert_clean(
+        &check_coherent_path(&tranche()),
+        "§49 item 1 and §4.13.2 agree",
+    );
+    let passage = tranche();
+    let item_ticked = passage.replace("- [ ] **§49 item 1.**", "- [x] **§49 item 1.**");
+    let first_box = boxes_of(&item_ticked, "4.13.2")
+        .into_iter()
+        .next()
+        .expect("§4.13.2 has boxes");
+    let ticked = if first_box.title.starts_with("**") {
+        format!("- [x] {}", first_box.title)
+    } else {
+        format!("- [x] **{}", first_box.title)
+    };
+    let reopened = item_ticked.replacen(&ticked, &ticked.replacen("- [x]", "- [ ]", 1), 1);
+    assert!(
+        reopened != item_ticked,
+        "the mutation of {:?} changed nothing",
+        first_box.title
+    );
+    assert_reports(
+        &check_coherent_path(&reopened),
+        "§49 item 1 is ticked while §4.13.2's",
+    );
+}
