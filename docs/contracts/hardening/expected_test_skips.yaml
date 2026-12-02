@@ -419,6 +419,9 @@ declared:
   - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_tmux"
     category: external_tool_unavailable
     prerequisite: "`tmux`, so the shell can run inside the multiplexer it is proved against (v0.7 §46.3, ADR-1277); CI installs it"
+  - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_keep_each_keystroke_out_of_tmux_history_when_the_prompt_is_on_the_first_row"
+    category: external_tool_unavailable
+    prerequisite: "`tmux`, whose history is what a redraw on the screen's first row must not grow (v0.7 §10.4, ADR-1281); CI installs it"
   - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_gnu_screen"
     category: external_tool_unavailable
     prerequisite: "GNU `screen`, so the shell can run inside the multiplexer it is proved against (v0.7 §46.3, ADR-1277); CI installs it"

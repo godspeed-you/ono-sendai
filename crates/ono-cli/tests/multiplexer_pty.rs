@@ -609,3 +609,126 @@ fn should_render_and_edit_over_ssh() {
     finish(terminal);
     drop(daemon);
 }
+
+#[test]
+fn should_keep_each_keystroke_out_of_tmux_history_when_the_prompt_is_on_the_first_row() {
+    // v0.7 §10.4: the line editor "MUST render without corrupting prior scrollback". tmux moves a
+    // screen erased from its first row into its history (`scroll-on-clear`, on by default), so a
+    // frame that erased from the prompt's start at the screen's home — after Ctrl-L, say — left
+    // one copy of the line in the history per key typed. Neither typing nor the guidance region
+    // drawn below a line on the first row may add to the history.
+    let Some(tmux) = tool("tmux") else {
+        skipped(
+            SkipReason::ExternalToolUnavailable,
+            "running the shell inside tmux needs `tmux`",
+        );
+        return;
+    };
+    let home = scratch_outside_any_checkout();
+    let socket = home.path().join("tmux.sock");
+    let socket_text = socket.display().to_string();
+    let ono = ono_testkit::ono_binary().display().to_string();
+    let environment = inner_environment(home.path());
+    let environment: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let arguments = [
+        "-S",
+        &socket_text,
+        "-f",
+        "/dev/null",
+        "new-session",
+        &ono,
+        "--no-config",
+    ];
+    let mut terminal = Terminal::start_program(
+        home.path(),
+        OUTER.0,
+        OUTER.1,
+        &tmux,
+        &arguments,
+        &environment,
+    );
+    let tmux_says = |arguments: &[&str]| {
+        let output = std::process::Command::new(&tmux)
+            .args(["-S", &socket_text])
+            .args(arguments)
+            .output()
+            .expect("tmux answers");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let history_size = || {
+        tmux_says(&["display-message", "-p", "#{history_size}"])
+            .trim()
+            .parse::<u64>()
+            .expect("tmux reports the size of its history")
+    };
+    assert!(
+        at_prompt(&mut terminal),
+        "the shell reaches a prompt; the screen:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(500));
+
+    // Ctrl-L puts the prompt on the first row; the clear itself may move the screen into the
+    // history once — that is what a clear is for — so the count starts after it.
+    terminal.send("\u{c}");
+    terminal.settle(Duration::from_millis(500));
+    assert_eq!(
+        terminal.screen().cursor_row(),
+        0,
+        "Ctrl-L puts the prompt on the first row; the screen:\n{}",
+        terminal.screen().text()
+    );
+    let before = history_size();
+
+    for key in "echo first-row".chars() {
+        terminal.send(&key.to_string());
+        terminal.settle(Duration::from_millis(100));
+    }
+    terminal.settle(Duration::from_millis(300));
+    assert!(
+        terminal.screen().cursor_line().ends_with("echo first-row"),
+        "the typed line is drawn on the first row: {:?}",
+        terminal.screen().cursor_line()
+    );
+    let typed = history_size();
+    assert_eq!(
+        typed,
+        before,
+        "typing at the first row adds nothing to tmux's history; the history:\n{}",
+        tmux_says(&["capture-pane", "-p", "-S", "-"])
+    );
+
+    // The guidance region below a line on the first row is drawn the same way.
+    terminal.send("\u{15}get process | sort ");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\t");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\t");
+    let shown = terminal.wait_for(PATIENCE, |screen| {
+        rows_below_the_cursor(screen)
+            .iter()
+            .any(|row| row.contains("cpu"))
+    });
+    assert!(
+        shown,
+        "the guidance region lists the fields below the line; the screen:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("\u{1b}");
+    std::thread::sleep(Duration::from_millis(800));
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\u{3}");
+    terminal.settle(Duration::from_millis(300));
+    assert_eq!(
+        history_size(),
+        before,
+        "drawing and closing the guidance region at the first row adds nothing to tmux's \
+         history; the history:\n{}",
+        tmux_says(&["capture-pane", "-p", "-S", "-"])
+    );
+    finish(terminal);
+    let _ = tmux_says(&["kill-server"]);
+}

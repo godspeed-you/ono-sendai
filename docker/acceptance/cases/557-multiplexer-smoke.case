@@ -4,7 +4,8 @@
 # unprivileged user on a loopback port with keys made here, so the case's network stays disabled.
 # Through each one: the capability record describes the terminal ono was given — the size `stty`
 # reports for it and the colours its TERM declares, not a brand — and a terminal that declares
-# itself dumb gets plain output; a typo is mended with the arrow keys; two Tabs open the guidance
+# itself dumb gets plain output; a typo is mended with the arrow keys; typing on the screen's first
+# row adds nothing to the outer tmux pane's history (§10.4, ADR-1281); two Tabs open the guidance
 # region and Escape and Ctrl-C clear it; Ctrl-C ends a live view; a resize reaches ono; and `less`
 # gets the terminal and gives it back with the modes as they were. A tmux pane is the outer terminal
 # for all three — keys are typed and the window resized there — and each is read through its own
@@ -66,6 +67,17 @@ run: |
     key C-l; sleep 0.3; type_text 'echo mended-lXne'; key Left; key Left; key BSpace; type_text 'i'; key Enter
     await 'mended-line' || true
     prove editing "a typo is mended with the arrow keys" "text | grep -q '^mended-line *$'"
+    # Typing on the screen's first row keeps every redraw out of the outer tmux pane's history:
+    # tmux moves a screen erased from its home position there (`scroll-on-clear`; §10.4, ADR-1281).
+    key C-l; sleep 0.5
+    held=$($T display-message -p -t "$PANE" '#{history_size}')
+    line='echo first-row'
+    for i in $(seq 0 $((${#line} - 1))); do type_text "${line:$i:1}"; sleep 0.1; done
+    await 'echo first-row' || true; sleep 0.5
+    grown=$($T display-message -p -t "$PANE" '#{history_size}')
+    prove history "typing on the first row adds nothing to tmux's history ($held -> $grown)" \
+      "[ '$held' = '$grown' ] && text | head -1 | grep -q 'echo first-row'"
+    key C-u; sleep 0.3
     # Guidance: two Tabs open it below the line; Escape and Ctrl-C leave a clean prompt.
     key C-l; sleep 0.3; type_text 'get process | sort '; sleep 0.5; key Tab; sleep 0.5; key Tab
     await ' of ' || true
@@ -134,6 +146,7 @@ exit: 0
 stdout-contains: PROVED tmux-capabilities
 stdout-contains: PROVED tmux-dumb
 stdout-contains: PROVED tmux-editing
+stdout-contains: PROVED tmux-history
 stdout-contains: PROVED tmux-guidance
 stdout-contains: PROVED tmux-cleared
 stdout-contains: PROVED tmux-interrupt
@@ -144,6 +157,7 @@ stdout-contains: PROVED tmux-answering
 stdout-contains: PROVED screen-capabilities
 stdout-contains: PROVED screen-dumb
 stdout-contains: PROVED screen-editing
+stdout-contains: PROVED screen-history
 stdout-contains: PROVED screen-guidance
 stdout-contains: PROVED screen-cleared
 stdout-contains: PROVED screen-interrupt
@@ -154,6 +168,7 @@ stdout-contains: PROVED screen-answering
 stdout-contains: PROVED ssh-capabilities
 stdout-contains: PROVED ssh-dumb
 stdout-contains: PROVED ssh-editing
+stdout-contains: PROVED ssh-history
 stdout-contains: PROVED ssh-guidance
 stdout-contains: PROVED ssh-cleared
 stdout-contains: PROVED ssh-interrupt

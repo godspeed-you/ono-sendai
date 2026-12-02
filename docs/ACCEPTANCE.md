@@ -4072,7 +4072,11 @@ Conventions this subsection relies on:
       case `529-context-inspection-is-not-the-prompt`.
 - [x] **Long and multiline commands never corrupt scrollback.** A command longer than the terminal
       width and a multiline command are edited and committed without overwriting earlier output
-      (§10.4, §10.5, #231) — `crates/ono-cli/tests/prompt_context.rs::should_commit_a_wrapped_multiline_command_intact`.
+      (§10.4, §10.5, #231) — `crates/ono-cli/tests/prompt_context.rs::should_commit_a_wrapped_multiline_command_intact`;
+      and a line typed on the screen's first row under tmux leaves no copy of a single redraw in
+      tmux's history (§10.4, #239, ADR-1281) —
+      `crates/ono-cli/tests/multiplexer_pty.rs::should_keep_each_keystroke_out_of_tmux_history_when_the_prompt_is_on_the_first_row`,
+      case `557-multiplexer-smoke`.
 
 #### 4.13.7 Completion and guidance (§12, §13, §21, §22, §45.3; #232)
 
