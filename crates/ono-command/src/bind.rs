@@ -804,6 +804,11 @@ fn conform_all(spec: &ParameterSpec, values: &[Value]) -> Option<Value> {
 /// `null` is unknown rather than mistyped (ADR-0014) and stands. Everything else is `None`.
 fn conform(spec: &ParameterSpec, value: &Value) -> Option<Value> {
     match (spec.declared_type(), value) {
+        // A reference names one object, and a result of exactly one value — `@-1` after a command
+        // that produced one plan — stands for that value (ADR-1295).
+        (DeclaredType::Ref(_), Value::List(items)) if items.len() == 1 && !spec.is_repeatable() => {
+            conform_type(spec.declared_type(), &items[0])
+        }
         (DeclaredType::List(inner), Value::List(items)) => conform_items(inner, items),
         (declared, Value::List(items)) if spec.is_repeatable() => conform_items(declared, items),
         (DeclaredType::List(inner), value) => conform_type(inner, value),

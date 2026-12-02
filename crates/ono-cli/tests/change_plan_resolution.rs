@@ -295,3 +295,29 @@ fn should_record_no_persistence_domain_for_a_file_on_a_volatile_filesystem() {
          than the filesystem's label: {frozen:?}"
     );
 }
+
+#[test]
+fn should_take_a_one_plan_result_reference_as_the_plan_it_holds() {
+    // Dogfood DF-5 (v0.7 §17.5, §52): the footer teaches `(@-1)` for a one-plan result, and
+    // `impact @-1` refused it — `type.mismatch … declared ref<ono.change-plan/1>, and its value is
+    // a list` — while `@-1 | impact` worked. A result of exactly one value stands for that value
+    // where a parameter names one object (ADR-1295).
+    let home = home();
+    let notes = home.path().join("notes.txt");
+    std::fs::write(&notes, "x").expect("a file to plan removing");
+    let run = ono_at(
+        home.path(),
+        &format!("plan remove file {}; impact @-1 | to json", notes.display()),
+    );
+    run.assert_success();
+    assert!(
+        !run.stderr().contains("type.mismatch"),
+        "a one-plan result is the plan: {}",
+        run.stderr()
+    );
+    assert!(
+        run.stdout().contains("notes.txt"),
+        "the impact is the plan's: {}",
+        run.stdout()
+    );
+}
