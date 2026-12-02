@@ -3,7 +3,8 @@
 # user sorted by, then the label's fields — and drops the other columns before it cuts a cell; a
 # plain terminal and a pipe keep every default column (ADR-1171, ADR-1172). Each run is at a real
 # terminal under script(1), with the width stated as COLUMNS. An action's outcome is safety state
-# whatever it says: an all-success `apply` at 120 columns shows each STATUS (ADR-1291).
+# whatever it says: an all-success `apply` at 120 columns shows each STATUS (ADR-1291). A width
+# tier's field set applies only where the full set does not fit (ADR-1292).
 case: the rich table keeps identity and the sort key at every width
 timeout: 180
 run: |
@@ -18,8 +19,10 @@ run: |
     wide=$(printf '%s\n' "$seen" | awk -v w="$width" 'length($0) > w' | head -1)
     [ -z "$wide" ] && echo "PROVED no-line-wider-than-$width" || echo "FAILED no-line-wider-than-$width: $wide"
   done
-  h=$(COLUMNS=58 at_terminal "ono --no-config -c 'get process | take 3'" | header)
+  h=$(COLUMNS=30 at_terminal "ono --no-config -c 'get process | take 3'" | header)
   [ "$h" = "PID NAME CPU" ] && echo "PROVED narrow-field-set-without-a-sort" || echo "FAILED narrow-field-set-without-a-sort ($h)"
+  h=$(COLUMNS=58 at_terminal "ono --no-config -c 'get process | take 3'" | header)
+  [ "$h" = "PID NAME CPU MEMORY USER" ] && echo "PROVED the-full-set-where-it-fits-at-58" || echo "FAILED the-full-set-where-it-fits-at-58 ($h)"
   h=$(COLUMNS=120 at_terminal "ono --no-config -c 'get process | take 3'" | header)
   [ "$h" = "PID NAME CPU MEMORY USER" ] && echo "PROVED full-field-set-at-120" || echo "FAILED full-field-set-at-120 ($h)"
   h=$(COLUMNS=58 at_terminal "ono --no-config --plain -c 'get process | take 3'" | header)
@@ -44,6 +47,7 @@ stdout-contains: PROVED identity-name-and-sort-key-at-200
 stdout-contains: PROVED no-line-wider-than-40
 stdout-contains: PROVED no-line-wider-than-200
 stdout-contains: PROVED narrow-field-set-without-a-sort
+stdout-contains: PROVED the-full-set-where-it-fits-at-58
 stdout-contains: PROVED full-field-set-at-120
 stdout-contains: PROVED plain-keeps-every-column
 stdout-contains: PROVED a-pipe-keeps-every-column

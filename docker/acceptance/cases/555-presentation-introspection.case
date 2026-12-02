@@ -35,8 +35,8 @@ run: |
   ( sleep 4
     printf 'let s = [{zqkey: "zq-payload-938"}]; $s\r'; sleep 2
     printf 'get process | take 3 | inspect presentation | select styling width_tier layout kept dropped_for_tier | to json > /tmp/rich.json\r'; sleep 3
-    printf 'exit\r'; sleep 1 ) | COLUMNS=58 ONO_PRESENTATION_TRACE=/tmp/trace.jsonl script -qfc ono /tmp/i.typescript > /dev/null 2>&1
-  prove i6 "at a 58-column terminal the rich projection's narrow tier drops columns, and says so" \
+    printf 'exit\r'; sleep 1 ) | COLUMNS=30 ONO_PRESENTATION_TRACE=/tmp/trace.jsonl script -qfc ono /tmp/i.typescript > /dev/null 2>&1
+  prove i6 "at a 30-column terminal, too narrow for the full set, the narrow tier drops columns, and says so" \
     "grep -q '\"styling\":\"rich\"' /tmp/rich.json && grep -q '\"width_tier\":\"narrow\"' /tmp/rich.json && grep -q '\"layout\":\"table\"' /tmp/rich.json && ! grep -q '\"dropped_for_tier\":\\[\\]' /tmp/rich.json"
   prove i7 "help and completion know it from the registry, and there is no console target" \
     "ono -c 'help inspect presentation' | grep -q 'ono.presentation/1' && ono --complete 'inspect pres' | grep -q '\"presentation\"' && ! ono --complete 'inspect ' | grep -q console"

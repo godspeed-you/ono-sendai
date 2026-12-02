@@ -2,9 +2,9 @@
 # retrospectively rewritten", and "Resize does not corrupt the prompt or committed output." A
 # result is committed at 100 columns; then, while `ono` waits at its prompt and is the terminal's
 # foreground group — so the kernel delivers SIGWINCH to it — a process started beside it resizes
-# the terminal six times, ending at 55 columns. The burst redraws nothing — not a byte is written
+# the terminal six times, ending at 28 columns. The burst redraws nothing — not a byte is written
 # while it lasts, so it is coalesced and no cursor moves up over committed output; the next
-# result is laid out at 55 and the next prompt works. The committed table is written once and the
+# result is laid out at 28 and the next prompt works. The committed table is written once and the
 # ordinary shell never took the alternate screen (§2 invariant 8). Under script(1). (R-REV item 12:
 # the earlier version resized from a child of the prompt, when `ono` was not in the foreground.)
 case: a resize burst reflows only what comes next
@@ -17,7 +17,7 @@ run: |
   rm -f "$marks"
   # The resizer is started beside `ono`, not from its prompt, and records which group is the
   # terminal's foreground while it resizes: the one `ono` leads, so `ono` receives SIGWINCH.
-  resizer='( sleep 7; set -- $(cut -d" " -f5,8 /proc/self/stat); echo "resizer-group $1 foreground $2 $(cat /proc/$2/comm)" >> '"$marks"'; echo "before $(wc -c < '"$ts"')" >> '"$marks"'; for c in 50 70 40 90 60 55; do stty cols $c rows 24 < /dev/tty; done; sleep 1; echo "after $(wc -c < '"$ts"')" >> '"$marks"'; echo resized >> '"$marks"' ) &'
+  resizer='( sleep 7; set -- $(cut -d" " -f5,8 /proc/self/stat); echo "resizer-group $1 foreground $2 $(cat /proc/$2/comm)" >> '"$marks"'; echo "before $(wc -c < '"$ts"')" >> '"$marks"'; for c in 50 70 40 90 60 28; do stty cols $c rows 24 < /dev/tty; done; sleep 1; echo "after $(wc -c < '"$ts"')" >> '"$marks"'; echo resized >> '"$marks"' ) &'
   ( sleep 4; printf 'get process | take 2\r'; sleep 6
     printf 'get process | take 2\r'; sleep 2
     printf 'echo after-the-resize\r'; sleep 1; printf 'exit\r' ) \
@@ -30,7 +30,7 @@ run: |
   text=$(tr -d '\r' < "$ts" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g')
   headers=$(printf '%s\n' "$text" | grep '^ *PID ' | tr -s ' ' | sed 's/^ //;s/ $//')
   printf '%s\n' "$headers" | sed -n 1p | grep -qx 'PID NAME CPU MEMORY USER' && echo "PROVED committed-at-100" || { echo "FAILED committed-at-100"; printf '%s\n' "$headers"; }
-  printf '%s\n' "$headers" | sed -n 2p | grep -qx 'PID NAME CPU' && echo "PROVED next-result-at-55" || { echo "FAILED next-result-at-55"; printf '%s\n' "$headers"; }
+  printf '%s\n' "$headers" | sed -n 2p | grep -qx 'PID NAME CPU' && echo "PROVED next-result-at-28" || { echo "FAILED next-result-at-28"; printf '%s\n' "$headers"; }
   printf '%s\n' "$text" | grep -qx 'after-the-resize' && echo "PROVED the-prompt-still-works" || echo "FAILED the-prompt-still-works"
   grep -q $'\e\[?1049h' "$ts" && echo "FAILED no-alternate-screen" || echo "PROVED no-alternate-screen"
   first=$(printf '%s\n' "$text" | grep -c 'PID  *NAME  *CPU  *MEMORY  *USER')
@@ -40,7 +40,7 @@ stdout-contains: PROVED resized
 stdout-contains: PROVED ono-was-the-foreground-at-the-resize
 stdout-contains: PROVED nothing-redrawn-by-the-burst
 stdout-contains: PROVED committed-at-100
-stdout-contains: PROVED next-result-at-55
+stdout-contains: PROVED next-result-at-28
 stdout-contains: PROVED the-prompt-still-works
 stdout-contains: PROVED no-alternate-screen
 stdout-contains: PROVED committed-table-written-once

@@ -23,7 +23,7 @@ run: |
     if printf '%s' "$seen" | LC_ALL=C grep -q '[^ -~]' ; then echo "FAILED ascii-only-$label"; printf '%s' "$seen" | LC_ALL=C grep '[^ -~]' | cat -v | head -3; else echo "PROVED ascii-only-$label"; fi
     printf '%s\n' "$seen" | grep -q 'null' && echo "PROVED null-is-spelled-$label" || echo "FAILED null-is-spelled-$label"
   done
-  seen=$(COLUMNS=58 at_terminal "env NO_COLOR=1 LANG=C ono -c 'get process | take 3'")
+  seen=$(COLUMNS=30 at_terminal "env NO_COLOR=1 LANG=C ono -c 'get process | take 3'")
   h=$(printf '%s\n' "$seen" | grep -m1 '^ *PID ' | tr -s ' ' | sed 's/^ //;s/ $//')
   [ "$h" = "PID NAME CPU" ] && echo "PROVED still-the-rich-field-set" || echo "FAILED still-the-rich-field-set ($h)"
 exit: 0

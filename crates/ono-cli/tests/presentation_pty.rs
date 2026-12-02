@@ -766,8 +766,9 @@ fn should_keep_committed_output_and_the_prompt_across_a_resize() {
     // v0.7 §9.6: "Already committed ordinary scrollback output MUST NOT be retrospectively
     // rewritten"; §45.4: a resize storm is coalesced; §46.2: "Resize does not corrupt the prompt
     // or committed output." A table is committed at 100 columns; twenty resizes arrive while the
-    // prompt waits, ending at 55; the next table is laid out at 55, once, and the prompt that
-    // follows still runs what is typed.
+    // prompt waits, ending at 28 — narrower than any five-column process table, so the next
+    // table is drawn in the narrow tier's field set (ADR-1292); it is laid out at 28, once, and
+    // the prompt that follows still runs what is typed.
     let dir = scratch();
     let mut shell = at_a_terminal(dir.path(), &["--no-config"], &[("TERM", "xterm-256color")]);
     let mut seen = support::read_until(&mut shell, "> ", Duration::from_secs(10));
@@ -789,12 +790,12 @@ fn should_keep_committed_output_and_the_prompt_across_a_resize() {
             .expect("the terminal resizes");
     }
     shell
-        .resize(WindowSize::new(30, 55))
+        .resize(WindowSize::new(30, 28))
         .expect("the last size");
     assert_eq!(
         shell.window_size().expect("the terminal reports its size"),
-        WindowSize::new(30, 55),
-        "the burst ended at 55 columns by 30 rows"
+        WindowSize::new(30, 28),
+        "the burst ended at 28 columns by 30 rows"
     );
     // §45.4: the burst is coalesced. The prompt waits on the keyboard and lays nothing out
     // until a result needs the width, so twenty-one resizes redraw nothing at all — not the
@@ -822,7 +823,7 @@ fn should_keep_committed_output_and_the_prompt_across_a_resize() {
             vec!["PID", "NAME", "CPU", "MEMORY", "USER"],
             vec!["PID", "NAME", "CPU"],
         ],
-        "one table at 100 columns, then one at 55 — nothing redrawn in between: {seen:?}"
+        "one table at 100 columns, then one at 28 — nothing redrawn in between: {seen:?}"
     );
     // Nothing after the resize can rewrite the committed table: no absolute positioning, no
     // reverse index, no scroll-region change, no erase of the screen.
@@ -840,11 +841,11 @@ fn should_keep_committed_output_and_the_prompt_across_a_resize() {
             "{forbidden:?} after the resize: {after:?}"
         );
     }
-    // The editor redraws the line being edited — at 55 columns the typed line wraps, and moving
+    // The editor redraws the line being edited — at 28 columns the typed line wraps, and moving
     // up over its own rows is how a wrapped line is redrawn — but the cursor never goes above the
     // row the prompt stood on when the table was committed, so no committed row is drawn over.
     // Replayed on a terminal of the new width, character by character (R-REV item 12).
-    let mut screen = ono_testkit::Screen::new(30, 55);
+    let mut screen = ono_testkit::Screen::new(30, 28);
     screen.feed(&seen[..committed]);
     let floor = screen.scrollback().len() + screen.cursor_row();
     let mut buffer = [0u8; 4];

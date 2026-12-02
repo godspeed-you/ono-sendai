@@ -1470,8 +1470,25 @@ impl Layout {
             table.columns[index].protected || standing_identity(table) == Some(index)
         };
         // The width tier's field set (§9.4): identity and safety state always, then the best
-        // ranked of the rest while the set has room.
-        let room = WidthTier::of(self.width, rich.density).fields();
+        // ranked of the rest while the set has room. A tier answers a width that does not hold
+        // the full set: where every column fits at its natural width, nothing goes, unless the
+        // user asked for the compact density (ADR-1292).
+        let full: usize = (0..table.columns.len())
+            .map(|index| {
+                rows.iter()
+                    .filter_map(|row| row.get(index))
+                    .map(Cell::width)
+                    .max()
+                    .unwrap_or(0)
+                    .max(display_width(&table.columns[index].header))
+            })
+            .sum::<usize>()
+            + COLUMN_GAP * table.columns.len().saturating_sub(1);
+        let room = if full <= self.width && rich.density == Density::Normal {
+            None
+        } else {
+            WidthTier::of(self.width, rich.density).fields()
+        };
         let held = by_importance
             .iter()
             .filter(|index| protected(**index))

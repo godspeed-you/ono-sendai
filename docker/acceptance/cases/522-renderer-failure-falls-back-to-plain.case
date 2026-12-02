@@ -21,7 +21,7 @@ run: |
   ONO_TEST_RENDER_FAILURE=always at_terminal "ono --no-config -c 'get process | take 2'"; status=$?
   [ "$status" = 0 ] && echo "PROVED status-kept-when-nothing-draws" || echo "FAILED status-kept-when-nothing-draws ($status)"
   grep -q 'the result could not be rendered; it is unchanged' /tmp/t.txt && echo "PROVED unchanged-result-said" || echo "FAILED unchanged-result-said"
-  at_terminal "ono --no-config -c 'get process | take 2'"
+  COLUMNS=30 at_terminal "ono --no-config -c 'get process | take 2'"
   h=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/t.txt | grep -m1 '^ *PID ' | tr -s ' ' | sed 's/^ //;s/ $//')
   [ "$h" = "PID NAME CPU" ] && echo "PROVED rich-without-the-failure" || echo "FAILED rich-without-the-failure ($h)"
 exit: 0

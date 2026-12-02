@@ -182,14 +182,18 @@ fn should_keep_every_column_of_a_wide_rich_table() {
 
 #[test]
 fn should_say_the_width_tier_left_a_column_out() {
-    // §38.2: at 58 columns CPU is removed — the narrow tier's field set is three, and `memory` is
-    // the user's focus.
+    // §38.2's shape: where the full set does not fit, CPU is removed — the narrow tier's field
+    // set is three, and `memory` is the user's focus. At 40 columns the four columns, 42 cells
+    // wide, do not fit; at 58 they do, and the tier leaves nothing out (ADR-1292).
     let values = tasks();
-    let budget = budget(&rich(58), &values, &["memory"]);
-    assert_eq!(budget.kept(), words(&["id", "name", "memory"]));
-    assert_eq!(budget.dropped_for_tier(), words(&["cpu"]));
-    assert!(budget.dropped_for_width().is_empty(), "{budget:?}");
-    assert_eq!(budget.kept(), drawn(&rich(58), &values, &["memory"]));
+    let narrow = budget(&rich(40), &values, &["memory"]);
+    assert_eq!(narrow.kept(), words(&["id", "name", "memory"]));
+    assert_eq!(narrow.dropped_for_tier(), words(&["cpu"]));
+    assert!(narrow.dropped_for_width().is_empty(), "{narrow:?}");
+    assert_eq!(narrow.kept(), drawn(&rich(40), &values, &["memory"]));
+    let fits = budget(&rich(58), &values, &["memory"]);
+    assert_eq!(fits.kept(), words(&["id", "name", "cpu", "memory"]));
+    assert!(fits.dropped_for_tier().is_empty(), "{fits:?}");
 }
 
 #[test]

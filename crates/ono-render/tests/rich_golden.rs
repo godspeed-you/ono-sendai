@@ -240,9 +240,10 @@ fn should_render_the_same_values_richer_at_a_capable_terminal() {
     );
     // §38.2: "At 58 columns ... CPU is removed because it is less important than identity and
     // memory in the selected presentation descriptor" — `memory` is what the values were sorted
-    // by, the user's focus.
+    // by, the user's focus. The narrow tier applies where the full set does not fit (ADR-1292):
+    // §38.2's three rows, 42 cells wide in full, fit 58 columns whole, and not 40.
     assert_eq!(
-        read(&values, &["memory"], &rich_profile(58)),
+        read(&values, &["memory"], &rich_profile(40)),
         [
             "    PID  NAME                MEMORY",
             "   3647  claude-desktop    3.21 GiB",
@@ -250,7 +251,7 @@ fn should_render_the_same_values_richer_at_a_capable_terminal() {
             "1719281  postgres        651.30 MiB",
             "hidden at this width: cpu",
         ],
-        "§38.2 at 58 columns, and the column left out named (ADR-1254)"
+        "§38.2 where the full set does not fit, and the column left out named (ADR-1254)"
     );
     // The plain renderer, given the same values and the same width, keeps every field: rich is
     // the richer projection of the same values, not another command (§1.3).
@@ -1345,4 +1346,39 @@ fn should_show_whether_each_action_succeeded_when_every_action_succeeded() {
             "{width} columns: each action's outcome is on screen: {lines:#?}"
         );
     }
+}
+
+#[test]
+fn should_keep_every_column_when_the_full_set_fits_whatever_the_tier() {
+    // Dogfood DF-2 (v0.7 §9.4, §15.1): at 60 columns `get process | sort memory desc | take 4`
+    // hid `user` from a five-column table 52 cells wide, because the compact tier's field set
+    // applied whether or not the columns fitted. A tier is the answer to a width that does not
+    // hold the full field set; where it does, nothing is left out (ADR-1292).
+    let values = section_38();
+    for width in [45, 58, 60, 79] {
+        let lines = read(&values, &["memory"], &rich_profile(width));
+        assert_eq!(
+            headers(&lines),
+            ["PID", "NAME", "CPU", "MEMORY"].map(str::to_owned),
+            "{width} columns hold the full set, 42 cells wide: {lines:#?}"
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.starts_with("hidden at this width")),
+            "{width} columns: nothing is hidden: {lines:#?}"
+        );
+    }
+    // Where the full set does not fit, the tier's field set still decides (§38.2's shape).
+    assert_eq!(
+        read(&values, &["memory"], &rich_profile(40)),
+        [
+            "    PID  NAME                MEMORY",
+            "   3647  claude-desktop    3.21 GiB",
+            "2573964  rustc           815.50 MiB",
+            "1719281  postgres        651.30 MiB",
+            "hidden at this width: cpu",
+        ],
+        "40 columns: the narrow tier keeps identity, the label and the sort key"
+    );
 }

@@ -529,15 +529,16 @@ fn strip_sgr(line: &str) -> String {
 
 #[test]
 fn should_choose_the_rich_projection_by_the_profile_alone() {
-    // v0.7 §1.3, §9.4: the same command at a capable terminal of 58 columns is drawn in the narrow
-    // tier's field set — identity, then the label's `name`, then the best-ranked of the rest —
-    // while `--plain` at the same terminal and a pipe keep every default column (ADR-1171).
+    // v0.7 §1.3, §9.4: the same command at a capable terminal too narrow for the full set — 28
+    // columns, where five columns need at least 29 — is drawn in the narrow tier's field set:
+    // identity, then the label's `name`, then the best-ranked of the rest (ADR-1171, ADR-1292).
+    // `--plain` and a pipe keep every default column, at 58 columns as at any other.
     let home = scratch();
     let capable = [("TERM", "xterm-256color"), ("COLUMNS", "58")];
     let (rich, status) = at_a_terminal_with(
         &home,
         &["--no-config", "-c", "get process | take 3"],
-        &capable,
+        &[("TERM", "xterm-256color"), ("COLUMNS", "28")],
     );
     assert_eq!(status, Some(0), "{rich}");
     assert_eq!(process_header(&rich), ["PID", "NAME", "CPU"], "{rich}");
@@ -637,7 +638,9 @@ fn should_keep_the_sort_key_when_a_narrow_terminal_drops_columns() {
     // v0.7 §38.2: "At 58 columns ... CPU is removed because it is less important than identity
     // and memory in the selected presentation descriptor" — the key the user sorted by is their
     // focus (§44.2), kept after identity (ADR-1172). A `take` after the sort keeps it; a sort by
-    // an expression names no field.
+    // an expression names no field. The narrow tier applies where the full set does not fit or
+    // where the compact density is asked for (ADR-1292); which processes a host has decides the
+    // first, so the density is asked for here.
     let home = scratch();
     let narrow = [("TERM", "xterm-256color"), ("COLUMNS", "58")];
     for (script, expected) in [
@@ -655,7 +658,8 @@ fn should_keep_the_sort_key_when_a_narrow_terminal_drops_columns() {
         ),
         ("get process | take 3", ["PID", "NAME", "CPU"]),
     ] {
-        let (seen, status) = at_a_terminal_with(&home, &["--no-config", "-c", script], &narrow);
+        let script = format!("set config render.density = compact | count; {script}");
+        let (seen, status) = at_a_terminal_with(&home, &["--no-config", "-c", &script], &narrow);
         assert_eq!(status, Some(0), "`{script}`:\n{seen}");
         assert_eq!(process_header(&seen), expected, "`{script}`:\n{seen}");
     }
