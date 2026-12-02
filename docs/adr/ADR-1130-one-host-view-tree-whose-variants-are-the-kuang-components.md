@@ -1,6 +1,6 @@
 # ADR-1130: One host view tree, whose variants are the KUANG/11 components plus host-only forms
 
-- Status: accepted
+- Status: accepted — amended by ADR-1312 (the host-only `Notice` form has no producer in v0.7; notes are the reporter's)
 - Date: 2026-11-30
 - Spec refs: v0.7 §3.3, §5.1, §6.7, §7.1–§7.10, §35.1–§35.3, §36.2, §36.8; v0.2 §31.27, §31.28
 - Issues: #225 (Phase A decision D3, collision C3); implemented by #227, used by #230, #234, #236,
