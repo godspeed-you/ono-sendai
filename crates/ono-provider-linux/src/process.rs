@@ -1111,6 +1111,16 @@ impl Provider for ProcessProvider {
                             if enumerating && error.code() == ErrorCode::IoNotFound {
                                 continue;
                             }
+                            // A pid the user named that no process has was never listed: the
+                            // help says what is true of it (v0.7 §26.4).
+                            let error = if error.code() == ErrorCode::IoNotFound {
+                                error.with_help(format!(
+                                    "no process has pid {pid}; `get process` lists the ones \
+                                     that are running"
+                                ))
+                            } else {
+                                error
+                            };
                             if sink.fail(error).await.is_err() {
                                 return;
                             }

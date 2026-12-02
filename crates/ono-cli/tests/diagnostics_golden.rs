@@ -398,3 +398,25 @@ fn should_read_an_instant_in_an_error_as_the_prompt_reads_it() {
     );
     assert!(!stderr.contains("2020-01-01T00:00:00Z"), "{stderr}");
 }
+
+#[test]
+fn should_say_no_process_has_a_named_pid_rather_than_that_it_exited() {
+    // Dogfood DF-27 (v0.7 §26.4): `inspect process 999999` said "the process was listed and then
+    // read; it exited in between" about a pid nothing had listed. The help says what is true.
+    for script in ["get process 2147483646", "inspect process 2147483646"] {
+        let run = Shell::new()
+            .env("NO_COLOR", "1")
+            .args(["--no-config", "-c", script])
+            .run();
+        let stderr = run.stderr();
+        assert!(!run.status().is_success(), "`{script}` fails");
+        assert!(
+            !stderr.contains("listed and then read"),
+            "`{script}`: nothing listed it: {stderr}"
+        );
+        assert!(
+            stderr.contains("no process has pid 2147483646"),
+            "`{script}`: {stderr}"
+        );
+    }
+}
