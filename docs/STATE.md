@@ -197,7 +197,11 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 - [t4-proof-v070 | 2026-12-02] v0.7 issue #239 (the release proof: the verification of the tranche
   against `docs/ACCEPTANCE.md` §4.13) — branch `implementation-v070-proof`. Everything else of the
   tranche — #225–#238 and the review remediation of the interaction (#231–#233) and rich (#230,
-  #234–#237) work — is delivered and merged into `implementation-v070-rfix`.
+  #234–#237) work — is delivered and merged into `implementation`, and `implementation` is merged
+  into this branch with #239's verification half (ADR-1276 … ADR-1281: the §49/§50 scans,
+  tmux/screen/SSH, cases 557–558). Open for the rest of #239: §4.13.15's three performance boxes
+  and §4.13.17's release-delivery boxes (release note, migration, reference, documentation
+  examples, run record, independent reviews, `scripts/release-check.sh`).
 
 ## What is left, and why
 
@@ -329,6 +333,17 @@ three are left, each for the reason given.
   how the editor positions its cursor over a wrapped frame, which the v0.7 redraw and scrollback
   proofs rest on. Exit: the committed line written unbroken and wrapped by the terminal, with PTY
   proofs at 40, 80 and 120 columns and under tmux.
+
+**Found by the merge of `implementation` into #239's proof branch (2026-12-02, `implementation-v070-proof`).**
+
+- **The spatial picker is not bounded by the terminal's height.** `pick` (`crates/ono-cli/src/spatial/interactive.rs`)
+  draws a row per candidate, however many; when they and the question need more rows than the
+  screen has, every frame scrolls the screen, the `ESC[<n>A` back up stops at the first row, the
+  question is lost off the top, and under tmux each Up/Down pushes the scrolled rows into tmux's
+  history (an 8-row tmux pane with 7 `sleep` processes and `enter sleep`: `#{history_size}` 16 -> 70
+  over six keys). v0.7 §9.5 and §47 Height ask that no transient region take the whole screen.
+  Exit: the picker windowed to the terminal's height as the guidance region is (ADR-1186), with a
+  PTY test at 10 rows and more candidates than rows.
 
 **Found by #234 and #235 (2026-12-01, `implementation-v070-semantic`).**
 

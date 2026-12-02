@@ -91,6 +91,10 @@ FROM debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe6
 
 # Fixtures the provider phases need: real processes, real services, real sockets, real users,
 # and the ordinary programs a shell must be able to run.
+# v0.7 §46.3 asks for tmux, GNU screen and SSH scenarios (ADR-1277): case 557 runs the shell inside
+# the two multiplexers and behind an `sshd` the unprivileged case user starts on a loopback port
+# with keys it makes itself — the container's network stays disabled. `ncurses-term` carries the
+# terminfo entries (`xterm-256color`, `tmux-256color`) a multiplexer and a pager look up.
 # The cases that build a real Btrfs filesystem or ZFS pool run in the `runtime-filesystems` stage
 # above, whose userland the providers validate (ADR-0846); `zfsutils-linux` is absent here, and
 # Debian's `btrfs-progs` is a version the Btrfs provider degrades at.
@@ -100,6 +104,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends \
         git curl lsof \
         btrfs-progs \
         ncurses-base ncurses-bin \
+        tmux screen openssh-client openssh-server ncurses-term \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /usr/local/bin/ono /usr/local/bin/ono

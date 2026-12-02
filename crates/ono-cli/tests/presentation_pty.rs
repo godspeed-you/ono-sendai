@@ -1018,3 +1018,198 @@ fn should_report_the_columns_a_sorted_rich_table_keeps() {
         "the report keeps what the drawing keeps: {reported:?}"
     );
 }
+
+/// The DEC private modes that make a terminal report the mouse (X10, normal, highlight,
+/// button-event and any-event tracking; the UTF-8, SGR and urxvt encodings).
+const MOUSE_CAPTURE: [&str; 8] = [
+    "\u{1b}[?9h",
+    "\u{1b}[?1000h",
+    "\u{1b}[?1001h",
+    "\u{1b}[?1002h",
+    "\u{1b}[?1003h",
+    "\u{1b}[?1005h",
+    "\u{1b}[?1006h",
+    "\u{1b}[?1015h",
+];
+
+#[test]
+fn should_enable_no_mouse_capture() {
+    // v0.7 §36.6: "v0.7 MUST NOT require a mouse"; §50 rejects mouse dependence. Every v0.7
+    // surface of a rich session is reached from the keyboard — the guidance region and its pages,
+    // a table browser and its pane, a live view and its cancellation, a resize — and at no point is
+    // the terminal asked to report the mouse.
+    let dir = scratch();
+    let mut terminal = terminal::Terminal::start(dir.path(), 24, 100, &["--no-config"], &[]);
+    let prompt = |terminal: &mut terminal::Terminal| {
+        let mark = terminal.mark();
+        move |terminal: &mut terminal::Terminal| {
+            terminal.wait_for_prompt_after(mark, Duration::from_secs(20), |row| row.ends_with('>'))
+        }
+    };
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .cursor_line()
+            .ends_with('>')),
+        "the shell reaches a prompt; saw:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(300));
+    // Guidance: two Tabs open the region, Page Down turns it, Escape leaves it.
+    terminal.send("get process | sort \t");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\t");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\u{1b}[6~");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\u{1b}");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\u{15}");
+    // A table browser: down, open the pane, leave.
+    let back = prompt(&mut terminal);
+    terminal.send("let xs = [\"alpha\", \"beta\"]; $xs | view table\r");
+    assert!(
+        terminal.wait_text("keep selection", Duration::from_secs(20)),
+        "the browser opened; saw:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("\u{1b}[B\r");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("q");
+    assert!(back(&mut terminal), "the browser gave the prompt back");
+    // A live view, cancelled from the keyboard, then a resize.
+    let back = prompt(&mut terminal);
+    terminal.send("watch process --every 200ms\r");
+    assert!(
+        terminal.wait_text("PID", Duration::from_secs(20)),
+        "the live view drew; saw:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(500));
+    terminal.send("\u{3}");
+    assert!(back(&mut terminal), "Ctrl-C ended the live view");
+    terminal.resize(20, 80);
+    terminal.settle(Duration::from_millis(300));
+    let back = prompt(&mut terminal);
+    terminal.send("echo after-everything\r");
+    assert!(back(&mut terminal), "the shell still answers");
+    let raw = terminal.raw().to_owned();
+    terminal.leave();
+    for mode in MOUSE_CAPTURE {
+        assert!(
+            !raw.contains(mode),
+            "the terminal was asked to report the mouse ({mode:?}) — v0.7 §36.6, §50"
+        );
+    }
+}
+
+#[test]
+fn should_bound_transient_regions_by_the_terminal_height() {
+    // v0.7 §9.5: "Prompt-adjacent guidance MUST be bounded by terminal height. A completion list
+    // MUST NOT consume the entire visible terminal by default"; §47 "Height": 10, 24 and 50+ rows.
+    // At each height the guidance region keeps to half the screen below the line it belongs to,
+    // and a live view's region leaves the line that started it on the screen — a region drawn from
+    // the screen's first row is one a multiplexer pushes into scrollback with every frame.
+    for rows in [10u16, 24, 50] {
+        let dir = scratch();
+        let mut terminal = terminal::Terminal::start(
+            dir.path(),
+            rows,
+            100,
+            &["--no-config"],
+            &[("NO_COLOR", "1")],
+        );
+        assert!(
+            terminal.wait_for(Duration::from_secs(20), |screen| screen
+                .cursor_line()
+                .ends_with('>')),
+            "at {rows} rows the shell reaches a prompt; saw:\n{}",
+            terminal.screen().text()
+        );
+        terminal.settle(Duration::from_millis(300));
+
+        terminal.send("get process | sort ");
+        terminal.settle(Duration::from_millis(300));
+        terminal.send("\t");
+        terminal.settle(Duration::from_millis(300));
+        terminal.send("\t");
+        terminal.settle(Duration::from_millis(500));
+        let screen = terminal.screen();
+        let region: Vec<String> = screen
+            .lines()
+            .get(screen.cursor_row() + 1..)
+            .unwrap_or_default()
+            .to_vec();
+        assert!(
+            !region.is_empty() && region.len() <= usize::from(rows) / 2,
+            "at {rows} rows the guidance region keeps to half the screen; region {region:#?}"
+        );
+        assert!(
+            screen.cursor_line().contains("> get process | sort"),
+            "at {rows} rows the line the guidance belongs to stays on the screen:\n{}",
+            screen.text()
+        );
+        terminal.send("\u{1b}");
+        terminal.settle(Duration::from_millis(300));
+        terminal.send("\u{15}");
+        terminal.settle(Duration::from_millis(300));
+
+        let mark = terminal.mark();
+        terminal.send("watch process --every 200ms\r");
+        assert!(
+            terminal.wait_text("PID", Duration::from_secs(20)),
+            "at {rows} rows the live view draws; saw:\n{}",
+            terminal.screen().text()
+        );
+        terminal.settle(Duration::from_millis(900));
+        let text = terminal.screen().text();
+        assert!(
+            terminal
+                .screen()
+                .lines()
+                .iter()
+                .any(|line| line.ends_with("> watch process --every 200ms")),
+            "at {rows} rows the live view's region leaves the line that started it on the \
+             screen:\n{text}"
+        );
+        terminal.send("\u{3}");
+        assert!(
+            terminal.wait_for_prompt_after(mark, Duration::from_secs(20), |row| row.ends_with('>')),
+            "at {rows} rows Ctrl-C ends the live view; saw:\n{}",
+            terminal.screen().text()
+        );
+
+        // A live job brought to the foreground draws the same kind of region.
+        terminal.send("watch process --every 200ms &\r");
+        assert!(
+            terminal.wait_text("[%1]", Duration::from_secs(20)),
+            "at {rows} rows the job starts in the background; saw:\n{}",
+            terminal.screen().text()
+        );
+        terminal.settle(Duration::from_millis(300));
+        let mark = terminal.mark();
+        terminal.send("fg %1\r");
+        assert!(
+            terminal.wait_text("PID", Duration::from_secs(20)),
+            "at {rows} rows the foregrounded job draws; saw:\n{}",
+            terminal.screen().text()
+        );
+        terminal.settle(Duration::from_millis(900));
+        assert!(
+            terminal
+                .screen()
+                .lines()
+                .iter()
+                .any(|line| line.ends_with("> fg %1")),
+            "at {rows} rows the job's region leaves the line that brought it forward on the \
+             screen:\n{}",
+            terminal.screen().text()
+        );
+        terminal.send("\u{3}");
+        assert!(
+            terminal.wait_for_prompt_after(mark, Duration::from_secs(20), |row| row.ends_with('>')),
+            "at {rows} rows Ctrl-C ends the job; saw:\n{}",
+            terminal.screen().text()
+        );
+        terminal.leave();
+    }
+}

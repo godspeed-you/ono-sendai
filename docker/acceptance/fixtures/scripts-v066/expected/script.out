@@ -1,0 +1,59 @@
+plain echo
+hello world
+NAME   SIZE  NOTE
+alpha  1     null
+beta   22    x y
+       0     
+NAME   SIZE
+alpha  1
+beta   22
+[{"name":"beta","size":22,"note":"x y"},{"name":"alpha","size":1,"note":null},{"name":"","size":0,"note":""}]
+{"name":"alpha","size":1,"note":null}
+{"name":"beta","size":22,"note":"x y"}
+{"name":"","size":0,"note":""}
+- name: alpha
+  size: 1
+  note: null
+- name: beta
+  size: 22
+  note: x y
+- name: ''
+  size: 0
+  note: ''
+name,size,note
+alpha,1,null
+beta,22,x y
+,0,
+name alpha
+size 1
+note null
+
+name beta
+size 22
+note x y
+
+name 
+size 0
+note 
+map
++-- name: alpha
++-- size: 1
++-- note: null
+
+map
++-- name: beta
++-- size: 22
++-- note: x y
+
+map
++-- name: 
++-- size: 0
++-- note: 
+NAME   SIZE  NOTE
+alpha  1     null
+[10,20,30]
+VALUE
+3
+external	bytes
+after the external
+status=0

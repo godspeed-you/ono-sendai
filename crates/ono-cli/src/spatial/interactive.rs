@@ -1138,9 +1138,9 @@ fn draw_picker(out: &mut std::io::Stdout, selector: &str, candidates: &[Candidat
 /// pass the one sanitisation boundary; the only control sequences in the frame are the picker's
 /// own (v0.7 §32.1, §32.2, ADR-1149).
 fn picker_screen(selector: &str, rows: &[String], chosen: usize) -> String {
-    let mut screen = String::new();
+    let mut screen = String::from(ERASE_FROM_HERE);
     screen.push_str(&format!(
-        "\r\x1b[J`{}` names {} places — Up/Down to choose, Enter to go, Esc to stay\r\n",
+        "`{}` names {} places — Up/Down to choose, Enter to go, Esc to stay\r\n",
         ono_render::sanitise(selector),
         rows.len()
     ));
@@ -1154,10 +1154,18 @@ fn picker_screen(selector: &str, rows: &[String], chosen: usize) -> String {
     screen
 }
 
+/// Erases the row the cursor stands on and everything below it, and returns to its first column.
+///
+/// The row is erased as a line and what is below it from the row's second column: an erase to the
+/// end of the screen that starts at the screen's home position is, to tmux (`scroll-on-clear`), a
+/// whole-screen clear whose screen it moves into its history — once per frame of a picker that
+/// opened on the first row, after `clear; enter <name>` (v0.7 §10.4; ADR-1281).
+const ERASE_FROM_HERE: &str = "\r\x1b[2K\x1b[2G\x1b[J\r";
+
 /// Wipes the picker off the screen once it has answered.
 fn clear_picker(out: &mut std::io::Stdout, _rows: usize) {
     use std::io::Write;
-    let _ = out.write_all(b"\r\x1b[J");
+    let _ = out.write_all(ERASE_FROM_HERE.as_bytes());
     let _ = out.flush();
 }
 
@@ -1191,7 +1199,7 @@ mod tests {
             "evil\u{202e}gpj\u{9b}2J   file".to_owned(),
         ];
         let screen = picker_screen("ng\u{1b}[31m", &rows, 0);
-        let own: Vec<&str> = vec!["\r\x1b[J", "\x1b[3A\r"];
+        let own: Vec<&str> = vec!["\r\x1b[2K\x1b[2G\x1b[J\r", "\x1b[3A\r"];
         let mut rest = screen.clone();
         for sequence in own {
             rest = rest.replacen(sequence, "", 1);

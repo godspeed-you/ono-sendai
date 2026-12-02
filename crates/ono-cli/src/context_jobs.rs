@@ -65,7 +65,7 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
     let renderer = Renderer::new();
     let theme = Theme::clone(session.theme());
     let (width, height) = crate::eval::native::live_geometry();
-    let layout = Layout::new(width).max_rows(height.saturating_sub(3).max(4));
+    let layout = Layout::new(width).max_rows(crate::live::rows_for(height));
     let mut shown: Option<Vec<Value>> = None;
     let mut next_frame = std::time::Instant::now();
     let mut interrupted = false;

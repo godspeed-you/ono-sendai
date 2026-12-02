@@ -69,6 +69,17 @@ impl Region {
     }
 }
 
+/// How many rows a live table shows at a terminal `height` rows tall: what is left once the line
+/// that started it, the table's header, its preview note and the line the cursor waits on have
+/// theirs. The region never takes the whole screen, so the line that started it stays in sight
+/// and no frame is drawn from the screen's first row — a multiplexer that scrolls a screen cleared
+/// from its home position into its history would keep every frame (v0.7 §9.5, §47 "Height";
+/// ADR-1278).
+pub(crate) const fn rows_for(height: usize) -> usize {
+    let rows = height.saturating_sub(4);
+    if rows == 0 { 1 } else { rows }
+}
+
 /// Drains `stream` into an in-place table until the stream ends or is cancelled.
 ///
 /// Each event either replaces one row (`snapshot`, `added`, `changed` — by the identity of the
@@ -89,7 +100,7 @@ pub async fn show(
     };
     let mut dirty = false;
     let renderer = Renderer::new();
-    let row_limit = height.saturating_sub(3).max(4);
+    let row_limit = rows_for(height);
     let layout = Layout::new(width).max_rows(row_limit);
 
     // The frame deadline is fixed, not restarted per event: a stream busier than the frame rate

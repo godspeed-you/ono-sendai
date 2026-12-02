@@ -416,6 +416,21 @@ declared:
   - id: "crates/ono-cli/tests/change_revalidate.rs::should_freeze_the_installed_version_when_a_package_mutation_is_planned"
     category: fixture_not_applicable
     prerequisite: "a package manager on the host that lists at least one installed package, so a package plan has a version to freeze"
+  - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_tmux"
+    category: external_tool_unavailable
+    prerequisite: "`tmux`, so the shell can run inside the multiplexer it is proved against (v0.7 §46.3, ADR-1277); CI installs it"
+  - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_keep_each_keystroke_out_of_tmux_history_when_the_prompt_is_on_the_first_row"
+    category: external_tool_unavailable
+    prerequisite: "`tmux`, whose history is what a redraw on the screen's first row must not grow (v0.7 §10.4, ADR-1281); CI installs it"
+  - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_keep_each_picker_redraw_out_of_tmux_history_when_the_picker_opens_on_the_first_row"
+    category: external_tool_unavailable
+    prerequisite: "`tmux`, whose history is what the spatial picker's redraw on the screen's first row must not grow (v0.7 §10.4, ADR-1281); CI installs it"
+  - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_gnu_screen"
+    category: external_tool_unavailable
+    prerequisite: "GNU `screen`, so the shell can run inside the multiplexer it is proved against (v0.7 §46.3, ADR-1277); CI installs it"
+  - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_over_ssh"
+    category: external_tool_unavailable
+    prerequisite: "`ssh`, `sshd` and `ssh-keygen`, so the shell can run at the far end of a loopback SSH session run as this user (v0.7 §46.3, ADR-1277); CI installs `openssh-server`"
 
 canonical_ci:
   # The `ubuntu-latest` GitHub runner that `.github/workflows/ci.yml` runs the gate on: an

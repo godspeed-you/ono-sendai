@@ -13,14 +13,29 @@ use std::time::{Duration, Instant};
 use ono_process::{Command, Executor, PtySession, WindowSize};
 use ono_testkit::{Scratch, Shell, scratch};
 
+mod support;
+
 /// Everything `ono` wrote at a real colour terminal, running `arguments`.
 fn at_a_colour_terminal(home: &std::path::Path, arguments: &[&str]) -> String {
-    let command = Command::new(ono_testkit::ono_binary())
+    at_a_colour_terminal_with(home, arguments, &[])
+}
+
+/// The same, with `environment` added to what the shell is started with.
+fn at_a_colour_terminal_with(
+    home: &std::path::Path,
+    arguments: &[&str],
+    environment: &[(&str, &str)],
+) -> String {
+    let mut command = Command::new(ono_testkit::ono_binary())
         .args(arguments)
         .env("HOME", home.display().to_string())
         .env("ONO_CONFIG_DIR", home.join("ono").display().to_string())
+        .env("XDG_STATE_HOME", home.join("state").display().to_string())
         .env("TERM", "xterm-256color")
         .env_remove("NO_COLOR");
+    for (name, value) in environment {
+        command = command.env(name, value);
+    }
     let mut session = Executor::detached()
         .run_pty(&command, WindowSize::new(30, 160))
         .map(|session| ono_testkit::Guarded::new(session, PtySession::pid))
@@ -230,4 +245,269 @@ fn should_write_json_that_carries_no_raw_c1_del_or_format_character() {
             "a key is escaped the same way: {written:?}"
         );
     }
+}
+
+/// Hostile text a peer, a package or an agent's caller can put in front of the shell: an OSC title
+/// write, a screen clear and a bell.
+const HOSTILE: &str = "\u{1b}]0;pwned\u{7}\u{1b}[2J";
+
+/// Asserts that `output` carries no control of `HOSTILE` raw and shows it as visible text, and,
+/// for a terminal's output, that the only escape sequences in it are the renderer's colour.
+fn assert_inert(output: &str, what: &str, terminal: bool) {
+    assert!(
+        output.contains("\\u{1b}]0;pwned\\u{7}"),
+        "{what}: the hostile text is shown as visible escapes: {output:?}"
+    );
+    if terminal {
+        for raw in ["\u{1b}]", "\u{1b}[2J", "\u{7}", "\u{9b}", "\u{9d}"] {
+            assert!(
+                !output.contains(raw),
+                "{what}: {raw:?} reached the terminal raw: {output:?}"
+            );
+        }
+    } else {
+        assert!(
+            !output.contains('\u{1b}') && !output.contains('\u{7}'),
+            "{what}: a control reached the output raw: {output:?}"
+        );
+    }
+}
+
+/// `ono` without a terminal, with every home under `home` and `environment` added; its stdout and
+/// stderr together.
+fn plainly_with(
+    home: &std::path::Path,
+    arguments: &[&str],
+    environment: &[(&str, &str)],
+) -> String {
+    let mut shell = Shell::new()
+        .env("HOME", home.display().to_string())
+        .env("ONO_CONFIG_DIR", home.join("ono").display().to_string())
+        .env("XDG_STATE_HOME", home.join("state").display().to_string());
+    for (name, value) in environment {
+        shell = shell.env(*name, *value);
+    }
+    shell.args(arguments.iter().copied()).run().output()
+}
+
+#[cfg(feature = "remote")]
+#[test]
+fn should_sanitise_remote_and_plugin_names() {
+    // v0.7 §32.1: "No path from a value to the terminal bypasses the boundary, including error
+    // messages and diagnostics." What the far side of a link answers — the names of its objects,
+    // the errors that quote a path it was asked about, the targets a plan acted on there — and what
+    // an agent's caller hands it are as untrusted as a local filename (ADR-1150 S10, S12), at a
+    // colour terminal and without one. The link is `--transport local`: the far side is this
+    // machine's agent, reached over the same protocol a remote one is.
+    let dir = scratch();
+    let names = hostile_names(&dir);
+    let doomed = dir.path().join(format!("doomed{HOSTILE}x"));
+    std::fs::write(&doomed, "data").expect("a file the plan removes");
+    let missing = dir.path().join(format!("absent{HOSTILE}x"));
+    let doomed_text = doomed.display().to_string();
+    let missing_text = missing.display().to_string();
+    let environment = [
+        ("ONO_TEST_DOOMED", doomed_text.as_str()),
+        ("ONO_TEST_MISSING", missing_text.as_str()),
+    ];
+    let link = "link host here --transport local; enter link here";
+    let listing = format!("{link}; get dir {}", names.display());
+    let quoted = format!("let p = $env.ONO_TEST_MISSING; {link}; get file $p");
+    for (what, script) in [
+        ("the far side's object names", listing.as_str()),
+        ("an error the far side quotes a path in", quoted.as_str()),
+    ] {
+        let plain = plainly_with(dir.path(), &["-c", script], &environment);
+        assert_inert(&plain, what, false);
+        let rich = at_a_colour_terminal_with(dir.path(), &["-c", script], &environment);
+        assert!(
+            rich.contains("\u{1b}["),
+            "{what}: the terminal is coloured: {rich:?}"
+        );
+        assert_inert(&rich, what, true);
+    }
+    // The target of a plan, in what `apply` reports — at a terminal, where it is drawn rich.
+    let applied = at_a_colour_terminal_with(
+        dir.path(),
+        &[
+            "-c",
+            "let p = $env.ONO_TEST_DOOMED; get file $p | plan remove file | apply",
+        ],
+        &environment,
+    );
+    assert_inert(&applied, "a plan's target in what apply reports", true);
+    // An agent's caller names the address it listens on; the agent's diagnostic quotes it.
+    let address = format!("bad{HOSTILE}address");
+    let agent = Shell::new()
+        .env("HOME", dir.path().display().to_string())
+        .env(
+            "ONO_CONFIG_DIR",
+            dir.path().join("ono").display().to_string(),
+        )
+        .args(["--agent", "--listen", &address])
+        .timeout(std::time::Duration::from_secs(20))
+        .run();
+    assert_inert(&agent.output(), "the agent's diagnostic", false);
+}
+
+#[cfg(feature = "kuang")]
+#[test]
+fn should_sanitise_a_packages_text_in_help() {
+    // v0.7 §32.1, ADR-1150 S9: what a KUANG/11 package declares — here the summary of a target it
+    // contributes — is drawn inert by `help`, plain and at a colour terminal.
+    let dir = scratch();
+    let targets = "targets:\n  - name: echo-item\n    schema: dev.example.echo.item/1\n    summary: \"Items \\e]0;pwned\\a\\e[2J here\"\n    identity_doc: Two observations are the same item when their `seq` matches.\n  - name: echo-tick\n    schema: dev.example.echo.item/1\n    summary: Items emitted until the query is cancelled.\n    identity_doc: Two observations are the same tick when their `seq` matches.\n    answer: unbounded\n";
+    support::lay_out_echo_package(&dir.path().join("plugins"), "dev.example.echo", targets);
+    let plugins = dir.path().join("plugins").display().to_string();
+    let environment = [("ONO_PLUGIN_PATH", plugins.as_str())];
+    let script = "load plugin dev.example.echo; help get";
+    let plain = plainly_with(dir.path(), &["-c", script], &environment);
+    assert_inert(&plain, "a package's target summary in `help`", false);
+    let rich = at_a_colour_terminal_with(dir.path(), &["-c", script], &environment);
+    assert_inert(
+        &rich,
+        "a package's target summary in `help` at a terminal",
+        true,
+    );
+}
+
+/// An interactive `ono` at a pseudo-terminal whose state — the history file among it — lives in
+/// `home`, rich and coloured or `--plain` without colour.
+fn history_session(home: &std::path::Path, rich: bool) -> ono_testkit::Guarded<PtySession> {
+    let mut command = Command::new(ono_testkit::ono_binary())
+        .env("HOME", home.display().to_string())
+        .env("XDG_STATE_HOME", home.join("state").display().to_string())
+        .env("XDG_CONFIG_HOME", home.join("xdg").display().to_string())
+        .env("ONO_CONFIG_DIR", home.join("ono").display().to_string())
+        .current_dir(home);
+    command = if rich {
+        command.env("TERM", "xterm-256color").env_remove("NO_COLOR")
+    } else {
+        command
+            .args(["--plain"])
+            .env("TERM", "xterm")
+            .env("NO_COLOR", "1")
+    };
+    Executor::detached()
+        .run_pty(&command, WindowSize::new(30, 160))
+        .map(|session| ono_testkit::Guarded::new(session, PtySession::pid))
+        .expect("a pseudo-terminal")
+}
+
+#[test]
+fn should_hide_in_every_history_projection_what_command_history_redacts() {
+    // v0.7 §32.5: "Structured history MUST apply the same or stronger secret-handling rules as
+    // legacy command history"; §32.4: rich never surfaces what plain redacts. One session types a
+    // secret two ways — in an option, and as a variable whose name says it is one — and every
+    // field of the structured entries it leaves is redacted where the command line is; the next
+    // sessions, rich and plain, recall and search those entries, and neither shows the secret.
+    let dir = scratch();
+    let budget = Duration::from_secs(20);
+    let mut first = history_session(dir.path(), false);
+    let _ = support::read_until(&mut first, "> ", budget);
+    first
+        .write_all(b"ps -C --token=hunter5\recho secret-is password=hunter7\recho done-typing\r")
+        .expect("input");
+    let _ = support::read_until(&mut first, "\ndone-typing\r\n", budget);
+    first.write_all(b"exit\r").expect("input");
+    let _ = first.wait();
+
+    let written = std::fs::read_to_string(dir.path().join("state/ono/history.jsonl"))
+        .expect("the history file");
+    let entries: Vec<serde_json::Value> = written
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one entry per line"))
+        .collect();
+    let command_of = |needle: &str| {
+        entries
+            .iter()
+            .find(|entry| {
+                entry["command"]
+                    .as_str()
+                    .is_some_and(|c| c.contains(needle))
+            })
+            .unwrap_or_else(|| panic!("an entry for `{needle}`: {written}"))
+    };
+    assert_eq!(
+        command_of("--token=")["command"],
+        "ps -C --token=<redacted>",
+        "command history redacts the option's value: {written}"
+    );
+    assert_eq!(
+        command_of("secret-is")["command"],
+        "echo secret-is password=<redacted>",
+        "and the assignment's: {written}"
+    );
+    for secret in ["hunter5", "hunter7"] {
+        assert!(
+            !written.contains(secret),
+            "§32.5: no field of a structured entry — its plans, context or result — keeps \
+             {secret}: {written}"
+        );
+    }
+
+    for rich in [true, false] {
+        let label = if rich { "rich" } else { "plain" };
+        let mut session = history_session(dir.path(), rich);
+        let mut seen = support::read_until(&mut session, "> ", budget);
+        // Reverse search for the secret's line, then Up through the entries.
+        session.write_all(b"\x12secret-is").expect("input");
+        seen.push_str(&support::read_until(&mut session, "redacted", budget));
+        session.write_all(b"\x03").expect("input");
+        seen.push_str(&support::read_until(&mut session, "> ", budget));
+        // Back past `exit` (one for each session before this one), `echo done-typing` and
+        // `echo secret-is …` to the oldest entry, `ps -C --token=…`.
+        for _ in 0..6 {
+            session.write_all(b"\x1b[A").expect("input");
+            seen.push_str(&support::read_until(
+                &mut session,
+                "\u{0}never",
+                Duration::from_millis(700),
+            ));
+        }
+        seen.push_str(&support::read_until(&mut session, "token", budget));
+        session.write_all(b"\x03exit\r").expect("input");
+        let _ = session.wait();
+        if rich {
+            assert!(
+                seen.contains("\u{1b}[3"),
+                "the rich session is coloured: {seen:?}"
+            );
+        }
+        // What the eye reads: the colour taken out.
+        let seen = without_colour(&seen);
+        assert!(
+            seen.contains("secret-is password=<redacted>"),
+            "{label}: reverse search finds the entry and shows it redacted: {seen:?}"
+        );
+        assert!(
+            seen.contains("--token=<redacted>"),
+            "{label}: recall shows the option redacted: {seen:?}"
+        );
+        for secret in ["hunter5", "hunter7"] {
+            assert!(
+                !seen.contains(secret),
+                "{label}: no projection of history shows {secret}: {seen:?}"
+            );
+        }
+    }
+}
+
+/// `text` with its SGR colour sequences removed: what the eye reads.
+fn without_colour(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("\u{1b}[") {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at + 2..];
+        match tail.find(|c: char| !c.is_ascii_digit() && c != ';') {
+            Some(end) if tail[end..].starts_with('m') => rest = &tail[end + 1..],
+            _ => {
+                out.push_str("\u{1b}[");
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }

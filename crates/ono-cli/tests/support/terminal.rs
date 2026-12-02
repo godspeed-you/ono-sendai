@@ -36,7 +36,27 @@ impl Terminal {
         arguments: &[&str],
         environment: &[(&str, &str)],
     ) -> Self {
-        let mut command = Command::new(ono_testkit::ono_binary())
+        Self::start_program(
+            home,
+            rows,
+            columns,
+            &ono_testkit::ono_binary(),
+            arguments,
+            environment,
+        )
+    }
+
+    /// `program` with `arguments` at the same terminal and in the same environment as
+    /// [`Terminal::start`] gives `ono` — a multiplexer or a remote session that runs `ono` in turn.
+    pub fn start_program(
+        home: &Path,
+        rows: u16,
+        columns: u16,
+        program: &Path,
+        arguments: &[&str],
+        environment: &[(&str, &str)],
+    ) -> Self {
+        let mut command = Command::new(program)
             .args(arguments)
             .env("HOME", home.display().to_string())
             .env("ONO_CONFIG_DIR", home.join("ono").display().to_string())
@@ -152,6 +172,11 @@ impl Terminal {
     /// Sends `bytes` as typed.
     pub fn send(&mut self, bytes: &str) {
         self.session.write_all(bytes.as_bytes()).expect("input");
+    }
+
+    /// Whether the program is still writing to the terminal: it has not closed it.
+    pub fn alive(&mut self) -> bool {
+        self.pump(Duration::from_millis(50))
     }
 
     /// The process id of the shell.

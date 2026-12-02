@@ -3771,12 +3771,14 @@ Conventions this subsection relies on:
       `default_view` or presentation key names a field the schema does not declare is refused by
       `spec-check` with the schema and the field named (§6.3, #226) —
       `xtask/tests/contracts.rs::should_refuse_presentation_metadata_naming_a_missing_field`.
-- [ ] **No synonym, no second mode, no second tree.** No type, module or setting named
+- [x] **No synonym, no second mode, no second tree.** No type, module or setting named
       `SessionEntry`, `ResultReference`, `CompletionCandidate`, `ContextSummary`, `RenderModel`,
       `ConsoleMode`, `Live<…>`, `Observable<…>`, `console.*` or `--console` exists in `crates/`,
-      `docs/contracts/` or the CLI's usage text; a scan states the list and refuses each (§2
-      invariant 1, §50, §51 questions 1–2, #239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
+      `docs/contracts/` or the CLI's usage text; a scan states the list and refuses each, and
+      reports each written into a copy of the tree (§2 invariant 1, §50, §51 questions 1–2,
+      ADR-1276, #239) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`,
+      `xtask/tests/presentation_evidence.rs::should_report_a_forbidden_synonym_in_a_mutated_copy`.
 
 #### 4.13.2 Presentation resolution, the view tree and the plain renderer (§5–§8, §14.1–§14.4, §15, §27; #226 #227)
 
@@ -3828,13 +3830,18 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/presentation.rs::should_tell_a_display_preview_from_take`,
       `crates/ono-cli/tests/presentation.rs::should_keep_every_value_in_a_rendering_the_pipeline_carries`,
       case `518-preview-is-not-take`.
-- [ ] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
+- [x] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
       `false`; a semantic unknown has one documented marker; every renderer and lens uses the two
-      (§14.3, #227) — crates/ono-render/tests/plain_golden.rs::should_spell_null_and_unknown_one_way_each,
+      — the plain and the rich renderer, a package's lens (§14.3, ADR-1160, #227, #239) —
+      `crates/ono-render/tests/plain_golden.rs::should_spell_null_and_unknown_one_way_each`,
+      `crates/ono-render/tests/results_matrix.rs::should_keep_null_and_unknown_visible_plainly_and_richly`,
+      `crates/ono-cli/tests/kuang_views.rs::should_draw_a_timeline_spell_null_and_fall_back_to_ascii`,
       case `519-one-null-and-one-unknown-spelling`.
-- [ ] **Quantities keep their units.** Byte sizes, durations and percentages render unit-aware in
-      plain and rich output, and the typed value underneath is unchanged (§14.4, #227) —
-      crates/ono-render/tests/plain_golden.rs::should_render_quantities_with_their_units.
+- [x] **Quantities keep their units.** Byte sizes, durations and percentages render unit-aware in
+      plain and rich output, and the typed value underneath is unchanged (§14.4, #227, #239) —
+      `crates/ono-render/tests/plain_golden.rs::should_render_quantities_with_their_units`,
+      `crates/ono-render/tests/results_matrix.rs::should_render_a_list_as_a_table_plainly_and_richly`,
+      `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`.
 - [x] **Machine serialisation ignores presentation.** `to json`, `to yaml`, `to csv` and `to jsonl`
       produce byte-identical output with any profile, width, theme or `render.*` setting, and the
       serializer contract tests pass unchanged (§27.1, §27.2, #227) —
@@ -3946,15 +3953,25 @@ Conventions this subsection relies on:
       paragraph separators in value text are shown as escapes, not obeyed (§32.1, #229) —
       `crates/ono-render/tests/sanitise.rs::should_show_format_characters_rather_than_obey_them`,
       case `513-bidi-and-zero-width-are-visible`.
-- [ ] **Remote, plugin and agent text is sanitised too.** Target names from a link, plugin ids,
+- [x] **Remote, plugin and agent text is sanitised too.** Target names from a link, plugin ids,
       gate reasons, audit fields and error messages quoting peer or path text reach stderr and
-      stdout sanitised (§32.1, ADR-1127 S9–S13, #229) —
-      crates/ono-cli/tests/presentation_security.rs::should_sanitise_remote_and_plugin_names,
+      stdout sanitised: over a `--transport local` link, the far side's object names and the error
+      it quotes a hostile path in, a plan's target in what `apply` reports, an agent's diagnostic
+      quoting its caller's address, and a package's target summary in `help` — plain and at a
+      colour terminal; every other site is held by the boundary scan, and the audit line is a log
+      record, not a terminal render (§32.1, ADR-1127 S9–S13, ADR-1150, #229, #239) —
+      `crates/ono-cli/tests/presentation_security.rs::should_sanitise_remote_and_plugin_names`,
+      `crates/ono-cli/tests/presentation_security.rs::should_sanitise_a_packages_text_in_help`,
+      `xtask/tests/presentation_evidence.rs::should_find_no_render_path_around_the_sanitiser`,
       case `512-hostile-remote-and-plugin-names`.
-- [ ] **Rich never shows what plain redacts.** A field redacted in the plain projection of a value
+- [x] **Rich never shows what plain redacts.** A field redacted in the plain projection of a value
       is redacted in every rich projection of the same value, and structured history applies the
-      same or stronger secret handling than command history (§32.4, §32.5, ADR-1134, #229) —
-      crates/ono-cli/tests/presentation_security.rs::should_redact_in_rich_what_plain_redacts,
+      same or stronger secret handling than command history: no field of a structured entry keeps a
+      secret its command line redacts, and reverse search and recall show the entries redacted at
+      a rich terminal as at a plain one (§32.4, §32.5, ADR-1134, ADR-1207, #229, #239) —
+      `crates/ono-cli/tests/presentation_security.rs::should_redact_in_rich_what_plain_redacts`,
+      `crates/ono-cli/tests/presentation_security.rs::should_hide_in_every_history_projection_what_command_history_redacts`,
+      `crates/ono-cli/tests/history.rs::should_keep_no_secret_in_any_field_of_a_history_entry`,
       case `511-redaction-holds-in-every-projection`.
 - [x] **A fuzz target holds the boundary.** A target feeds hostile control characters and widths
       to the renderer and asserts inert, width-correct output; it runs in the scheduled fuzz tier
@@ -4006,9 +4023,13 @@ Conventions this subsection relies on:
       #230) —
       `crates/ono-cli/tests/presentation_pty.rs::should_keep_committed_output_and_the_prompt_across_a_resize`,
       case `523-resize-keeps-scrollback`.
-- [ ] **Height bounds every transient region.** At 10, 24 and 50 or more rows, no transient region
-      takes the whole screen by default (§9.5, §47 Height, #230) —
-      crates/ono-cli/tests/presentation_pty.rs::should_bound_transient_regions_by_the_terminal_height.
+- [x] **Height bounds every transient region.** At 10, 24 and 50 or more rows, no transient region
+      takes the whole screen by default: the guidance region keeps to half of it, and the region of
+      a live view or a foregrounded live job leaves the line that started it on the screen;
+      progress is one line (§9.5, §47 Height, ADR-1186, ADR-1206, ADR-1278, #230, #239) —
+      `crates/ono-cli/tests/presentation_pty.rs::should_bound_transient_regions_by_the_terminal_height`,
+      `crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set`,
+      `crates/ono-cli/tests/progress_pty.rs::should_draw_apply_progress_in_place_and_take_it_away_before_the_result`.
 - [x] **Selection keeps its v0.2 semantics.** `view table` and `view tree` pick, drill down and set
       `@` exactly as before, and the existing selection tests pass unchanged (§3.11, §46.2, #230) —
       `crates/ono-cli/tests/view.rs`, case `524-selection-is-unchanged`.
@@ -4061,7 +4082,11 @@ Conventions this subsection relies on:
       case `529-context-inspection-is-not-the-prompt`.
 - [x] **Long and multiline commands never corrupt scrollback.** A command longer than the terminal
       width and a multiline command are edited and committed without overwriting earlier output
-      (§10.4, §10.5, #231) — `crates/ono-cli/tests/prompt_context.rs::should_commit_a_wrapped_multiline_command_intact`.
+      (§10.4, §10.5, #231) — `crates/ono-cli/tests/prompt_context.rs::should_commit_a_wrapped_multiline_command_intact`;
+      and a line typed on the screen's first row under tmux leaves no copy of a single redraw in
+      tmux's history (§10.4, #239, ADR-1281) —
+      `crates/ono-cli/tests/multiplexer_pty.rs::should_keep_each_keystroke_out_of_tmux_history_when_the_prompt_is_on_the_first_row`,
+      case `557-multiplexer-smoke`.
 
 #### 4.13.7 Completion and guidance (§12, §13, §21, §22, §45.3; #232)
 
@@ -4338,8 +4363,9 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/presentation.rs`, case `517-redirected-output-is-ansi-clean`.
 - [x] **§47 Width.** "40, 59, 60, 79, 80, 120, 200 columns": rich goldens at each width (#230) —
       `crates/ono-render/tests/rich_golden.rs`, case `520-rich-table-at-every-width`.
-- [ ] **§47 Height.** "10, 24, 50+ rows": transient regions bounded at each height (#230, #232) —
-      crates/ono-cli/tests/presentation_pty.rs, `crates/ono-cli/tests/guidance_pty.rs`.
+- [x] **§47 Height.** "10, 24, 50+ rows": transient regions bounded at each height (#230, #232,
+      #239) — `crates/ono-cli/tests/presentation_pty.rs::should_bound_transient_regions_by_the_terminal_height`,
+      `crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set`.
 - [x] **§47 Color.** "none, 16, 256, truecolor where supported": one text at every depth (#228,
       #230) — `crates/ono-render/tests/rich_golden.rs`, case `501-no-color-keeps-the-layout`.
 - [x] **§47 Unicode.** "ASCII, Latin accents, CJK, combining marks, emoji": one width function
@@ -4350,8 +4376,14 @@ Conventions this subsection relies on:
 - [x] **§47 Context.** "local, remote, spatial, historical, proposed/change": prompt PTY tests with
       and without colour (#231) — `crates/ono-cli/tests/prompt_context.rs`,
       case `526-prompt-names-local-and-remote`, case `527-prompt-past-and-past-uncertain`.
-- [ ] **§47 Results.** "scalar, record, list, empty, huge list, null/unknown-heavy": plain and rich
-      goldens for each shape (#227, #230) — crates/ono-render/tests/plain_golden.rs,
+- [x] **§47 Results.** "scalar, record, list, empty, huge list, null/unknown-heavy": plain and rich
+      goldens for each shape (#227, #230, #239) — `crates/ono-render/tests/plain_golden.rs`,
+      `crates/ono-render/tests/results_matrix.rs::should_render_a_scalar_plainly_and_richly`,
+      `crates/ono-render/tests/results_matrix.rs::should_render_one_record_as_a_row_plainly_and_as_a_record_richly`,
+      `crates/ono-render/tests/results_matrix.rs::should_render_a_list_as_a_table_plainly_and_richly`,
+      `crates/ono-render/tests/results_matrix.rs::should_say_there_is_nothing_plainly_and_richly`,
+      `crates/ono-render/tests/results_matrix.rs::should_bound_a_huge_list_and_say_so_plainly_and_richly`,
+      `crates/ono-render/tests/results_matrix.rs::should_keep_null_and_unknown_visible_plainly_and_richly`,
       case `516-plain-results-matrix`.
 - [x] **§47 History.** "`HistoryEntry`, `ResultRef`, expiry, sensitive exclusion": each with its
       own test (#233) — `crates/ono-cli/tests/results.rs`,
@@ -4363,15 +4395,32 @@ Conventions this subsection relies on:
 - [x] **§47 External programs.** "stdout/stderr, pager/editor/TUI, child terminal restoration":
       PTY handoff tests (#236) — `crates/ono-cli/tests/handoff_pty.rs`,
       case `548-editor-and-pager-get-the-terminal`.
-- [ ] **§47 Interaction.** "completion, inherited selection, cancel, resize, paste, history search":
-      one PTY test each (#228, #230, #232, #233) — `crates/ono-cli/tests/guidance_pty.rs`,
+- [x] **§47 Interaction.** "completion, inherited selection, cancel, resize, paste, history search":
+      one PTY test each, and the same keys through tmux, screen and SSH (#228, #230, #232, #233,
+      #239) — completion
+      `crates/ono-cli/tests/guidance_pty.rs::should_show_navigate_accept_and_clear_guidance`;
+      inherited selection
+      `crates/ono-cli/tests/view.rs::should_pick_a_row_and_leave_it_addressable_as_the_current_value`;
+      cancel `crates/ono-cli/tests/guidance_pty.rs::should_leave_the_buffer_unchanged_on_escape`,
+      `crates/ono-cli/tests/handoff_pty.rs::should_keep_the_signal_keys_identical_in_every_profile`;
+      resize
+      `crates/ono-cli/tests/presentation_pty.rs::should_keep_committed_output_and_the_prompt_across_a_resize`;
+      paste `crates/ono-cli/tests/presentation_pty.rs::should_not_submit_a_pasted_newline`;
+      history search
+      `crates/ono-cli/tests/history_pty.rs::should_recall_and_search_history_at_a_plain_terminal`;
+      `crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_tmux`,
       case `506-bracketed-paste-is-not-enter`, case `523-resize-keeps-scrollback`,
-      case `540-history-recall-and-search`.
+      case `540-history-recall-and-search`, case `557-multiplexer-smoke`.
 - [x] **§47 Safety.** "risk, partial protection, unknown effect, recovery asset": goldens from
       semantic fixtures (#235) — `crates/ono-change-render/tests/presentation.rs`,
       case `544-plan-risk-and-partial-protection`.
-- [ ] **§47 Security.** "embedded CSI/OSC/control chars, hostile labels/filenames": fixtures in
-      every profile and the fuzz target (#229) — crates/ono-cli/tests/presentation_security.rs,
+- [x] **§47 Security.** "embedded CSI/OSC/control chars, hostile labels/filenames": fixtures in
+      every profile — local names, a link's far side, a package's text, an agent's diagnostic — and
+      the fuzz target, which the scheduled fuzzing tier runs with its persisted corpus (#229, #239)
+      — `crates/ono-cli/tests/presentation_security.rs::should_render_hostile_value_text_inert_in_every_profile`,
+      `crates/ono-cli/tests/presentation_security.rs::should_sanitise_remote_and_plugin_names`,
+      `fuzz/tests/corpus.rs::should_replay_the_render_sanitise_corpus`,
+      `fuzz/tests/corpus.rs::should_build_every_target_the_scheduled_tier_runs`,
       case `508-hostile-filenames-stay-inert`.
 - [x] **§47 Plugin regression.** "existing constrained KUANG/11 lens still host-rendered safely":
       the example lens in every profile and a hostile one (#237) —
@@ -4401,9 +4450,9 @@ Conventions this subsection relies on:
 
 #### 4.13.16 Acceptance criteria (§46.1–§46.7)
 
-- [ ] **§46.1 No new synonym.** "No new synonym has replaced `Value`, `Stream<T>`, `HistoryEntry`,
+- [x] **§46.1 No new synonym.** "No new synonym has replaced `Value`, `Stream<T>`, `HistoryEntry`,
       `ResultRef` or `ValueRef`." (#225, #239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
+      `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
 - [x] **§46.1 One resolution path.** "Existing schema `default_view`/renderer hints/presentation
       profiles feed one deterministic resolution path." The sink's compiled descriptor is the one
       the renderer draws by, and the user's `format table --columns` is its user projection rather
@@ -4442,13 +4491,21 @@ Conventions this subsection relies on:
       case `517-redirected-output-is-ansi-clean`.
 - [x] **§46.3 Terminal ownership.** "external interactive editors/TUIs retain expected terminal
       ownership" (#236) — case `548-editor-and-pager-get-the-terminal`.
-- [ ] **§46.3 Multiplexers.** "tmux/screen/SSH basic scenarios pass integration tests": a PTY
+- [x] **§46.3 Multiplexers.** "tmux/screen/SSH basic scenarios pass integration tests": a PTY
       suite runs the shell inside tmux, GNU screen and an SSH session where CI provides them and
-      announces a skip where it does not (#239) —
-      crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_tmux_screen_and_ssh,
-      case 557-multiplexer-smoke.
-- [ ] **§46.3 Dumb terminal.** "`TERM=dumb` produces usable output" (#228) —
-      case `500-term-dumb-is-plain-and-still`.
+      announces a skip where it does not — the real programs, with the capability record held to
+      the effective terminal, editing, guidance, Ctrl-C, a live view, a resize and `less`; CI
+      installs all three, and the container runs them with its network disabled (§4.10, ADR-1277,
+      #239) — `crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_tmux`,
+      `crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_gnu_screen`,
+      `crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_over_ssh`,
+      case `557-multiplexer-smoke`.
+- [x] **§46.3 Dumb terminal.** "`TERM=dumb` produces usable output": a line-oriented session
+      whose commands run and whose errors are shown, with no escape sequence — and a terminal that
+      declares itself dumb inside tmux, screen or SSH gets the same (#228, #239) —
+      case `500-term-dumb-is-plain-and-still`,
+      `crates/ono-cli/tests/presentation_pty.rs::should_emit_no_cursor_movement_at_a_dumb_terminal`,
+      case `557-multiplexer-smoke`.
 - [x] **§46.3 Signal keys.** "Ctrl-C/Ctrl-D behavior is not changed by presentation" (#236) —
       case `551-ctrl-c-d-z-unchanged`.
 - [x] **§46.3 Live views.** "existing `watch`/live-view behavior is not regressed" (#236) —
@@ -4476,8 +4533,10 @@ Conventions this subsection relies on:
       case `537-expired-reference-fails-explicitly`.
 - [x] **§46.5 Conventional history.** "conventional history navigation remains available" (#233)
       — case `540-history-recall-and-search`.
-- [ ] **§46.6 No injection.** "terminal control injection from value text is prevented" (#229) —
-      case `508-hostile-filenames-stay-inert`, case `509-hostile-process-and-label-text`.
+- [x] **§46.6 No injection.** "terminal control injection from value text is prevented" (#229,
+      #239) — case `508-hostile-filenames-stay-inert`, case `509-hostile-process-and-label-text`,
+      case `512-hostile-remote-and-plugin-names`,
+      `crates/ono-cli/tests/presentation_security.rs::should_sanitise_remote_and_plugin_names`.
 - [x] **§46.6 No-colour and ASCII.** "no-color and ASCII-safe paths are usable" (#230) —
       case `521-rich-output-in-no-colour-and-ascii`.
 - [x] **§46.6 Not by symbol or colour alone.** "important meaning is not encoded solely by
@@ -4497,43 +4556,58 @@ Conventions this subsection relies on:
 
 #### 4.13.17 Definition of done (§49), anti-requirements (§50), release criteria and delivery
 
-- [ ] **§49 item 1.** "earlier presentation contracts have one coherent implementation path": every
-      box of §4.13.2 is ticked (#226, #227) — crates/ono-render/tests/descriptor.rs.
-- [ ] **§49 item 2.** "no parallel `SessionEntry`, `ResultReference`, semantic UI-mode enum or
-      second view ontology was introduced" (#239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
+- [x] **§49 item 1.** "earlier presentation contracts have one coherent implementation path": every
+      box of §4.13.2 is ticked, and a test refuses this box while one of them is open (#226, #227,
+      #239) — `crates/ono-render/tests/descriptor.rs`,
+      `xtask/tests/presentation_evidence.rs::should_tick_the_coherent_path_only_when_every_box_of_4_13_2_is`.
+- [x] **§49 item 2.** "no parallel `SessionEntry`, `ResultReference`, semantic UI-mode enum or
+      second view ontology was introduced": §4.1's and §5.2's spellings included (#239) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
 - [x] **§49 item 3.** "schema defaults/render hints/profiles resolve deterministically" (#226) —
       `crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it`.
 - [x] **§49 item 4.** "rich TTY behavior is progressive enhancement of the normal shell" (#230) —
       case `522-renderer-failure-falls-back-to-plain`.
-- [ ] **§49 item 5.** "plain, scripted, redirected and external-command behavior remain excellent":
-      every earlier suite and case passes unchanged with the tranche in the tree (#239) —
-      case 558-v07-scripts-unchanged.
+- [x] **§49 item 5.** "plain, scripted, redirected and external-command behavior remain excellent":
+      every earlier suite and case passes with the tranche in the tree, and a script file, `-c`
+      commands, pipes in and out, an external program's bytes, exit statuses and stderr write the
+      bytes `ono` 0.6.6 wrote for them under every terminal, but for the error reports ADR-1236
+      reworded (ADR-1279, ADR-1236, #239) —
+      case `558-v07-scripts-unchanged`.
 - [x] **§49 item 6.** "v0.4-v0.6 context, uncertainty and safety are visible without being
       re-modeled" (#231, #235) — case `527-prompt-past-and-past-uncertain`,
       case `544-plan-risk-and-partial-protection`.
-- [ ] **§49 item 7.** "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11
-      lenses remain valid" (#230, #233, #236, #237) — case `524-selection-is-unchanged`,
-      case `536-result-reference-survives-the-next-command`, case `553-plugin-lens-rich-plain-no-colour`.
-- [ ] **§49 item 8.** "terminal differences degrade gracefully and safely" (#228, #229) —
-      case `504-capabilities-from-the-session-environment`, case `508-hostile-filenames-stay-inert`.
-- [ ] **§49 item 9.** "future Deck Mode can compose these existing contracts rather than forcing a
-      semantic migration": the profile, the capability record, the host tree and `ResultRef` are
-      library types with no dependency on `ono-cli` (#239) —
-      xtask/tests/architecture.rs::should_keep_the_presentation_types_below_the_cli.
-- [ ] **§49 item 10.** "deleting every future Deck-related release would still leave v0.7 as a
+- [x] **§49 item 7.** "inherited `HistoryEntry`, `ResultRef`, selection, live streams and KUANG/11
+      lenses remain valid" (#230, #233, #236, #237, #239) — case `524-selection-is-unchanged`,
+      case `536-result-reference-survives-the-next-command`, case `553-plugin-lens-rich-plain-no-colour`,
+      case `549-watch-redirected-has-no-cursor-codes`,
+      `crates/ono-history/tests/history.rs::should_read_every_earlier_history_line_into_a_history_entry`,
+      `crates/ono-cli/tests/watch_live.rs`.
+- [x] **§49 item 8.** "terminal differences degrade gracefully and safely": the record follows the
+      session's facts, inside tmux, screen and SSH as at a terminal of its own, and hostile text is
+      inert in every profile (#228, #229, #239) —
+      case `504-capabilities-from-the-session-environment`, case `508-hostile-filenames-stay-inert`,
+      case `557-multiplexer-smoke`.
+- [x] **§49 item 9.** "future Deck Mode can compose these existing contracts rather than forcing a
+      semantic migration": the profile, the capability record, the host tree, the descriptor,
+      `HistoryEntry` and `ResultRef` are public types of library crates whose dependencies reach
+      neither `ono-cli` nor the line editor, and neither declares one of its own (ADR-1276, #239) —
+      `xtask/tests/architecture.rs::should_keep_the_presentation_types_below_the_cli`,
+      `xtask/tests/architecture.rs::should_report_a_presentation_type_that_moved_up_into_the_cli`.
+- [x] **§49 item 10.** "deleting every future Deck-related release would still leave v0.7 as a
       worthwhile simplification and quality improvement": no v0.7 type names a pane, a focus or a
-      workspace (§2 invariants 22, 24, #239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types.
-- [ ] **§50 Console mode.** Rejected: "a semantic `Console Mode` branch in command execution"
-      (#239) — xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§50 SessionEntry.** Rejected: "`SessionEntry` beside existing `HistoryEntry`" (#233, #239)
-      — xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§50 ResultReference.** Rejected: "`ResultReference` beside existing `ResultRef`" (#233,
-      #239) — xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§50 Value wrapper.** Rejected: "a new semantic-value wrapper around existing `Value` solely
-      for UI": renderers take `Value` (#226, #239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
+      workspace — nor a module, setting, flag, verb or target (§2 invariants 22, 24, ADR-1276,
+      #239) — `xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types`,
+      `xtask/tests/presentation_evidence.rs::should_report_a_deck_concept_in_a_mutated_copy`.
+- [x] **§50 Console mode.** Rejected: "a semantic `Console Mode` branch in command execution"
+      (#239) — `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
+- [x] **§50 SessionEntry.** Rejected: "`SessionEntry` beside existing `HistoryEntry`" (#233, #239)
+      — `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
+- [x] **§50 ResultReference.** Rejected: "`ResultReference` beside existing `ResultRef`" (#233,
+      #239) — `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
+- [x] **§50 Value wrapper.** Rejected: "a new semantic-value wrapper around existing `Value` solely
+      for UI": renderers take `Value` — no presentation crate declares a type named `…Value`, and
+      §5.2's `NewSemanticValue` and the usual wrapper names are refused everywhere (#226, #239) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`.
 - [x] **§50 Second tree.** Rejected: "a new public render/widget tree beside the v0.2 constrained
       view tree" (#227, #237) —
       `xtask/tests/presentation_evidence.rs::should_find_no_second_view_tree_beside_the_host_one`,
@@ -4541,40 +4615,58 @@ Conventions this subsection relies on:
 - [x] **§50 Duplicated registries.** Rejected: "duplicated schema/command registries for
       presentation" (#226) —
       `xtask/tests/presentation_evidence.rs::should_find_no_presentation_table_outside_the_schema_contract`.
-- [ ] **§50 Output types by capability.** Rejected: "changing command output types depending on
-      terminal capabilities" (#228) —
-      crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile.
-- [ ] **§50 Selection in a component.** Rejected: "storing the only semantic copy of
-      selection/context inside a visual component" (#230, #231) — `crates/ono-cli/tests/view.rs`,
+- [x] **§50 Output types by capability.** Rejected: "changing command output types depending on
+      terminal capabilities": real commands give the same values, schemas and field types under
+      every profile, and no crate that makes values can name the terminal record (#228, #239) —
+      `crates/ono-cli/tests/presentation.rs::should_serialise_the_same_bytes_under_every_profile`,
+      `crates/ono-cli/tests/presentation.rs::should_give_a_command_the_same_output_type_under_every_profile`,
+      `xtask/tests/presentation_evidence.rs::should_name_the_terminal_record_only_where_values_are_drawn`.
+- [x] **§50 Selection in a component.** Rejected: "storing the only semantic copy of
+      selection/context inside a visual component": a pick leaves the browser as `@`, which the
+      next command reads after the browser is gone, and the context is inspected by a command, not
+      read off the prompt (#230, #231, #239) —
+      `crates/ono-cli/tests/view.rs::should_pick_a_row_and_leave_it_addressable_as_the_current_value`,
+      `crates/ono-cli/tests/prompt_context.rs::should_inspect_context_independently_of_the_prompt`,
       case `529-context-inspection-is-not-the-prompt`.
 - [x] **§50 Fake structure.** Rejected: "converting arbitrary external output into fake native
       structure" (#236) — `crates/ono-cli/tests/handoff_pty.rs::should_pass_external_output_through_unwrapped`.
 - [x] **§50 Alternate screen.** Rejected: "permanent alternate-screen ownership for the ordinary
       shell" (#230) —
       `crates/ono-cli/tests/presentation_pty.rs::should_never_enter_the_alternate_screen_for_ordinary_output`.
-- [ ] **§50 Window manager.** Rejected: "a general-purpose pane/window manager" (#239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types.
-- [ ] **§50 Live types.** Rejected: "a new `Live<T>`/`Observable<T>` type system or replacement
+- [x] **§50 Window manager.** Rejected: "a general-purpose pane/window manager" (#239) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types`.
+- [x] **§50 Live types.** Rejected: "a new `Live<T>`/`Observable<T>` type system or replacement
       backpressure model" (#236) —
-      xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym.
-- [ ] **§50 Temporal semantics.** Rejected: "redefinition of v0.5 observations/gaps/coverage":
-      the temporal contracts are unchanged by the tranche (#231, #235) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_type_named_after_a_forbidden_synonym`,
+      `crates/ono-cli/tests/watch_live.rs`.
+- [x] **§50 Temporal semantics.** Rejected: "redefinition of v0.5 observations/gaps/coverage":
+      the temporal contracts are unchanged by the tranche — the registries are v0.6.6's byte for
+      byte and the v0.5 schemas carry v0.6.6's fields (ADR-1276, #231, #235) —
+      `xtask/tests/presentation_evidence.rs::should_find_the_temporal_contracts_unchanged_by_v07`,
+      `xtask/tests/presentation_evidence.rs::should_report_a_temporal_contract_v07_changed_in_a_mutated_copy`,
       `xtask/tests/temporal_contracts.rs`.
 - [x] **§50 Plugin ABI.** Rejected: "a second plugin widget ABI beside KUANG/11's inherited view
       protocol" (#237) — `xtask/tests/presentation_evidence.rs::should_find_the_kuang_view_contract_unchanged`.
 - [x] **§50 Theme DSL.** Rejected: "a second theme DSL": themes stay ADR-0332's `[tokens]` files
       (#230) — `crates/ono-render/tests/theme.rs::should_load_every_new_token_from_the_one_theme_format`.
-- [ ] **§50 Dashboard.** Rejected: "a dashboard language" (#239) —
-      xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types.
-- [ ] **§50 Mouse.** Rejected: "mouse dependence": every v0.7 behaviour is reachable by keyboard and
-      no mouse capture is enabled (§36.6, #232, #236) —
-      crates/ono-cli/tests/presentation_pty.rs::should_enable_no_mouse_capture.
+- [x] **§50 Dashboard.** Rejected: "a dashboard language": no dashboard type, verb or target, and
+      no syntax added for presentation (#239) —
+      `xtask/tests/presentation_evidence.rs::should_find_no_deck_concept_in_v07_types`,
+      `xtask/tests/presentation_evidence.rs::should_find_the_grammar_unchanged_by_presentation`.
+- [x] **§50 Mouse.** Rejected: "mouse dependence": every v0.7 behaviour is reachable by keyboard and
+      no mouse capture is enabled (§36.6, #232, #236, #239) —
+      `crates/ono-cli/tests/presentation_pty.rs::should_enable_no_mouse_capture`,
+      `xtask/tests/presentation_evidence.rs::should_spell_no_mouse_capture_in_the_shipped_sources`.
 - [x] **§50 Safety heuristics.** Rejected: "safety state inferred from presentation heuristics"
       (#235) — `crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone`.
-- [ ] **§50 Script quality.** Rejected: "sacrificing redirected/script output quality for
-      interactive cosmetics" (#227, #239) — case 558-v07-scripts-unchanged.
-- [ ] **The version is 0.7.0.** The workspace declares `0.7.0` and the release is tagged `v0.7.0`
-      on the user's instruction (ADR-1138, #239) — `cargo run -p xtask -- spec-check`.
+- [x] **§50 Script quality.** Rejected: "sacrificing redirected/script output quality for
+      interactive cosmetics" (#227, #239) — case `558-v07-scripts-unchanged`,
+      case `517-redirected-output-is-ansi-clean`.
+- [x] **The version is 0.7.0.** The workspace declares `0.7.0` and the release note of that
+      version exists; the `v0.7.0` tag is the maintainer's act after promotion, outside the run
+      (AGENTS.md §12.1, ADR-1138, ADR-1280, #239) —
+      `xtask/tests/presentation_evidence.rs::should_declare_the_version_the_tranche_releases`,
+      `cargo run -p xtask -- spec-check`.
 - [ ] **The release note is final.** `docs/releases/v0.7.0.md` says what shipped, with the
       traceability of #225–#239, and no longer calls the tranche in progress (#239) —
       `cargo run -p xtask -- spec-check`.

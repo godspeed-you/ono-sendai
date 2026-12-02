@@ -499,8 +499,15 @@ impl<W: Write> Renderer<W> {
                 self.rows_above_cursor,
             )))?;
         }
-        self.out.queue(cursor::MoveToColumn(0))?;
+        // The frame's first row is erased as a line, and what is below it from the row's second
+        // column: an erase to the end of the screen that starts at the first column of the first
+        // row is, to tmux (`scroll-on-clear`), a whole-screen clear whose screen it moves into its
+        // history — once per frame of a prompt that stands on the screen's first row (v0.7 §10.4;
+        // ADR-1281).
+        self.out.queue(Clear(ClearType::CurrentLine))?;
+        self.out.queue(cursor::MoveToColumn(1))?;
         self.out.queue(Clear(ClearType::FromCursorDown))?;
+        self.out.queue(cursor::MoveToColumn(0))?;
         for (index, line) in frame.lines.iter().enumerate() {
             if index > 0 {
                 self.out.write_all(b"\r\n")?;

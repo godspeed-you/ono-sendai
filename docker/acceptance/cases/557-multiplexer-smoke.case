@@ -1,0 +1,180 @@
+# Issue #239, v0.7 §4.10, §33.4, §46.3 ("tmux/screen/SSH basic scenarios pass integration tests"),
+# §47 "Interaction" (ADR-1277): the real `ono` inside real tmux, inside real GNU screen, and at the
+# far end of a real SSH session — the account's login shell, reached through `sshd` run by this
+# unprivileged user on a loopback port with keys made here, so the case's network stays disabled.
+# Through each one: the capability record describes the terminal ono was given — the size `stty`
+# reports for it and the colours its TERM declares, not a brand — and a terminal that declares
+# itself dumb gets plain output; a typo is mended with the arrow keys; typing on the screen's first
+# row adds nothing to the outer tmux pane's history (§10.4, ADR-1281); two Tabs open the guidance
+# region and Escape and Ctrl-C clear it; Ctrl-C ends a live view; a resize reaches ono; and `less`
+# gets the terminal and gives it back with the modes as they were. A tmux pane is the outer terminal
+# for all three — keys are typed and the window resized there — and each is read through its own
+# screen: tmux's `capture-pane`, screen's `hardcopy`, and for SSH the pane the client runs in.
+case: ono edits, completes, cancels, resizes and hands over the terminal inside tmux, screen and SSH
+timeout: 420
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  work="$HOME/mx"; mkdir -p "$work" && cd "$work"
+  seq 1 200 | sed 's/^/page line /' > pages
+  # What the terminal itself says about its size and type, and its modes: scripts, so the lines
+  # typed through the multiplexers stay short and plain.
+  printf '%s\n' '#!/bin/sh' 'echo "size=$(stty size) term=$TERM"' > size.sh
+  printf '%s\n' '#!/bin/sh' 'stty -g > "$1"; echo "saved=$1"' > modes.sh
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  export SCREENDIR="$work/screens" SYSSCREENRC=/dev/null
+  mkdir -m 700 "$SCREENDIR"
+
+  # The driver: MODE says what stands between the outer terminal and ono.
+  text() {
+    case "$MODE" in
+      screen) rm -f "$work/hc"; screen -S ono557 -X hardcopy "$work/hc"; sleep 0.2; cat "$work/hc" 2>/dev/null ;;
+      *) $T capture-pane -p -t "$PANE" ;;
+    esac
+  }
+  # Keys are typed at the outer terminal — a tmux pane for every mode — so they pass through
+  # everything that stands in front of ono.
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { key C-l; sleep 0.3; type_text "$1"; key Enter; }
+  depth_of() { case "$1" in *256color*) echo ansi256 ;; *) echo ansi16 ;; esac; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $MODE-$1: $2"; else echo "FAILED $MODE-$1: $2"; text | sed 's/^/        /' | tail -12; fi; }
+
+  scenario() {
+    await '://' 40 || { echo "FAILED $MODE-start: no prompt"; text | tail -12; return; }
+    sleep 1
+    # The record against the terminal: the size stty reports for it, and what its TERM declares.
+    run_line "/bin/sh $work/size.sh"; await 'size=' || true
+    size=$(text | grep -o 'size=[0-9]* [0-9]* term=[^ ]*' | tail -1)
+    rows=$(echo "$size" | sed 's/size=\([0-9]*\) .*/\1/'); cols=$(echo "$size" | sed 's/size=[0-9]* \([0-9]*\) .*/\1/')
+    term=$(echo "$size" | sed 's/.*term=//')
+    run_line 'inspect presentation | select width height color dumb styling | to json'; await '"styling"' || true
+    want="[{\"width\":$cols,\"height\":$rows,\"color\":\"$(depth_of "$term")\",\"dumb\":false,\"styling\":\"rich\"}]"
+    prove capabilities "the record is the effective terminal ($size): $want" "text | grep -qF '$want'"
+    run_line '/usr/bin/env TERM=dumb ono --no-config -c "inspect presentation | select dumb styling color | to json"'
+    await '"styling":"plain"' || true
+    prove dumb "a dumb terminal inside it is plain and colourless" \
+      "text | grep -qF '[{\"dumb\":true,\"styling\":\"plain\",\"color\":\"none\"}]'"
+    # Editing: a typo mended with the arrows and Backspace.
+    key C-l; sleep 0.3; type_text 'echo mended-lXne'; key Left; key Left; key BSpace; type_text 'i'; key Enter
+    await 'mended-line' || true
+    prove editing "a typo is mended with the arrow keys" "text | grep -q '^mended-line *$'"
+    # Typing on the screen's first row keeps every redraw out of the outer tmux pane's history:
+    # tmux moves a screen erased from its home position there (`scroll-on-clear`; §10.4, ADR-1281).
+    key C-l; sleep 0.5
+    held=$($T display-message -p -t "$PANE" '#{history_size}')
+    line='echo first-row'
+    for i in $(seq 0 $((${#line} - 1))); do type_text "${line:$i:1}"; sleep 0.1; done
+    await 'echo first-row' || true; sleep 0.5
+    grown=$($T display-message -p -t "$PANE" '#{history_size}')
+    prove history "typing on the first row adds nothing to tmux's history ($held -> $grown)" \
+      "[ '$held' = '$grown' ] && text | head -1 | grep -q 'echo first-row'"
+    key C-u; sleep 0.3
+    # Guidance: two Tabs open it below the line; Escape and Ctrl-C leave a clean prompt.
+    key C-l; sleep 0.3; type_text 'get process | sort '; sleep 0.5; key Tab; sleep 0.5; key Tab
+    await ' of ' || true
+    prove guidance "two Tabs list the fields below the line" "text | grep -q '^  cpu '"
+    key Escape; sleep 1.2; key C-c; sleep 1.5
+    prove cleared "Escape and Ctrl-C leave no guidance row" "! text | grep -q '^  cpu '"
+    # Ctrl-C ends a live view, and the user's own stop is not reported as an error (ADR-1298).
+    run_line 'watch process --every 200ms'; await 'PID' || true; sleep 1; key C-c
+    sleep 1.5
+    prove interrupt "Ctrl-C ends a live view quietly, back at the prompt" \
+      "! text | grep -q 'stream.cancelled' && text | grep -v '^ *\$' | tail -1 | grep -q '>'"
+    # A resize reaches ono.
+    $T resize-window -t "$PANE" -x 80 -y 20
+    sleep 1.5
+    before="$cols"
+    run_line "/bin/sh $work/size.sh"; await 'size=' || true
+    size=$(text | grep -o 'size=[0-9]* [0-9]* term=[^ ]*' | tail -1)
+    rows=$(echo "$size" | sed 's/size=\([0-9]*\) .*/\1/'); cols=$(echo "$size" | sed 's/size=[0-9]* \([0-9]*\) .*/\1/')
+    run_line 'inspect presentation | select width height | to json'; await '"height"' || true
+    prove resize "after a resize the record has the new size ($size)" \
+      "[ \"$cols\" != \"$before\" ] && text | grep -qF '[{\"width\":$cols,\"height\":$rows}]'"
+    # A full-screen child gets the terminal and gives it back as it was.
+    run_line "/bin/sh $work/modes.sh $work/$MODE.before"; await saved= || true
+    run_line "less $work/pages"; await 'page line 1' || true
+    prove pager "less shows the file" "text | grep -q 'page line 1'"
+    key q; sleep 1
+    run_line "/bin/sh $work/modes.sh $work/$MODE.after"; await "saved=$work/$MODE.after" || true
+    prove restored "the terminal's modes are as they were before less" "cmp $work/$MODE.before $work/$MODE.after"
+    run_line 'echo still-answering'; await still-answering || true
+    prove answering "the shell goes on after the pager" "text | grep -q '^still-answering *$'"
+    key C-l; type_text 'exit'; key Enter; sleep 1
+  }
+
+  # tmux: a detached session is a terminal tmux emulates and resizes.
+  MODE=tmux PANE=tmux557
+  $T new-session -d -s tmux557 -x 100 -y 30 "ono --no-config"
+  scenario
+  $T kill-session -t tmux557 2>/dev/null
+
+  # GNU screen, attached at a tmux pane that is its outer terminal, read through its own screen.
+  MODE=screen PANE=screen557
+  $T new-session -d -s screen557 -x 100 -y 30 "screen -c /dev/null -S ono557 ono --no-config"
+  scenario
+  screen -S ono557 -X quit 2>/dev/null
+  $T kill-session -t screen557 2>/dev/null
+
+  # SSH: this account's own sshd on a loopback port, keys made here; the login shell is ono.
+  mkdir -m 700 ssh
+  ssh-keygen -q -t ed25519 -N '' -f ssh/host && ssh-keygen -q -t ed25519 -N '' -f ssh/client
+  cp ssh/client.pub ssh/authorized_keys
+  port=42557
+  printf '%s\n' "Port $port" "ListenAddress 127.0.0.1" "HostKey $work/ssh/host" \
+    "AuthorizedKeysFile $work/ssh/authorized_keys" "PidFile none" "UsePAM no" "StrictModes no" \
+    "PasswordAuthentication no" "KbdInteractiveAuthentication no" "LogLevel ERROR" > ssh/sshd_config
+  /usr/sbin/sshd -D -e -f "$work/ssh/sshd_config" 2> "$work/sshd.log" &
+  daemon=$!
+  for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.2; done
+  MODE=ssh PANE=ssh557
+  $T new-session -d -s ssh557 -x 100 -y 30 \
+    "ssh -tt -F /dev/null -i $work/ssh/client -p $port -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o LogLevel=ERROR case@127.0.0.1"
+  scenario
+  $T kill-server 2>/dev/null
+  kill "$daemon" 2>/dev/null
+  [ -s "$work/sshd.log" ] && { echo "sshd said:"; head -5 "$work/sshd.log"; }
+  true
+exit: 0
+stdout-contains: PROVED tmux-capabilities
+stdout-contains: PROVED tmux-dumb
+stdout-contains: PROVED tmux-editing
+stdout-contains: PROVED tmux-history
+stdout-contains: PROVED tmux-guidance
+stdout-contains: PROVED tmux-cleared
+stdout-contains: PROVED tmux-interrupt
+stdout-contains: PROVED tmux-resize
+stdout-contains: PROVED tmux-pager
+stdout-contains: PROVED tmux-restored
+stdout-contains: PROVED tmux-answering
+stdout-contains: PROVED screen-capabilities
+stdout-contains: PROVED screen-dumb
+stdout-contains: PROVED screen-editing
+stdout-contains: PROVED screen-history
+stdout-contains: PROVED screen-guidance
+stdout-contains: PROVED screen-cleared
+stdout-contains: PROVED screen-interrupt
+stdout-contains: PROVED screen-resize
+stdout-contains: PROVED screen-pager
+stdout-contains: PROVED screen-restored
+stdout-contains: PROVED screen-answering
+stdout-contains: PROVED ssh-capabilities
+stdout-contains: PROVED ssh-dumb
+stdout-contains: PROVED ssh-editing
+stdout-contains: PROVED ssh-history
+stdout-contains: PROVED ssh-guidance
+stdout-contains: PROVED ssh-cleared
+stdout-contains: PROVED ssh-interrupt
+stdout-contains: PROVED ssh-resize
+stdout-contains: PROVED ssh-pager
+stdout-contains: PROVED ssh-restored
+stdout-contains: PROVED ssh-answering
+stdout-not-contains: FAILED
