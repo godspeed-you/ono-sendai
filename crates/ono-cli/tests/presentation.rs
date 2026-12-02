@@ -245,6 +245,31 @@ fn should_render_only_the_selected_fields_after_select() {
         );
     }
 
+    // At a colour terminal with a preview bound, the result count is said on a line of its own
+    // below the rows, and the header is still exactly the selected fields (FINAL-TST NOTE 9).
+    let home = scratch();
+    let drawn = at_a_capable_terminal(
+        &home,
+        &[],
+        &[("TERM", "xterm-256color")],
+        WindowSize::new(40, 120),
+        "set config render.table.max_rows = 2; get process | select pid name",
+    );
+    let readable: Vec<String> = drawn.lines().map(strip_sgr).collect();
+    let header: Vec<&str> = readable
+        .first()
+        .map(|line| line.split_whitespace().collect())
+        .unwrap_or_default();
+    assert_eq!(header, ["PID", "NAME"], "{readable:#?}");
+    let counted = readable
+        .iter()
+        .position(|line| line.contains("showing 2 of"))
+        .unwrap_or_else(|| panic!("the preview says how many values there are: {readable:#?}"));
+    assert_eq!(
+        counted, 3,
+        "the count follows the header and the two rows, on a line of its own: {readable:#?}"
+    );
+
     let list = run("get process | select pid name | take 2 | format list");
     list.assert_success();
     for line in list.stdout().lines().filter(|line| !line.trim().is_empty()) {
@@ -296,23 +321,97 @@ fn under_every_profile(script: &str) -> Vec<(String, Vec<u8>)> {
         "a terminal".to_owned(),
         at_a_terminal(&home, script).into_bytes(),
     ));
+    // Colour and rich terminals of two sizes, and the flags that choose the profile there
+    // (FINAL-TST S3): what a serialiser writes at a terminal is what it writes to a pipe.
+    for (label, flags, environment, size) in [
+        (
+            "a 256-colour terminal, 30x60",
+            &[][..],
+            &[("TERM", "xterm-256color")][..],
+            WindowSize::new(30, 60),
+        ),
+        (
+            "a truecolor terminal, 50x200",
+            &[][..],
+            &[("TERM", "xterm-256color"), ("COLORTERM", "truecolor")][..],
+            WindowSize::new(50, 200),
+        ),
+        (
+            "--color=always at a terminal",
+            &["--color=always"][..],
+            &[("TERM", "xterm-256color")][..],
+            WindowSize::new(40, 120),
+        ),
+        (
+            "--plain at a terminal",
+            &["--plain"][..],
+            &[("TERM", "xterm-256color")][..],
+            WindowSize::new(40, 120),
+        ),
+        (
+            "--rich at a terminal",
+            &["--rich"][..],
+            &[("TERM", "xterm-256color")][..],
+            WindowSize::new(40, 120),
+        ),
+    ] {
+        seen.push((
+            label.to_owned(),
+            at_a_capable_terminal(&home, flags, environment, size, script).into_bytes(),
+        ));
+    }
     seen
+}
+
+/// Everything `ono -c <script>` wrote to a pseudo-terminal of `size` with `environment` and no
+/// `NO_COLOR`, the line discipline's `\r\n` read back as the `\n` the shell wrote.
+fn at_a_capable_terminal(
+    home: &Scratch,
+    flags: &[&str],
+    environment: &[(&str, &str)],
+    size: WindowSize,
+    script: &str,
+) -> String {
+    let mut command = Command::new(ono_testkit::ono_binary())
+        .args(["--no-config"])
+        .args(flags.iter().copied())
+        .args(["-c", script])
+        .env_remove("NO_COLOR")
+        .env_remove("COLUMNS")
+        .env_remove("COLORTERM")
+        .env("HOME", home.path().display().to_string())
+        .current_dir(home.path());
+    for (name, value) in environment {
+        command = command.env(*name, *value);
+    }
+    let mut session = Executor::detached()
+        .run_pty(&command, size)
+        .map(|session| ono_testkit::Guarded::new(session, ono_process::PtySession::pid))
+        .expect("a pseudo-terminal must be available");
+    read_until(&mut session, "\u{0}never", Duration::from_secs(30)).replace("\r\n", "\n")
 }
 
 #[test]
 fn should_serialise_the_same_bytes_under_every_profile() {
     // v0.7 §27.1, §27.2: a serializer reads values, never a view — no profile, width, theme or
     // render setting reaches its bytes.
-    let data = "let x = [{name: \"alpha\", size: 1258292, note: null, flag: false}, {name: \"\", size: 0, note: \"x y\", flag: true}]; $x";
+    // Unit-bearing fields among them: a byte size, a duration and a percentage, which a terminal
+    // shows as `1.20 MiB`, `3.00s` and `12.5%` and a serialiser writes as the typed value.
+    let data = "let x = [{name: \"alpha\", size: 1258292, took: 3s, used: 1.2MiB, share: 12.5%, note: null, flag: false}, {name: \"\", size: 0, took: 250ms, used: 0B, share: 0%, note: \"x y\", flag: true}]; $x";
     for format in ["to json", "to yaml", "to csv", "to jsonl"] {
         let script = format!("{data} | {format}");
         let seen = under_every_profile(&script);
         let (first_label, first) = &seen[0];
         assert!(!first.is_empty(), "`{format}` wrote something");
+        assert!(
+            !String::from_utf8_lossy(first).contains("MiB"),
+            "`{format}` writes the typed size, not its display: {}",
+            String::from_utf8_lossy(first)
+        );
         for (label, bytes) in &seen[1..] {
             assert_eq!(
-                String::from_utf8_lossy(bytes).trim_end(),
-                String::from_utf8_lossy(first).trim_end(),
+                String::from_utf8_lossy(bytes),
+                String::from_utf8_lossy(first),
                 "`{format}` wrote different bytes under {label} than under {first_label}"
             );
         }
