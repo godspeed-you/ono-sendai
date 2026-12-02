@@ -1,19 +1,71 @@
 # Issue #229, v0.7 §32.1 ("No path from a value to the terminal bypasses the boundary, including
-# error messages and diagnostics"): a missing directory and a missing script whose names carry
-# escape sequences are named inert in the diagnostics that quote them (ADR-1150 S12).
-case: a hostile name in a diagnostic is shown inert
-timeout: 60
+# error messages and diagnostics"), §46.6 ("No injection"): text the shell did not write — a missing
+# directory's and a missing script's names, what the far side of a link answers (its objects' names
+# and an error quoting a path it was asked about), the address an agent's caller hands it, and a
+# KUANG/11 package's target summary in `help` — is shown inert, its escape sequences visible as
+# text (ADR-1150 S9, S10, S12). v0.6.6 wrote the agent's address and the package's summary raw.
+case: a hostile name from a diagnostic, a link, an agent's caller or a package is shown inert
+timeout: 90
 run: |
   unset NO_COLOR
-  bad="/tmp/missing$(printf '\033]0;pwned\007\033[2J')dir"
+  esc=$(printf '\033]0;pwned\007\033[2J')
+  bad="/tmp/missing${esc}dir"
   ono -c "cd '$bad'" > /tmp/cd.err 2>&1
   ono "$bad/script.ono" > /tmp/script.err 2>&1
-  for f in cd script; do
+  # What the far side of a link answers: the names of its objects and an error quoting a path it
+  # was asked about. `--transport local` reaches this machine's agent over the same protocol a
+  # remote one speaks.
+  names=$(mktemp -d); touch "$names/remote${esc}name"
+  ono -c "link host here --transport local; enter link here; get dir $names" > /tmp/remote.err 2>&1
+  ONO_TEST_MISSING="/tmp/missing${esc}far" ono -c 'let p = $env.ONO_TEST_MISSING; link host here --transport local; enter link here; get file $p' > /tmp/far.err 2>&1
+  # What an agent's caller hands it: the address it is asked to listen on.
+  timeout 20 ono --agent --listen "missing${esc}address" > /tmp/agent.err 2>&1
+  # What a package declares: the summary of a target it contributes, shown by `help`.
+  plugins=$(mktemp -d); mkdir -p "$plugins/dev.example.echo/runtime" "$plugins/dev.example.echo/contributions"
+  cp /usr/local/bin/kuang-example-plugin "$plugins/dev.example.echo/runtime/echo"
+  cat > "$plugins/dev.example.echo/manifest.yaml" <<'MANIFEST'
+  format: kuang-package/1
+  package:
+    id: dev.example.echo
+    name: echo
+    version: 0.1.0
+    description: Emits what it is asked to emit.
+    publisher: dev.example
+    license: MIT
+  compatibility:
+    kuang_api: ">=11.1 <12"
+    ono_language: ">=0.2"
+    platforms: [linux-amd64, linux-arm64]
+  runtime:
+    kind: native-process
+    entry: runtime/echo
+    memory_max: 64MiB
+    cpu_budget: interactive
+    startup: lazy
+  roles: [provider]
+  capabilities:
+    optional:
+      - clock.read
+  network:
+    outbound: none
+  contributions:
+    targets: [contributions/targets.yaml]
+  MANIFEST
+  printf '%s\n' 'targets:' '  - name: echo-item' '    schema: dev.example.echo.item/1' \
+    '    summary: "Items missing\e]0;pwned\a\e[2J here"' \
+    '    identity_doc: Two observations are the same item when their `seq` matches.' \
+    > "$plugins/dev.example.echo/contributions/targets.yaml"
+  ONO_PLUGIN_PATH="$plugins" ono -c 'load plugin dev.example.echo; help get' > /tmp/plugin.err 2>&1
+  for f in cd script remote far agent plugin; do
     if grep -q $'\e\|\a' /tmp/$f.err; then echo "FAILED inert-$f"; cat -v /tmp/$f.err | head -3
-    elif grep -q 'missing\\u{1b}' /tmp/$f.err; then echo "PROVED inert-$f"
-    else echo "FAILED named-$f"; cat /tmp/$f.err | head -3; fi
+    elif grep -q 'missing\\u{1b}\|remote\\u{1b}' /tmp/$f.err; then echo "PROVED inert-$f"
+    else echo "FAILED named-$f"; head -3 /tmp/$f.err; fi
   done
 exit: 0
 stdout-contains: PROVED inert-cd
 stdout-contains: PROVED inert-script
+stdout-contains: PROVED inert-remote
+stdout-contains: PROVED inert-far
+stdout-contains: PROVED inert-agent
+stdout-contains: PROVED inert-plugin
 stdout-not-contains: FAILED

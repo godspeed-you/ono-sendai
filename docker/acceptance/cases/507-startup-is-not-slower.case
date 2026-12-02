@@ -10,7 +10,8 @@
 # What is measured: the median whole-process cost of `ono --no-config -c true` with standard output
 # redirected and at a real terminal, each against §34's 50 ms cold-start target that case 060
 # holds redirected — so the record built from a terminal costs the startup nothing that case would
-# notice — and an interactive session at a terminal that answers nothing.
+# notice — the cost of rich initialisation as the terminal run's median against the redirected
+# one's on the same host, and an interactive session at a terminal that answers nothing.
 case: capability detection is cheap and bounded, and startup at a terminal keeps its budget
 timeout: 240
 run: |
@@ -42,7 +43,18 @@ run: |
   EOF
   : > /tmp/terminal.ms
   script -qfec 'sh /tmp/at-terminal.sh' /tmp/startup.typescript > /dev/null 2>&1
-  verdict startup-at-a-terminal "$(sed -n 's/^ms //p' /tmp/terminal.ms | median)" 50
+  terminal_ms=$(sed -n 's/^ms //p' /tmp/terminal.ms | median)
+  verdict startup-at-a-terminal "$terminal_ms" 50
+  # What rich initialisation costs, measured on this host against itself (§30.5, §46.7): the run at
+  # a capable terminal builds the rich profile and its record, the redirected one builds neither,
+  # and the first may take at most half as long again plus 5 ms of timer slack. An absolute
+  # target alone passes an eightfold regression on a fast host; this does not.
+  redirected_ms=$(median < /tmp/redirected.ms)
+  if [ "$terminal_ms" -le $(( redirected_ms * 3 / 2 + 5 )) ]; then
+    echo "PROVED rich-initialisation-is-not-material: ${terminal_ms}ms at a terminal, ${redirected_ms}ms redirected"
+  else
+    echo "FAILED rich-initialisation-is-not-material: ${terminal_ms}ms at a terminal, ${redirected_ms}ms redirected"
+  fi
   if grep -q $'\e\[6n' /tmp/startup.typescript; then
     echo "FAILED a-one-shot-run-asks-the-terminal-nothing"
   else
@@ -74,6 +86,7 @@ run: |
 exit: 0
 stdout-contains: startup-redirected: within budget
 stdout-contains: startup-at-a-terminal: within budget
+stdout-contains: PROVED rich-initialisation-is-not-material
 stdout-contains: PROVED a-one-shot-run-asks-the-terminal-nothing
 stdout-contains: PROVED every-command-ran
 stdout-contains: PROVED asked-at-most-once
