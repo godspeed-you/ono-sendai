@@ -1,6 +1,6 @@
 # ADR-1204: `perf` reports the keystroke path beside §30.2's budget, measured in-process
 
-- Status: accepted
+- Status: accepted — amended by ADR-1234 (decision 1: what the keystroke figure measures)
 - Date: 2026-12-01
 - Spec refs: v0.7 §30.1, §30.2, §46.7; v0.4.1 §32.4, §37.2–§37.4
 - Issues: #232

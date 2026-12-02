@@ -1,6 +1,6 @@
 # ADR-1129: The explicit controls are spellings of render settings, in the catalogue that exists
 
-- Status: accepted
+- Status: accepted — amended by ADR-1147 (decision 2: `NO_COLOR` counts when present and not empty)
 - Date: 2026-11-30
 - Spec refs: v0.7 §4.6, §9.4, §15.5, §15.6, §21.3, §28.1–§28.4, §29.3, §39.1; v0.2 §30; v0.4 §39.4
 - Issues: #225 (Phase A decision D2, collisions C10, C11, C17, C18); implemented by #228, #227, #232

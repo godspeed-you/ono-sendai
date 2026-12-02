@@ -1,6 +1,6 @@
 # ADR-0023: The context stack — what it changes, and what it must never change
 
-- Status: accepted
+- Status: accepted — amended by ADR-1192 (`@-N` resolves to a `ResultRef` at evaluation; `@N` and `@` are unchanged)
 - Date: 2026-08-26
 - Spec refs: §4.2, §6.4, §14, §17.2, §20.2, §21; ADR-0010, ADR-0011, ADR-0013
 - Decided by: agent (autonomous)

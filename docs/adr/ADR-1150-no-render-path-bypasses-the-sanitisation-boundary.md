@@ -1,6 +1,6 @@
 # ADR-1150: No render path from a value to the terminal bypasses the sanitisation boundary
 
-- Status: accepted
+- Status: accepted — amended by ADR-1168 (S16: JSON writes DEL, C1 and format characters as escapes)
 - Date: 2026-11-30
 - Spec refs: v0.7 §32.1, §32.2, §46.6; v0.2 §49; v0.4.1 §6
 - Issues: #229

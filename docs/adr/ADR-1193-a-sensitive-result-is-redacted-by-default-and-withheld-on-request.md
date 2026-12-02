@@ -1,6 +1,6 @@
 # ADR-1193: A sensitive result is redacted by default and withheld on request
 
-- Status: accepted
+- Status: accepted — amended by ADR-1207 (decision 3: every field of a history entry passes the policy the command text passes)
 - Date: 2026-11-30
 - Spec refs: v0.7 §17.2, §17.4, §31.1, §32.5, §34.3; v0.2 §17.5, §20.2
 - Issues: #233

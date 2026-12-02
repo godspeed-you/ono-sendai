@@ -1,6 +1,6 @@
 # ADR-1068: Opening the store costs the same whatever it holds
 
-- Status: accepted
+- Status: accepted — amended by ADR-1125 (decision 1: the whole-file check runs at defined checkpoints off the prompt)
 - Date: 2026-11-24
 - Spec refs: v0.5 §10.7, §10.8, §31.5, §31.7, §32.2, §32.3, §44.1, §49; ADR-0633, ADR-0776
 - Issues: #147

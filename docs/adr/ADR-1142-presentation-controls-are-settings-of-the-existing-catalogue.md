@@ -1,6 +1,6 @@
 # ADR-1142: Presentation controls are settings of the existing catalogue, spelled by flags
 
-- Status: accepted
+- Status: accepted — amended by ADR-1147 (decision 4: `NO_COLOR` counts when present and not empty)
 - Date: 2026-11-30
 - Spec refs: v0.7 §4.6, §28.1–§28.4, §29.3, §39.1; v0.2 §30
 - Issues: #228
