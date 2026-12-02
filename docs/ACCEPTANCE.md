@@ -4150,7 +4150,11 @@ Conventions this subsection relies on:
 - [x] **A `ResultRef` names one result for good.** A retained result has a stable reference that
       reports which result it is, its schema identity, whether it is still materialised, whether it
       has expired and its retention restriction; `@-N` resolves to one (§17.1, §17.2, ADR-1132,
-      #233) — `crates/ono-history/tests/results.rs::should_report_what_a_result_reference_refers_to`,
+      #233) — `crates/ono-history/tests/results.rs::should_report_what_a_result_reference_refers_to`
+      (each state at its default), and its opposite states —
+      `::should_answer_expired_for_an_evicted_reference_and_never_retained_for_one_never_produced`
+      (expired, not materialised), `::should_redact_or_withhold_a_sensitive_result_as_the_policy_says`
+      (a retention restriction), `::should_not_call_a_withheld_result_truncated` —
       case `536-result-reference-survives-the-next-command`.
 - [x] **An expired reference fails explicitly.** An evicted, expired or never-retained reference
       fails with its own error, never `null`, never `resolve.target_not_found`, and calls no
@@ -4180,6 +4184,8 @@ Conventions this subsection relies on:
       the shell and is reported; a history file that cannot be opened or flushed warns, and is fatal
       only where policy asks (§42.3, §45.6, #233) —
       `crates/ono-cli/tests/history.rs::should_start_and_warn_with_a_corrupt_history_entry`,
+      `::should_warn_and_keep_running_when_history_cannot_be_written` (the failure warns),
+      `::should_leave_when_strict_durability_cannot_be_kept` (fatal only where policy asks),
       `crates/ono-history/tests/history.rs::should_skip_a_line_that_is_not_utf8_and_keep_every_line_after_it`,
       case `539-corrupt-history-entry-warns`.
 - [x] **The history format is versioned and migrates.** A history file of the previous format is
