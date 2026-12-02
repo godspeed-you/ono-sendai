@@ -1546,3 +1546,61 @@ fn should_draw_numbers_and_quantities_in_a_readable_colour_at_every_depth() {
         }
     }
 }
+
+/// A plan as `get plan` lists one: its risk and protection in the contract's lowercase spelling.
+fn listed_plan(id: &str, risk: &str, protection: &str) -> Value {
+    let schema = Arc::new(
+        Schema::builder(SchemaId::new("ono.test.listed-plan", 1), "Plan")
+            .field(FieldDef::new("id", FieldType::String).required())
+            .field(
+                FieldDef::new(
+                    "protection_level",
+                    FieldType::enumeration(&["unprotected", "partially-protected", "protected"]),
+                )
+                .with_annotation(Annotation::Protection),
+            )
+            .field(
+                FieldDef::new("risk", FieldType::enumeration(&["low", "high", "unknown"]))
+                    .with_annotation(Annotation::Risk),
+            )
+            .identity(["id"])
+            .default_view(["id", "protection_level", "risk"])
+            .build()
+            .expect("a valid schema"),
+    );
+    let builder = RecordValue::builder(
+        Arc::clone(&schema),
+        Provenance::local("test", schema.id().clone()),
+    )
+    .set("id", Value::string(id))
+    .expect("id")
+    .set("protection_level", Value::string(protection))
+    .expect("protection")
+    .set("risk", Value::string(risk))
+    .expect("risk");
+    Value::Record(Arc::new(builder.build()))
+}
+
+#[test]
+fn should_spell_risk_and_protection_as_the_plan_view_does() {
+    // Dogfood DF-21 (v0.7 §14.6): `get plan` listed `protected`, `compensatable`, `unknown`, and
+    // the single-plan view showed `PROTECTED`, `COMPENSATABLE`, `UNKNOWN`. A risk class and a
+    // protection level have one spelling wherever they are drawn — the plan view's, which §14.6
+    // and §38.5 show — and the value keeps the contract's (ADR-1306).
+    let values = vec![
+        listed_plan("a82f", "high", "partially-protected"),
+        listed_plan("b91c", "unknown", "protected"),
+    ];
+    for lines in [read(&values, &[], &rich_profile(120)), plain(&values, 120)] {
+        let text = lines.join("\n");
+        for word in ["PARTIALLY_PROTECTED", "PROTECTED", "HIGH", "UNKNOWN"] {
+            assert!(text.contains(word), "`{word}` in {text}");
+        }
+        for word in ["partially-protected", "high", "unknown"] {
+            assert!(
+                !text.split_whitespace().any(|shown| shown == word),
+                "`{word}` is spelled as the plan view spells it: {text}"
+            );
+        }
+    }
+}

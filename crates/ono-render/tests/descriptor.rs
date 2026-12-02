@@ -276,14 +276,15 @@ fn should_keep_risk_proposed_and_historical_annotations_in_every_family() {
         table[0].contains("RISK") && table[0].contains("CONFIDENCE"),
         "{table:?}"
     );
+    // A risk class reads as the plan view spells it, in every family (ADR-1306).
     assert!(
-        table[1].contains("high") && table[1].contains("possible"),
+        table[1].contains("HIGH") && table[1].contains("possible"),
         "{table:?}"
     );
     let list = Layout::new(200).render_view(&renderer, &values, View::List);
     assert!(
         list.iter()
-            .any(|line| line.starts_with("risk") && line.contains("high")),
+            .any(|line| line.starts_with("risk") && line.contains("HIGH")),
         "{list:?}"
     );
     assert!(

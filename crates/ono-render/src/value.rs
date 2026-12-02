@@ -523,11 +523,25 @@ impl Renderer {
         // The role a value plays is the contract's (ADR-1133, ADR-1157): `failed` on an
         // `ono.action-result/1` is `ui.danger` because its schema says so, never because this
         // renderer knows the schema.
-        if let Some(token) = value
+        let played = value
             .as_str()
             .ok()
-            .and_then(|text| descriptor.field(name)?.token_of(text))
+            .and_then(|text| descriptor.field(name)?.token_of(text));
+        // A risk class and a protection level read as the plan view spells them — `HIGH`,
+        // `PARTIALLY_PROTECTED` — wherever they are drawn; the value keeps the contract's
+        // spelling (v0.7 §14.6; ADR-1306).
+        if let Ok(text) = value.as_str()
+            && descriptor.field(name).is_some_and(|field| {
+                matches!(
+                    field.annotation(),
+                    Some(ono_value::Annotation::Risk | ono_value::Annotation::Protection)
+                )
+            })
         {
+            let cell = Cell::new(sanitise(&text.to_uppercase().replace('-', "_")));
+            return cell.with_token(played.unwrap_or_else(|| token_of(value)));
+        }
+        if let Some(token) = played {
             return self.cell(value).with_token(token);
         }
         match record.schema().field(name) {
