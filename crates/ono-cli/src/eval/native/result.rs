@@ -572,7 +572,10 @@ pub(super) fn write_result(
                 sink = sink.with_max_rows(limit);
             }
             sink.write(values);
-            if let Some(footer) = retained.and_then(|retained| result_footer(session, retained)) {
+            if let Some(footer) = retained
+                .filter(|_| names_objects(values))
+                .and_then(|retained| result_footer(session, retained))
+            {
                 sink.write_footer(&footer);
             }
             Ok(ExitStatus::SUCCESS)
@@ -625,6 +628,23 @@ fn result_footer(session: &Session, retained: ono_history::Retained) -> Option<S
         summary.type_name(),
         if count == 1 { "" } else { "s" }
     ))
+}
+
+/// Whether `values` are objects a later command can reuse by reference — records whose schema
+/// declares an identity — rather than an answer about the session: a temporal context, a
+/// presentation profile, a plan of execution, an inspection, or a view generated of a place, whose
+/// identity is the moment it was drawn (v0.7 §44.2; ADR-1196, ADR-1302).
+fn names_objects(values: &[Value]) -> bool {
+    values
+        .first()
+        .and_then(|value| value.as_record().ok())
+        .is_some_and(|record| {
+            let identity = record.schema().identity();
+            !identity.is_empty()
+                && !identity
+                    .iter()
+                    .any(|field| field.as_ref() == "generated_at")
+        })
 }
 
 /// The row limit a rendered table honours: `render.table.max_rows`, where 0 means every row

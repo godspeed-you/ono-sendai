@@ -1,6 +1,6 @@
 # ADR-1196: The retained-result footer says `result N` at an interactive terminal only
 
-- Status: accepted
+- Status: accepted; amended by ADR-1302 (the footer is for records whose schema names objects)
 - Date: 2026-11-30
 - Spec refs: v0.7 §6.6, §8.3, §16.3, §17.1, §38.1, §44.2, §52; v0.2 §6.4; v0.8 §12.4
 - Issues: #233

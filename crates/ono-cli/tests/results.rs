@@ -489,3 +489,31 @@ fn should_withhold_a_secret_held_under_a_secret_named_field() {
         run.stdout()
     );
 }
+
+#[test]
+fn should_show_no_footer_on_an_answer_about_the_session() {
+    // Dogfood DF-15 (v0.7 §44.2): `now`, `at -2m`, `look`, `explain …`, `get recorder` and
+    // `inspect presentation` each ended with `1 … value  result N (@-1)`. The footer offers a value
+    // to reuse; a record with no identity — a temporal context, a profile, a plan of execution —
+    // or a view generated of a place is an answer about the session, and stays quiet. An object
+    // still gets it (ADR-1196, ADR-1302).
+    let directory = scratch();
+    let budget = std::time::Duration::from_secs(15);
+    let mut shell = interactive_in(&directory);
+    let _ = support::read_until(&mut shell, PROMPT, budget);
+    for line in ["now", "inspect presentation", "explain get process", "look"] {
+        shell
+            .write_all(format!("{line}\n").as_bytes())
+            .expect("input");
+        let seen = support::read_until(&mut shell, PROMPT, budget);
+        assert!(
+            !seen.contains("(@-1)"),
+            "`{line}` is an answer about the session, with no footer: {seen:?}"
+        );
+    }
+    shell.write_all(b"get user 0\n").expect("input");
+    let seen = support::read_until(&mut shell, "(@-1)", budget);
+    assert!(seen.contains("1 User value  result "), "{seen:?}");
+    shell.write_all(b"exit\n").expect("input");
+    let _ = shell.wait();
+}

@@ -40,8 +40,21 @@ run: |
   else
     echo "FAILED no footer at the terminal"; cat -v terminal.txt | tail -12
   fi
+  # An answer about the session is not a value to reuse: no footer (ADR-1302).
+  {
+    sleep 2
+    printf 'now\n'; sleep 2
+    printf 'inspect presentation\n'; sleep 2
+    printf 'exit\n';       sleep 1
+  } | script --quiet --return --command 'stty rows 30 cols 120 2>/dev/null; ono' /dev/null > session.txt 2>&1
+  if grep -aq '(@-1)' session.txt; then
+    echo "FAILED an answer about the session got a footer"; cat -v session.txt | tail -12
+  else
+    echo "PROVED no footer on an answer about the session"
+  fi
 exit: 0
 stdout-contains: PROVED @-2 reuses the earlier result
 stdout-contains: PROVED no footer in a file, a pipe or -c
 stdout-contains: PROVED the footer names the result at a terminal
+stdout-contains: PROVED no footer on an answer about the session
 stdout-not-contains: FAILED
