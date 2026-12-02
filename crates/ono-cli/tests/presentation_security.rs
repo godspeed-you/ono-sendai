@@ -515,3 +515,48 @@ fn without_colour(text: &str) -> String {
     out.push_str(rest);
     out
 }
+
+#[cfg(feature = "spatial")]
+#[test]
+fn should_draw_a_hostile_place_name_inert_in_the_full_screen_map() {
+    // v0.7 §32.1: "No path from a value to the terminal bypasses the boundary". A process's name is
+    // whatever its executable was called, and the map names the place it opens on — a process
+    // among them — in its first frame, before the projection is drawn (FINAL-TST S9: the frame
+    // painter's callers were exempt from the boundary scan).
+    let dir = scratch();
+    let program = dir.path().join("e\u{1b}]0;pwned\u{7}x");
+    std::fs::copy("/bin/sleep", &program).expect("a copy of sleep under a hostile name");
+    let mut sleeper = std::process::Command::new(&program)
+        .arg("60")
+        .spawn()
+        .expect("the hostile-named process runs");
+    let mut session = history_session(dir.path(), true);
+    let budget = Duration::from_secs(20);
+    let mut seen = support::read_until(&mut session, "> ", budget);
+    session
+        .write_all(format!("enter process {}\r", sleeper.id()).as_bytes())
+        .expect("input");
+    seen.push_str(&support::read_until(&mut session, "> ", budget));
+    let mark = seen.len();
+    session.write_all(b"map\r").expect("input");
+    seen.push_str(&support::read_until(&mut session, "\u{1b}[?1049h", budget));
+    std::thread::sleep(Duration::from_millis(1500));
+    session.write_all(b"q").expect("input");
+    seen.push_str(&support::read_until(&mut session, "> ", budget));
+    session.write_all(b"exit\r").expect("input");
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    let map = &seen[mark..];
+    assert!(
+        map.contains("\u{1b}[?1049h"),
+        "the full-screen map opened: {map:?}"
+    );
+    assert!(
+        !map.contains("\u{1b}]0;pwned") && !map.contains('\u{7}'),
+        "the place's name reached the terminal raw: {map:?}"
+    );
+    assert!(
+        map.contains("\\u{1b}]0;pwned"),
+        "and is shown as visible text: {map:?}"
+    );
+}
