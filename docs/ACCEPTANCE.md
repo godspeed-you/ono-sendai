@@ -4619,8 +4619,11 @@ Conventions this subsection relies on:
 - [x] **§50 Script quality.** Rejected: "sacrificing redirected/script output quality for
       interactive cosmetics" (#227, #239) — case `558-v07-scripts-unchanged`,
       case `517-redirected-output-is-ansi-clean`.
-- [ ] **The version is 0.7.0.** The workspace declares `0.7.0` and the release is tagged `v0.7.0`
-      on the user's instruction (ADR-1138, #239) — `cargo run -p xtask -- spec-check`.
+- [x] **The version is 0.7.0.** The workspace declares `0.7.0` and the release note of that
+      version exists; the `v0.7.0` tag is the maintainer's act after promotion, outside the run
+      (AGENTS.md §12.1, ADR-1138, ADR-1280, #239) —
+      `xtask/tests/presentation_evidence.rs::should_declare_the_version_the_tranche_releases`,
+      `cargo run -p xtask -- spec-check`.
 - [ ] **The release note is final.** `docs/releases/v0.7.0.md` says what shipped, with the
       traceability of #225–#239, and no longer calls the tranche in progress (#239) —
       `cargo run -p xtask -- spec-check`.

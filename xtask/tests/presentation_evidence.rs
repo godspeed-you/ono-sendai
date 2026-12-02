@@ -3702,3 +3702,21 @@ fn should_tick_the_coherent_path_only_when_every_box_of_4_13_2_is() {
         "§49 item 1 is ticked while §4.13.2's",
     );
 }
+
+#[test]
+fn should_declare_the_version_the_tranche_releases() {
+    // ADR-1138: the workspace declares 0.7.0 while the tranche is built, and its release note is
+    // the one spec-check holds the open boxes to. The `v0.7.0` tag is the maintainer's act after
+    // promotion (AGENTS.md §12.1), outside the run, so no test waits for it (ADR-1280).
+    let manifest = read("Cargo.toml");
+    let declared = manifest
+        .lines()
+        .skip_while(|line| line.trim() != "[workspace.package]")
+        .find_map(|line| line.trim().strip_prefix("version = "))
+        .map(|version| version.trim_matches('"').to_owned());
+    assert_eq!(declared.as_deref(), Some("0.7.0"), "the workspace version");
+    assert!(
+        repo().join("docs/releases/v0.7.0.md").is_file(),
+        "the release note of the version the workspace declares"
+    );
+}
