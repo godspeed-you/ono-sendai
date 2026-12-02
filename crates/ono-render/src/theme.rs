@@ -726,8 +726,11 @@ impl Default for Theme {
                 (Token::TableHeader, Style::color(Color::Indexed(250)).bold()),
                 (Token::TableKey, Style::color(Color::Indexed(244)).dim()),
                 (Token::ValueString, Style::color(Color::Default)),
-                (Token::ValueNumber, Style::color(Color::Indexed(180))),
-                (Token::ValueUnit, Style::color(Color::Indexed(244)).dim()),
+                // A number and a quantity are what a reader came for, often the column they
+                // sorted by: never dim, and in colours whose nearest of sixteen is a readable one,
+                // never the terminal's grey (v0.7 §29.2; ADR-1304).
+                (Token::ValueNumber, Style::color(Color::Indexed(186))),
+                (Token::ValueUnit, Style::color(Color::Indexed(250))),
                 (
                     Token::ValueNull,
                     Style::color(Color::Indexed(240)).dim().with_marker("null"),

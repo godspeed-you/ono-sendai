@@ -1511,3 +1511,38 @@ fn should_show_the_label_where_two_objects_would_read_as_the_same_row() {
         ["NAME", "KIND", "SIZE", "MODIFIED", "OWNER"].map(str::to_owned)
     );
 }
+
+#[test]
+fn should_draw_numbers_and_quantities_in_a_readable_colour_at_every_depth() {
+    // Dogfood DF-19 (v0.7 §29.2 contrast): a quantity was always dim (`2;38;5;244`), and under
+    // sixteen colours a PID was bright black (`90`) and a quantity `2;90` — the column the user
+    // sorted by was the faintest text on the screen. Numbers and quantities are values a reader
+    // came for: never dim, and never the terminal's grey (ADR-1304).
+    let values = section_38();
+    for environment in [
+        vec![("TERM", "xterm-256color")],
+        vec![("TERM", "xterm")],
+        vec![("TERM", "xterm-256color"), ("COLORTERM", "truecolor")],
+    ] {
+        let lines = shown(&values, &["memory"], &profile_with(&environment));
+        let row = lines
+            .iter()
+            .find(|line| strip(line).contains("815.50 MiB"))
+            .unwrap_or_else(|| panic!("{environment:?}: a row: {lines:#?}"));
+        for value in ["2573964", "815.50 MiB", "82.0%"] {
+            let before = &row[..row
+                .find(value)
+                .unwrap_or_else(|| panic!("{value} in {row:?}"))];
+            let codes = sgr_codes(before).pop().unwrap_or_default();
+            let parameters: Vec<&str> = codes.split(';').collect();
+            assert!(
+                !parameters.contains(&"2"),
+                "{environment:?}: `{value}` is not dim: {codes:?} in {row:?}"
+            );
+            assert!(
+                !parameters.contains(&"90") && !codes.contains("38;5;244"),
+                "{environment:?}: `{value}` is not the terminal's grey: {codes:?} in {row:?}"
+            );
+        }
+    }
+}
