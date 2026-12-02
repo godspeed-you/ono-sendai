@@ -1,6 +1,6 @@
 # ADR-1230: Inside a link frame, completion offers no value of this machine, and says so
 
-- Status: accepted
+- Status: accepted; extended by ADR-1294 (no path of this machine is offered either)
 - Date: 2026-12-01
 - Spec refs: v0.7 §12.2, §30.3, §13.1; v0.2 §14.4; v0.4.1 §36.2
 - Issues: #232 (review finding T-REV S5)

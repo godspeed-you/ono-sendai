@@ -556,3 +556,53 @@ fn should_hold_guidance_beside_a_slow_provider_without_a_stale_candidate() {
     );
     terminal.leave();
 }
+
+#[test]
+fn should_offer_no_local_path_inside_a_link_frame() {
+    // Dogfood DF-4 (v0.7 §12.2, §11.6): inside a link frame the region said this machine's values
+    // are not offered and then listed this machine's working directory as `path` candidates —
+    // files of the wrong machine for a command that runs on the far side. A path is a value of
+    // the context the command runs in, and none of this machine's is offered there (ADR-1230,
+    // ADR-1294).
+    let (home, mut terminal) = shell(30, &[]);
+    home.write("zq-local-only.txt", "1");
+    for line in ["link host testbox --transport local", "enter link testbox"] {
+        let mark = terminal.mark();
+        terminal.send(line);
+        terminal.send("\r");
+        assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.ends_with('>')));
+        terminal.settle(Duration::from_millis(200));
+    }
+    assert!(terminal.screen().cursor_line().starts_with("testbox://"));
+    type_and_settle(&mut terminal, "get file zq");
+    type_and_settle(&mut terminal, TAB);
+    assert!(
+        terminal.screen().cursor_line().ends_with("get file zq"),
+        "no local path was inserted under a remote frame; row {:?}",
+        terminal.screen().cursor_line()
+    );
+    type_and_settle(&mut terminal, "\u{15}get file ");
+    type_and_settle(&mut terminal, TAB);
+    type_and_settle(&mut terminal, TAB);
+    let region = below_cursor(&terminal);
+    assert!(
+        !region.iter().any(|row| row.contains("zq-local-only")),
+        "no local path is offered; region {region:#?}"
+    );
+    terminal.send("\u{15}");
+    let mark = terminal.mark();
+    terminal.send("leave\r");
+    assert!(terminal.wait_for_prompt_after(mark, PATIENCE, |row| row.starts_with("local://")));
+    terminal.settle(Duration::from_millis(200));
+    type_and_settle(&mut terminal, "get file zq");
+    type_and_settle(&mut terminal, TAB);
+    assert!(
+        terminal
+            .screen()
+            .cursor_line()
+            .ends_with("get file zq-local-only.txt"),
+        "back on this machine its paths complete again; row {:?}",
+        terminal.screen().cursor_line()
+    );
+    terminal.leave();
+}

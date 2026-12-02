@@ -241,6 +241,9 @@ impl ShellCompleter {
         let mut paths = true;
         // Whether a source stopped short of everything it could offer (v0.4.1 §36.2).
         let mut incomplete = false;
+        // Inside a link frame the next command runs on the far side, and neither this machine's
+        // providers nor its filesystem are that context (v0.7 §12.2, ADR-1230, ADR-1294).
+        let remote = self.remote_frame().is_some();
 
         if let Ok(registry) = crate::eval::native::registry() {
             let context =
@@ -257,7 +260,6 @@ impl ShellCompleter {
             }
             // Inside a link frame the values this machine's providers hold are not the far
             // side's: none is offered, and the set says it is not whole (v0.7 §12.2, ADR-1230).
-            let remote = self.remote_frame().is_some();
             let values = if is_head || remote {
                 None
             } else {
@@ -311,8 +313,9 @@ impl ShellCompleter {
                     .filter(|flag| flag.starts_with(prefix))
                     .map(undocumented(CandidateKind::Option)),
             );
-        } else if paths {
-            // An option is the registry's business; a path is the filesystem's.
+        } else if paths && !remote {
+            // An option is the registry's business; a path is the filesystem's — this machine's,
+            // which is not the one a command in a link frame runs on (ADR-1294).
             candidates.extend(
                 path_candidates(prefix)
                     .into_iter()
