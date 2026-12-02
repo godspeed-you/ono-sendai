@@ -350,3 +350,31 @@ fn should_state_the_risk_explain_states_for_the_command_being_written() {
         );
     }
 }
+
+#[test]
+fn should_name_a_bulk_confirmation_only_where_the_command_declares_one() {
+    // Dogfood DF-3 (v0.7 §13.3, §23.4): `get process ` + Tab Tab said `mutation  no · risk read ·
+    // --confirm above the bulk threshold`; neither `get` command has a `--confirm` option. The
+    // phrase is a fact only of a mutating command whose contract declares `confirm` (ADR-1293).
+    let mutation = |line: &str| {
+        ono_cli::guidance::facts(None, None, line, line.len(), None)
+            .into_iter()
+            .find(|fact| fact.label == "mutation")
+            .unwrap_or_else(|| panic!("`{line}`: a mutation fact"))
+            .text
+    };
+    for line in ["get process ", "get file ", "get service "] {
+        let fact = mutation(line);
+        assert!(
+            !fact.contains("--confirm"),
+            "`{line}` declares no `--confirm` and changes nothing: {fact:?}"
+        );
+    }
+    for line in ["stop process 1", "remove file /tmp/x"] {
+        let fact = mutation(line);
+        assert!(
+            fact.contains("--confirm above the bulk threshold"),
+            "`{line}` declares `confirm` and mutates: {fact:?}"
+        );
+    }
+}

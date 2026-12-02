@@ -210,7 +210,13 @@ fn command_facts(
         if declared {
             detail.push_str(", as its package declares");
         }
-        if command.confirmation() == ono_command::Confirmation::Bulk {
+        // The bulk confirmation is a fact of a command that changes something and declares the
+        // option that gives it; `bulk` is every command's default policy, and a read has no
+        // `--confirm` to name (ADR-1293).
+        if command.confirmation() == ono_command::Confirmation::Bulk
+            && risk.changes_the_world()
+            && command.option("confirm").is_some()
+        {
             detail.push_str(" · --confirm above the bulk threshold");
         }
         facts.push(mutation(risk, detail));

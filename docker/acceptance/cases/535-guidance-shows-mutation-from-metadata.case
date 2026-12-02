@@ -2,7 +2,8 @@
 # risk its provider capability declares — the metadata `help` and `explain` read (ADR-1209) —
 # `stop process` and `enter container` yes, `remove file` yes and destructive, `get process` no,
 # with a route to `help` for depth (§13.5); and no command gains a confirmation because guidance
-# exists: `stop process <pid>` typed at the terminal runs with no question asked (ADR-1202).
+# exists: `stop process <pid>` typed at the terminal runs with no question asked (ADR-1202). The
+# bulk `--confirm` is named only for a mutating command that declares it (ADR-1293).
 case: guidance shows mutation facts only from metadata and adds no confirmation
 timeout: 120
 run: |
@@ -21,6 +22,8 @@ run: |
   lines /tmp/stop.typescript | grep -q '^mutation  *yes · risk mutate' && echo "PROVED stop is shown mutating, as its capability declares" || { echo "FAILED stop mutation"; lines /tmp/stop.typescript | tail -8; }
   lines /tmp/stop.typescript | grep -q '^more .*help stop process' && echo "PROVED the region routes to help" || echo "FAILED help route"
   lines /tmp/get.typescript | grep -q '^mutation  *no · risk read' && echo "PROVED get is shown not mutating" || echo "FAILED get mutation"
+  lines /tmp/get.typescript | tail -12 | grep '^mutation' | grep -q -- '--confirm' && echo "FAILED get is said to take --confirm" || echo "PROVED get names no --confirm it does not declare"
+  lines /tmp/stop.typescript | grep '^mutation' | grep -q -- '--confirm above the bulk threshold' && echo "PROVED stop names the --confirm it declares" || echo "FAILED stop confirm"
   lines /tmp/enter.typescript | tail -12 | grep -q '^mutation  *yes · risk mutate' && echo "PROVED enter container is shown mutating, though its verb is not" || { echo "FAILED enter mutation"; lines /tmp/enter.typescript | tail -8; }
   lines /tmp/remove.typescript | tail -12 | grep -q '^mutation  *yes · risk destructive' && echo "PROVED remove file is shown destructive" || { echo "FAILED remove risk"; lines /tmp/remove.typescript | tail -8; }
   ( sleep 20; kill -9 "$victim" 2>/dev/null ) &
@@ -31,6 +34,8 @@ exit: 0
 stdout-contains: PROVED stop is shown mutating, as its capability declares
 stdout-contains: PROVED the region routes to help
 stdout-contains: PROVED get is shown not mutating
+stdout-contains: PROVED get names no --confirm it does not declare
+stdout-contains: PROVED stop names the --confirm it declares
 stdout-contains: PROVED enter container is shown mutating, though its verb is not
 stdout-contains: PROVED remove file is shown destructive
 stdout-contains: PROVED stop ran with nothing asked
