@@ -1001,6 +1001,87 @@ fn should_report_a_ticked_v07_box_whose_command_xtask_does_not_dispatch() {
     );
 }
 
+#[test]
+fn should_resolve_a_shorthand_proof_against_the_file_named_before_it() {
+    // §4.13's intro: a renamed, deleted or ignored proof turns the referee red. The checklists
+    // write `file.rs::a`, `::b` for a second test of one file, so `::b` is held to that file too.
+    let tree = mutated(
+        "should_hold_the_scratch_checklist`.",
+        "should_hold_the_scratch_checklist`, `::should_hold_its_shorthand_too`.",
+    );
+    tree.write(
+        "xtask/tests/presentation_evidence.rs",
+        "#[test]\nfn should_hold_the_scratch_checklist() {}\n\
+         #[test]\nfn should_hold_its_shorthand_too() {}\n",
+    );
+    assert_clean(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "a shorthand naming an item the file declares",
+    );
+}
+
+#[test]
+fn should_report_a_ticked_v07_box_whose_shorthand_proof_nobody_wrote() {
+    let tree = mutated(
+        "should_hold_the_scratch_checklist`.",
+        "should_hold_the_scratch_checklist`, `::should_hold_a_shorthand_nobody_wrote`.",
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "xtask/tests/presentation_evidence.rs::should_hold_a_shorthand_nobody_wrote",
+    );
+}
+
+#[test]
+fn should_report_a_ticked_v07_box_whose_shorthand_proof_is_ignored() {
+    let tree = mutated(
+        "should_hold_the_scratch_checklist`.",
+        "should_hold_the_scratch_checklist`, `::should_hold_its_shorthand_too`.",
+    );
+    tree.write(
+        "xtask/tests/presentation_evidence.rs",
+        "#[test]\nfn should_hold_the_scratch_checklist() {}\n\
+         #[test]\n#[ignore = \"later\"]\nfn should_hold_its_shorthand_too() {}\n",
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "`#[ignore]`d",
+    );
+}
+
+#[test]
+fn should_report_a_ticked_v07_box_whose_shorthand_names_no_file_before_it() {
+    let tree = mutated(
+        "`xtask/tests/presentation_evidence.rs::should_hold_the_scratch_checklist`.",
+        "`::should_hold_the_scratch_checklist`.",
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "no file is named before it",
+    );
+}
+
+#[test]
+fn should_report_a_shorthand_proof_of_the_real_v07_checklist_renamed_away() {
+    // The mutated copy of the real checklist: the first shorthand §4.13 writes, renamed.
+    let real = tranche();
+    let at = real
+        .find("`::should_")
+        .expect("§4.13 writes at least one `::name` shorthand");
+    let name: String = real[at + 3..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    let mutant = rewritten(
+        &format!("`::{name}`"),
+        "`::should_be_a_test_nobody_ever_wrote`",
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(&repo(), &mutant)),
+        "should_be_a_test_nobody_ever_wrote",
+    );
+}
+
 // --- the shape of the subsection -----------------------------------------------------------------
 
 #[test]
