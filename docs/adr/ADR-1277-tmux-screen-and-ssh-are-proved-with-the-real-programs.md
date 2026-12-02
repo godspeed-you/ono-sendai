@@ -1,6 +1,6 @@
 # ADR-1277: tmux, GNU screen and SSH are proved with the real programs, in the gate and in the container
 
-- Status: accepted
+- Status: accepted — amended by ADR-1311 (the colour depth its proofs expect is what TERM and COLORTERM declare together)
 - Date: 2026-12-01
 - Spec refs: v0.7 §4.10, §20.1, §33.4, §46.3, §47 "Interaction", §48.9; v0.4.1 §38.2, §38.3
 - Issues: #239

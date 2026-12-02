@@ -19,7 +19,7 @@ run: |
   seq 1 200 | sed 's/^/page line /' > pages
   # What the terminal itself says about its size and type, and its modes: scripts, so the lines
   # typed through the multiplexers stay short and plain.
-  printf '%s\n' '#!/bin/sh' 'echo "size=$(stty size) term=$TERM"' > size.sh
+  printf '%s\n' '#!/bin/sh' 'echo "size=$(stty size) term=$TERM colorterm=[$COLORTERM]"' > size.sh
   printf '%s\n' '#!/bin/sh' 'stty -g > "$1"; echo "saved=$1"' > modes.sh
   T="tmux -S $work/tmux.sock -f /dev/null"
   export SCREENDIR="$work/screens" SYSSCREENRC=/dev/null
@@ -45,7 +45,12 @@ run: |
     return 0
   }
   run_line() { key C-l; sleep 0.3; type_text "$1"; key Enter; }
-  depth_of() { case "$1" in *256color*) echo ansi256 ;; *) echo ansi16 ;; esac; }
+  # The depth TERM and COLORTERM declare together (§20.1, ADR-1165): tmux 3.6 sets COLORTERM in
+  # its panes, so the name alone is not the declaration.
+  depth_of() {
+    case "$2" in truecolor|24bit) echo truecolor; return ;; esac
+    case "$1" in *-direct) echo truecolor ;; *256color*) echo ansi256 ;; *) echo ansi16 ;; esac
+  }
   prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $MODE-$1: $2"; else echo "FAILED $MODE-$1: $2"; text | sed 's/^/        /' | tail -12; fi; }
 
   scenario() {
@@ -56,8 +61,9 @@ run: |
     size=$(text | grep -o 'size=[0-9]* [0-9]* term=[^ ]*' | tail -1)
     rows=$(echo "$size" | sed 's/size=\([0-9]*\) .*/\1/'); cols=$(echo "$size" | sed 's/size=[0-9]* \([0-9]*\) .*/\1/')
     term=$(echo "$size" | sed 's/.*term=//')
+    colorterm=$(text | grep -o 'colorterm=\[[^]]*\]' | tail -1 | sed 's/colorterm=\[\(.*\)\]/\1/')
     run_line 'inspect presentation | select width height color dumb styling | to json'; await '"styling"' || true
-    want="[{\"width\":$cols,\"height\":$rows,\"color\":\"$(depth_of "$term")\",\"dumb\":false,\"styling\":\"rich\"}]"
+    want="[{\"width\":$cols,\"height\":$rows,\"color\":\"$(depth_of "$term" "$colorterm")\",\"dumb\":false,\"styling\":\"rich\"}]"
     prove capabilities "the record is the effective terminal ($size): $want" "text | grep -qF '$want'"
     run_line '/usr/bin/env TERM=dumb ono --no-config -c "inspect presentation | select dumb styling color | to json"'
     await '"styling":"plain"' || true
