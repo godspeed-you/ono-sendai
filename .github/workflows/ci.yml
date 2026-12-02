@@ -263,6 +263,13 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/implementation' }}
       - name: lint the core profile, every target included
         run: cargo clippy --locked --package ono-cli --no-default-features --features core --all-targets -- -D warnings
+      # The core suites run the multiplexer proofs of v0.7 §46.3 whole, as the ono-cli part of the
+      # gate does (ADR-1277): without the programs they would skip, and the canonical environment
+      # expects no such skip (ADR-1314).
+      - name: install the multiplexers and the SSH daemon the PTY suite drives
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends tmux screen openssh-client openssh-server
       # The whole suites, not a selection: a tier test that forgot its `cfg` fails here (ADR-0925).
       # Their output goes to the skip verification like the gate's parts do: a skip in the core
       # suites is held to expected_test_skips.yaml, in the direction a partial run can answer —

@@ -755,8 +755,10 @@ fn should_keep_each_keystroke_out_of_tmux_history_when_the_prompt_is_on_the_firs
 
 /// A copy of `sleep` under a name nothing else on the host answers to, so a selector naming it
 /// names exactly the places this test made; killed when dropped.
+#[cfg(feature = "spatial")]
 struct Namesakes(Vec<std::process::Child>);
 
+#[cfg(feature = "spatial")]
 impl Namesakes {
     fn spawn(directory: &Path, name: &str, count: usize) -> Self {
         let sleep = tool("sleep").expect("`sleep` is on every Linux");
@@ -774,6 +776,7 @@ impl Namesakes {
     }
 }
 
+#[cfg(feature = "spatial")]
 impl Drop for Namesakes {
     fn drop(&mut self) {
         for child in &mut self.0 {
@@ -783,6 +786,7 @@ impl Drop for Namesakes {
     }
 }
 
+#[cfg(feature = "spatial")]
 #[test]
 fn should_keep_each_picker_redraw_out_of_tmux_history_when_the_picker_opens_on_the_first_row() {
     // v0.7 §10.4, ADR-1281: a region drawn over its own previous frame never erases from the

@@ -141,6 +141,7 @@ fn should_leave_when_strict_durability_cannot_be_kept() {
     );
 }
 
+#[cfg(feature = "adapter")]
 #[test]
 fn should_keep_no_secret_in_any_field_of_a_history_entry() {
     // v0.7 §32.5 (ADR-1207): the reviewer's reproduction. The command text was redacted, and the

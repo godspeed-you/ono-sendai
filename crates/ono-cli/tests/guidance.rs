@@ -303,6 +303,7 @@ fn should_add_no_confirmation_to_a_mutating_command() {
 }
 
 /// The risk `explain` states for the first stage of `line` — the capability risk `help` shows too.
+#[cfg(feature = "remote")]
 fn explained_risk(line: &str) -> String {
     let run = support::isolated(&scratch())
         .args(["-c", &format!("explain {line}")])
@@ -314,6 +315,7 @@ fn explained_risk(line: &str) -> String {
         .unwrap_or_else(|| panic!("`explain {line}` states a risk: {}", run.stdout()))
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_state_the_risk_explain_states_for_the_command_being_written() {
     // v0.7 §13.3, §23.1–§23.3 (ADR-1209): the mutation fact is the command's own metadata — its

@@ -248,11 +248,14 @@ fn should_write_json_that_carries_no_raw_c1_del_or_format_character() {
 }
 
 /// Hostile text a peer, a package or an agent's caller can put in front of the shell: an OSC title
-/// write, a screen clear and a bell.
+/// write, a screen clear and a bell. Only the feature-gated proofs below use it, and the core build
+/// lints without them.
+#[cfg(any(feature = "remote", feature = "kuang"))]
 const HOSTILE: &str = "\u{1b}]0;pwned\u{7}\u{1b}[2J";
 
 /// Asserts that `output` carries no control of `HOSTILE` raw and shows it as visible text, and,
 /// for a terminal's output, that the only escape sequences in it are the renderer's colour.
+#[cfg(any(feature = "remote", feature = "kuang"))]
 fn assert_inert(output: &str, what: &str, terminal: bool) {
     assert!(
         output.contains("\\u{1b}]0;pwned\\u{7}"),
@@ -275,6 +278,7 @@ fn assert_inert(output: &str, what: &str, terminal: bool) {
 
 /// `ono` without a terminal, with every home under `home` and `environment` added; its stdout and
 /// stderr together.
+#[cfg(any(feature = "remote", feature = "kuang"))]
 fn plainly_with(
     home: &std::path::Path,
     arguments: &[&str],

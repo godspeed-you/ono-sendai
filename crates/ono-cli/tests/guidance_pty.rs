@@ -14,7 +14,9 @@
 #[path = "support/terminal.rs"]
 mod terminal;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(feature = "remote")]
+use std::time::Instant;
 
 use ono_testkit::scratch_outside_any_checkout;
 use terminal::Terminal;
@@ -237,6 +239,7 @@ fn should_draw_no_region_when_guidance_is_off() {
     terminal.leave();
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_keep_typing_responsive_beside_a_slow_provider() {
     // §12.5, §30.3, §45.3: a provider that does not answer cannot freeze the line. The fixture is
@@ -309,12 +312,14 @@ fn should_keep_typing_responsive_beside_a_slow_provider() {
 }
 
 /// How many threads `pid` has.
+#[cfg(feature = "remote")]
 fn threads(pid: u32) -> usize {
     std::fs::read_dir(format!("/proc/{pid}/task"))
         .map(|tasks| tasks.count())
         .unwrap_or(0)
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_start_one_read_however_often_tab_is_pressed_at_a_slow_source() {
     // §12.5, §40.5, ADR-1203: a source that does not answer gets one read at a time. Every Tab
@@ -357,6 +362,7 @@ fn should_start_one_read_however_often_tab_is_pressed_at_a_slow_source() {
     terminal.leave();
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_offer_no_local_value_inside_a_link_frame_and_say_why() {
     // v0.7 §12.2 (MUST): candidates derive from the context execution uses. Inside a link frame
@@ -485,6 +491,7 @@ fn should_leave_no_guidance_row_in_scrollback_when_the_terminal_shrinks_under_it
     terminal.leave();
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_hold_guidance_beside_a_slow_provider_without_a_stale_candidate() {
     // §12.5, §40.5, §45.3, ADR-1203 (T-REV S10): the held path. The region is up while the

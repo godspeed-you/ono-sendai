@@ -864,6 +864,7 @@ fn should_keep_committed_output_and_the_prompt_across_a_resize() {
     );
 }
 
+#[cfg(feature = "spatial")]
 #[test]
 fn should_open_no_full_screen_map_at_a_dumb_terminal_even_when_asked() {
     // v0.7 §4.8 is a MUST: "For TERM=dumb, Ono MUST use a plain, line-oriented presentation and
