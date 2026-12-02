@@ -3948,15 +3948,25 @@ Conventions this subsection relies on:
       paragraph separators in value text are shown as escapes, not obeyed (§32.1, #229) —
       `crates/ono-render/tests/sanitise.rs::should_show_format_characters_rather_than_obey_them`,
       case `513-bidi-and-zero-width-are-visible`.
-- [ ] **Remote, plugin and agent text is sanitised too.** Target names from a link, plugin ids,
+- [x] **Remote, plugin and agent text is sanitised too.** Target names from a link, plugin ids,
       gate reasons, audit fields and error messages quoting peer or path text reach stderr and
-      stdout sanitised (§32.1, ADR-1127 S9–S13, #229) —
-      crates/ono-cli/tests/presentation_security.rs::should_sanitise_remote_and_plugin_names,
+      stdout sanitised: over a `--transport local` link, the far side's object names and the error
+      it quotes a hostile path in, a plan's target in what `apply` reports, an agent's diagnostic
+      quoting its caller's address, and a package's target summary in `help` — plain and at a
+      colour terminal; every other site is held by the boundary scan, and the audit line is a log
+      record, not a terminal render (§32.1, ADR-1127 S9–S13, ADR-1150, #229, #239) —
+      `crates/ono-cli/tests/presentation_security.rs::should_sanitise_remote_and_plugin_names`,
+      `crates/ono-cli/tests/presentation_security.rs::should_sanitise_a_packages_text_in_help`,
+      `xtask/tests/presentation_evidence.rs::should_find_no_render_path_around_the_sanitiser`,
       case `512-hostile-remote-and-plugin-names`.
-- [ ] **Rich never shows what plain redacts.** A field redacted in the plain projection of a value
+- [x] **Rich never shows what plain redacts.** A field redacted in the plain projection of a value
       is redacted in every rich projection of the same value, and structured history applies the
-      same or stronger secret handling than command history (§32.4, §32.5, ADR-1134, #229) —
-      crates/ono-cli/tests/presentation_security.rs::should_redact_in_rich_what_plain_redacts,
+      same or stronger secret handling than command history: no field of a structured entry keeps a
+      secret its command line redacts, and reverse search and recall show the entries redacted at
+      a rich terminal as at a plain one (§32.4, §32.5, ADR-1134, ADR-1207, #229, #239) —
+      `crates/ono-cli/tests/presentation_security.rs::should_redact_in_rich_what_plain_redacts`,
+      `crates/ono-cli/tests/presentation_security.rs::should_hide_in_every_history_projection_what_command_history_redacts`,
+      `crates/ono-cli/tests/history.rs::should_keep_no_secret_in_any_field_of_a_history_entry`,
       case `511-redaction-holds-in-every-projection`.
 - [x] **A fuzz target holds the boundary.** A target feeds hostile control characters and widths
       to the renderer and asserts inert, width-correct output; it runs in the scheduled fuzz tier
@@ -4352,8 +4362,13 @@ Conventions this subsection relies on:
 - [ ] **§47 Safety.** "risk, partial protection, unknown effect, recovery asset": goldens from
       semantic fixtures (#235) — crates/ono-change-render/tests/presentation.rs,
       case 544-plan-risk-and-partial-protection.
-- [ ] **§47 Security.** "embedded CSI/OSC/control chars, hostile labels/filenames": fixtures in
-      every profile and the fuzz target (#229) — crates/ono-cli/tests/presentation_security.rs,
+- [x] **§47 Security.** "embedded CSI/OSC/control chars, hostile labels/filenames": fixtures in
+      every profile — local names, a link's far side, a package's text, an agent's diagnostic — and
+      the fuzz target, which the scheduled fuzzing tier runs with its persisted corpus (#229, #239)
+      — `crates/ono-cli/tests/presentation_security.rs::should_render_hostile_value_text_inert_in_every_profile`,
+      `crates/ono-cli/tests/presentation_security.rs::should_sanitise_remote_and_plugin_names`,
+      `fuzz/tests/corpus.rs::should_replay_the_render_sanitise_corpus`,
+      `fuzz/tests/corpus.rs::should_build_every_target_the_scheduled_tier_runs`,
       case `508-hostile-filenames-stay-inert`.
 - [x] **§47 Plugin regression.** "existing constrained KUANG/11 lens still host-rendered safely":
       the example lens in every profile and a hostile one (#237) —
@@ -4466,8 +4481,10 @@ Conventions this subsection relies on:
       case `537-expired-reference-fails-explicitly`.
 - [x] **§46.5 Conventional history.** "conventional history navigation remains available" (#233)
       — case `540-history-recall-and-search`.
-- [ ] **§46.6 No injection.** "terminal control injection from value text is prevented" (#229) —
-      case `508-hostile-filenames-stay-inert`, case `509-hostile-process-and-label-text`.
+- [x] **§46.6 No injection.** "terminal control injection from value text is prevented" (#229,
+      #239) — case `508-hostile-filenames-stay-inert`, case `509-hostile-process-and-label-text`,
+      case `512-hostile-remote-and-plugin-names`,
+      `crates/ono-cli/tests/presentation_security.rs::should_sanitise_remote_and_plugin_names`.
 - [x] **§46.6 No-colour and ASCII.** "no-color and ASCII-safe paths are usable" (#230) —
       case `521-rich-output-in-no-colour-and-ascii`.
 - [x] **§46.6 Not by symbol or colour alone.** "important meaning is not encoded solely by
