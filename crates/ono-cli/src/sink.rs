@@ -174,7 +174,11 @@ impl Sink {
     /// first. That is a property of tables, not of the pipeline: `to json` and the other
     /// serialising views stream, and a future in-place `watch` renderer (spec §18.3) will too.
     pub fn write(&self, values: &[Value]) {
-        let lines = self.render(values);
+        let lines = if values.is_empty() {
+            self.empty_window()
+        } else {
+            self.render(values)
+        };
         if lines.is_empty() {
             return;
         }
@@ -183,6 +187,17 @@ impl Sink {
             let _ = writeln!(out, "{line}");
         }
         let _ = out.flush();
+    }
+
+    /// What an empty result says: nothing, unless it is a `timeline` whose window held no event —
+    /// then the window and its coverage, because a quiet interval is an answer and a blank line is
+    /// not (v0.7 §25.1, v0.5 §11.2; ADR-1301). The window is taken, so it is said once.
+    fn empty_window(&self) -> Vec<String> {
+        #[cfg(feature = "temporal")]
+        if let Some(window) = take_published_window() {
+            return ono_temporal_render::timeline(&window, self.width, &temporal_options());
+        }
+        Vec::new()
     }
 
     /// Writes one line of presentation metadata after the rows — the retained-result footer of
@@ -672,6 +687,33 @@ pub fn publish_timeline(record: RecordValue) {
     if let Ok(mut held) = published_timeline().write() {
         *held = Some(Arc::new(record));
     }
+}
+
+/// Forgets the window the last `timeline` published, so a later statement that answers nothing
+/// does not state it again (ADR-1301).
+#[cfg(feature = "temporal")]
+pub fn forget_timeline() {
+    if let Ok(mut held) = published_timeline().write() {
+        *held = None;
+    }
+}
+
+/// The window the last `timeline` of this statement published, with none of its events, taken
+/// from the slot: what an empty answer of `timeline` is drawn as (ADR-1301).
+#[cfg(feature = "temporal")]
+fn take_published_window() -> Option<RecordValue> {
+    let published = published_timeline().write().ok()?.take()?;
+    let schema = Arc::clone(published.schema());
+    let mut builder = RecordValue::builder(Arc::clone(&schema), published.provenance().clone());
+    for (index, field) in schema.fields().iter().enumerate() {
+        let held = if field.name() == "events" {
+            Value::list(Vec::new())
+        } else {
+            published.field_at(index).cloned().unwrap_or(Value::Null)
+        };
+        builder = builder.set(field.name(), held).ok()?;
+    }
+    Some(builder.build())
 }
 
 /// The `ono.temporal-timeline/1` these values are a window on, where they are a timeline's.

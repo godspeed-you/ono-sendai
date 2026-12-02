@@ -82,6 +82,9 @@ pub fn run_program(
         // simultaneous evaluator captures" of *one* shell command, so the accounting starts
         // afresh here and nowhere inside (ADR-0457).
         session.begin_command_captures();
+        // A window `timeline` published belongs to the statement that asked for it (ADR-1301).
+        #[cfg(feature = "temporal")]
+        crate::sink::forget_timeline();
         match run_statement(session, statement, source) {
             Ok(status) => session.set_status(status),
             Err(Flow::Failed(error)) => {

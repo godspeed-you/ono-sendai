@@ -313,3 +313,35 @@ fn should_stay_a_stream_a_later_stage_can_filter_when_the_timeline_is_piped() {
         run.output()
     );
 }
+
+#[test]
+fn should_state_the_window_and_the_coverage_when_the_window_holds_no_event() {
+    // Dogfood DF-14 (v0.7 §25.1, §14.7; v0.5 §9.6, §11.2): with the recorder running and no event
+    // in the window, `timeline --since -5m` printed nothing at all — no window, no coverage — so a
+    // quiet interval read like a command that did nothing. The window and its coverage are still
+    // stated (ADR-1301); the value is still the empty stream, and a later command that answers
+    // nothing does not repeat the window.
+    let home = ono_testkit::scratch();
+    let run = recording_shell(&home, "timeline --since -5m --kind object.changed");
+    run.assert_success();
+    let rendered = run.output();
+    assert!(
+        rendered.contains("window:") && rendered.contains("coverage:"),
+        "an empty window states its interval and coverage: {rendered:?}"
+    );
+    let piped = recording_shell(
+        &home,
+        "timeline --since -5m --kind object.changed | to json",
+    );
+    assert_eq!(piped.stdout().trim(), "[]", "the value is the empty stream");
+    let after = recording_shell(
+        &home,
+        "timeline --since -5m --kind object.changed; get process | where pid < 0",
+    );
+    assert_eq!(
+        after.stdout().matches("window:").count(),
+        1,
+        "the window is stated once, for the timeline: {:?}",
+        after.stdout()
+    );
+}
