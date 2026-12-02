@@ -383,3 +383,40 @@ fn should_write_no_escape_bytes_when_redirected() {
         "nothing depends on having asked"
     );
 }
+
+#[test]
+fn should_draw_only_the_profile_when_no_values_were_given() {
+    // Dogfood DF-16 (v0.7 §44.1): `inspect presentation` with nothing piped drew its eighteen
+    // value-only fields — `values`, `schema`, `shape`, … `fallback` — as `null` rows. The command
+    // hints the fields it answered (the descriptor's command-hint tier, ADR-1156); the value still
+    // carries every field, null where nothing was given.
+    let home = scratch();
+    let drawn = introspect(&home, "inspect presentation");
+    drawn.assert_success();
+    let text = drawn.stdout();
+    assert!(
+        text.to_lowercase().contains("width"),
+        "the profile is drawn: {text}"
+    );
+    for value_only in [
+        "dropped_for_tier",
+        "fields_source",
+        "schema_view",
+        "fallback",
+    ] {
+        assert!(
+            !text.to_lowercase().contains(value_only),
+            "`{value_only}` is not drawn when no values were given: {text}"
+        );
+    }
+    let record = presentation(&introspect(&home, "inspect presentation | to json"));
+    assert!(
+        record["fallback"].is_null() && record["values"].is_null(),
+        "the value keeps the field, null: {record:?}"
+    );
+    let described = presentation(&introspect(
+        &home,
+        "get process | take 1 | inspect presentation | to json",
+    ));
+    assert!(!described["values"].is_null(), "{described:?}");
+}

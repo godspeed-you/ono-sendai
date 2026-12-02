@@ -30,6 +30,9 @@ run: |
     "grep -q '\"fields_source\":\"user_projection\"' /tmp/select.json && grep -q '\"fields\":\\[\"pid\",\"name\"\\]' /tmp/select.json"
   prove i4 "a schema's default view is the schema tier" \
     "grep -q '\"view_source\":\"schema\"' /tmp/schema.json && grep -q '\"schema_view\":\"record\"' /tmp/schema.json"
+  ono -c 'inspect presentation' > /tmp/drawn.txt 2>&1
+  prove i9 "alone it draws the profile, not a row of null for each value-only field" \
+    "grep -qi 'width' /tmp/drawn.txt && ! grep -qi 'dropped_for_tier' /tmp/drawn.txt && ! grep -qi 'fields_source' /tmp/drawn.txt"
   prove i5 "the user's --view outranks the schema" \
     "grep -q '\"view_source\":\"user_projection\"' /tmp/asked.json && grep -q '\"requested_view\":\"table\"' /tmp/asked.json"
   ( sleep 4
@@ -51,4 +54,5 @@ stdout-contains: PROVED i5
 stdout-contains: PROVED i6
 stdout-contains: PROVED i7
 stdout-contains: PROVED i8
+stdout-contains: PROVED i9
 stdout-not-contains: FAILED

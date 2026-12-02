@@ -215,6 +215,7 @@ pub struct Request {
     view: Option<ViewFamily>,
     columns: Option<Vec<String>>,
     hint: Option<ViewFamily>,
+    hint_columns: Option<Vec<String>>,
     density: Density,
     focus: Vec<String>,
 }
@@ -244,6 +245,15 @@ impl Request {
     #[must_use]
     pub fn hint(mut self, family: ViewFamily) -> Self {
         self.hint = Some(family);
+        self
+    }
+
+    /// The command that produced the values says these of their fields are the answer: what it
+    /// left null because it was not asked is not drawn (the command-hint tier of §5.5 for the
+    /// fields; ADR-1156). The user's own columns still win.
+    #[must_use]
+    pub fn hint_columns<'a>(mut self, columns: impl IntoIterator<Item = &'a str>) -> Self {
+        self.hint_columns = Some(columns.into_iter().map(str::to_owned).collect());
         self
     }
 
@@ -333,6 +343,18 @@ impl PresentationDescriptor {
                     descriptor.fields.push(FieldPresentation::new(column));
                     descriptor.field_order.push(column.clone());
                 }
+            }
+        } else if let Some(columns) = &request.hint_columns {
+            // The command's hint names fields of its own schema; one it does not have is not
+            // invented (§5.5).
+            let hinted: Vec<String> = columns
+                .iter()
+                .filter(|column| descriptor.field(column).is_some())
+                .cloned()
+                .collect();
+            if !hinted.is_empty() {
+                descriptor.summary_fields = hinted;
+                descriptor.columns_tier = Tier::CommandHint;
             }
         }
         descriptor.rank(&request.focus, schema.as_ref());

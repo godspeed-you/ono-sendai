@@ -115,6 +115,33 @@ fn requested_view(word: &str) -> Result<View, ErrorValue> {
         })
 }
 
+/// The fields of `ono.presentation/1` that describe the profile, answered with or without values.
+const PROFILE_FIELDS: [&str; 23] = [
+    "styling",
+    "stdout",
+    "stderr",
+    "interactive",
+    "stdin_terminal",
+    "stdout_terminal",
+    "stderr_terminal",
+    "dumb",
+    "width",
+    "height",
+    "width_tier",
+    "color",
+    "color_setting",
+    "unicode",
+    "unicode_setting",
+    "tty_setting",
+    "cursor_movement",
+    "bracketed_paste",
+    "hyperlinks",
+    "density",
+    "guidance",
+    "guidance_setting",
+    "progress",
+];
+
 /// The `ono.presentation/1` record: the profile, and — where `values` were given — what the
 /// session's standard output decides about them.
 fn record(values: Option<&[Value]>, asked: &Asked) -> Result<Value, ErrorValue> {
@@ -192,8 +219,13 @@ fn described(values: Option<&[Value]>, asked: &Asked) -> Vec<(&'static str, Valu
         "fallback",
     ];
     let Some(values) = values else {
+        // Nothing was piped: the answer is the profile, and the value-only fields are not drawn
+        // as a column of nulls (dogfood DF-16); the value still carries them, null.
+        crate::sink::publish_fields(&format!("{}/{}", SCHEMA.0, SCHEMA.1), &PROFILE_FIELDS);
         return names.iter().map(|name| (*name, Value::Null)).collect();
     };
+    // Given values, every field is the answer — a stage before may have hinted otherwise.
+    crate::sink::forget_fields();
     let mut sink = Sink::for_stdout()
         .with_theme(&crate::terminal::theme())
         .with_focus(asked.focus.clone());

@@ -338,6 +338,9 @@ impl Sink {
         if timeline.is_some() {
             request = request.hint(ViewFamily::Timeline);
         }
+        if let Some(fields) = hinted_fields(values) {
+            request = request.hint_columns(fields.iter().map(String::as_str));
+        }
         let descriptor = PresentationDescriptor::compile(values, &request);
         Resolved {
             request,
@@ -687,6 +690,47 @@ pub fn publish_timeline(record: RecordValue) {
     if let Ok(mut held) = published_timeline().write() {
         *held = Some(Arc::new(record));
     }
+}
+
+/// The fields a command said are its answer, and the schema of the records they belong to: one
+/// slot, written by the command and read by the sink on the same statement (ADR-1156's command
+/// hint for the fields).
+fn published_fields() -> &'static std::sync::RwLock<Option<(String, Vec<String>)>> {
+    static PUBLISHED: std::sync::OnceLock<std::sync::RwLock<Option<(String, Vec<String>)>>> =
+        std::sync::OnceLock::new();
+    PUBLISHED.get_or_init(|| std::sync::RwLock::new(None))
+}
+
+/// Says that of the records of `schema` this statement answers with, `fields` are the answer —
+/// `inspect presentation` with nothing piped answers the profile, and leaves the rest null.
+pub fn publish_fields(schema: &str, fields: &[&str]) {
+    if let Ok(mut held) = published_fields().write() {
+        *held = Some((
+            schema.to_owned(),
+            fields.iter().map(|field| (*field).to_owned()).collect(),
+        ));
+    }
+}
+
+/// Forgets the fields the last statement's command hinted.
+pub fn forget_fields() {
+    if let Ok(mut held) = published_fields().write() {
+        *held = None;
+    }
+}
+
+/// The fields hinted for `values`, where they are records of the schema the hint was for.
+fn hinted_fields(values: &[Value]) -> Option<Vec<String>> {
+    let held = published_fields().read().ok()?.clone()?;
+    values
+        .iter()
+        .all(|value| {
+            value
+                .as_record()
+                .is_ok_and(|record| record.schema_id().to_string() == held.0)
+        })
+        .then_some(held.1)
+        .filter(|_| !values.is_empty())
 }
 
 /// Forgets the window the last `timeline` published, so a later statement that answers nothing

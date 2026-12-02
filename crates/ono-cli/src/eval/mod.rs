@@ -85,6 +85,7 @@ pub fn run_program(
         // A window `timeline` published belongs to the statement that asked for it (ADR-1301).
         #[cfg(feature = "temporal")]
         crate::sink::forget_timeline();
+        crate::sink::forget_fields();
         match run_statement(session, statement, source) {
             Ok(status) => session.set_status(status),
             Err(Flow::Failed(error)) => {
