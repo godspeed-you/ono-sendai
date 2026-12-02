@@ -260,10 +260,14 @@ pub fn cursor_position_unanswered() {
 /// a terminal the line editor drives: a dumb one gets no control sequence (§4.8), and a redirected
 /// standard output none at all.
 pub fn restore_after_child() {
-    if !profile().line_editing() {
+    let profile = profile();
+    if !profile.line_editing() {
         return;
     }
     write_modes(ono_editor::modes_after_child());
+    if profile.color_depth() != ono_render::ColorDepth::None {
+        write_modes(ono_editor::attributes_after_child());
+    }
 }
 
 /// `set terminal sane` (v0.7 §45.8; ADR-1190): the attributes the shell started with, where it is

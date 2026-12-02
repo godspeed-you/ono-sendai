@@ -180,13 +180,20 @@ pub fn modes_to_release() -> String {
 
 /// The switches for the terminal modes a program may leave behind that are safe to reset whatever
 /// it did: the cursor visible, normal cursor keys and a numeric keypad, mouse and focus reporting
-/// off (v0.7 §41.3, §45.8; ADR-1189), autowrap on and the attributes reset, so the prompt is not
-/// drawn in a reverse video the program left (ADR-1308). Each is idempotent — a terminal already
-/// in that mode is not changed — which is why the alternate screen is not among them: leaving it
-/// where nobody entered it restores a saved cursor position on many terminals.
+/// off (v0.7 §41.3, §45.8; ADR-1189), and autowrap on (ADR-1308). Each is idempotent — a terminal
+/// already in that mode is not changed — which is why the alternate screen is not among them:
+/// leaving it where nobody entered it restores a saved cursor position on many terminals.
 #[must_use]
 pub const fn modes_after_child() -> &'static str {
-    "\x1b[?25h\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?7h\x1b[0m"
+    "\x1b[?25h\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?7h"
+}
+
+/// The attribute reset written after a program had the terminal where output may be coloured, so
+/// the prompt is not drawn in a reverse video the program left (ADR-1308). Where colour is off —
+/// `--plain`, `NO_COLOR` — no SGR sequence is written at all (v0.7 §29.1).
+#[must_use]
+pub const fn attributes_after_child() -> &'static str {
+    "\x1b[0m"
 }
 
 /// The switches `set terminal sane` writes beyond [`modes_after_child`]: the main screen, bracketed

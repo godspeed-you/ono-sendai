@@ -17,8 +17,11 @@ autowrap stayed off until `set terminal sane`.
 ## Decision
 
 The modes put back before the next prompt after a program had the terminal (ADR-1189) add autowrap
-on (`ESC[?7h`) and the attributes reset (`ESC[0m`). Both are idempotent and safe whatever the
-program did. The alternate screen is still not left where nobody entered it.
+on (`ESC[?7h`), and — where output may be coloured — the attributes reset (`ESC[0m`). Both are
+idempotent and safe whatever the program did. Where colour is off (`--plain`, `NO_COLOR`,
+`--color=never`) no SGR sequence is written at all, as v0.7 §29.1 and the `--plain` proof of
+`presentation_pty.rs` hold; autowrap is still restored there. The alternate screen is still not left
+where nobody entered it.
 
 ## Consequences
 

@@ -665,9 +665,14 @@ fn should_reset_attributes_and_autowrap_a_child_left_behind_before_the_next_prom
     // Dogfood DF-23 (v0.7 §45.8, §41.3): a program that ended with reverse video and autowrap
     // off (`printf '\033[?7l\033[7m'`) left the prompt's first word in reverse video and long
     // lines unwrapped until `set terminal sane`. Both are safe to reset whatever the program did,
-    // and are reset before the next prompt (ADR-1189, ADR-1308).
+    // and are reset before the next prompt (ADR-1189, ADR-1308) — the attributes where output may
+    // be coloured: an empty `NO_COLOR` leaves colour on (no-color.org).
     let home = scratch();
-    let mut shell = Shell::start(home.path(), &[], &[("TERM", "xterm-256color")]);
+    let mut shell = Shell::start(
+        home.path(),
+        &[],
+        &[("TERM", "xterm-256color"), ("NO_COLOR", "")],
+    );
     let script = home.path().join("leaves-attributes.sh");
     std::fs::write(&script, "printf 'LEFT-BEHIND\\033[?7l\\033[7m'\n").expect("the fixture");
     let mark = shell.seen.len();
