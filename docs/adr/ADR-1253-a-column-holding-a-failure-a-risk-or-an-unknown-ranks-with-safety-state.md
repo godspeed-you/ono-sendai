@@ -1,6 +1,6 @@
 # ADR-1253: A column holding a failure, a risk or an unknown ranks with safety state
 
-- Status: accepted
+- Status: accepted; amended by ADR-1291 (a field that can report a failure is safety state whatever the shown rows say)
 - Date: 2026-12-01
 - Spec refs: v0.7 §2 invariant 13, §14.3, §44.2, §15.2
 - Issues: #230 (review R-REV item 9)

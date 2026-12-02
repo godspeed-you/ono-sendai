@@ -149,11 +149,24 @@ impl FieldPresentation {
         self.labelled
     }
 
-    /// Whether a narrow layout may never drop it: it identifies the object or carries safety or
-    /// uncertainty state (v0.7 §2 invariant 13, ADR-1171).
+    /// Whether a narrow layout may never drop it: it identifies the object, carries safety or
+    /// uncertainty state (v0.7 §2 invariant 13, ADR-1171), or is an outcome — a field the contract
+    /// lets report a failure, a degraded state, a risk or an unknown, whatever this value says
+    /// (ADR-1291).
     #[must_use]
     pub fn is_protected(&self) -> bool {
-        self.importance == Importance::Primary || self.annotation.is_some()
+        self.importance == Importance::Primary || self.annotation.is_some() || self.is_outcome()
+    }
+
+    /// Whether a value of it can play an alarm role: `status: failed` as `ui.danger`. Whether an
+    /// action succeeded is the safety state of its result even when every action did (ADR-1291).
+    fn is_outcome(&self) -> bool {
+        self.roles.iter().any(|(_, token)| {
+            matches!(
+                token,
+                Token::Danger | Token::Warning | Token::Risk | Token::Unknown
+            )
+        })
     }
 
     /// How its values sit in a column: magnitudes end at the same column.

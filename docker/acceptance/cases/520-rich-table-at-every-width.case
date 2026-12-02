@@ -2,7 +2,8 @@
 # the rich projection spends the width by the descriptor's ranks — identity first, then the key the
 # user sorted by, then the label's fields — and drops the other columns before it cuts a cell; a
 # plain terminal and a pipe keep every default column (ADR-1171, ADR-1172). Each run is at a real
-# terminal under script(1), with the width stated as COLUMNS.
+# terminal under script(1), with the width stated as COLUMNS. An action's outcome is safety state
+# whatever it says: an all-success `apply` at 120 columns shows each STATUS (ADR-1291).
 case: the rich table keeps identity and the sort key at every width
 timeout: 180
 run: |
@@ -27,6 +28,11 @@ run: |
   [ "$h" = "PID NAME CPU MEMORY USER" ] && echo "PROVED a-pipe-keeps-every-column" || echo "FAILED a-pipe-keeps-every-column ($h)"
   one=$(COLUMNS=80 at_terminal "ono --no-config -c 'get process 1'")
   printf '%s\n' "$one" | grep -q '^pid  *1$' && echo "PROVED one-object-is-a-record" || { echo "FAILED one-object-is-a-record"; printf '%s\n' "$one" | head -5; }
+  deep="$HOME/dogfood/a-directory-with-a-long-name/another-directory-with-a-long-name/work"
+  mkdir -p "$deep" && echo x > "$deep/notes.txt"
+  applied=$(cd "$deep" && COLUMNS=120 at_terminal "ono --no-config -c 'plan remove file notes.txt | apply --confirm'")
+  n=$(printf '%s\n' "$applied" | grep -c ' success *$')
+  [ "$n" = 2 ] && echo "PROVED every-action-shows-its-outcome-at-120" || { echo "FAILED every-action-shows-its-outcome-at-120 ($n)"; printf '%s\n' "$applied" | tail -6; }
 exit: 0
 stdout-contains: PROVED identity-name-and-sort-key-at-40
 stdout-contains: PROVED identity-name-and-sort-key-at-59
@@ -42,4 +48,5 @@ stdout-contains: PROVED full-field-set-at-120
 stdout-contains: PROVED plain-keeps-every-column
 stdout-contains: PROVED a-pipe-keeps-every-column
 stdout-contains: PROVED one-object-is-a-record
+stdout-contains: PROVED every-action-shows-its-outcome-at-120
 stdout-not-contains: FAILED

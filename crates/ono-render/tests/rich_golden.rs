@@ -400,21 +400,24 @@ fn should_drop_secondary_columns_before_identity() {
         narrow,
         [
             "id         1",
+            "status     ok",
             "risk       HIGH",
             "protection",
             "  PARTIALLY_PROTECTED",
             "",
             "id         2",
+            "status     ok",
             "risk       LOW",
             "protection",
             "  PARTIALLY_PROTECTED",
             "hidden at this width:",
             "action, target, owner,",
-            "note, status",
+            "note",
         ]
         .map(str::to_owned),
-        "stacked, every field on its own line, a wide value below its label and never cut, and \
-         the fields left out named (ADR-1254)"
+        "stacked, every field on its own line, a wide value below its label and never cut, the \
+         outcome kept though every step succeeded (ADR-1291), and the fields left out named \
+         (ADR-1254)"
     );
 }
 
@@ -1274,4 +1277,72 @@ fn should_allocate_in_proportion_to_the_preview() {
         "rendering a hundred times the values under the same preview allocates {huge} bytes \
          against {small}: allocation must follow the preview, not the result"
     );
+}
+
+/// The outcome of one mutation, shaped as `ono.action-result/1` is: identified by its target and
+/// its operation, with a status whose `failed` plays the danger role.
+fn action_result(target: &str, operation: &str, status: &str) -> Value {
+    let schema = Arc::new(
+        Schema::builder(SchemaId::new("ono.test.action-result", 1), "ActionResult")
+            .field(FieldDef::new("target", FieldType::Path).required())
+            .field(FieldDef::new("operation", FieldType::String).required())
+            .field(
+                FieldDef::new(
+                    "status",
+                    FieldType::enumeration(&["success", "skipped", "failed"]),
+                )
+                .with_role("success", "ui.success")
+                .with_role("skipped", "ui.warning")
+                .with_role("failed", "ui.danger"),
+            )
+            .field(FieldDef::new("changed", FieldType::Bool))
+            .identity(["target", "operation"])
+            .default_view(["target", "operation", "status", "changed"])
+            .build()
+            .expect("a valid schema"),
+    );
+    let builder = RecordValue::builder(
+        Arc::clone(&schema),
+        Provenance::local("test", schema.id().clone()),
+    )
+    .set(
+        "target",
+        Value::Path(std::path::PathBuf::from(target).into()),
+    )
+    .expect("target")
+    .set("operation", Value::string(operation))
+    .expect("operation")
+    .set("status", Value::string(status))
+    .expect("status")
+    .set("changed", Value::Bool(true))
+    .expect("changed");
+    Value::Record(Arc::new(builder.build()))
+}
+
+#[test]
+fn should_show_whether_each_action_succeeded_when_every_action_succeeded() {
+    // Dogfood DF-1 (v0.7 §2 invariant 13, §15.1): `apply` at 120 columns drew TARGET and
+    // OPERATION, cut, and hid STATUS, because ADR-1253 kept the outcome only while a shown row had
+    // failed. Whether a mutation succeeded is the safety state of its result whatever the answer
+    // is: a field that can report a failure is never dropped for width (ADR-1291).
+    let target = "/home/operator/git/.ono-run/scratch/dogfood/work/notes.txt";
+    let values = vec![
+        action_result(target, "remove file notes.txt", "success"),
+        action_result(
+            target,
+            &format!("copy {target} into the Ono recovery store"),
+            "success",
+        ),
+    ];
+    for width in WIDTHS {
+        let lines = read(&values, &[], &rich_profile(width));
+        let successes = lines
+            .iter()
+            .filter(|line| line.split_whitespace().any(|word| word == "success"))
+            .count();
+        assert_eq!(
+            successes, 2,
+            "{width} columns: each action's outcome is on screen: {lines:#?}"
+        );
+    }
 }
