@@ -13,6 +13,14 @@ use super::state::Parser;
 
 impl Parser<'_> {
     pub(super) fn report(&mut self, diagnostic: Diagnostic) {
+        // A diagnostic inside the span of the one before it is that one's cascade — the `~` of a
+        // `=~` already reported whole — and says nothing the first did not (v0.7 §26.5).
+        if let Some(last) = self.diagnostics.last()
+            && diagnostic.span().start() > last.span().start()
+            && diagnostic.span().end() <= last.span().end()
+        {
+            return;
+        }
         self.diagnostics.push(diagnostic);
     }
 

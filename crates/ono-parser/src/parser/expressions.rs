@@ -401,6 +401,16 @@ impl Parser<'_> {
                 let paren = self.parse_paren_value();
                 Expr::Paren(Box::new(paren))
             }
+            // `=~` is another shell's match operator; Ono's is `~=`. One diagnostic over both
+            // characters says so, instead of one for `=` and a cascade for `~` (v0.7 §26.4).
+            TokenKind::Eq if self.source[token.span.end() as usize..].starts_with('~') => {
+                let span = Span::new(token.span.start(), token.span.end() + 1);
+                self.report(
+                    Diagnostic::syntax(span, "`=~` is not an operator")
+                        .with_help("the match operator is `~=`: `name ~= \"pattern\"`"),
+                );
+                Expr::Error(Span::at(token.span.start()))
+            }
             _ => {
                 let description = self.describe(token);
                 self.report_unexpected(token, format!("expected a value, found {description}"));

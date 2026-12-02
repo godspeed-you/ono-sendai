@@ -297,3 +297,23 @@ fn should_refuse_a_result_reference_no_number_can_hold() {
         fits.diagnostics()
     );
 }
+
+#[test]
+fn should_name_the_match_operator_once_when_it_is_written_backwards() {
+    // Dogfood DF-27 (v0.7 §26.4, §26.5): `where $_ =~ "x"` reported two cascaded errors —
+    // `expected a value, found =` and `found ~` — and never named the operator meant. One
+    // diagnostic covers `=~` and its help names `~=`.
+    let parsed = parse("get process | where $_ =~ \"x\"");
+    let diagnostics = parsed.diagnostics();
+    assert_eq!(diagnostics.len(), 1, "one diagnostic: {diagnostics:?}");
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic.code(), ErrorCode::ParseSyntax);
+    assert!(
+        diagnostic.message().contains("=~"),
+        "it names what was written: {diagnostic:?}"
+    );
+    assert!(
+        diagnostic.help().is_some_and(|help| help.contains("~=")),
+        "and the operator meant: {diagnostic:?}"
+    );
+}
