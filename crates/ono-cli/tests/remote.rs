@@ -188,3 +188,39 @@ fn should_detach_the_link_it_is_standing_in_when_the_link_table_feeds_the_mutati
         run.output()
     );
 }
+
+#[test]
+fn should_say_what_a_link_negotiated_in_one_bounded_line_without_repeats() {
+    // Dogfood DF-25 (v0.7 §44.1): `link host one --transport local` printed some sixty target
+    // names with duplicates — `job link host … job link host …`, `package package-source package
+    // package-source`. What the link negotiated is said once per target, the first few by name and
+    // the rest counted (§44.1 "no information carnival").
+    let run = ono("link host testbox --transport local");
+    run.assert_success();
+    let line = run
+        .stdout()
+        .lines()
+        .find(|line| line.starts_with("linked testbox (local)"))
+        .unwrap_or_else(|| panic!("the link says it linked: {:?}", run.stdout()))
+        .to_owned();
+    let words: Vec<&str> = line
+        .split_once("): ")
+        .map_or("", |(_, rest)| rest)
+        .split_whitespace()
+        .filter(|word| word.chars().all(|c| c.is_ascii_lowercase() || c == '-'))
+        .collect();
+    let mut unique = words.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(
+        unique.len(),
+        words.len(),
+        "no target is named twice: {line}"
+    );
+    assert!(
+        line.chars().count() <= 160,
+        "one bounded line: {} characters: {line}",
+        line.chars().count()
+    );
+    assert!(line.contains(" more"), "the rest are counted: {line}");
+}

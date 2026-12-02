@@ -666,11 +666,7 @@ pub fn link(session: &mut Session, stage: &Stage, source: &str) -> Eval<ExitStat
     crate::sink::write_text(&format!(
         "linked {host} ({transport}{}): {}",
         if reduced { ", agentless" } else { "" },
-        if targets.is_empty() {
-            "no targets negotiated".to_owned()
-        } else {
-            ono_render::sanitise(&targets.join(" "))
-        }
+        negotiated(&targets)
     ));
     // v0.4 §19.1: a link just negotiated is one this session follows, whatever a `detach link`
     // of an earlier link by the same name left behind.
@@ -684,6 +680,28 @@ pub fn link(session: &mut Session, stage: &Stage, source: &str) -> Eval<ExitStat
         connection: Some(connection),
     });
     Ok(ExitStatus::SUCCESS)
+}
+
+/// What a link negotiated, said once per target and bounded (v0.7 §44.1): the first few by name
+/// and the rest counted — `get link` and `help` tell the rest.
+#[cfg(feature = "remote")]
+fn negotiated<S: AsRef<str>>(targets: &[S]) -> String {
+    /// How many targets are named before the rest are counted.
+    const NAMED: usize = 8;
+    let mut unique: Vec<&str> = Vec::with_capacity(targets.len());
+    for target in targets {
+        if !unique.contains(&target.as_ref()) {
+            unique.push(target.as_ref());
+        }
+    }
+    if unique.is_empty() {
+        return "no targets negotiated".to_owned();
+    }
+    let named = ono_render::sanitise(&unique[..unique.len().min(NAMED)].join(" "));
+    match unique.len().checked_sub(NAMED).filter(|rest| *rest > 0) {
+        Some(rest) => format!("{} targets: {named} and {rest} more", unique.len()),
+        None => named,
+    }
 }
 
 /// `link host` in a build without the remote tier (ADR-0910).
