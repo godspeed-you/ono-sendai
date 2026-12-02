@@ -154,14 +154,17 @@ fn cell_text(row: &Value, column: usize) -> String {
 }
 
 #[test]
-fn should_render_a_nested_record_cell_as_the_fields_of_its_default_view() {
-    assert_eq!(cell_text(&socket(), 1), "{address: 127.0.0.1, port: 631}");
+fn should_render_a_nested_record_cell_as_its_label() {
+    // Dogfood DF-20 (v0.7 §14.1): a socket's LOCAL read `{address: 127.0.0.1, port: 631}`. A record
+    // with no identity is a value made of parts, and reads as the first of its contract's labels
+    // every field of which is known (ADR-1305).
+    assert_eq!(cell_text(&socket(), 1), "127.0.0.1:631");
 }
 
 #[test]
-fn should_render_a_nested_record_outside_a_table_as_the_fields_of_its_default_view() {
+fn should_render_a_nested_record_outside_a_table_as_its_label() {
     let cell = renderer().cell(&endpoint());
-    assert_eq!(cell.text(), "{address: 127.0.0.1, port: 631}");
+    assert_eq!(cell.text(), "127.0.0.1:631");
 }
 
 #[test]
@@ -211,8 +214,9 @@ fn should_render_a_reference_cell_as_the_name_of_what_it_refers_to() {
 
 #[test]
 fn should_render_a_reference_cell_by_its_identity_when_no_name_resolved() {
-    // Spec §23.6 keeps the numeric identity of an unresolved id; a blank cell would hide it.
-    assert_eq!(cell_text(&process(user(None)), 2), "{uid: 0}");
+    // Spec §23.6 keeps the numeric identity of an unresolved id; a blank cell would hide it. It
+    // reads as the number with its label, not as a record literal (DF-20, ADR-1305).
+    assert_eq!(cell_text(&process(user(None)), 2), "uid 0");
 }
 
 #[test]

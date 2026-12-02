@@ -576,6 +576,13 @@ impl Renderer {
     /// answers for columns, so it is the same answer: the default view, or every field when the
     /// schema declares none.
     fn record_text(&self, record: &RecordValue) -> String {
+        // A record with no identity is a value made of parts — an endpoint — and reads as the
+        // first of its labels every field of which is known: `127.0.0.1:631` (ADR-1305).
+        if record.schema().identity().is_empty()
+            && let Some(label) = self.label_text(record)
+        {
+            return label;
+        }
         let fields = crate::descriptor::default_fields(record.schema())
             .into_iter()
             .map(|name| {
@@ -585,6 +592,27 @@ impl Renderer {
             .collect::<Vec<_>>()
             .join(", ");
         format!("{{{fields}}}")
+    }
+
+    /// The first of `record`'s schema labels whose every named field is known, filled in.
+    fn label_text(&self, record: &RecordValue) -> Option<String> {
+        let contract = ono_value::presentation_of(record.schema());
+        contract.labels().iter().find_map(|template| {
+            let mut text = String::new();
+            let mut rest: &str = template;
+            while let Some(open) = rest.find('{') {
+                let close = rest[open..].find('}')? + open;
+                text.push_str(&rest[..open]);
+                let value = record.get(&rest[open + 1..close])?;
+                if value.is_null() {
+                    return None;
+                }
+                text.push_str(&self.text(value));
+                rest = &rest[close + 1..];
+            }
+            text.push_str(rest);
+            Some(text)
+        })
     }
 
     fn map_table(&self, descriptor: &PresentationDescriptor, values: &[Value]) -> Table {
@@ -789,6 +817,24 @@ fn reference_text(record: &RecordValue) -> String {
         && !name.is_empty()
     {
         return name;
+    }
+    // Unresolved: the identity a person can still act on, each field by its name — `uid 1001`,
+    // never a record literal in a cell (ADR-1305).
+    let identity = record.schema().identity();
+    if !identity.is_empty() {
+        let parts: Vec<String> = identity
+            .iter()
+            .filter_map(|field| {
+                let value = record.get(field)?;
+                Some(format!(
+                    "{field} {}",
+                    canonical_text(value).unwrap_or_else(|_| value.to_string())
+                ))
+            })
+            .collect();
+        if !parts.is_empty() {
+            return parts.join(" ");
+        }
     }
     record.identity().to_string()
 }
