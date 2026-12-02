@@ -4677,8 +4677,8 @@ Conventions this subsection relies on:
 - [x] **The reference is regenerated.** The flags, settings, introspection command, schemas and
       error codes of the tranche are in `docs/reference/`, checked against their registries by
       `xtask/src/reference.rs::check_committed` (#238, #239) — `cargo run -p xtask -- spec-check`.
-- [ ] **The documentation examples run.** Every v0.7 example in the user documentation parses and
-      runs (#239) — case 559-v07-documentation-examples.
+- [x] **The documentation examples run.** Every v0.7 example in the user documentation parses and
+      runs (#239) — case `559-v07-documentation-examples`.
 - [ ] **The run is recorded.** A run report under `docs/runs/` and a dogfood record under
       `docs/dogfood/` exist for the tranche, and the performance snapshot is frozen (#239) —
       `cargo run -p xtask -- baseline`.

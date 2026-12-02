@@ -127,6 +127,11 @@ COPY scripts/verify-release.sh /usr/local/bin/ono-verify-release
 # A non-root user, so privilege boundaries are exercised the way real users meet them.
 RUN useradd --create-home --shell /usr/local/bin/ono case
 COPY docker/acceptance/fixtures /opt/ono-fixtures
+# The user documentation a reader copies examples from: case 559 runs every v0.7 example of the
+# output guide and of the migration's v0.7 section against this image's `ono` (docs/ACCEPTANCE.md
+# §4.13.17, spec §36.5).
+COPY docs/guides /opt/ono-docs/guides
+COPY docs/MIGRATION.md /opt/ono-docs/MIGRATION.md
 COPY crates/ono-kuang-sdk/examples /opt/ono-examples
 RUN chown -R case:case /opt/ono-fixtures
 

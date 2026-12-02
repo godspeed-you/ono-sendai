@@ -1,0 +1,80 @@
+# Issue #239, docs/ACCEPTANCE.md §4.13.17 "The documentation examples run", spec §36.5, AGENTS.md
+# §10 ("doc examples parse and run"): every v0.7 example in the user documentation parses and runs
+# against the real binary. The documentation is copied into the image at /opt/ono-docs, so the case
+# reads the very fences a reader copies from:
+#
+# - `docs/guides/output.md`, the v0.7 user guide: every line of an ```ono fence is run with
+#   `ono -c`, and every line of a ```sh fence with `bash -c`;
+# - `docs/MIGRATION.md` §17, the v0.7 migration: every line of its ```sh fences.
+#
+# The lines run in document order in one empty directory, as a reader following the guide would,
+# so a file an earlier example writes is there for a later one. A line runs with status 0 and
+# reports no error, unless a `# fails: <name>` comment ends it or stands on the line before it:
+# then it must fail, and fail with that error name — an example that shows an error is held to
+# the error it shows. Spec-check
+# separately parses every ```ono line (`xtask::narrative::check_guide_examples`) and resolves every
+# `ono` invocation of the migration guide (`xtask::reference::check_migration_guide`).
+case: every v0.7 example in the user documentation parses and runs
+timeout: 300
+run: |
+  export TERM=xterm-256color
+  unset NO_COLOR
+  # The example lines of the ```ono and ```sh fences of a markdown file, in document order, as
+  # `kind<TAB>expected error<TAB>line`. A line's expected error is named by a `# fails: <name>`
+  # comment at its end, or by a comment line of that form just before it.
+  examples() {
+    awk '
+      /^[ \t]*```/ {
+        if (open) { open = 0; kind = ""; next }
+        open = 1; lang = $0; sub(/^[ \t]*```/, "", lang); gsub(/[ \t]/, "", lang)
+        kind = (lang == "ono" || lang == "sh") ? lang : ""; next
+      }
+      kind == "" || $0 ~ /^[ \t]*$/ { next }
+      /^[ \t]*#/ { if (match($0, /# fails: [a-z_.]+/)) pending = substr($0, RSTART + 9, RLENGTH - 9); next }
+      {
+        line = $0; sub(/^[ \t]+/, "", line); expect = pending; pending = ""
+        if (match(line, /# fails: [a-z_.]+/)) expect = substr(line, RSTART + 9, RLENGTH - 9)
+        print kind "\t" (expect == "" ? "-" : expect) "\t" line
+      }
+    ' "$1"
+  }
+  # Only the passage of MIGRATION.md that is v0.7's.
+  awk '/^## 17\./ { on = 1; print; next } on && /^## / { on = 0 } on' /opt/ono-docs/MIGRATION.md > /tmp/migration-17.md
+  mkdir -p "$HOME/docs-examples" && cd "$HOME/docs-examples"
+  bad=0
+  run_line() {
+    local doc="$1" kind="$2" expect="$3" line="$4" status
+    if [ "$kind" = ono ]; then
+      ono -c "$line" > /tmp/out 2> /tmp/err < /dev/null; status=$?
+    else
+      bash -c "$line" > /tmp/out 2> /tmp/err < /dev/null; status=$?
+    fi
+    if [ "$expect" != - ]; then
+      if [ "$status" -ne 0 ] && grep -q "ono: error: Ono-Sendai-E[0-9]* $expect " /tmp/err; then return; fi
+      bad=$((bad + 1)); echo "FAILED $doc: \`$line\` was to fail with $expect (status $status)"
+    else
+      if [ "$status" -eq 0 ] && ! grep -q 'ono: error:' /tmp/err; then return; fi
+      bad=$((bad + 1)); echo "FAILED $doc: \`$line\` (status $status)"
+    fi
+    head -4 /tmp/err | sed 's/^/        /'
+  }
+  examples /opt/ono-docs/guides/output.md > /tmp/guide.lines
+  examples /tmp/migration-17.md > /tmp/migration.lines
+  while IFS=$'\t' read -r kind expect line; do run_line output.md "$kind" "$expect" "$line"; done < /tmp/guide.lines
+  while IFS=$'\t' read -r kind expect line; do run_line MIGRATION.md "$kind" "$expect" "$line"; done < /tmp/migration.lines
+  ono_lines=$(grep -c '^ono' /tmp/guide.lines); sh_lines=$(grep -c '^sh' /tmp/guide.lines)
+  migration_lines=$(wc -l < /tmp/migration.lines)
+  failing=$(cut -f2 /tmp/guide.lines /tmp/migration.lines | grep -vc '^-$')
+  echo "ran $ono_lines ono and $sh_lines sh lines of the guide, $migration_lines lines of the migration; $failing show an error"
+  [ "$ono_lines" -ge 30 ] && echo "PROVED guide-has-examples" || echo "FAILED guide-has-examples: $ono_lines"
+  [ "$sh_lines" -ge 5 ] && echo "PROVED guide-has-invocations" || echo "FAILED guide-has-invocations: $sh_lines"
+  [ "$migration_lines" -ge 8 ] && echo "PROVED migration-has-invocations" || echo "FAILED migration-has-invocations: $migration_lines"
+  [ "$failing" -ge 4 ] && echo "PROVED failing-examples-are-held-to-their-error" || echo "FAILED failing examples: $failing"
+  [ "$bad" -eq 0 ] && echo "PROVED every-example-ran" || echo "FAILED $bad examples"
+exit: 0
+stdout-contains: PROVED guide-has-examples
+stdout-contains: PROVED guide-has-invocations
+stdout-contains: PROVED migration-has-invocations
+stdout-contains: PROVED failing-examples-are-held-to-their-error
+stdout-contains: PROVED every-example-ran
+stdout-not-contains: FAILED
