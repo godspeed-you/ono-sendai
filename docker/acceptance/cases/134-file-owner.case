@@ -5,6 +5,7 @@
 # by the kind of neighbour — and leaves a default `look` as cheap as it was (v0.4 §32.1, §32.2).
 #
 # The file is the case's own, so its owner is the unprivileged user the case runs as.
+# The place view spells its own dash `-` where the terminal draws no Unicode (ADR-1303).
 case: a file leads to the user that owns it when the owner is asked for
 timeout: 90
 env: NO_COLOR=1
@@ -25,7 +26,7 @@ run: |
 
   echo "== a default look leaves the owner unloaded and says so (§32.1, §32.2) =="
   prove o1 "the owner exit reads available on request" \
-    "ono -c 'enter /tmp/owner-134/owned.txt; look' | grep -qE '^ +owner +unknown — available on request'"
+    "ono -c 'enter /tmp/owner-134/owned.txt; look' | grep -qE '^ +owner +unknown (—|-) available on request'"
 
   echo "== and every way of asking for it is a request path (v0.4.1 §34.3, ADR-0973) =="
   prove o2 "\`follow owner\` reaches the user that owns the file" \

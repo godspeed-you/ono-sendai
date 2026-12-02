@@ -4,6 +4,7 @@
 # in, with the instant as its evidence (§3.7, §26.3).
 #
 # The directory is the case's own: one entry written now, one dated a day back.
+# The place view spells its own dash `-` where the terminal draws no Unicode (ADR-1303).
 case: a directory points out the entries that changed recently
 timeout: 90
 env: NO_COLOR=1
@@ -26,7 +27,7 @@ run: |
 
   echo "== the entry written a moment ago is a landmark of the directory (§15.4, §3.7) =="
   prove c1 "look names the fresh entry as recently changed, with when it was modified" \
-    "ono -c 'enter /tmp/changed-135; look' | grep -qE 'fresh.conf +recently changed — modified '"
+    "ono -c 'enter /tmp/changed-135; look' | grep -qE 'fresh.conf +recently changed (—|-) modified '"
   prove c2 "the entry dated a day back is no landmark (§26.3)" \
     "! ono -c 'enter /tmp/changed-135; look' | grep -qE 'settled.conf +recently changed'"
   prove c3 "the landmark is data: reason and evidence (§3.7)" \

@@ -2,6 +2,7 @@
 # view family draws it. A change plan's `risk` and `protection_level` and a proposed effect's
 # `confidence` are annotated in their contracts, and each stays visible in the table, the record
 # per value and the tree.
+# A risk class and a protection level read as the plan view spells them, upper case (ADR-1306).
 case: risk, protection and proposed state survive the table, list and tree families
 timeout: 90
 env: NO_COLOR=1
@@ -19,7 +20,7 @@ run: |
   fi
 
   ono -c "$plan; \$p | format list" > /tmp/515-list.txt 2>&1
-  if grep -qE '^risk +[a-z]+' /tmp/515-list.txt && grep -qE '^protection_level +[a-z-]+' /tmp/515-list.txt; then
+  if grep -qE '^risk +[A-Z]+' /tmp/515-list.txt && grep -qE '^protection_level +[A-Z_]+' /tmp/515-list.txt; then
     echo "PROVED list-keeps-risk-and-protection"
   else
     echo "FAILED list"; cat /tmp/515-list.txt

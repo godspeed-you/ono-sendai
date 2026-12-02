@@ -1,6 +1,7 @@
 # v0.7 §14.3, §2 invariant 11 (ADR-1160): a null value reads `null` in every view family, apart from
 # 0, the empty string and false; a state that could not be established reads `unknown`, the one
 # documented marker, which v0.6's classes share — never `null`, never a blank.
+# A risk class and a protection level read as the plan view spells them, upper case (ADR-1306).
 case: a null reads null and an unknown state reads unknown, in every family
 timeout: 90
 env: NO_COLOR=1
@@ -19,7 +20,7 @@ run: |
   mkdir -p "$HOME/etc-519"
   printf 'a\n' > "$HOME/etc-519/x.conf"; printf 'b\n' > "$HOME/etc-519/x.conf.new"
   ono -c "let p = (plan copy file $HOME/etc-519/x.conf.new $HOME/etc-519/x.conf --overwrite); \$p | format list" > /tmp/519-plan.txt 2>&1
-  if grep -qE '^risk +(low|moderate|high|critical|unknown)$' /tmp/519-plan.txt && ! grep -qE '^risk +(null)?$' /tmp/519-plan.txt; then
+  if grep -qE '^risk +(LOW|MODERATE|HIGH|CRITICAL|UNKNOWN)$' /tmp/519-plan.txt && ! grep -qE '^risk +(null)?$' /tmp/519-plan.txt; then
     echo "PROVED a state is a word, never a null or a blank"
   else
     echo "FAILED plan"; cat /tmp/519-plan.txt
