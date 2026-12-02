@@ -89,7 +89,9 @@ pub fn run_program(
                 session.set_status(status_for(&error));
             }
             Err(Flow::FailedWith(error, status)) => {
-                report(&error);
+                if !pipeline::is_the_users_interrupt(&error) {
+                    report(&error);
+                }
                 session.set_status(status);
             }
             Err(Flow::Exit(status)) => {

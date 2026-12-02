@@ -30,6 +30,12 @@ run: |
   grep -qx 'exit-0' /tmp/keys-rich.answers && echo "PROVED k4: Ctrl-D at an empty prompt leaves the shell" || echo "FAILED k4"
   cmp -s /tmp/keys-rich.answers /tmp/keys-plain.answers && echo "PROVED k5: --plain answers the same" || { echo "FAILED k5"; cat /tmp/keys-plain.answers; }
   cmp -s /tmp/keys-rich.answers /tmp/keys-dumb.answers && echo "PROVED k6: TERM=dumb answers the same" || { echo "FAILED k6"; cat /tmp/keys-dumb.answers; }
+  # Ctrl-C at a live view ends it with 130 and is not reported as an error (ADR-1298).
+  ( sleep 4; printf 'watch process --every 200ms\r'; sleep 3; printf '\003'; sleep 1
+    printf 'echo "watch-$?"\r'; sleep 1; printf 'exit\r'; sleep 1 ) \
+    | TERM=xterm-256color script -qfec "ono" /tmp/watch.typescript > /dev/null 2>&1
+  tr -d '\r' < /tmp/watch.typescript | grep -aq 'watch-130' && echo "PROVED k7: Ctrl-C ends a live view with 130" || echo "FAILED k7"
+  grep -aq 'stream.cancelled' /tmp/watch.typescript && echo "FAILED k8: the user's Ctrl-C was reported as an error" || echo "PROVED k8: the user's Ctrl-C is not reported as an error"
 exit: 0
 stdout-contains: PROVED k1
 stdout-contains: PROVED k2
@@ -37,4 +43,6 @@ stdout-contains: PROVED k3
 stdout-contains: PROVED k4
 stdout-contains: PROVED k5
 stdout-contains: PROVED k6
+stdout-contains: PROVED k7
+stdout-contains: PROVED k8
 stdout-not-contains: FAILED

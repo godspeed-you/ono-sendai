@@ -282,3 +282,50 @@ fn should_release_the_query_task_promptly_when_a_live_map_is_cancelled() {
     );
     let _ = child.wait();
 }
+
+#[test]
+fn should_end_a_live_view_quietly_when_the_user_presses_ctrl_c() {
+    // Dogfood DF-10 (v0.7 §18.4, §43.3, §44.2): Ctrl-C at `watch process` printed `^Cono: error:
+    // Ono-Sendai-E0802 stream.cancelled interrupted` — the user's own stop reported as a failure.
+    // The `^C` the terminal echoes is the report; the status is still 128+SIGINT (ADR-0008,
+    // ADR-1298).
+    let mut executor = Executor::detached();
+    let command = Command::new(ono_testkit::ono_binary())
+        .args(["--no-config"])
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1")
+        .env("HOME", std::env::temp_dir().display().to_string());
+    let mut shell = executor
+        .run_pty(&command, WindowSize::new(30, 100))
+        .map(|session| ono_testkit::Guarded::new(session, ono_process::PtySession::pid))
+        .expect("a pseudo-terminal");
+    let mut seen = String::new();
+    let mut buffer = [0u8; 8192];
+    let mut wait_for = |shell: &mut ono_process::PtySession, needle: &str, budget: Duration| {
+        let deadline = Instant::now() + budget;
+        while Instant::now() < deadline {
+            if let Ok(Some(count)) = shell.read_timeout(&mut buffer, Duration::from_millis(150)) {
+                seen.push_str(&String::from_utf8_lossy(&buffer[..count]));
+            }
+            if seen.contains(needle) {
+                return Some(seen.clone());
+            }
+        }
+        None
+    };
+    assert!(wait_for(&mut shell, ">", Duration::from_secs(10)).is_some());
+    shell
+        .write_all(b"watch process --every 200ms\n")
+        .expect("the terminal accepts the watch");
+    assert!(wait_for(&mut shell, "PID", Duration::from_secs(8)).is_some());
+    shell.write_all(&[0x03]).expect("Ctrl-C");
+    shell.write_all(b"echo done-$?\n").expect("the follow-up");
+    let seen = wait_for(&mut shell, "done-130", Duration::from_secs(8))
+        .expect("Ctrl-C ends the watch with 128+SIGINT and the prompt survives");
+    assert!(
+        !seen.contains("stream.cancelled") && !seen.contains("error:"),
+        "the user's own stop is not reported as an error; saw:\n{seen}"
+    );
+    shell.write_all(b"exit\n").expect("input");
+    let _ = shell.wait();
+}

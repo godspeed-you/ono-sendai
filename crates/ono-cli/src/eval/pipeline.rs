@@ -85,9 +85,21 @@ pub(crate) fn interrupt_reached() -> bool {
 /// The interrupt, as the flow that carries 128 + SIGINT out of wherever it was noticed (ADR-0008).
 pub(crate) fn interrupted_flow_now() -> Flow {
     Flow::FailedWith(
-        ErrorValue::new(ErrorCode::StreamCancelled, "interrupted"),
+        ErrorValue::new(ErrorCode::StreamCancelled, "interrupted")
+            .with_metadata(BY_THE_USER, Value::Bool(true)),
         ExitStatus::from_signal(2),
     )
+}
+
+/// The metadata key that marks a cancellation as the user's own Ctrl-C (ADR-1298).
+const BY_THE_USER: &str = "interrupted_by_user";
+
+/// Whether `error` is the user's own Ctrl-C of a foreground command: the `^C` the terminal echoed
+/// is its report, and the status — 128+SIGINT — says the rest, so nothing is printed for it
+/// (v0.7 §43.3, §44.2; ADR-0008, ADR-1298). A catch still sees it.
+pub(crate) fn is_the_users_interrupt(error: &ErrorValue) -> bool {
+    error.code() == ErrorCode::StreamCancelled
+        && error.metadata().get(BY_THE_USER) == Some(&Value::Bool(true))
 }
 
 /// What a synchronous ledger read asks between batches (v0.5 §32.6).
