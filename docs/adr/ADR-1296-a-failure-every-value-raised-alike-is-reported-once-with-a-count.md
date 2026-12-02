@@ -1,6 +1,6 @@
 # ADR-1296: A failure every value raised alike is reported once, with a count
 
-- Status: accepted
+- Status: accepted (decision 4 corrected 2026-12-02: a streaming serializer reports each failure as it arrives)
 - Date: 2026-12-02
 - Spec refs: v0.7 §26.5, §44.1; v0.2 §16.5
 - Issues: dogfood finding DF-7 (`docs/dogfood/v0.7-2026-12-02.md`)
@@ -25,9 +25,12 @@ v0.7 §26.5 asks for multiple diagnostics in a stable order and §44.1 for no in
    listed lines, ADR-0211). The first value it was about stays its `target`.
 3. Where nothing survived and the first failure is the answer (ADR-0221), it carries the count the
    same way; a script that catches it sees the `details` entry.
-4. A streaming serializer that reports failures as they arrive folds consecutive alike failures
-   and ends with one note `the same error for N more values`; it keeps no set of what it has seen,
-   so an unbounded stream still holds one failure (ADR-0954).
+4. A streaming serializer that reports failures as they arrive (`… | to jsonl` over a followed
+   file) still reports each one when it arrives: the stream may never end, so a count said at its
+   end might never be said, and review C4 made "reported before the next line exists" the
+   contract (`crates/ono-cli/tests/jsonl.rs::should_report_each_failure_as_it_arrives_while_the_stream_goes_on`).
+   An earlier reading of this decision folded consecutive alike failures there; the gate's run of
+   that proof showed it broke C4, and it was withdrawn the same day.
 5. An up-front type check of the predicate is not added: whether a field holds a float is a fact
    of each value, and a schema's declaration does not decide every row.
 
