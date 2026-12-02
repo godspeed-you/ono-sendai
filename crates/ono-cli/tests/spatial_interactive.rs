@@ -1743,3 +1743,85 @@ fn should_offer_the_members_of_a_collection_nobody_looked_at_when_completion_run
     );
     session.line("exit");
 }
+
+#[test]
+fn should_bound_the_picker_by_the_terminal_height_and_keep_its_question_on_screen() {
+    // v0.7 §9.5, §47 "Height": a transient region never takes the whole screen. The picker drew a
+    // row per candidate however many there were: with more candidates than rows every frame
+    // scrolled the screen, its question went off the top, and each Up/Down pushed rows into the
+    // scrollback. It is windowed to the terminal's height as the guidance region is, its rows say
+    // which of how many they show, and moving through them scrolls nothing (ADR-1186, ADR-1232).
+    let (home, work) = workspace();
+    let name = format!("onotall{}", std::process::id());
+    let binary = home.path().join("bin").join(&name);
+    std::fs::create_dir_all(binary.parent().expect("a parent")).expect("a bin directory");
+    ono_testkit::executable_copy(program_path("sleep"), &binary);
+    let spawned: Vec<Child> = (0..14)
+        .map(|_| {
+            std::process::Command::new(&binary)
+                .arg("300")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("the fixture process must start")
+        })
+        .collect();
+    let _children = Children(spawned);
+    for rows in [10u16, 24] {
+        let mut session = Session::start(WindowSize::new(rows, 100), home.path(), &work);
+        assert!(
+            session.wait_for("> ", STARTUP),
+            "{rows} rows: the shell must reach a prompt; saw:\n{}",
+            plain(session.seen())
+        );
+        session.settle(Duration::from_millis(500));
+        session.line(&format!("enter {name}"));
+        assert!(
+            session.wait_for("names 14 places", BUDGET),
+            "{rows} rows: the picker opens; saw:\n{}",
+            plain(session.seen())
+        );
+        session.settle(Duration::from_millis(500));
+        let opened = {
+            let mut screen = ono_testkit::Screen::new(usize::from(rows), 100);
+            screen.feed(session.seen());
+            screen.scrollback().len()
+        };
+        for _ in 0..16 {
+            session.keys(DOWN);
+            session.settle(Duration::from_millis(120));
+        }
+        session.settle(Duration::from_millis(500));
+        let mut screen = ono_testkit::Screen::new(usize::from(rows), 100);
+        screen.feed(session.seen());
+        let text = screen.text();
+        assert!(
+            text.contains("names 14 places"),
+            "{rows} rows: the question is still on the screen after moving to the last row:\n{text}"
+        );
+        assert!(
+            text.contains("14 of 14"),
+            "{rows} rows: the window says which of the candidates it shows:\n{text}"
+        );
+        assert_eq!(
+            screen.scrollback().len(),
+            opened,
+            "{rows} rows: moving through the picker scrolled nothing into the scrollback:\n{text}"
+        );
+        let drawn = screen
+            .lines()
+            .iter()
+            .filter(|line| {
+                line.contains(&name) && !line.contains("names 14") && !line.contains("enter ")
+            })
+            .count();
+        assert!(
+            drawn >= 1 && drawn < usize::from(rows) - 2,
+            "{rows} rows: the picker leaves the screen to the command line: {drawn} rows:\n{text}"
+        );
+        session.keys(ESCAPE);
+        session.settle(Duration::from_millis(300));
+        session.line("exit");
+    }
+}

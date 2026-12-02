@@ -1128,7 +1128,10 @@ pub fn pick_by_number(selector: &str, candidates: &[Candidate]) -> Option<usize>
 fn draw_picker(out: &mut std::io::Stdout, selector: &str, candidates: &[Candidate], chosen: usize) {
     use std::io::Write;
     let rows: Vec<String> = candidates.iter().map(Candidate::row).collect();
-    let _ = out.write_all(picker_screen(selector, &rows, chosen).as_bytes());
+    let height = crate::terminal::profile()
+        .height()
+        .unwrap_or(ono_render::ASSUMED_HEIGHT);
+    let _ = out.write_all(picker_screen(selector, &rows, chosen, height).as_bytes());
     let _ = out.flush();
 }
 
@@ -1137,20 +1140,46 @@ fn draw_picker(out: &mut std::io::Stdout, selector: &str, candidates: &[Candidat
 /// The selector was typed and every row is a place's name — data the machine was given — so both
 /// pass the one sanitisation boundary; the only control sequences in the frame are the picker's
 /// own (v0.7 §32.1, §32.2, ADR-1149).
-fn picker_screen(selector: &str, rows: &[String], chosen: usize) -> String {
+///
+/// The frame is bounded by the terminal's `height` as the guidance region is (v0.7 §9.5, §47
+/// "Height"; ADR-1186, ADR-1232): at most half the screen, so the line that asked and the screen
+/// above it stay where they are. Where the candidates do not fit, a window of them around the
+/// chosen one is drawn, with a line saying which of how many it shows.
+fn picker_screen(selector: &str, rows: &[String], chosen: usize, height: usize) -> String {
     let mut screen = String::from(ERASE_FROM_HERE);
     screen.push_str(&format!(
         "`{}` names {} places — Up/Down to choose, Enter to go, Esc to stay\r\n",
         ono_render::sanitise(selector),
         rows.len()
     ));
-    for (index, row) in rows.iter().enumerate() {
+    // The question and, when windowed, the line that says so take two of the frame's lines.
+    let frame = (height / 2).max(3);
+    let (first, shown) = if rows.len() < frame {
+        (0, rows.len())
+    } else {
+        let room = frame.saturating_sub(2).max(1);
+        let first = chosen
+            .saturating_sub(room - 1)
+            .min(rows.len().saturating_sub(room));
+        (first, room)
+    };
+    for (index, row) in rows.iter().enumerate().skip(first).take(shown) {
         // §39.1: the focused item must be legible without colour, so the cursor is a character.
         let cursor = if index == chosen { '>' } else { ' ' };
         screen.push_str(&format!("{cursor} {}\r\n", ono_render::sanitise(row)));
     }
+    let mut drawn = shown + 1;
+    if shown < rows.len() {
+        screen.push_str(&format!(
+            "  {}-{} of {}\r\n",
+            first + 1,
+            first + shown,
+            rows.len()
+        ));
+        drawn += 1;
+    }
     // Back to the first line of the drawing, so the next frame paints over this one.
-    screen.push_str(&format!("\x1b[{}A\r", rows.len() + 1));
+    screen.push_str(&format!("\x1b[{drawn}A\r"));
     screen
 }
 
@@ -1198,7 +1227,7 @@ mod tests {
             "nginx\u{1b}]0;pwned\u{7}   service".to_owned(),
             "evil\u{202e}gpj\u{9b}2J   file".to_owned(),
         ];
-        let screen = picker_screen("ng\u{1b}[31m", &rows, 0);
+        let screen = picker_screen("ng\u{1b}[31m", &rows, 0, 24);
         let own: Vec<&str> = vec!["\r\x1b[2K\x1b[2G\x1b[J\r", "\x1b[3A\r"];
         let mut rest = screen.clone();
         for sequence in own {
