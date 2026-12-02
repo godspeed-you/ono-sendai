@@ -732,3 +732,151 @@ fn should_keep_each_keystroke_out_of_tmux_history_when_the_prompt_is_on_the_firs
     finish(terminal);
     let _ = tmux_says(&["kill-server"]);
 }
+
+/// A copy of `sleep` under a name nothing else on the host answers to, so a selector naming it
+/// names exactly the places this test made; killed when dropped.
+struct Namesakes(Vec<std::process::Child>);
+
+impl Namesakes {
+    fn spawn(directory: &Path, name: &str, count: usize) -> Self {
+        let sleep = tool("sleep").expect("`sleep` is on every Linux");
+        let program = directory.join(name);
+        std::fs::copy(&sleep, &program).expect("the fixture program is copied");
+        let children = (0..count)
+            .map(|_| {
+                std::process::Command::new(&program)
+                    .arg("600")
+                    .spawn()
+                    .expect("the fixture process starts")
+            })
+            .collect();
+        Self(children)
+    }
+}
+
+impl Drop for Namesakes {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[test]
+fn should_keep_each_picker_redraw_out_of_tmux_history_when_the_picker_opens_on_the_first_row() {
+    // v0.7 §10.4, ADR-1281: a region drawn over its own previous frame never erases from the
+    // screen's home position, because tmux moves a screen erased from there into its history
+    // (`scroll-on-clear`, on by default). The spatial picker (§27.2) is such a region; a command
+    // that left the cursor at the home position — `clear; enter <name>` — opens it on the first
+    // row. Moving its cursor and leaving it may add nothing to the history.
+    let Some(tmux) = tool("tmux") else {
+        skipped(
+            SkipReason::ExternalToolUnavailable,
+            "running the shell inside tmux needs `tmux`",
+        );
+        return;
+    };
+    let home = scratch_outside_any_checkout();
+    let _places = Namesakes::spawn(home.path(), "pickfixture", 3);
+    let socket = home.path().join("tmux.sock");
+    let socket_text = socket.display().to_string();
+    let ono = ono_testkit::ono_binary().display().to_string();
+    let environment = inner_environment(home.path());
+    let environment: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let arguments = [
+        "-S",
+        &socket_text,
+        "-f",
+        "/dev/null",
+        "new-session",
+        &ono,
+        "--no-config",
+    ];
+    let mut terminal = Terminal::start_program(
+        home.path(),
+        OUTER.0,
+        OUTER.1,
+        &tmux,
+        &arguments,
+        &environment,
+    );
+    let tmux_says = |arguments: &[&str]| {
+        let output = std::process::Command::new(&tmux)
+            .args(["-S", &socket_text])
+            .args(arguments)
+            .output()
+            .expect("tmux answers");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let history_size = || {
+        tmux_says(&["display-message", "-p", "#{history_size}"])
+            .trim()
+            .parse::<u64>()
+            .expect("tmux reports the size of its history")
+    };
+    assert!(
+        at_prompt(&mut terminal),
+        "the shell reaches a prompt; the screen:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(500));
+
+    // `printf` homes the cursor as `clear` would, without depending on a terminfo entry.
+    terminal.send("printf '\\033[H'; enter pickfixture\r");
+    let shown = terminal.wait_for(PATIENCE, |screen| {
+        screen.text().contains("names 3 places") && screen.text().contains("> pickfixture/")
+    });
+    assert!(
+        shown,
+        "the picker offers the three places; the screen:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(500));
+    assert_eq!(
+        terminal.screen().cursor_row(),
+        0,
+        "the picker stands on the screen's first row; the screen:\n{}",
+        terminal.screen().text()
+    );
+    let before = history_size();
+
+    for key in [
+        "\u{1b}[B", "\u{1b}[B", "\u{1b}[A", "\u{1b}[B", "\u{1b}[A", "\u{1b}[A",
+    ] {
+        terminal.send(key);
+        terminal.settle(Duration::from_millis(200));
+    }
+    terminal.settle(Duration::from_millis(300));
+    assert_eq!(
+        history_size(),
+        before,
+        "moving the picker's cursor at the first row adds nothing to tmux's history; the \
+         history:\n{}",
+        tmux_says(&["capture-pane", "-p", "-S", "-"])
+    );
+
+    // Esc leaves the picker, which wipes itself off the screen from the same row.
+    terminal.send("\u{1b}");
+    let back = terminal.wait_for(PATIENCE, |screen| {
+        !screen.text().contains("Up/Down to choose")
+            && screen.cursor_line().trim_end().ends_with('>')
+    });
+    assert!(
+        back,
+        "Esc takes the picker away and gives the prompt back; the screen:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(300));
+    assert_eq!(
+        history_size(),
+        before,
+        "wiping the picker at the first row adds nothing to tmux's history; the history:\n{}",
+        tmux_says(&["capture-pane", "-p", "-S", "-"])
+    );
+    finish(terminal);
+    let _ = tmux_says(&["kill-server"]);
+}

@@ -544,8 +544,8 @@ built.
 ```text
 crates=48
 workspace_members=50
-tests=8517
-tests_that_can_skip=129
+tests=8518
+tests_that_can_skip=130
 expected_ci_skips=16
 acceptance_cases=395
 adrs=878
