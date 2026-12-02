@@ -167,3 +167,34 @@ fn should_not_discover_a_specification_left_outside_the_specs_directory() {
          must say so rather than pass, got {problems:?}"
     );
 }
+
+// --- doc examples: every ```ono line of a user guide parses (spec §36.5, v0.7 #239) ------------
+
+#[test]
+fn should_parse_every_ono_example_of_the_user_guides() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask sits in the workspace root")
+        .to_path_buf();
+    let problems = xtask::narrative::check_guide_examples(&root);
+    assert!(
+        problems.is_empty(),
+        "spec §36.5: a doc example that no longer parses is contract drift: {problems:?}"
+    );
+}
+
+#[test]
+fn should_report_a_guide_example_that_does_not_parse() {
+    let repo = scratch();
+    repo.write(
+        "docs/guides/output.md",
+        "# Output\n\n```ono\nget process | where cpu >\n```\n",
+    );
+    let problems = xtask::narrative::check_guide_examples(repo.path());
+    assert_eq!(problems.len(), 1, "got {problems:?}");
+    assert_eq!(problems[0].location, "docs/guides/output.md");
+    assert!(
+        problems[0].detail.contains("get process | where cpu >"),
+        "the example is named, got {problems:?}"
+    );
+}
