@@ -79,7 +79,8 @@ pub enum Input {
     Key(KeyPress),
     /// Text the terminal says was pasted rather than typed.
     Paste(String),
-    /// The terminal changed size: the frame is drawn again for the size it is now (ADR-1233).
+    /// The terminal changed size: a frame of more than one row is drawn again for the size it is
+    /// now (ADR-1233, ADR-1290).
     Resize,
 }
 

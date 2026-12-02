@@ -402,8 +402,9 @@ ADR-1226 … ADR-1235; what they did not close:
   `ono-cli/src/guidance.rs`), ignoring quotes: `echo 'a|b' | wh` reads the wrong stage. Exit: the
   lexer's stage boundary, as completion's `StageContext` uses.
 - **`prompt.path` reads an unknown word as `smart`** with no diagnostic, and the prompt is not
-  refitted on a resize until the next prompt (T-REV N4). Exit: the settings catalogue's enum, and a
-  redraw of the prompt on `Input::Resize` (ADR-1233 now redraws the frame).
+  refitted on a resize until the next prompt (T-REV N4). Exit: the settings catalogue's enum, and the
+  prompt refitted at the first frame after a resize (ADR-1290: a resize redraws a frame of more
+  than one row at once, a bare prompt at the next key).
 - **Guidance facts are computed on every Tab even with guidance off** (T-REV N6, `repl.rs`
   `Completer::complete`), and the provider-value cache is keyed by target, not by command. Bounded
   and correct; a cost only. Exit: compute facts only when the region is drawn.
