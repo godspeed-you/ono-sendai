@@ -1382,3 +1382,57 @@ fn should_keep_every_column_when_the_full_set_fits_whatever_the_tier() {
         "40 columns: the narrow tier keeps identity, the label and the sort key"
     );
 }
+
+/// A map of `pairs`, in order.
+fn map_of(pairs: &[(&str, Value)]) -> Value {
+    let mut map = ono_value::MapValue::new();
+    for (key, value) in pairs {
+        map.insert((*key).into(), value.clone());
+    }
+    Value::Map(Arc::new(map))
+}
+
+#[test]
+fn should_draw_a_list_of_records_in_a_record_one_line_per_item() {
+    // Dogfood DF-12 (v0.7 §14.2, §1.4): `get process 1 | inspect` at 200 columns drew `fields` as
+    // one line, `[{name: pid, type: int, access: known, value: 1}, {name: ppid, …`, cut with
+    // `...`, and `provenance` likewise. In a record view a list of records or a map that does not
+    // fit beside its label is drawn below it, one line per item (ADR-1299).
+    let field = |name: &str, value: i128| {
+        map_of(&[
+            ("name", Value::string(name)),
+            ("type", Value::string("int")),
+            ("access", Value::string("known")),
+            ("value", Value::Int(value)),
+        ])
+    };
+    let inspection = map_of(&[
+        ("type", Value::string("record")),
+        (
+            "fields",
+            Value::list([field("pid", 1), field("ppid", 0), field("threads", 1)]),
+        ),
+        (
+            "provenance",
+            map_of(&[
+                ("provider", Value::string("ono.provider.linux.procfs")),
+                ("source", Value::string("/proc/1/stat")),
+            ]),
+        ),
+    ]);
+    let lines = read(&[inspection], &[], &rich_profile(60));
+    assert_eq!(
+        lines,
+        [
+            "type       record",
+            "fields",
+            "  {name: pid, type: int, access: known, value: 1}",
+            "  {name: ppid, type: int, access: known, value: 0}",
+            "  {name: threads, type: int, access: known, value: 1}",
+            "provenance",
+            "  provider: ono.provider.linux.procfs",
+            "  source: /proc/1/stat",
+        ],
+        "{lines:#?}"
+    );
+}

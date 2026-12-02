@@ -149,6 +149,9 @@ pub struct Cell {
     token: Token,
     /// The byte ranges of `text` that play a role of their own, in order and disjoint (ADR-1237).
     roles: Vec<(std::ops::Range<usize>, Token)>,
+    /// The lines a list of records or a map reads as, one item each, where a record view draws it
+    /// below its label (ADR-1299); empty for any other value.
+    items: Vec<String>,
 }
 
 /// Two cells are the same cell when they show the same text. The token is how it is painted,
@@ -169,6 +172,7 @@ impl Cell {
             text: crate::sanitise(&text.into()),
             token: Token::Foreground,
             roles: Vec::new(),
+            items: Vec::new(),
         }
     }
 
@@ -204,6 +208,7 @@ impl Cell {
             text,
             token: Token::Foreground,
             roles,
+            items: Vec::new(),
         }
     }
 
@@ -221,6 +226,7 @@ impl Cell {
         let shift = prefix.len();
         Self {
             text: format!("{prefix}{}", self.text),
+            items: self.items,
             token: self.token,
             roles: self
                 .roles
@@ -260,6 +266,7 @@ impl Cell {
             text,
             token: self.token,
             roles,
+            items: self.items,
         }
     }
 
@@ -269,6 +276,21 @@ impl Cell {
     pub fn with_token(mut self, token: Token) -> Self {
         self.token = token;
         self
+    }
+
+    /// The same cell with `items`, the lines its value reads as one item each where a record
+    /// view draws it below its label: a list of records, or a map's entries (ADR-1299).
+    #[must_use]
+    pub fn with_items(mut self, items: Vec<String>) -> Self {
+        self.items = items.iter().map(|item| crate::sanitise(item)).collect();
+        self
+    }
+
+    /// The lines its value reads as one item each; empty where it is not a list of records or a
+    /// map.
+    #[must_use]
+    pub fn items(&self) -> &[String] {
+        &self.items
     }
 
     /// The token the cell is painted with.
@@ -1392,7 +1414,14 @@ impl Layout {
                 ));
             } else {
                 lines.push(self.colour_full(&label, Token::TableKey, paint));
-                let pieces = if *whole {
+                let pieces = if !cell.items().is_empty() {
+                    // A list of records or a map: one item a line, each cut on its own rather
+                    // than the whole list cut once (v0.7 §14.2, ADR-1299).
+                    cell.items()
+                        .iter()
+                        .map(|item| shorten(item, below))
+                        .collect()
+                } else if *whole {
                     chop(cell.text(), below.max(1))
                 } else {
                     vec![shorten(cell.text(), below)]

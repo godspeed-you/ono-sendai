@@ -114,7 +114,25 @@ impl Renderer {
     /// ```
     #[must_use]
     pub fn cell(&self, value: &Value) -> Cell {
-        Cell::new(sanitise(&self.text(value))).with_token(token_of(value))
+        let cell = Cell::new(sanitise(&self.text(value))).with_token(token_of(value));
+        // A list of records or maps, and a map, read one item a line where a record view has the
+        // room below the label (v0.7 §14.2; ADR-1299). The cell's text is unchanged.
+        let items: Vec<String> = match value {
+            Value::List(items)
+                if !items.is_empty()
+                    && items
+                        .iter()
+                        .all(|item| matches!(item, Value::Map(_) | Value::Record(_))) =>
+            {
+                items.iter().map(|item| self.text(item)).collect()
+            }
+            Value::Map(map) if !map.is_empty() => map
+                .iter()
+                .map(|(key, value)| format!("{key}: {}", self.text(value)))
+                .collect(),
+            _ => return cell,
+        };
+        cell.with_items(items)
     }
 
     /// A table over `values` (spec §13.2).
