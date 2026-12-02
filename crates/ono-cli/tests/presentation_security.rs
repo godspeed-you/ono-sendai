@@ -26,6 +26,16 @@ fn at_a_colour_terminal_with(
     arguments: &[&str],
     environment: &[(&str, &str)],
 ) -> String {
+    String::from_utf8_lossy(&bytes_at_a_colour_terminal(home, arguments, environment)).into_owned()
+}
+
+/// The bytes `ono` wrote at a real colour terminal, undecoded: a raw single-byte C1 control would
+/// turn into U+FFFD in a lossy decoding and slip past a check for the character.
+fn bytes_at_a_colour_terminal(
+    home: &std::path::Path,
+    arguments: &[&str],
+    environment: &[(&str, &str)],
+) -> Vec<u8> {
     let mut command = Command::new(ono_testkit::ono_binary())
         .args(arguments)
         .env("HOME", home.display().to_string())
@@ -41,12 +51,12 @@ fn at_a_colour_terminal_with(
         .map(|session| ono_testkit::Guarded::new(session, PtySession::pid))
         .expect("a pseudo-terminal");
     let deadline = Instant::now() + Duration::from_secs(30);
-    let mut seen = String::new();
+    let mut seen = Vec::new();
     let mut buffer = [0u8; 4096];
     while Instant::now() < deadline {
         match session.read_timeout(&mut buffer, Duration::from_millis(200)) {
             Ok(Some(0)) | Err(_) => break,
-            Ok(Some(count)) => seen.push_str(&String::from_utf8_lossy(&buffer[..count])),
+            Ok(Some(count)) => seen.extend_from_slice(&buffer[..count]),
             Ok(None) => {}
         }
     }
@@ -63,7 +73,8 @@ fn plainly(home: &std::path::Path, arguments: &[&str]) -> String {
     run.output()
 }
 
-/// A directory of files whose names carry CSI, OSC (title, 52, 8), C0, C1 and a bare ESC.
+/// A directory of files whose names carry CSI, OSC (title, 52, 8), C0 (BEL, BS, CR, VT, FF, DEL),
+/// C1 (CSI, OSC, DCS, ST, NEL) and a bare ESC.
 fn hostile_names(dir: &Scratch) -> std::path::PathBuf {
     for name in [
         "title\u{1b}]0;pwned\u{7}x",
@@ -71,12 +82,49 @@ fn hostile_names(dir: &Scratch) -> std::path::PathBuf {
         "link\u{1b}]8;;https:evil\u{1b}\\x",
         "clear\u{1b}[2Jx",
         "c1\u{9b}31mx",
+        "osc1\u{9d}0;pwned\u{9c}x",
+        "dcs\u{90}q\u{9c}x",
+        "nel\u{85}x",
         "bare\u{1b}x",
         "bell\u{7}\u{8}\u{d}x",
+        "ff\u{b}\u{c}\u{7f}x",
     ] {
         dir.write(format!("names/{name}"), "");
     }
     dir.path().join("names")
+}
+
+/// Every control a terminal would act on that `bytes` carries outside the renderer's own colour:
+/// a C0 control other than a line end and a tab, a carriage return not ending a line, DEL, a C1
+/// control written as a character, a single raw byte 0x80–0x9F that is not part of a UTF-8
+/// character, and any escape sequence that is not a complete SGR colour sequence.
+fn raw_controls(bytes: &[u8]) -> Vec<String> {
+    let mut found = Vec::new();
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) => {
+            let at = error.valid_up_to();
+            found.push(format!(
+                "a byte that is not UTF-8 at {at}: {:?}",
+                &bytes[at..bytes.len().min(at + 8)]
+            ));
+            return found;
+        }
+    };
+    let characters: Vec<char> = text.chars().collect();
+    for (at, character) in characters.iter().enumerate() {
+        let code = u32::from(*character);
+        let line_end =
+            *character == '\n' || (*character == '\r' && characters.get(at + 1) == Some(&'\n'));
+        if (code < 0x20 && *character != '\u{1b}' && *character != '\t' && !line_end)
+            || code == 0x7f
+            || (0x80..=0x9f).contains(&code)
+        {
+            found.push(format!("{character:?} at {at}"));
+        }
+    }
+    found.extend(foreign_sequences(text));
+    found
 }
 
 /// Every escape sequence in `text` that is not a complete SGR colour sequence.
@@ -121,20 +169,59 @@ fn should_render_hostile_value_text_inert_in_every_profile() {
         plain.contains("title\\u{1b}]0;pwned"),
         "and stayed visible: {plain:?}"
     );
-    let rich = at_a_colour_terminal(dir.path(), &["-c", &listing]);
+    let plain_bytes = Shell::new()
+        .env("HOME", dir.path().display().to_string())
+        .env(
+            "ONO_CONFIG_DIR",
+            dir.path().join("ono").display().to_string(),
+        )
+        .args(["-c", listing.as_str()])
+        .run();
+    let piped = [plain_bytes.stdout_bytes(), plain_bytes.stderr_bytes()].concat();
+    assert!(
+        raw_controls(&piped).is_empty(),
+        "a control reached the pipe raw: {:?}",
+        raw_controls(&piped)
+    );
+    let bytes = bytes_at_a_colour_terminal(dir.path(), &["-c", &listing], &[]);
+    let rich = String::from_utf8_lossy(&bytes);
     assert!(
         rich.contains("\u{1b}["),
         "the rich projection is coloured: {rich:?}"
     );
     assert!(
-        foreign_sequences(&rich).is_empty(),
-        "only the renderer's colour reached the terminal: {:?}",
-        foreign_sequences(&rich)
+        raw_controls(&bytes).is_empty(),
+        "only the renderer's colour and line ends reached the terminal: {:?}",
+        raw_controls(&bytes)
     );
-    assert!(
-        rich.contains("title\\u{1b}]0;pwned"),
-        "and the name stayed visible: {rich:?}"
-    );
+    for visible in [
+        "title\\u{1b}]0;pwned",
+        "bell\\u{7}\\u{8}\\u{d}x",
+        "nel\\u{85}x",
+    ] {
+        assert!(
+            rich.contains(visible),
+            "and the name stayed visible as {visible:?}: {rich:?}"
+        );
+    }
+    // The other profiles a terminal can be put in: plain, colourless by NO_COLOR, and colour forced.
+    for (flags, environment) in [
+        (&["--plain"][..], &[][..]),
+        (&[][..], &[("NO_COLOR", "1")][..]),
+        (&["--color=always"][..], &[][..]),
+    ] {
+        let arguments: Vec<&str> = flags.iter().copied().chain(["-c", &listing]).collect();
+        let bytes = bytes_at_a_colour_terminal(dir.path(), &arguments, environment);
+        assert!(
+            raw_controls(&bytes).is_empty(),
+            "{flags:?} {environment:?}: a control reached the terminal raw: {:?}",
+            raw_controls(&bytes)
+        );
+        assert!(
+            String::from_utf8_lossy(&bytes).contains("title\\u{1b}]0;pwned"),
+            "{flags:?} {environment:?}: the name stayed visible"
+        );
+    }
 }
 
 #[test]
