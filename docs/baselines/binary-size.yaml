@@ -11,8 +11,8 @@ schema: ono.binary-size.v1
 stripped_bytes:
   kuang-compile:
     aarch64-unknown-linux-gnu: 5591976
-    x86_64-unknown-linux-gnu: 7431408
+    x86_64-unknown-linux-gnu: 7430200
   ono:
     aarch64-unknown-linux-gnu: 19418112
-    x86_64-unknown-linux-gnu: 23492872
-    x86_64-unknown-linux-musl: 7579872
+    x86_64-unknown-linux-gnu: 24013576
+    x86_64-unknown-linux-musl: 7977440
