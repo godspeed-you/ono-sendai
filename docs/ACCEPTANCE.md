@@ -3770,7 +3770,8 @@ Conventions this subsection relies on:
 - [x] **Presentation metadata that names a missing field fails the gate.** A schema fixture whose
       `default_view` or presentation key names a field the schema does not declare is refused by
       `spec-check` with the schema and the field named (§6.3, #226) —
-      `xtask/tests/contracts.rs::should_refuse_presentation_metadata_naming_a_missing_field`.
+      `xtask/tests/contracts.rs::should_refuse_presentation_metadata_naming_a_missing_field`,
+      `::should_refuse_a_default_view_column_naming_a_missing_field`.
 - [x] **No synonym, no second mode, no second tree.** No type, module or setting named
       `SessionEntry`, `ResultReference`, `CompletionCandidate`, `ContextSummary`, `RenderModel`,
       `ConsoleMode`, `Live<…>`, `Observable<…>`, `console.*` or `--console` exists in `crates/`,

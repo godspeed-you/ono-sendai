@@ -230,6 +230,24 @@ fn should_refuse_presentation_metadata_naming_a_missing_field() {
 }
 
 #[test]
+fn should_refuse_a_default_view_column_naming_a_missing_field() {
+    // v0.7 §6.3: the default view is presentation metadata too, and a column it shows is held to
+    // the schema's fields like a label is — `name` is not a field of this schema.
+    let repo = consistent();
+    repo.write(
+        "docs/contracts/schemas/process.v1.yaml",
+        process_with_presentation("", "").replace("columns: [pid]", "columns: [pid, name]"),
+    );
+    let found = problems(&repo);
+    assert!(
+        found.iter().any(|p| p.contains("ono.process/1")
+            && p.contains("default view")
+            && p.contains("`name`")),
+        "the schema, the default view and the missing column are named: {found:?}"
+    );
+}
+
+#[test]
 fn should_refuse_a_role_for_a_value_the_field_cannot_hold() {
     let repo = consistent();
     repo.write(
