@@ -3869,6 +3869,11 @@ Conventions this subsection relies on:
       `NO_COLOR`, `--plain` and `--color=always` each select the documented profile, and the same
       inputs always select the same one (§4.1, §4.7, #228) —
       `crates/ono-render/tests/capabilities.rs::should_select_the_same_profile_from_the_same_facts`,
+      and each input's own profile: `::should_keep_a_dumb_terminal_plain_line_oriented_and_uncoloured`
+      (`dumb`, an empty `TERM`, `unknown`), `::should_give_neither_colour_nor_cursor_control_when_output_is_not_a_terminal`,
+      `::should_turn_colour_off_and_nothing_else_when_colour_is_refused` (`NO_COLOR`),
+      `::should_keep_a_forced_plain_presentation_plain_at_a_capable_terminal` (`--plain`),
+      `::should_colour_even_a_pipe_when_colour_is_forced` (`--color=always`),
       case `504-capabilities-from-the-session-environment`.
 - [x] **`TERM=dumb` is plain and line-oriented.** At `TERM=dumb` the shell, the prompt, the editor
       and every view emit no colour and no cursor movement, whatever `render.*` says — `--rich` and
@@ -3918,7 +3923,9 @@ Conventions this subsection relies on:
       case `506-bracketed-paste-is-not-enter`.
 - [x] **Hyperlinks only when detected and enabled.** An OSC 8 link appears only when the record
       says the terminal supports it and the setting allows it, and no navigation depends on one
-      (§20.4, §32.2, #228) — `crates/ono-render/tests/capabilities.rs::should_emit_a_hyperlink_only_when_detected_and_enabled`.
+      (§20.4, §32.2, #228) — `crates/ono-render/tests/capabilities.rs::should_emit_a_hyperlink_only_when_detected_and_enabled`
+      (v0.7 detects no terminal that supports one, ADR-1141), and that none appears at a real
+      terminal — `crates/ono-cli/tests/presentation_security.rs::should_emit_no_osc_that_the_renderer_did_not_write`.
 - [x] **Width tiers are centralised and deterministic.** The thresholds at which a rich feature
       compacts live in one place, are density defaults over ADR-0073 and ADR-0979, and never switch
       a mode (§9.4, ADR-1129, #228) — `crates/ono-render/tests/capabilities.rs::should_compact_at_the_documented_width_tiers`.
@@ -3945,6 +3952,8 @@ Conventions this subsection relies on:
       and adapted fields; neither rich nor plain output ever contains them raw, and the result stays
       visible, copyable text (§32.1, §2 invariant 20, #229) —
       `crates/ono-cli/tests/presentation_security.rs::should_render_hostile_value_text_inert_in_every_profile`,
+      `::should_draw_a_hostile_place_name_inert_in_the_full_screen_map` (a process's name in the
+      map's first frame),
       case `508-hostile-filenames-stay-inert`, case `509-hostile-process-and-label-text`.
 - [x] **Only the renderer emits OSC.** No value text produces an OSC sequence, and ordinary result
       rendering never emits a clipboard-setting sequence (§32.2, §32.3, #229) —
