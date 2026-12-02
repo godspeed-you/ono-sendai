@@ -659,3 +659,37 @@ fn should_keep_the_signal_keys_identical_in_every_profile() {
         );
     }
 }
+
+#[test]
+fn should_reset_attributes_and_autowrap_a_child_left_behind_before_the_next_prompt() {
+    // Dogfood DF-23 (v0.7 §45.8, §41.3): a program that ended with reverse video and autowrap
+    // off (`printf '\033[?7l\033[7m'`) left the prompt's first word in reverse video and long
+    // lines unwrapped until `set terminal sane`. Both are safe to reset whatever the program did,
+    // and are reset before the next prompt (ADR-1189, ADR-1308).
+    let home = scratch();
+    let mut shell = Shell::start(home.path(), &[], &[("TERM", "xterm-256color")]);
+    let script = home.path().join("leaves-attributes.sh");
+    std::fs::write(&script, "printf 'LEFT-BEHIND\\033[?7l\\033[7m'\n").expect("the fixture");
+    let mark = shell.seen.len();
+    shell.send(format!("sh {}\r", script.display()).as_bytes());
+    assert!(shell.until(|seen| seen[mark..].contains("LEFT-BEHIND")));
+    let child = mark + shell.seen[mark..].find("LEFT-BEHIND").unwrap_or(0) + "LEFT-BEHIND".len();
+    assert!(
+        shell.until(|seen| seen.len() > child && seen[child..].contains("> ")),
+        "the shell comes back: {:?}",
+        &shell.seen[mark..]
+    );
+    let restored = shell.seen[child..].to_owned();
+    let prompt = restored.rfind("> ").unwrap_or(restored.len());
+    let before_prompt = &restored[..prompt];
+    for (mode, what) in [
+        ("\u{1b}[?7h", "autowrap is on"),
+        ("\u{1b}[0m", "attributes are reset"),
+    ] {
+        assert!(
+            before_prompt.contains(mode),
+            "{what} again before the next prompt: {restored:?}"
+        );
+    }
+    shell.leave();
+}
