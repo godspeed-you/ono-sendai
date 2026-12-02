@@ -451,16 +451,52 @@ impl Renderer {
     }
 
     fn record_table(&self, descriptor: &PresentationDescriptor, values: &[Value]) -> Table {
+        let table = self.record_rows(descriptor, values, None);
+        // Two different objects must never read as the same row (v0.7 §15.2, ADR-1246): where the
+        // default view shows neither their identity nor anything else that differs, the field the
+        // schema's label names joins the table in front — a file's path (ADR-1300). A projection
+        // the user wrote is theirs and is left as it is.
+        if descriptor.columns_tier() == Tier::UserProjection
+            || !reads_two_objects_alike(&table, values)
+        {
+            return table;
+        }
+        let Some(label) = values
+            .iter()
+            .find_map(|value| value.as_record().ok())
+            .and_then(|record| distinguishing_label(record.schema(), descriptor.summary_fields()))
+        else {
+            return table;
+        };
+        self.record_rows(descriptor, values, Some(&label))
+    }
+
+    /// The rows of `values` in `descriptor`'s columns, with `label` before them where given.
+    fn record_rows(
+        &self,
+        descriptor: &PresentationDescriptor,
+        values: &[Value],
+        label: Option<&str>,
+    ) -> Table {
         let names = descriptor.summary_fields();
-        let mut table = Table::new(columns(descriptor));
+        let mut columns = columns(descriptor);
+        if let Some(label) = label {
+            columns.insert(0, Column::new(label.to_uppercase()).named(label).labelled());
+        }
+        let mut table = Table::new(columns);
         for value in values {
             let Ok(record) = value.as_record() else {
                 continue;
             };
             table.push_row(
-                names
+                label
                     .iter()
-                    .map(|name| self.field_cell(descriptor, record, name))
+                    .map(|label| self.cell(record.get(label).unwrap_or(&Value::Null)))
+                    .chain(
+                        names
+                            .iter()
+                            .map(|name| self.field_cell(descriptor, record, name)),
+                    )
                     .collect(),
             );
         }
@@ -647,6 +683,42 @@ pub fn wall_clock(instant: Timestamp, zone: &TimeZone, clock: Clock) -> String {
         Clock::Full => "%Y-%m-%d %H:%M:%S %:z",
     };
     instant.to_zoned(zone.clone()).strftime(pattern).to_string()
+}
+
+/// Whether two rows of `table` read alike, cell for cell, though their values are different
+/// objects (ADR-1300).
+fn reads_two_objects_alike(table: &Table, values: &[Value]) -> bool {
+    let mut seen: std::collections::HashMap<Vec<&str>, &Value> =
+        std::collections::HashMap::with_capacity(values.len());
+    for (index, value) in values.iter().enumerate().take(table.len()) {
+        let row: Vec<&str> = table.row(index).iter().map(Cell::text).collect();
+        match seen.get(&row) {
+            Some(earlier) if *earlier != value => return true,
+            Some(_) => {}
+            None => {
+                seen.insert(row, value);
+            }
+        }
+    }
+    false
+}
+
+/// The first field `schema`'s labels name that `shown` does not show: what a person tells two of
+/// its objects apart by when the default view cannot (ADR-1300).
+fn distinguishing_label(
+    schema: &std::sync::Arc<ono_value::Schema>,
+    shown: &[String],
+) -> Option<String> {
+    ono_value::presentation_of(schema)
+        .labels()
+        .iter()
+        .flat_map(|template| {
+            ono_value::label_fields(template)
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .find(|field| !shown.contains(field) && schema.field(field).is_some())
 }
 
 /// The columns `descriptor` shows, headed and aligned as it says.

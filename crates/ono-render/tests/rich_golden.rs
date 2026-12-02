@@ -1436,3 +1436,78 @@ fn should_draw_a_list_of_records_in_a_record_one_line_per_item() {
         "{lines:#?}"
     );
 }
+
+/// A file as `ono.file/1` shows one, at `directory/name`: identified by device and inode and
+/// labelled by its path, neither shown by the default view.
+fn file_in(inode: i128, directory: &str, name: &str) -> Value {
+    let schema = Arc::new(
+        Schema::builder(SchemaId::new("ono.test.listed-file", 1), "File")
+            .field(FieldDef::new("device", FieldType::Int).required())
+            .field(FieldDef::new("inode", FieldType::Int).required())
+            .field(FieldDef::new("path", FieldType::Path).required())
+            .field(FieldDef::new("name", FieldType::String).required())
+            .field(FieldDef::new("kind", FieldType::String).required())
+            .field(FieldDef::new("size", FieldType::ByteSize).required())
+            .field(FieldDef::new("modified", FieldType::String).required())
+            .field(FieldDef::new("owner", FieldType::String).required())
+            .identity(["device", "inode"])
+            .default_view(["name", "kind", "size", "modified", "owner"])
+            .label(["{path}"])
+            .build()
+            .expect("a valid schema"),
+    );
+    let builder = RecordValue::builder(
+        Arc::clone(&schema),
+        Provenance::local("test", schema.id().clone()),
+    )
+    .set("device", Value::Int(2049))
+    .expect("device")
+    .set("inode", Value::Int(inode))
+    .expect("inode")
+    .set(
+        "path",
+        Value::Path(std::path::PathBuf::from(format!("{directory}/{name}")).into()),
+    )
+    .expect("path")
+    .set("name", Value::string(name))
+    .expect("name")
+    .set("kind", Value::string("file"))
+    .expect("kind")
+    .set("size", Value::ByteSize(ByteSize::from_bytes(0)))
+    .expect("size")
+    .set("modified", Value::string("2026-12-01 10:00:00 +00:00"))
+    .expect("modified")
+    .set("owner", Value::string("william"))
+    .expect("owner");
+    Value::Record(Arc::new(builder.build()))
+}
+
+#[test]
+fn should_show_the_label_where_two_objects_would_read_as_the_same_row() {
+    // Dogfood DF-13 (v0.7 §15.2 identity preservation, ADR-1246): `find file /usr/share/doc
+    // --depth 2 --name copyright | take 3` drew three rows `copyright  file …  root`. The default
+    // view shows neither identity (`device`, `inode`) nor the label (`{path}`), so different files
+    // read alike. Where two different objects would draw as the same row, the field the schema's
+    // label names joins the table and tells them apart (ADR-1300), in rich and plain output.
+    let values = vec![
+        file_in(11, "/usr/share/doc/bash", "copyright"),
+        file_in(12, "/usr/share/doc/coreutils", "copyright"),
+        file_in(13, "/usr/share/doc/dash", "copyright"),
+    ];
+    for lines in [read(&values, &[], &rich_profile(120)), plain(&values, 120)] {
+        for directory in ["bash", "coreutils", "dash"] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains(&format!("/usr/share/doc/{directory}/copyright"))),
+                "each row says which file it is: {lines:#?}"
+            );
+        }
+    }
+    // Rows that differ in what the default view shows are left as they are.
+    let distinct = vec![file_in(21, "/srv", "alpha"), file_in(22, "/srv", "beta")];
+    assert_eq!(
+        headers(&read(&distinct, &[], &rich_profile(120))),
+        ["NAME", "KIND", "SIZE", "MODIFIED", "OWNER"].map(str::to_owned)
+    );
+}
