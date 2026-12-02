@@ -6,7 +6,8 @@
 # bytes `ono` 0.6.6 wrote for them, byte for byte, whatever the terminal around them is capable of:
 # a 256-colour TERM with a truecolor COLORTERM, a dumb TERM, NO_COLOR, no TERM at all, and a
 # narrow COLUMNS. The expected bytes in /opt/ono-fixtures/scripts-v066/expected were written by
-# the 0.6.6 build, before the tranche.
+# the 0.6.6 build, before the tranche; the only bytes a tranche ADR moved are the two error
+# reports, which read `ono: error:` and label the target and the help since ADR-1236 (§26.2).
 case: scripts, redirects, pipes and external programs write what 0.6.6 wrote, under every terminal
 timeout: 120
 run: |

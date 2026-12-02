@@ -4570,7 +4570,8 @@ Conventions this subsection relies on:
 - [x] **§49 item 5.** "plain, scripted, redirected and external-command behavior remain excellent":
       every earlier suite and case passes with the tranche in the tree, and a script file, `-c`
       commands, pipes in and out, an external program's bytes, exit statuses and stderr write the
-      bytes `ono` 0.6.6 wrote for them under every terminal (ADR-1279, #239) —
+      bytes `ono` 0.6.6 wrote for them under every terminal, but for the error reports ADR-1236
+      reworded (ADR-1279, ADR-1236, #239) —
       case `558-v07-scripts-unchanged`.
 - [x] **§49 item 6.** "v0.4-v0.6 context, uncertainty and safety are visible without being
       re-modeled" (#231, #235) — case `527-prompt-past-and-past-uncertain`,

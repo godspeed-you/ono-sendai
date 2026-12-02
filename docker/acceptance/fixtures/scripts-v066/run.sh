@@ -2,6 +2,8 @@
 # Runs the scripted, redirected and external-command scenarios of case 558 with the `ono` on PATH
 # and writes what each one produced into the directory $1. The caller sets the environment.
 # The files under expected/ are what `ono` 0.6.6 wrote here, before the v0.7 tranche (ADR-1279).
+# A legitimate change moves a file in its own commit, with its ADR: missing.err and nocmd.err
+# read `ono: error:` and label the target and the help since ADR-1236 (v0.7 §26.2).
 set -u
 out="$1"; here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$out"; cd "$here"
