@@ -86,13 +86,14 @@ impl Reporter {
         // report quotes, and the dotted name a script catches by (`catch e { $e.name }`). v0.4
         // §40 names its fourteen conditions in that vocabulary — `spatial.no_relation` — and a
         // condition a user can act on must be readable where the refusal appears (ADR-0148).
-        let mut lines = vec![format!(
+        // An instant in the message reads as the wall clock in the session's zone (ADR-1307).
+        let mut lines = vec![wall_clocks(&format!(
             "{}: {}: {} {}",
             ono_core::SHORT_NAME,
             self.severity(),
             self.identity(error.code()),
             ono_render::sanitise(error.message())
-        )];
+        ))];
         // §29.3's refusals list what they could not choose between, and a list is lines. The
         // *shell* decided there are several of them, so the structure is carried as data —
         // `details` — instead of as newlines inside the message, where the render boundary
@@ -118,27 +119,23 @@ impl Reporter {
         // v0.7 §26.2's related reference and causes: the object the error is about, then the
         // errors it was raised from, outermost first, each indented under the one it caused.
         if let Some(target) = error.target() {
-            lines.push(format!(
-                "  target: {}",
-                ono_render::sanitise(&target.to_string())
-            ));
+            let target = wall_clocks(&target.to_string());
+            lines.push(format!("  target: {}", ono_render::sanitise(&target)));
         }
         for (depth, cause) in error.chain().skip(1).take(SHOWN_CAUSES).enumerate() {
             let pad = "  ".repeat(depth + 1);
-            lines.push(format!(
+            lines.push(wall_clocks(&format!(
                 "{pad}caused by: {} {}",
                 self.identity(cause.code()),
                 ono_render::sanitise(cause.message())
-            ));
+            )));
             if let Some(target) = cause.target() {
-                lines.push(format!(
-                    "{pad}  target: {}",
-                    ono_render::sanitise(&target.to_string())
-                ));
+                let target = wall_clocks(&target.to_string());
+                lines.push(format!("{pad}  target: {}", ono_render::sanitise(&target)));
             }
         }
         if let Some(help) = error.help() {
-            lines.push(self.help(help));
+            lines.push(self.help(&wall_clocks(help)));
         }
         lines
     }
@@ -263,6 +260,50 @@ const SHOWN_DETAILS: usize = 10;
 ///
 /// The convention is one metadata entry, `details`, holding a list of strings. Anything else in
 /// the metadata is machine detail — an errno, a provider id — and is not shown here.
+/// `text` with every instant written in its machine form — `2026-12-02T04:13:47.87Z` — read as the
+/// one wall clock every rendered instant goes through, in the session's zone: the same instant
+/// the prompt shows as `@05:13:47` (v0.7 §14.7; ADR-1245, ADR-1307). The error a script catches
+/// keeps its message and its target; this is how they read.
+fn wall_clocks(text: &str) -> String {
+    if !text.contains('T') {
+        return text.to_owned();
+    }
+    let zone = jiff::tz::TimeZone::system();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let start = rest
+            .find(|c: char| !c.is_whitespace())
+            .unwrap_or(rest.len());
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let word = &rest[..end];
+        // A word may carry punctuation around the instant: `(2026-…Z)`, `2026-…Z;`.
+        let lead = word.len() - word.trim_start_matches(['(', '[', '{', '`', '"']).len();
+        let core = word[lead..].trim_end_matches([')', ']', '}', '`', '"', ',', ';', ':', '.']);
+        let trail = &word[lead + core.len()..];
+        match core
+            .parse::<jiff::Timestamp>()
+            .ok()
+            .filter(|_| core.contains('T') && core.ends_with('Z'))
+        {
+            Some(instant) => {
+                out.push_str(&word[..lead]);
+                out.push_str(&ono_render::wall_clock(
+                    instant,
+                    &zone,
+                    ono_render::Clock::Full,
+                ));
+                out.push_str(trail);
+            }
+            None => out.push_str(word),
+        }
+        rest = &rest[end..];
+    }
+    out
+}
+
 fn details(error: &ErrorValue) -> Vec<String> {
     match error.metadata().get("details") {
         Some(ono_value::Value::List(items)) => items

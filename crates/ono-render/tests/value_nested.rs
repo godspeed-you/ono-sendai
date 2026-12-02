@@ -287,3 +287,24 @@ fn should_leave_a_byte_counted_field_as_the_number_a_reader_expects() {
     .into_value();
     assert_eq!(cell_text(&interface, 0), "65536");
 }
+
+#[test]
+fn should_read_an_instant_inside_a_map_or_a_list_as_the_one_wall_clock() {
+    // Dogfood DF-22 (v0.7 §14.7; ADR-1245): `inspect` showed its identity as `{pid: 1, started:
+    // 2026-11-29T07:56:43.25Z}` while `view tree` read the same instant `2026-11-29 08:56:43
+    // +01:00`. An instant inside a map or a list is read by the same formatter as anywhere else
+    // (ADR-1307).
+    let started: jiff::Timestamp = "2026-11-29T07:56:43.25Z".parse().unwrap();
+    let mut identity = ono_value::MapValue::new();
+    identity.insert("pid".into(), Value::Int(1));
+    identity.insert("started".into(), Value::Timestamp(started));
+    let map = Value::Map(Arc::new(identity));
+    assert_eq!(
+        renderer().cell(&map).text(),
+        "{pid: 1, started: 2026-11-29 07:56:43 +00:00}"
+    );
+    assert_eq!(
+        renderer().cell(&Value::list([map])).text(),
+        "[{pid: 1, started: 2026-11-29 07:56:43 +00:00}]"
+    );
+}

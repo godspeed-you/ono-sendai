@@ -373,3 +373,28 @@ fn should_report_an_error_every_value_raised_alike_once_with_its_count() {
         }
     }
 }
+
+#[test]
+fn should_read_an_instant_in_an_error_as_the_prompt_reads_it() {
+    // Dogfood DF-22 (v0.7 §14.7; ADR-1245): the prompt read `@05:13:47`, local, and the error of
+    // the same instant `nothing recorded 2026-12-02T04:13:47.87…Z`. An instant in an error's
+    // message or help is read in the session's zone by the one wall-clock formatter; the error
+    // value keeps its message (ADR-1307).
+    let home = ono_testkit::scratch();
+    let run = Shell::new()
+        .env("TZ", "Etc/GMT-2")
+        .env("HOME", home.path().display().to_string())
+        .env("NO_COLOR", "1")
+        .args([
+            "--no-config",
+            "-c",
+            "at 2020-01-01T00:00:00Z | count; get process | take 1",
+        ])
+        .run();
+    let stderr = run.stderr();
+    assert!(
+        stderr.contains("nothing recorded 2020-01-01 02:00:00 +02:00"),
+        "the instant reads as the wall clock in the session's zone: {stderr}"
+    );
+    assert!(!stderr.contains("2020-01-01T00:00:00Z"), "{stderr}");
+}

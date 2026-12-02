@@ -660,6 +660,24 @@ impl Renderer {
             Value::Error(error) => format!("{}: {}", error.code().name(), error.message()),
             Value::Path(path) => path.display().to_string(),
             Value::Record(record) => self.record_text(record),
+            // A list and a map read their items as a person reads each of them, so an instant
+            // inside one is the same wall clock it is everywhere else (v0.7 §14.7; ADR-1245,
+            // ADR-1307).
+            Value::Map(map) => format!(
+                "{{{}}}",
+                map.iter()
+                    .map(|(key, value)| format!("{key}: {}", self.text(value)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Value::List(items) => format!(
+                "[{}]",
+                items
+                    .iter()
+                    .map(|item| self.text(item))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             Value::Null => crate::NULL_TEXT.to_owned(),
             other => canonical_text(other).unwrap_or_else(|_| other.to_string()),
         }
