@@ -186,3 +186,75 @@ fn should_spell_its_own_prose_in_ascii_where_the_terminal_draws_no_unicode() {
         "a terminal that draws Unicode keeps the dash"
     );
 }
+
+/// A place with `count` landmarks, as `look` at the processes place of a busy host finds it.
+fn dense_view(count: usize) -> RecordValue {
+    let landmark_schema = schema(
+        "ono.spatial-landmark",
+        &[
+            ("name", FieldType::String),
+            ("reason", FieldType::String),
+            ("evidence", FieldType::String),
+        ],
+    );
+    let view_schema = schema(
+        "ono.place-view",
+        &[
+            ("label", FieldType::String),
+            ("hostname", FieldType::String),
+            ("landmarks", FieldType::list(FieldType::Any)),
+        ],
+    );
+    let landmarks = (0..count)
+        .map(|index| {
+            Value::Record(std::sync::Arc::new(
+                RecordValue::builder(
+                    landmark_schema.clone(),
+                    Provenance::local("test", SchemaId::new("ono.spatial-landmark", 1)),
+                )
+                .set("name", Value::string(&format!("kworker/{index}")))
+                .expect("name")
+                .set("reason", Value::string("recently_changed"))
+                .expect("reason")
+                .set("evidence", Value::string("started 3m ago"))
+                .expect("evidence")
+                .build(),
+            ))
+        })
+        .collect::<Vec<_>>();
+    RecordValue::builder(
+        view_schema,
+        Provenance::local("test", SchemaId::new("ono.place-view", 1)),
+    )
+    .set("label", Value::string("PROCESSES"))
+    .expect("label")
+    .set("hostname", Value::string("testbox"))
+    .expect("hostname")
+    .set("landmarks", Value::list(landmarks))
+    .expect("landmarks")
+    .build()
+}
+
+#[test]
+fn should_bound_a_dense_place_and_count_what_it_left_out() {
+    // Dogfood DF-26 (v0.7 §44.1): `look` at the processes place printed 149 lines, almost all
+    // landmarks of kernel threads. A section shows the first few and counts the rest; the value
+    // keeps every one (`look | to json`).
+    let lines = ono_spatial_render::place_view(&dense_view(140), 100);
+    assert!(
+        lines.len() < 30,
+        "a dense place is bounded: {} lines",
+        lines.len()
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("more landmarks not shown")),
+        "and says how many it left out: {lines:#?}"
+    );
+    let few = ono_spatial_render::place_view(&dense_view(3), 100);
+    assert!(
+        !few.iter().any(|line| line.contains("not shown")),
+        "a place with few landmarks shows them all: {few:#?}"
+    );
+}

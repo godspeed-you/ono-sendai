@@ -34,6 +34,11 @@ pub use view::{Action, Effect, Key, Keymap, MapView};
 /// How wide a label column is before the counts start.
 const LABEL_WIDTH: usize = 14;
 
+/// How many lines a section of the place view shows before it counts the rest (v0.7 §44.1): a
+/// busy host's processes place has a landmark per kernel thread, and every one of them is in the
+/// value.
+const SECTION_LINES: usize = 12;
+
 /// The lines a `PlaceView` reads as, at a terminal `width` columns wide (§23.1, §39.3).
 ///
 /// The width is honoured rather than assumed: §39.3 requires the rendering to remain usable at 80
@@ -124,16 +129,31 @@ pub fn place_view_cells_in(
     if !landmarks.is_empty() {
         lines.push(String::new());
         lines.push(" landmarks".to_owned());
-        for landmark in &landmarks {
+        for landmark in landmarks.iter().take(SECTION_LINES) {
             lines.push(fit(&landmark_line(landmark, dash), width));
+        }
+        if let Some(rest) = landmarks
+            .len()
+            .checked_sub(SECTION_LINES)
+            .filter(|rest| *rest > 0)
+        {
+            lines.push(fit(&format!("   {rest} more landmarks not shown"), width));
         }
     }
 
     if let Some(changed) = record(view, "changed") {
         lines.push(String::new());
         lines.push(" changed".to_owned());
-        for line in change_lines(&changed) {
-            lines.push(fit(&line, width));
+        let changes = change_lines(&changed);
+        for line in changes.iter().take(SECTION_LINES) {
+            lines.push(fit(line, width));
+        }
+        if let Some(rest) = changes
+            .len()
+            .checked_sub(SECTION_LINES)
+            .filter(|rest| *rest > 0)
+        {
+            lines.push(fit(&format!("   {rest} more changes not shown"), width));
         }
     }
 
