@@ -444,3 +444,43 @@ fn should_freeze_every_recorded_relative_row_in_the_v070_snapshot() {
         "a recorded relative row the snapshot leaves out is reported: {problems:?}"
     );
 }
+
+#[test]
+fn should_not_read_a_candidate_that_answers_nothing_as_a_faster_one() {
+    // A candidate that exits before it answers is quicker than any shell, and a relative gate
+    // that compared its times would hold it. Fewer values than the reference — at a pipe or at a
+    // terminal, where a session that never showed its prompt measured nothing — is no verdict.
+    let scratch = ono_testkit::scratch();
+    let home = scratch.path().join("home");
+    let silent = scratch.path().join("ono-silent");
+    std::fs::write(&silent, "#!/bin/sh\nexit 0\n").expect("the stand-in is written");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o755))
+            .expect("the stand-in is executable");
+    }
+    let runner = |binary: std::path::PathBuf| {
+        Runner::new(binary, "host", "0".repeat(40))
+            .iterations(2)
+            .build("debug")
+            .home(&home)
+    };
+    let reference = runner(ono_testkit::ono_binary());
+    let candidate = runner(silent);
+
+    let (before, after) = candidate.run_pair(&reference, &Benchmark::probe());
+    let verdict = relative::compare_pair(&before, &after, TOLERANCE);
+    assert!(
+        !matches!(verdict, Comparison::Held | Comparison::Regressed(_)),
+        "a candidate that printed nothing was adjudicated: {verdict:?}"
+    );
+
+    for (before, after) in candidate.run_terminal_pair(&reference) {
+        let verdict = relative::compare_pair(&before, &after, TOLERANCE);
+        assert!(
+            !matches!(verdict, Comparison::Held | Comparison::Regressed(_)),
+            "`{}`: a candidate that never answered at a terminal was adjudicated: {verdict:?}",
+            after.benchmark
+        );
+    }
+}

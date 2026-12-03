@@ -310,6 +310,15 @@ pub enum Comparison {
         /// What would have been reported as regressions on a machine at the baseline's load.
         regressions: Vec<Regression>,
     },
+    /// The result produced fewer values than the figure it is compared with — a candidate that
+    /// exited before it answered, or a terminal session that never showed its prompt. Its times
+    /// are the times of doing less, which is no verdict about doing the same (ADR-1386).
+    Incomplete {
+        /// How many values the figure compared with produced.
+        expected: f64,
+        /// How many the result produced.
+        measured: f64,
+    },
 }
 
 /// How far a run's load average may rise above its baseline's, per core the run had, before the

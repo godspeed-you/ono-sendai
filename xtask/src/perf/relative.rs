@@ -106,6 +106,16 @@ pub fn compare_pair(
     {
         return Comparison::Unmeasured;
     }
+    // A tenth fewer values is a different answer, not a faster one; a process count that moved by
+    // one between two samples is not.
+    if candidate.values < reference.values * 0.9
+        || candidate.values == 0.0 && reference.values > 0.0
+    {
+        return Comparison::Incomplete {
+            expected: reference.values,
+            measured: candidate.values,
+        };
+    }
     let mut regressions = Vec::new();
     for metric in GATED {
         let (Some(before), Some(after)) = (reference.metric(metric), candidate.metric(metric))
@@ -405,14 +415,20 @@ impl Runner {
         samples: &[TerminalSample],
         (load_average, cores): (Option<f64>, Option<u32>),
     ) -> Measurement {
+        // A start that never showed `ready` measured nothing, and is left out rather than read
+        // as a start of no length; its absence is what `values` reports.
+        let started: Vec<&TerminalSample> = samples
+            .iter()
+            .filter(|sample| sample.start_first > 0.0)
+            .collect();
         let (temperature, firsts, completes, rss, values): (_, Vec<f64>, Vec<f64>, _, f64) =
             match id {
                 "shell.rich_start" => (
                     Temperature::Cold,
-                    samples.iter().map(|sample| sample.start_first).collect(),
-                    samples.iter().map(|sample| sample.start_complete).collect(),
-                    samples.iter().filter_map(|sample| sample.start_rss).max(),
-                    1.0,
+                    started.iter().map(|sample| sample.start_first).collect(),
+                    started.iter().map(|sample| sample.start_complete).collect(),
+                    started.iter().filter_map(|sample| sample.start_rss).max(),
+                    started.len() as f64 / samples.len().max(1) as f64,
                 ),
                 "editor.echo" => {
                     let echoes: Vec<f64> = samples
