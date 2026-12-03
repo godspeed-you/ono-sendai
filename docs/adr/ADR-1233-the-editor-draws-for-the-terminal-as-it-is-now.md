@@ -1,6 +1,6 @@
 # ADR-1233: The line editor draws for the terminal as it is now
 
-- Status: accepted
+- Status: accepted — amended by ADR-1290 (decision 2: a resize redraws a frame of more than one row)
 - Date: 2026-12-01
 - Spec refs: v0.7 §9.6, §10.5, §12.6, §45.4
 - Issues: #232 (review finding T-REV S8)

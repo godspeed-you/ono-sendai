@@ -5,7 +5,8 @@
 # and the exit statuses and stderr of a failure, a missing file and a missing command write the
 # bytes `ono` 0.6.6 wrote for them, byte for byte, whatever the terminal around them is capable of:
 # a 256-colour TERM with a truecolor COLORTERM, a dumb TERM, NO_COLOR, no TERM at all, and a
-# narrow COLUMNS. The expected bytes in /opt/ono-fixtures/scripts-v066/expected were written by
+# narrow COLUMNS — and the same with a capable and a dumb pseudo-terminal as the controlling
+# terminal around the redirected scenarios. A table a script's output keeps is among them. The expected bytes in /opt/ono-fixtures/scripts-v066/expected were written by
 # the 0.6.6 build, before the tranche; the only bytes a tranche ADR moved are the two error
 # reports, which read `ono: error:` and label the target and the help since ADR-1236 (§26.2).
 case: scripts, redirects, pipes and external programs write what 0.6.6 wrote, under every terminal
@@ -28,6 +29,21 @@ run: |
   check no-colour TERM=xterm-256color NO_COLOR=1
   check no-term -u TERM
   check narrow TERM=xterm-256color COLUMNS=40
+  # The same scenarios with a real terminal around them (FINAL-TST S4): run.sh under script(1), so
+  # ono's controlling terminal and standard input are a capable or a dumb pseudo-terminal while
+  # each scenario's output is redirected as a script's is.
+  at_a_terminal() {
+    local label="$1"; shift
+    rm -rf "/tmp/558-$label"
+    script -qec "env $* $fixtures/run.sh /tmp/558-$label" /dev/null > /dev/null 2>&1
+    if diff -r "$fixtures/expected" "/tmp/558-$label" > "/tmp/558-$label.diff"; then
+      echo "PROVED $label: every scenario wrote 0.6.6's bytes"
+    else
+      echo "FAILED $label"; head -20 "/tmp/558-$label.diff"
+    fi
+  }
+  at_a_terminal tty-capable TERM=xterm-256color COLORTERM=truecolor
+  at_a_terminal tty-dumb TERM=dumb
   # The external program's escape sequences are its own bytes, passed through unchanged (§2
   # invariant 10), and nothing of ono's own drawing surrounds them.
   cmp -s /tmp/558-capable/raw.out "$fixtures/expected/raw.out" && grep -q $'\e\[31mred' /tmp/558-capable/raw.out \
@@ -39,5 +55,7 @@ stdout-contains: PROVED dumb: every scenario
 stdout-contains: PROVED no-colour: every scenario
 stdout-contains: PROVED no-term: every scenario
 stdout-contains: PROVED narrow: every scenario
+stdout-contains: PROVED tty-capable: every scenario
+stdout-contains: PROVED tty-dumb: every scenario
 stdout-contains: PROVED external-bytes-untouched
 stdout-not-contains: FAILED

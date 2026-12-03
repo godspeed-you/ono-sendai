@@ -1,6 +1,6 @@
 # ADR-0935: Every runnable command example is held to its declared output
 
-- Status: accepted
+- Status: accepted — amended by ADR-1126 (decision 2: the scratch shell inherits only `PATH`)
 - Date: 2026-10-07
 - Spec refs: spec §9.1, §10.5, §11.3, §15.2, §27, §35.3, §36.5, §50; v0.5 §10.2; ADR-0012,
   ADR-0331, ADR-0571, ADR-0778, ADR-0813, ADR-0930

@@ -195,3 +195,33 @@ pub fn check_readme_examples(root: &Path) -> Vec<Problem> {
     let readme = std::fs::read_to_string(root.join("README.md")).unwrap_or_default();
     check_examples_in(&readme, "README.md")
 }
+
+/// Where the user guides live.
+pub const GUIDES: &str = "docs/guides";
+
+/// Every guide's ```ono examples must parse (spec §36.5). Running them is case
+/// `559-v07-documentation-examples`, which reads the same fences in the container.
+#[must_use]
+pub fn check_guide_examples(root: &Path) -> Vec<Problem> {
+    let Ok(entries) = std::fs::read_dir(root.join(GUIDES)) else {
+        return Vec::new();
+    };
+    let mut guides: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
+        .collect();
+    guides.sort();
+    guides
+        .iter()
+        .flat_map(|path| {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let location = path
+                .strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .into_owned();
+            check_examples_in(&text, &location)
+        })
+        .collect()
+}

@@ -2011,7 +2011,11 @@ fn spellings(script: &str) -> Vec<(String, String)> {
         .split(['\n', ';'])
         .filter_map(|statement| {
             let mut words = statement.split_whitespace();
-            let verb = words.next()?.to_owned();
+            // `@-2 | count` starts at a result reference, a source rather than a verb (v0.2 §20.2).
+            let verb = words
+                .next()
+                .filter(|word| !word.starts_with('@'))?
+                .to_owned();
             let target = words
                 .next()
                 .filter(|word| !word.starts_with('-') && !word.starts_with('$'))

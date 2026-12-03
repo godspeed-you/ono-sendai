@@ -1,6 +1,6 @@
 # ADR-1170: A setting nothing reads yet says it is reserved
 
-- Status: accepted
+- Status: accepted — superseded by ADR-1186 (in part: decision 3 for `render.progress` and `render.reduced_motion`, which are no longer reserved)
 - Date: 2026-11-30
 - Spec refs: v0.7 §9.4, §13, §18.3, §28.1, §28.2, §29.3
 - Issues: #228

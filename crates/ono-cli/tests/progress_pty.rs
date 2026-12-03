@@ -371,11 +371,18 @@ fn should_never_draw_a_background_jobs_progress_over_the_line_being_edited() {
     // background job's operation reports into nothing; the prompt and what is typed stay as they
     // were (ADR-1248).
     let home = build_disk_home("progress-pty");
+    // The program leaves a mark when it is done, so the test knows the background apply really ran
+    // across the edit rather than failing at once and drawing nothing for that reason (FINAL-TST
+    // S14).
+    let mark_file = home.path().join("background-apply-done");
     let planned = ono_with(
         home.path(),
         "ONO_CHANGE_ALLOW_OPAQUE_ACTIONS",
         "true",
-        "plan --opaque /bin/sh -c 'sleep 2' | to json",
+        &format!(
+            "plan --opaque /bin/sh -c 'sleep 2; : > {}' | to json",
+            mark_file.display()
+        ),
     );
     planned.assert_success();
     let id = plan_id(&planned);
@@ -400,12 +407,24 @@ fn should_never_draw_a_background_jobs_progress_over_the_line_being_edited() {
         read_session(&mut session, &mut seen, |seen| seen[mark..].contains("> ")),
         "the prompt comes back while the job runs: {seen:?}"
     );
+    assert!(
+        !mark_file.exists(),
+        "the background apply is still running when the line is edited"
+    );
     session
         .write_all(b"echo typed-at-the-prompt")
         .expect("input");
     // The job's program sleeps two seconds; three are read while the line is being edited.
     let until = Instant::now() + Duration::from_secs(3);
     read_session(&mut session, &mut seen, |_| Instant::now() >= until);
+    let finished = Instant::now() + ono_testkit::under_load(Duration::from_secs(10));
+    while !mark_file.exists() && Instant::now() < finished {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        mark_file.exists(),
+        "the background apply ran its program while the line was edited: {seen:?}"
+    );
     session.write_all(b"\r").expect("input");
     assert!(
         read_session(&mut session, &mut seen, |seen| seen[mark..]

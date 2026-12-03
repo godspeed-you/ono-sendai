@@ -188,12 +188,6 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [dogfood-fix-v070 | 2026-12-02] the defects the v0.7 dogfooding session found
-  (`docs/dogfood/v0.7-2026-12-02.md`, DF-1 … DF-27) — branch `implementation-v070-dogfood`; files:
-  `crates/ono-render`, `crates/ono-cli`, `crates/ono-spatial-render`, `crates/ono-parser`,
-  `crates/ono-command` (bind), `crates/ono-editor` (modes after a child), acceptance cases 520–523,
-  555, ADR-1291 … ADR-1310.
-
 - [t4-proof-v070 | 2026-12-02] v0.7 issue #239 (the release proof: the verification of the tranche
   against `docs/ACCEPTANCE.md` §4.13) — branch `implementation-v070-proof`. Everything else of the
   tranche — #225–#238 and the review remediation of the interaction (#231–#233) and rich (#230,

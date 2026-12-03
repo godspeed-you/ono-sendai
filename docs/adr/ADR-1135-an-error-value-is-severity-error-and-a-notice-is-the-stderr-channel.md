@@ -1,6 +1,6 @@
 # ADR-1135: An error value is severity `error`; a notice is the stderr channel; no second taxonomy
 
-- Status: accepted
+- Status: accepted — amended by ADR-1312 (the reporter, not the `Notice` node, is where a warning is told from a notice)
 - Date: 2026-11-30
 - Spec refs: v0.7 §7.8, §26.1, §26.2, §26.5; v0.2 §16.1; ADR-0006
 - Issues: #225 (Phase A decision D8, collision C14); implemented by #234, #227

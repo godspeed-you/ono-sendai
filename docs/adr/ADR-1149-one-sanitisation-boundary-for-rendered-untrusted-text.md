@@ -1,6 +1,6 @@
 # ADR-1149: One sanitisation boundary for every rendered untrusted value
 
-- Status: accepted
+- Status: accepted — amended by ADR-1169 (decision 2: when a joiner shows, and how long a flag's tags may run)
 - Date: 2026-11-30
 - Spec refs: v0.7 §2 (invariants 9, 20), §32.1, §32.2, §32.3, §33.6, §47 (Security row);
   v0.2 §49; v0.4.1 §6

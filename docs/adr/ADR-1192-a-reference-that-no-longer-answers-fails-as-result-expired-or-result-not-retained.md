@@ -1,6 +1,6 @@
 # ADR-1192: A reference that no longer answers fails as `result.expired` or `result.not_retained`
 
-- Status: accepted
+- Status: accepted — amended by ADR-1199 (decision 6: an item of an expired current result fails as `result.expired`)
 - Date: 2026-11-30
 - Spec refs: v0.7 §17.3, §17.5, §45.7, §46.5; v0.4.1 §24.3; v0.2 §6.4, §20.2
 - Issues: #233

@@ -991,6 +991,7 @@ fn spec_check() -> ExitCode {
         narrative::check(&root)
             .into_iter()
             .chain(narrative::check_readme_examples(&root))
+            .chain(narrative::check_guide_examples(&root))
             .chain(verification::check_sequence())
             .chain(check_release_verification_documents(&root))
             .chain(reference::check_migration_guide(&root))

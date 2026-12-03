@@ -68,6 +68,7 @@ fn inner_environment(home: &Path) -> Vec<(String, String)> {
 #[derive(Debug)]
 struct Reported {
     term: String,
+    colorterm: String,
     width: u64,
     height: u64,
     color: String,
@@ -127,6 +128,20 @@ fn reported(terminal: &mut Terminal, marker: &str) -> Reported {
     let term = line_starting(terminal, &format!("{marker}-term="))
         .and_then(|line| line.split_once('=').map(|(_, term)| term.trim().to_owned()))
         .expect("the TERM line");
+    // `COLORTERM` is the other fact the record reads (§20.1): tmux 3.6 sets it in its panes, so
+    // the depth a pane declares is not in its TERM alone. Asked of a child, which sees ono's own
+    // environment, because `$env.COLORTERM` is an error where the variable is unset.
+    run(
+        terminal,
+        &format!("/bin/sh -c 'echo {marker}-colorterm=[$COLORTERM]'"),
+        &format!("{marker}-colorterm=["),
+    );
+    let colorterm = line_starting(terminal, &format!("{marker}-colorterm=["))
+        .and_then(|line| {
+            let (_, rest) = line.split_once("=[")?;
+            rest.trim_end().strip_suffix(']').map(str::to_owned)
+        })
+        .expect("the COLORTERM line");
     run(
         terminal,
         "inspect presentation | select width height color dumb styling | to json",
@@ -142,6 +157,7 @@ fn reported(terminal: &mut Terminal, marker: &str) -> Reported {
     let record = &record[0];
     Reported {
         term,
+        colorterm,
         width: record["width"].as_u64().unwrap_or_default(),
         height: record["height"].as_u64().unwrap_or_default(),
         color: record["color"].as_str().unwrap_or_default().to_owned(),
@@ -150,10 +166,13 @@ fn reported(terminal: &mut Terminal, marker: &str) -> Reported {
     }
 }
 
-/// The colour depth a `TERM` declares, by what it says rather than by whose it is (v0.7 §4.10,
-/// §20.1): a 256-colour terminal says so in its name; any other that is not dumb gets sixteen.
-fn declared_depth(term: &str) -> &'static str {
-    if term.contains("256color") {
+/// The colour depth a terminal declares, by what it says rather than by whose it is (v0.7 §4.10,
+/// §20.1, ADR-1165): `COLORTERM=truecolor` or `24bit`, or a `-direct` TERM, declares direct
+/// colour; a 256-colour terminal says so in its name; any other that is not dumb gets sixteen.
+fn declared_depth(term: &str, colorterm: &str) -> &'static str {
+    if matches!(colorterm, "truecolor" | "24bit") || term.ends_with("-direct") {
+        "truecolor"
+    } else if term.contains("256color") {
         "ansi256"
     } else {
         "ansi16"
@@ -190,9 +209,10 @@ fn scenario(
     );
     assert_eq!(
         facts.color,
-        declared_depth(&facts.term),
-        "{label}: the colour depth is what TERM={} declares: {facts:?}",
-        facts.term
+        declared_depth(&facts.term, &facts.colorterm),
+        "{label}: the colour depth is what TERM={} and COLORTERM={:?} declare: {facts:?}",
+        facts.term,
+        facts.colorterm
     );
 
     // The same multiplexer, a terminal that declares itself dumb: plain (§4.8, §46.3).
@@ -743,8 +763,10 @@ fn should_keep_each_keystroke_out_of_tmux_history_when_the_prompt_is_on_the_firs
 
 /// A copy of `sleep` under a name nothing else on the host answers to, so a selector naming it
 /// names exactly the places this test made; killed when dropped.
+#[cfg(feature = "spatial")]
 struct Namesakes(Vec<std::process::Child>);
 
+#[cfg(feature = "spatial")]
 impl Namesakes {
     fn spawn(directory: &Path, name: &str, count: usize) -> Self {
         let sleep = tool("sleep").expect("`sleep` is on every Linux");
@@ -762,6 +784,7 @@ impl Namesakes {
     }
 }
 
+#[cfg(feature = "spatial")]
 impl Drop for Namesakes {
     fn drop(&mut self) {
         for child in &mut self.0 {
@@ -771,6 +794,7 @@ impl Drop for Namesakes {
     }
 }
 
+#[cfg(feature = "spatial")]
 #[test]
 fn should_keep_each_picker_redraw_out_of_tmux_history_when_the_picker_opens_on_the_first_row() {
     // v0.7 §10.4, ADR-1281: a region drawn over its own previous frame never erases from the

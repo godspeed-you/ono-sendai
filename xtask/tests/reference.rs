@@ -576,6 +576,22 @@ fn should_report_a_migration_guide_that_prints_a_command_nobody_answers_to() {
 }
 
 #[test]
+fn should_read_a_result_reference_at_the_head_of_a_statement_as_no_command_spelling() {
+    // v0.2 §20.2: `@-2` at the head of a pipeline is a source, the previous results, not a verb.
+    // v0.7 §17 prints an expired reference this way, and the guide must be able to show it.
+    let repo = ono_testkit::scratch();
+    repo.write(
+        "docs/MIGRATION.md",
+        "# Migrating\n\n```sh\nono -c 'get process 1; get process 2; @-2 | count'\n```\n",
+    );
+    let problems = xtask::reference::check_migration_guide(repo.path());
+    assert!(
+        problems.is_empty(),
+        "a result reference names no command, got {problems:?}"
+    );
+}
+
+#[test]
 fn should_report_a_migration_guide_that_grants_a_capability_the_registry_retired() {
     // §9.5: grants name exact capability ids. A guide printing a retired one teaches an operator
     // a command that fails after they have already turned anonymous access off.

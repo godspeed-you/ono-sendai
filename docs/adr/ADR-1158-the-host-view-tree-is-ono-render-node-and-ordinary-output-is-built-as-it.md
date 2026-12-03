@@ -1,6 +1,6 @@
 # ADR-1158: The host view tree is `ono_render::Node`, and ordinary output is built as it
 
-- Status: accepted
+- Status: accepted — amended by ADR-1312 (the host-only `Notice` form has no producer in v0.7; notes are the reporter's)
 - Date: 2026-11-30
 - Spec refs: v0.7 §3.3, §5.1, §7.1–§7.10, §8.1, §8.3, §33.1, §48.3; v0.2 §13.2, §13.6, §22.4, §31.27
 - Issues: #227

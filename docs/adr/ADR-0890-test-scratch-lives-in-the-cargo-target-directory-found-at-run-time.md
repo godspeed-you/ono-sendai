@@ -1,6 +1,6 @@
 # ADR-0890: Test scratch lives in the cargo target directory, found at run time
 
-- Status: accepted
+- Status: accepted — amended by ADR-0895 (how the target directory is found; scratching in cargo's target tmp stands)
 - Date: 2026-09-24
 - Spec refs: v0.6 §15 (file recovery provider), Appendix B.7 (volatile filesystems); v0.4.1 §38.1
 - Issues: #143

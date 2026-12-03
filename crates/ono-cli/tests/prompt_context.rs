@@ -24,6 +24,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 /// The environment of a terminal without colour, and of one with it.
 const WITHOUT_COLOUR: &[(&str, &str)] = &[("NO_COLOR", "1")];
+#[cfg(any(feature = "remote", feature = "spatial"))]
 const WITH_COLOUR: &[(&str, &str)] = &[];
 
 /// The prompt row as it stands: the row the cursor is on.
@@ -48,6 +49,7 @@ fn run(terminal: &mut Terminal, line: &str, prompt: &str) {
     terminal.settle(Duration::from_millis(150));
 }
 
+#[cfg(feature = "remote")]
 fn tell_remote_from_local(environment: &[(&str, &str)]) {
     let home = scratch();
     let mut terminal = Terminal::start(home.path(), 30, 100, &[], environment);
@@ -83,16 +85,19 @@ fn tell_remote_from_local(environment: &[(&str, &str)]) {
     terminal.leave();
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_tell_a_remote_link_from_local_without_colour() {
     tell_remote_from_local(WITHOUT_COLOUR);
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_tell_a_remote_link_from_local_with_colour() {
     tell_remote_from_local(WITH_COLOUR);
 }
 
+#[cfg(feature = "temporal")]
 fn past_marker(environment: &[(&str, &str)]) {
     let home = scratch();
     // A recording session, so it has a past to stand in (v0.5 §10.7).
@@ -142,11 +147,13 @@ fn past_marker(environment: &[(&str, &str)]) {
     terminal.leave();
 }
 
+#[cfg(feature = "temporal")]
 #[test]
 fn should_keep_past_uncertain_distinct_from_past() {
     past_marker(WITHOUT_COLOUR);
 }
 
+#[cfg(feature = "temporal")]
 #[test]
 fn should_keep_past_uncertain_distinct_from_past_with_colour() {
     past_marker(WITH_COLOUR);
@@ -231,6 +238,7 @@ fn should_show_no_plan_marker_v06_does_not_define() {
     terminal.leave();
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_inspect_context_independently_of_the_prompt() {
     // v0.7 §3.8: "If a structured `context` inspection command exists, that command returns the
@@ -277,6 +285,7 @@ fn should_inspect_context_independently_of_the_prompt() {
 
 /// A session standing on a linked host, in a deep directory inside a checkout, in the past and
 /// holding a job — every segment of the prompt asking for room at once.
+#[cfg(feature = "remote")]
 fn crowded(columns: u16, environment: &[(&str, &str)]) -> String {
     let home = scratch();
     home.write(".git/HEAD", "ref: refs/heads/a-rather-long-branch-name\n");
@@ -302,6 +311,7 @@ fn crowded(columns: u16, environment: &[(&str, &str)]) -> String {
     row
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_keep_the_link_identity_at_every_width() {
     // v0.7 §10.3 and invariant 13: under width pressure decoration goes first, and a non-local
@@ -451,6 +461,7 @@ fn should_commit_a_wrapped_multiline_command_intact() {
     terminal.leave();
 }
 
+#[cfg(feature = "spatial")]
 fn spatial_place(environment: &[(&str, &str)]) {
     // v0.7 §24.1, v0.4 §21.1–§21.2: the current place stands beside the link in the prompt's own
     // words, as `<host>/<place-kind>`, with and without colour — and leaving it takes it away.
@@ -474,17 +485,20 @@ fn spatial_place(environment: &[(&str, &str)]) {
     terminal.leave();
 }
 
+#[cfg(feature = "spatial")]
 #[test]
 fn should_show_the_spatial_place_without_colour() {
     spatial_place(WITHOUT_COLOUR);
 }
 
+#[cfg(feature = "spatial")]
 #[test]
 fn should_show_the_spatial_place_with_colour() {
     spatial_place(WITH_COLOUR);
 }
 
 /// Every descendant of `pid`, as `/proc` lists children.
+#[cfg(feature = "remote")]
 fn descendants(pid: u32) -> Vec<u32> {
     let mut found = Vec::new();
     let mut queue = vec![pid];
@@ -507,6 +521,7 @@ fn descendants(pid: u32) -> Vec<u32> {
     found
 }
 
+#[cfg(feature = "remote")]
 fn tell_a_dead_link_from_a_live_one(environment: &[(&str, &str)]) {
     // v0.7 §11.2 (MUST): "degraded link state … MUST receive stronger presentation", in the
     // vocabulary of the specification that owns it — v0.4 §35.2's link states, `connected` and
@@ -552,16 +567,19 @@ fn tell_a_dead_link_from_a_live_one(environment: &[(&str, &str)]) {
     terminal.leave();
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_tell_a_dead_link_from_a_live_one_without_colour() {
     tell_a_dead_link_from_a_live_one(WITHOUT_COLOUR);
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_tell_a_dead_link_from_a_live_one_with_colour() {
     tell_a_dead_link_from_a_live_one(WITH_COLOUR);
 }
 
+#[cfg(feature = "spatial")]
 #[test]
 fn should_project_the_place_and_no_trail_however_deep_the_walk() {
     // v0.7 §24.1, §24.3, §10.3 (T-REV N3): the prompt projects the place the session stands in,

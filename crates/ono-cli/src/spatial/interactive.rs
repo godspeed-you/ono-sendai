@@ -133,7 +133,9 @@ struct Ui<'a> {
 fn opening_frame(place: &str, columns: usize, rows: usize) -> Vec<String> {
     let width = columns.max(1);
     let mut frame = Vec::with_capacity(rows);
-    frame.push(truncated(place, width));
+    // A place is named after what it holds — a process after its executable — so its path is value
+    // text and passes the boundary like any other (v0.7 §32.1).
+    frame.push(truncated(&ono_render::sanitise(place), width));
     frame.push(String::new());
     frame.push(truncated(
         "projecting this place — no detail is drawn yet",

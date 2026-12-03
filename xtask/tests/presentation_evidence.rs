@@ -1001,6 +1001,87 @@ fn should_report_a_ticked_v07_box_whose_command_xtask_does_not_dispatch() {
     );
 }
 
+#[test]
+fn should_resolve_a_shorthand_proof_against_the_file_named_before_it() {
+    // §4.13's intro: a renamed, deleted or ignored proof turns the referee red. The checklists
+    // write `file.rs::a`, `::b` for a second test of one file, so `::b` is held to that file too.
+    let tree = mutated(
+        "should_hold_the_scratch_checklist`.",
+        "should_hold_the_scratch_checklist`, `::should_hold_its_shorthand_too`.",
+    );
+    tree.write(
+        "xtask/tests/presentation_evidence.rs",
+        "#[test]\nfn should_hold_the_scratch_checklist() {}\n\
+         #[test]\nfn should_hold_its_shorthand_too() {}\n",
+    );
+    assert_clean(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "a shorthand naming an item the file declares",
+    );
+}
+
+#[test]
+fn should_report_a_ticked_v07_box_whose_shorthand_proof_nobody_wrote() {
+    let tree = mutated(
+        "should_hold_the_scratch_checklist`.",
+        "should_hold_the_scratch_checklist`, `::should_hold_a_shorthand_nobody_wrote`.",
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "xtask/tests/presentation_evidence.rs::should_hold_a_shorthand_nobody_wrote",
+    );
+}
+
+#[test]
+fn should_report_a_ticked_v07_box_whose_shorthand_proof_is_ignored() {
+    let tree = mutated(
+        "should_hold_the_scratch_checklist`.",
+        "should_hold_the_scratch_checklist`, `::should_hold_its_shorthand_too`.",
+    );
+    tree.write(
+        "xtask/tests/presentation_evidence.rs",
+        "#[test]\nfn should_hold_the_scratch_checklist() {}\n\
+         #[test]\n#[ignore = \"later\"]\nfn should_hold_its_shorthand_too() {}\n",
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "`#[ignore]`d",
+    );
+}
+
+#[test]
+fn should_report_a_ticked_v07_box_whose_shorthand_names_no_file_before_it() {
+    let tree = mutated(
+        "`xtask/tests/presentation_evidence.rs::should_hold_the_scratch_checklist`.",
+        "`::should_hold_the_scratch_checklist`.",
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(tree.path(), &passage(&tree))),
+        "no file is named before it",
+    );
+}
+
+#[test]
+fn should_report_a_shorthand_proof_of_the_real_v07_checklist_renamed_away() {
+    // The mutated copy of the real checklist: the first shorthand §4.13 writes, renamed.
+    let real = tranche();
+    let at = real
+        .find("`::should_")
+        .expect("§4.13 writes at least one `::name` shorthand");
+    let name: String = real[at + 3..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    let mutant = rewritten(
+        &format!("`::{name}`"),
+        "`::should_be_a_test_nobody_ever_wrote`",
+    );
+    assert_reports(
+        &report(&check_ticked_proofs(&repo(), &mutant)),
+        "should_be_a_test_nobody_ever_wrote",
+    );
+}
+
 // --- the shape of the subsection -----------------------------------------------------------------
 
 #[test]
@@ -1446,6 +1527,114 @@ fn should_report_a_phase_a_decision_out_of_form() {
     )
     .expect("the scratch copy is writable");
     assert_reports(&check_decisions(tree.path()), "`amended by ADR-1128`");
+}
+
+/// A header field of a decision record — `- Amends:`, `- Status:` — with the lines that continue
+/// it, or `None` where the record has no such field.
+fn header_field(record: &str, prefix: &str) -> Option<String> {
+    let mut lines = record.lines().skip_while(|line| !line.starts_with(prefix));
+    let first = lines.next()?;
+    let mut field = first.to_owned();
+    for line in lines.take_while(|line| line.starts_with("  ") && !line.trim().is_empty()) {
+        field.push(' ');
+        field.push_str(line.trim());
+    }
+    Some(field)
+}
+
+/// Every record that says it amends or supersedes another, held to AGENTS.md §8: the earlier
+/// record's own status line names the later one, so a reader who lands on it learns it no longer
+/// stands as written.
+fn check_amended_status(root: &Path) -> String {
+    let mut records: Vec<(String, String)> = std::fs::read_dir(root.join("docs/adr"))
+        .expect("docs/adr is readable")
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(entry.path()).ok()?;
+            name.starts_with("ADR-").then_some((name, text))
+        })
+        .collect();
+    records.sort();
+    let status_of = |earlier: &str| {
+        records
+            .iter()
+            .find(|(name, _)| name.starts_with(&format!("{earlier}-")))
+            .map(|(_, text)| header_field(text, "- Status:").unwrap_or_default())
+    };
+    let mut problems = Vec::new();
+    for (name, text) in &records {
+        let number = &name[..8];
+        for (prefix, word) in [("- Amends:", "amended"), ("- Supersedes:", "superseded")] {
+            let Some(field) = header_field(text, prefix) else {
+                continue;
+            };
+            for (at, _) in field.match_indices("ADR-") {
+                let earlier = field.get(at..at + 8).unwrap_or_default();
+                if earlier == number {
+                    continue;
+                }
+                let Some(status) = status_of(earlier) else {
+                    problems.push(format!(
+                        "  docs/adr/{name} — {prefix} {earlier}, which is not in docs/adr"
+                    ));
+                    continue;
+                };
+                // An amendment recorded as "superseded … (in part: …)" says the same thing.
+                let says = status.to_lowercase();
+                if !(status.contains(number)
+                    && (says.contains(word) || says.contains("superseded")))
+                {
+                    problems.push(format!(
+                        "  docs/adr/{name} — {word} {earlier}, whose status line does not say it \
+                         is {word} by {number} (AGENTS.md §8): {status}"
+                    ));
+                }
+            }
+        }
+    }
+    problems.join("\n")
+}
+
+#[test]
+fn should_name_the_amending_record_in_the_status_line_of_every_amended_one() {
+    assert_clean(
+        &check_amended_status(&repo()),
+        "a record that amends or supersedes another is not named in that record's status line",
+    );
+}
+
+#[test]
+fn should_report_an_amended_record_whose_status_line_forgets_it() {
+    let tree = scratch();
+    let root = repo();
+    for name in ["ADR-0558-", "ADR-1128-"] {
+        let entry = std::fs::read_dir(root.join("docs/adr"))
+            .expect("docs/adr is readable")
+            .flatten()
+            .find(|entry| entry.file_name().to_string_lossy().starts_with(name))
+            .expect("the record exists");
+        tree.write(
+            format!("docs/adr/{}", entry.file_name().to_string_lossy()),
+            std::fs::read_to_string(entry.path()).expect("readable"),
+        );
+    }
+    assert_clean(
+        &check_amended_status(tree.path()),
+        "ADR-0558 names its amendment",
+    );
+    let amended = std::fs::read_dir(tree.path().join("docs/adr"))
+        .expect("scratch docs/adr")
+        .flatten()
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("ADR-0558-"))
+        .expect("the scratch copy of ADR-0558");
+    let record = std::fs::read_to_string(amended.path()).expect("readable");
+    std::fs::write(
+        amended.path(),
+        record.replacen("amended by ADR-1128", "amended later", 1),
+    )
+    .expect("the scratch copy is writable");
+    assert_reports(&check_amended_status(tree.path()), "ADR-0558");
 }
 
 // --- progress ------------------------------------------------------------------------------------

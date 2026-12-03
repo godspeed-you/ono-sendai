@@ -3762,7 +3762,7 @@ Conventions this subsection relies on:
       names every open box of this subsection by its title, so `spec-check`'s release-notes rule
       passes while the tranche is built (ADR-1138, #225) — `xtask/tests/scan.rs`,
       `cargo run -p xtask -- spec-check`.
-- [x] **No second presentation registry.** No hand-maintained table maps schema ids to renderers,
+- [ ] **No second presentation registry.** No hand-maintained table maps schema ids to renderers,
       labels or tokens outside the schema contract: the schema-id switch of
       `crates/ono-cli/src/sink.rs` and `ono_provider_api::label::declared_label` are gone or read
       their answer from `docs/contracts/schemas/` (ADR-1131, §5.4, #226) —
@@ -3770,7 +3770,8 @@ Conventions this subsection relies on:
 - [x] **Presentation metadata that names a missing field fails the gate.** A schema fixture whose
       `default_view` or presentation key names a field the schema does not declare is refused by
       `spec-check` with the schema and the field named (§6.3, #226) —
-      `xtask/tests/contracts.rs::should_refuse_presentation_metadata_naming_a_missing_field`.
+      `xtask/tests/contracts.rs::should_refuse_presentation_metadata_naming_a_missing_field`,
+      `::should_refuse_a_default_view_column_naming_a_missing_field`.
 - [x] **No synonym, no second mode, no second tree.** No type, module or setting named
       `SessionEntry`, `ResultReference`, `CompletionCandidate`, `ContextSummary`, `RenderModel`,
       `ConsoleMode`, `Live<…>`, `Observable<…>`, `console.*` or `--console` exists in `crates/`,
@@ -3787,7 +3788,7 @@ Conventions this subsection relies on:
       tier — user projection, command hint, schema metadata, shape fallback — wins over every tier
       below it (§5.5, §5.7, #226) — `crates/ono-render/tests/descriptor.rs::should_compile_the_same_descriptor_from_the_same_inputs`,
       `crates/ono-render/tests/descriptor.rs::should_let_each_precedence_tier_win_over_the_tiers_below_it`.
-- [x] **The descriptor answers presentation questions only.** It carries identity fields, summary
+- [ ] **The descriptor answers presentation questions only.** It carries identity fields, summary
       fields, field order, importance, width and truncation policy, unit style and a density hint,
       and no domain verdict; its identity hints never replace `ObjectRef`, `ValueRef` or spatial
       identity, and a serialised descriptor, if one exists, is versioned (§6.1, §6.2, §6.4, §6.7,
@@ -3796,7 +3797,7 @@ Conventions this subsection relies on:
       fields; a result count or type label appears apart from the columns and never as one (§6.6,
       #226) — `crates/ono-cli/tests/presentation.rs::should_render_only_the_selected_fields_after_select`,
       case `514-select-wins-over-the-default-view`.
-- [x] **Annotations survive every view family.** A fixture carrying risk, proposed and historical
+- [ ] **Annotations survive every view family.** A fixture carrying risk, proposed and historical
       state keeps each annotation under the table, record and list families (§5.5, §6.5, #226) —
       `crates/ono-render/tests/descriptor.rs::should_keep_risk_proposed_and_historical_annotations_in_every_family`,
       case `515-annotations-survive-every-view-family`.
@@ -3830,7 +3831,7 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/presentation.rs::should_tell_a_display_preview_from_take`,
       `crates/ono-cli/tests/presentation.rs::should_keep_every_value_in_a_rendering_the_pipeline_carries`,
       case `518-preview-is-not-take`.
-- [x] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
+- [ ] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
       `false`; a semantic unknown has one documented marker; every renderer and lens uses the two
       — the plain and the rich renderer, a package's lens (§14.3, ADR-1160, #227, #239) —
       `crates/ono-render/tests/plain_golden.rs::should_spell_null_and_unknown_one_way_each`,
@@ -3856,7 +3857,7 @@ Conventions this subsection relies on:
 
 #### 4.13.3 Terminal capabilities, controls and configuration (§4, §9.4–§9.6, §20, §28, §39.1, §43.4; #228)
 
-- [x] **One terminal capability record, built once per session.** `TerminalCapabilities` in
+- [ ] **One terminal capability record, built once per session.** `TerminalCapabilities` in
       `ono-render` holds colour depth, Unicode level, cursor addressing, region clearing, bracketed
       paste, focus events, hyperlinks, width and height, plus which of stdin, stdout and stderr are
       terminals; it is built from the session environment, and an unknown capability takes the
@@ -3868,6 +3869,11 @@ Conventions this subsection relies on:
       `NO_COLOR`, `--plain` and `--color=always` each select the documented profile, and the same
       inputs always select the same one (§4.1, §4.7, #228) —
       `crates/ono-render/tests/capabilities.rs::should_select_the_same_profile_from_the_same_facts`,
+      and each input's own profile: `::should_keep_a_dumb_terminal_plain_line_oriented_and_uncoloured`
+      (`dumb`, an empty `TERM`, `unknown`), `::should_give_neither_colour_nor_cursor_control_when_output_is_not_a_terminal`,
+      `::should_turn_colour_off_and_nothing_else_when_colour_is_refused` (`NO_COLOR`),
+      `::should_keep_a_forced_plain_presentation_plain_at_a_capable_terminal` (`--plain`),
+      `::should_colour_even_a_pipe_when_colour_is_forced` (`--color=always`),
       case `504-capabilities-from-the-session-environment`.
 - [x] **`TERM=dumb` is plain and line-oriented.** At `TERM=dumb` the shell, the prompt, the editor
       and every view emit no colour and no cursor movement, whatever `render.*` says — `--rich` and
@@ -3887,21 +3893,21 @@ Conventions this subsection relies on:
       `render.color` at the invocation layer, and no `--console` exists (§4.6, §39.1, ADR-1129,
       #228) — `crates/ono-cli/tests/invocation.rs::should_accept_the_presentation_flags`,
       case `502-plain-and-color-flags`.
-- [x] **The render settings are typed, inspectable and ordered.** `render.tty`, `render.color`,
+- [ ] **The render settings are typed, inspectable and ordered.** `render.tty`, `render.color`,
       `render.unicode`, `render.density`, `render.progress`, `render.reduced_motion` and
       `completion.guidance` are in the settings catalogue and `config-setting.v1`; `get config`
       shows each one's layer, `NO_COLOR` as an environment-layer `render.color=never`; invocation
       outranks environment outranks configuration; no `console.*` key exists (§28.1, §28.2, §28.4,
       ADR-1129, #228) — `crates/ono-cli/tests/meta_config.rs::should_order_the_render_settings_invocation_environment_configuration`,
       case `503-render-settings-and-their-precedence`.
-- [x] **Configuration stays declarative.** A configuration file that sets every render key runs no
+- [ ] **Configuration stays declarative.** A configuration file that sets every render key runs no
       command at startup, and a bad render value is reported and never stops the shell (§28.3,
       #228) — `crates/ono-cli/tests/meta_config.rs::should_start_with_a_bad_render_setting_and_say_so`.
 - [x] **No terminal check outside the capability layer.** Every site of ADR-1127 appendix part d
       reads the record or the profile; no `TERM`, `NO_COLOR`, `COLUMNS` or locale read and no
       `Presentation::choose` call remains elsewhere in `crates/ono-cli/src/` (§48.4 exit criterion,
       #228) — `xtask/tests/presentation_evidence.rs::should_find_no_terminal_check_outside_the_capability_layer`.
-- [x] **One grapheme and display-width implementation.** Every renderer, the editor caret and the
+- [ ] **One grapheme and display-width implementation.** Every renderer, the editor caret and the
       diagnostic caret measure with one function; tests cover ASCII, accented Latin, CJK wide
       characters, combining marks, emoji and ambiguous-width text, and the renderers that lay text
       out — the timeline, a package's view, the prompt's path — measure with it (§10.6, §20.3,
@@ -3917,14 +3923,16 @@ Conventions this subsection relies on:
       case `506-bracketed-paste-is-not-enter`.
 - [x] **Hyperlinks only when detected and enabled.** An OSC 8 link appears only when the record
       says the terminal supports it and the setting allows it, and no navigation depends on one
-      (§20.4, §32.2, #228) — `crates/ono-render/tests/capabilities.rs::should_emit_a_hyperlink_only_when_detected_and_enabled`.
-- [x] **Width tiers are centralised and deterministic.** The thresholds at which a rich feature
+      (§20.4, §32.2, #228) — `crates/ono-render/tests/capabilities.rs::should_emit_a_hyperlink_only_when_detected_and_enabled`
+      (v0.7 detects no terminal that supports one, ADR-1141), and that none appears at a real
+      terminal — `crates/ono-cli/tests/presentation_security.rs::should_emit_no_osc_that_the_renderer_did_not_write`.
+- [ ] **Width tiers are centralised and deterministic.** The thresholds at which a rich feature
       compacts live in one place, are density defaults over ADR-0073 and ADR-0979, and never switch
       a mode (§9.4, ADR-1129, #228) — `crates/ono-render/tests/capabilities.rs::should_compact_at_the_documented_width_tiers`.
 - [x] **Children see an honest terminal.** A child process receives `TERM` and the related
       variables as the terminal really is, and no capability the shell did not make available
       (§43.4, #228) — `crates/ono-cli/tests/presentation_pty.rs::should_pass_the_child_the_terminal_it_really_has`.
-- [x] **Capability detection is cheap and bounded.** Building the record makes at most one
+- [ ] **Capability detection is cheap and bounded.** Building the record makes at most one
       terminal query with a bounded wait, never at a dumb terminal or a redirected stdout, and the
       measured startup does not regress against the baseline (§30.5, ADR-1153, ADR-1154, #228) —
       `crates/ono-cli/tests/presentation_pty.rs::should_ask_the_terminal_at_most_once_with_a_bounded_wait`,
@@ -3933,7 +3941,7 @@ Conventions this subsection relies on:
 
 #### 4.13.4 Sanitisation and security (§32, §20.4; #229)
 
-- [x] **One sanitisation boundary on every path to a terminal.** Every render path of ADR-1127
+- [ ] **One sanitisation boundary on every path to a terminal.** Every render path of ADR-1127
       appendix part e passes `ono_render::sanitise` or its successor, including errors, notices,
       diagnostics, prompts, overlays and pickers; the duplicate sanitisers are gone or call it
       (§32.1, ADR-1150, ADR-1155, #229) —
@@ -3944,6 +3952,8 @@ Conventions this subsection relies on:
       and adapted fields; neither rich nor plain output ever contains them raw, and the result stays
       visible, copyable text (§32.1, §2 invariant 20, #229) —
       `crates/ono-cli/tests/presentation_security.rs::should_render_hostile_value_text_inert_in_every_profile`,
+      `::should_draw_a_hostile_place_name_inert_in_the_full_screen_map` (a process's name in the
+      map's first frame),
       case `508-hostile-filenames-stay-inert`, case `509-hostile-process-and-label-text`.
 - [x] **Only the renderer emits OSC.** No value text produces an OSC sequence, and ordinary result
       rendering never emits a clipboard-setting sequence (§32.2, §32.3, #229) —
@@ -3964,7 +3974,7 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/presentation_security.rs::should_sanitise_a_packages_text_in_help`,
       `xtask/tests/presentation_evidence.rs::should_find_no_render_path_around_the_sanitiser`,
       case `512-hostile-remote-and-plugin-names`.
-- [x] **Rich never shows what plain redacts.** A field redacted in the plain projection of a value
+- [ ] **Rich never shows what plain redacts.** A field redacted in the plain projection of a value
       is redacted in every rich projection of the same value, and structured history applies the
       same or stronger secret handling than command history: no field of a structured entry keeps a
       secret its command line redacts, and reverse search and recall show the entries redacted at
@@ -3973,7 +3983,7 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/presentation_security.rs::should_hide_in_every_history_projection_what_command_history_redacts`,
       `crates/ono-cli/tests/history.rs::should_keep_no_secret_in_any_field_of_a_history_entry`,
       case `511-redaction-holds-in-every-projection`.
-- [x] **A fuzz target holds the boundary.** A target feeds hostile control characters and widths
+- [ ] **A fuzz target holds the boundary.** A target feeds hostile control characters and widths
       to the renderer and asserts inert, width-correct output; it runs in the scheduled fuzz tier
       with a persisted corpus (§33.6, §48.9, #229) — `fuzz/tests/corpus.rs::should_replay_the_render_sanitise_corpus`.
 
@@ -3997,11 +4007,11 @@ Conventions this subsection relies on:
       `crates/ono-render/tests/rich_golden.rs::should_keep_a_failure_whole_at_every_width`,
       `crates/ono-render/tests/rich_golden.rs::should_say_which_columns_the_rich_table_left_out`,
       case `520-rich-table-at-every-width`.
-- [x] **Truncation is always visible.** A shortened value carries the one truncation marker in
+- [ ] **Truncation is always visible.** A shortened value carries the one truncation marker in
       every renderer and view, and no view clips silently (§15.3, #230) —
       `crates/ono-render/tests/rich_golden.rs::should_mark_every_truncated_value`,
       case `525-truncation-is-visible`.
-- [x] **Colour depths degrade.** Golden tests in no colour, 16 colours, 256 colours and truecolor
+- [ ] **Colour depths degrade.** Golden tests in no colour, 16 colours, 256 colours and truecolor
       show the same text and the same markers, with roles mapped through the theme's tokens
       (§9.2, §9.3, §47 Color, #230) — `crates/ono-render/tests/rich_golden.rs::should_render_one_text_at_every_colour_depth`.
 - [x] **No-colour and ASCII-safe paths are usable.** With colour off and Unicode off, every rich
@@ -4033,7 +4043,7 @@ Conventions this subsection relies on:
 - [x] **Selection keeps its v0.2 semantics.** `view table` and `view tree` pick, drill down and set
       `@` exactly as before, and the existing selection tests pass unchanged (§3.11, §46.2, #230) —
       `crates/ono-cli/tests/view.rs`, case `524-selection-is-unchanged`.
-- [x] **Quiet by default.** A routine successful command shows no emphasis; strong emphasis appears
+- [ ] **Quiet by default.** A routine successful command shows no emphasis; strong emphasis appears
       only for risk, error, unknown state, historical or proposed context, a degraded link or user
       focus; a user who knows the command meets no extra ceremony (§44.1, §44.2, §44.5, #230) —
       `crates/ono-render/tests/rich_golden.rs::should_emphasise_only_what_section_44_reserves_emphasis_for`.
@@ -4045,7 +4055,7 @@ Conventions this subsection relies on:
       §35.2's word (`disconnected`); the full identity is one inspection away (§11.2, §11.6, §24.4,
       §47 Context, ADR-1227, #231) — `crates/ono-cli/tests/prompt_context.rs::should_tell_a_remote_link_from_local_without_colour`,
       `::should_tell_a_dead_link_from_a_live_one_without_colour`, case `526-prompt-names-local-and-remote`.
-- [x] **`[PAST]` and `[PAST?]` stay distinct.** In historical context the prompt shows the v0.5
+- [ ] **`[PAST]` and `[PAST?]` stay distinct.** In historical context the prompt shows the v0.5
       marker taken from `TemporalContext::prompt_marker()` for as long as the context is active,
       never collapses `[PAST?]` into `[PAST]`, and reads a poisoned temporal lock as `[PAST?]`,
       never as the present — on every surface near the prompt: the prompt, the temporal HUD and the
@@ -4075,7 +4085,7 @@ Conventions this subsection relies on:
       an exceptional-context marker are never dropped before lower-priority decoration (§10.3,
       §44.1, #231) — `crates/ono-cli/tests/prompt_context.rs::should_keep_the_link_identity_at_every_width`,
       case `528-prompt-under-width-pressure`.
-- [x] **Context inspection is not the prompt.** `get context` and the temporal and spatial
+- [ ] **Context inspection is not the prompt.** `get context` and the temporal and spatial
       inspection commands return their semantic records, identical whatever the prompt shows, and no
       `ContextSummary` record exists (§3.8, §46.4, #231) —
       `crates/ono-cli/tests/prompt_context.rs::should_inspect_context_independently_of_the_prompt`,
@@ -4099,7 +4109,7 @@ Conventions this subsection relies on:
       unchanged; Ctrl-C keeps its cancel-input meaning; no interrupt or dismiss key executes a
       highlighted candidate (§21.2, #232) — `crates/ono-cli/tests/guidance_pty.rs::should_leave_the_buffer_unchanged_on_escape`,
       case `531-guidance-escape-and-ctrl-c`.
-- [x] **Slow completion never freezes typing.** With a provider fixture slower than the hard budget,
+- [ ] **Slow completion never freezes typing.** With a provider fixture slower than the hard budget,
       keystrokes keep echoing within budget and stale candidates are never shown for newer text
       (§12.5, §30.3, §40.5, §45.3, #232) — `crates/ono-cli/tests/guidance_pty.rs::should_keep_typing_responsive_beside_a_slow_provider`,
       `::should_hold_guidance_beside_a_slow_provider_without_a_stale_candidate`,
@@ -4118,7 +4128,7 @@ Conventions this subsection relies on:
       nothing in scrollback (§12.6, §9.5, §9.6, ADR-1233, #232) —
       `crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set`,
       `::should_leave_no_guidance_row_in_scrollback_when_the_terminal_shrinks_under_it`.
-- [x] **Guidance is registry metadata, never invented.** Synopsis, missing required arguments,
+- [ ] **Guidance is registry metadata, never invented.** Synopsis, missing required arguments,
       input and output types and mutation or risk facts come from the command and schema registries
       and v0.6 — the risk `help` and `explain` read, never a verb's flag, for what a function or an
       alias resolves to, kept first when rows run short; inside a link frame no value of this
@@ -4149,7 +4159,11 @@ Conventions this subsection relies on:
 - [x] **A `ResultRef` names one result for good.** A retained result has a stable reference that
       reports which result it is, its schema identity, whether it is still materialised, whether it
       has expired and its retention restriction; `@-N` resolves to one (§17.1, §17.2, ADR-1132,
-      #233) — `crates/ono-history/tests/results.rs::should_report_what_a_result_reference_refers_to`,
+      #233) — `crates/ono-history/tests/results.rs::should_report_what_a_result_reference_refers_to`
+      (each state at its default), and its opposite states —
+      `::should_answer_expired_for_an_evicted_reference_and_never_retained_for_one_never_produced`
+      (expired, not materialised), `::should_redact_or_withhold_a_sensitive_result_as_the_policy_says`
+      (a retention restriction), `::should_not_call_a_withheld_result_truncated` —
       case `536-result-reference-survives-the-next-command`.
 - [x] **An expired reference fails explicitly.** An evicted, expired or never-retained reference
       fails with its own error, never `null`, never `resolve.target_not_found`, and calls no
@@ -4179,6 +4193,8 @@ Conventions this subsection relies on:
       the shell and is reported; a history file that cannot be opened or flushed warns, and is fatal
       only where policy asks (§42.3, §45.6, #233) —
       `crates/ono-cli/tests/history.rs::should_start_and_warn_with_a_corrupt_history_entry`,
+      `::should_warn_and_keep_running_when_history_cannot_be_written` (the failure warns),
+      `::should_leave_when_strict_durability_cannot_be_kept` (fatal only where policy asks),
       `crates/ono-history/tests/history.rs::should_skip_a_line_that_is_not_utf8_and_keep_every_line_after_it`,
       case `539-corrupt-history-entry-warns`.
 - [x] **The history format is versioned and migrates.** A history file of the previous format is
@@ -4235,7 +4251,7 @@ Conventions this subsection relies on:
       its confidence and evidence label in text, in every profile (§25.3, ADR-1239, #235) —
       `crates/ono-temporal-render/tests/presentation.rs::should_keep_a_hypothesis_apart_from_an_evidenced_edge`,
       case `547-causal-hypothesis-beside-evidence`.
-- [x] **Every label has a source field.** Removing the source field from a semantic object removes
+- [ ] **Every label has a source field.** Removing the source field from a semantic object removes
       its label; no label is inferred from a verb, a name or a colour (§6.5, §23.1, §23.3, #235) —
       `crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone`,
       `crates/ono-temporal-render/tests/presentation.rs::should_drop_the_time_label_whose_field_is_gone`,
@@ -4264,7 +4280,7 @@ Conventions this subsection relies on:
       structured history (§19.1, §19.2, §19.5, #236) —
       `crates/ono-cli/tests/handoff_pty.rs::should_pass_external_output_through_unwrapped`,
       `crates/ono-cli/tests/handoff_pty.rs::should_keep_a_full_screen_childs_screen_out_of_history`.
-- [x] **`watch` and live updates are not regressed.** The existing `watch` and in-place update
+- [ ] **`watch` and live updates are not regressed.** The existing `watch` and in-place update
       tests pass unchanged, in-place updates go through the host render path and the capability
       record, and redirected `watch` output contains no cursor sequences (§18.4, §18.5, #236) —
       `crates/ono-cli/tests/watch_live.rs`, `crates/ono-cli/tests/watch_host.rs`,
@@ -4312,7 +4328,7 @@ Conventions this subsection relies on:
       lifecycle unchanged (§35.1, §35.2, #237) —
       `crates/ono-cli/tests/kuang_views.rs::should_render_the_example_lens_in_every_profile`,
       case `553-plugin-lens-rich-plain-no-colour`.
-- [x] **Plugin strings are untrusted value text.** A plugin tree whose labels, keys and values
+- [ ] **Plugin strings are untrusted value text.** A plugin tree whose labels, keys and values
       carry control sequences renders sanitised, headers included, and within the width at every
       width down to twelve columns — a Tree's and a Graph's labels, keys and relations and a
       timeline's instants are made inert before they are measured, and the fuzz target draws them
@@ -4361,14 +4377,14 @@ Conventions this subsection relies on:
 - [x] **§47 Non-human sink.** "redirect, script/`-c`, typed pipeline, explicit serializer": each
       ANSI-clean, value-based and independent of the profile (#227) —
       `crates/ono-cli/tests/presentation.rs`, case `517-redirected-output-is-ansi-clean`.
-- [x] **§47 Width.** "40, 59, 60, 79, 80, 120, 200 columns": rich goldens at each width (#230) —
+- [ ] **§47 Width.** "40, 59, 60, 79, 80, 120, 200 columns": rich goldens at each width (#230) —
       `crates/ono-render/tests/rich_golden.rs`, case `520-rich-table-at-every-width`.
-- [x] **§47 Height.** "10, 24, 50+ rows": transient regions bounded at each height (#230, #232,
+- [ ] **§47 Height.** "10, 24, 50+ rows": transient regions bounded at each height (#230, #232,
       #239) — `crates/ono-cli/tests/presentation_pty.rs::should_bound_transient_regions_by_the_terminal_height`,
       `crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set`.
-- [x] **§47 Color.** "none, 16, 256, truecolor where supported": one text at every depth (#228,
+- [ ] **§47 Color.** "none, 16, 256, truecolor where supported": one text at every depth (#228,
       #230) — `crates/ono-render/tests/rich_golden.rs`, case `501-no-color-keeps-the-layout`.
-- [x] **§47 Unicode.** "ASCII, Latin accents, CJK, combining marks, emoji": one width function
+- [ ] **§47 Unicode.** "ASCII, Latin accents, CJK, combining marks, emoji": one width function
       across renderers, editor and carets (#228, #234) — `crates/ono-render/tests/width.rs`,
       `crates/ono-editor/tests/graphemes_and_paste.rs::should_place_the_caret_by_the_renderers_display_width`,
       `crates/ono-cli/tests/diagnostics_golden.rs::should_place_the_caret_under_wide_and_combining_text`,
@@ -4395,7 +4411,7 @@ Conventions this subsection relies on:
 - [x] **§47 External programs.** "stdout/stderr, pager/editor/TUI, child terminal restoration":
       PTY handoff tests (#236) — `crates/ono-cli/tests/handoff_pty.rs`,
       case `548-editor-and-pager-get-the-terminal`.
-- [x] **§47 Interaction.** "completion, inherited selection, cancel, resize, paste, history search":
+- [ ] **§47 Interaction.** "completion, inherited selection, cancel, resize, paste, history search":
       one PTY test each, and the same keys through tmux, screen and SSH (#228, #230, #232, #233,
       #239) — completion
       `crates/ono-cli/tests/guidance_pty.rs::should_show_navigate_accept_and_clear_guidance`;
@@ -4434,7 +4450,7 @@ Conventions this subsection relies on:
       in `docs/contracts/hardening/performance_baseline.json` fails, as for every earlier benchmark;
       missing §30.2's figures on a reference host is reported, not failed, because §30.2 calls them
       engineering targets (#232, #239) — `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`.
-- [x] **Slow providers cannot freeze input.** A completion provider slower than the hard budget
+- [ ] **Slow providers cannot freeze input.** A completion provider slower than the hard budget
       leaves keystroke echo within budget (§30.3, #232) —
       `crates/ono-cli/tests/guidance_pty.rs::should_keep_typing_responsive_beside_a_slow_provider`.
 - [x] **Large results stay within preview and memory bounds.** Rendering a huge result under the
@@ -4500,7 +4516,7 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_gnu_screen`,
       `crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_over_ssh`,
       case `557-multiplexer-smoke`.
-- [x] **§46.3 Dumb terminal.** "`TERM=dumb` produces usable output": a line-oriented session
+- [ ] **§46.3 Dumb terminal.** "`TERM=dumb` produces usable output": a line-oriented session
       whose commands run and whose errors are shown, with no escape sequence — and a terminal that
       declares itself dumb inside tmux, screen or SSH gets the same (#228, #239) —
       case `500-term-dumb-is-plain-and-still`,
@@ -4544,7 +4560,7 @@ Conventions this subsection relies on:
       `crates/ono-render/tests/rich_golden.rs::should_keep_every_meaning_without_colour_or_unicode`.
 - [x] **§46.6 Reduced motion.** "reduced-motion/static progress is possible" (#236) —
       case `550-progress-is-counted-never-a-percentage`.
-- [x] **§46.7 Responsive editing.** "editing and cached local guidance remain responsive" (#232) —
+- [ ] **§46.7 Responsive editing.** "editing and cached local guidance remain responsive" (#232) —
       `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`.
 - [x] **§46.7 Slow providers.** "slow provider-backed completion does not freeze input" (#232) —
       case `532-slow-completion-keeps-typing`.
@@ -4556,7 +4572,7 @@ Conventions this subsection relies on:
 
 #### 4.13.17 Definition of done (§49), anti-requirements (§50), release criteria and delivery
 
-- [x] **§49 item 1.** "earlier presentation contracts have one coherent implementation path": every
+- [ ] **§49 item 1.** "earlier presentation contracts have one coherent implementation path": every
       box of §4.13.2 is ticked, and a test refuses this box while one of them is open (#226, #227,
       #239) — `crates/ono-render/tests/descriptor.rs`,
       `xtask/tests/presentation_evidence.rs::should_tick_the_coherent_path_only_when_every_box_of_4_13_2_is`.
@@ -4670,15 +4686,15 @@ Conventions this subsection relies on:
 - [ ] **The release note is final.** `docs/releases/v0.7.0.md` says what shipped, with the
       traceability of #225–#239, and no longer calls the tranche in progress (#239) —
       `cargo run -p xtask -- spec-check`.
-- [ ] **The migration is written.** `docs/MIGRATION.md` has a v0.7 section: `NO_COLOR` keeps the
+- [x] **The migration is written.** `docs/MIGRATION.md` has a v0.7 section: `NO_COLOR` keeps the
       layout, the new flags and settings, the preview note, the expired-reference error and the
       prompt's changes, each with its `ono` invocation checked (#239) —
       `cargo run -p xtask -- spec-check`.
-- [ ] **The reference is regenerated.** The flags, settings, introspection command, schemas and
+- [x] **The reference is regenerated.** The flags, settings, introspection command, schemas and
       error codes of the tranche are in `docs/reference/`, checked against their registries by
       `xtask/src/reference.rs::check_committed` (#238, #239) — `cargo run -p xtask -- spec-check`.
-- [ ] **The documentation examples run.** Every v0.7 example in the user documentation parses and
-      runs (#239) — case 559-v07-documentation-examples.
+- [x] **The documentation examples run.** Every v0.7 example in the user documentation parses and
+      runs (#239) — case `559-v07-documentation-examples`.
 - [ ] **The run is recorded.** A run report under `docs/runs/` and a dogfood record under
       `docs/dogfood/` exist for the tranche, and the performance snapshot is frozen (#239) —
       `cargo run -p xtask -- baseline`.

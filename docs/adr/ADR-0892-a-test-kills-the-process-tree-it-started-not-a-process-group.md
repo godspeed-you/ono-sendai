@@ -1,6 +1,6 @@
 # ADR-0892: A test kills the process tree it started, not a process group
 
-- Status: accepted
+- Status: accepted — amended by ADR-0893 (its claims about pid reuse and kill order; killing the tree stands)
 - Date: 2026-09-24
 - Spec refs: v0.4.1 §2.4 (bounded means bounded in relevant dimensions), §38.1 (a test reports
   execution truth), §39.3

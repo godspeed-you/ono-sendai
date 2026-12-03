@@ -93,11 +93,31 @@ fn should_emit_no_cursor_movement_at_a_dumb_terminal() {
     shell
         .write_all(b"get nothing-is-called-this\n")
         .expect("input");
+    // The views too (FINAL-TST NOTE 3): a live `watch`, ended by Ctrl-C, and the result browser,
+    // each of which repaints in place where the terminal may be driven.
+    shell
+        .write_all(b"watch process --every 200ms\n")
+        .expect("input");
+    let watched = support::read_until(&mut shell, "PID", Duration::from_secs(20));
+    std::thread::sleep(Duration::from_millis(700));
+    shell.write_all(b"\x03").expect("input");
+    let interrupted = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    shell
+        .write_all(b"get process | take 3 | view\n")
+        .expect("input");
+    let viewed = support::read_until(&mut shell, "> ", Duration::from_secs(20));
     shell.write_all(b"exit\n").expect("input");
-    let seen = format!("{prompt}{first}{}", everything(&mut shell));
+    let seen = format!(
+        "{prompt}{first}{watched}{interrupted}{viewed}{}",
+        everything(&mut shell)
+    );
     assert!(
         seen.split(['\r', '\n']).any(|line| line == "first-line"),
         "the command ran: {seen:?}"
+    );
+    assert!(
+        watched.contains("PID") && viewed.contains("PID"),
+        "the live view and the browser drew their rows: {watched:?} {viewed:?}"
     );
     assert!(
         !seen.contains('\u{1b}'),
@@ -513,20 +533,34 @@ fn should_pass_the_child_the_terminal_it_really_has() {
     // v0.7 §43.4: Ono MUST NOT claim a terminal capability to children it has not made
     // available — it passes the session's own TERM and adds no colour or size claim.
     let dir = scratch();
-    let mut shell = at_a_terminal(
-        dir.path(),
-        &[
-            "--plain",
-            "-c",
-            "/bin/sh -c 'echo \"TERM=${TERM-unset} COLORTERM=${COLORTERM-unset} COLUMNS=${COLUMNS-unset} LINES=${LINES-unset}\"'",
-        ],
-        &[("TERM", "dumb")],
-    );
-    let seen = everything(&mut shell);
-    assert!(
-        seen.contains("TERM=dumb COLORTERM=unset COLUMNS=unset LINES=unset"),
-        "the child saw a terminal Ono did not have: {seen:?}"
-    );
+    let probe = "/bin/sh -c 'echo \"TERM=${TERM-unset} COLORTERM=${COLORTERM-unset} COLUMNS=${COLUMNS-unset} LINES=${LINES-unset}\"'";
+    // A dumb terminal and a capable one: each child sees the terminal the session was given, and
+    // the rich profile adds nothing to what the capable one said about itself.
+    for (flags, environment, expected) in [
+        (
+            &["--plain"][..],
+            &[("TERM", "dumb")][..],
+            "TERM=dumb COLORTERM=unset COLUMNS=unset LINES=unset",
+        ),
+        (
+            &[][..],
+            &[("TERM", "xterm-256color")][..],
+            "TERM=xterm-256color COLORTERM=unset COLUMNS=unset LINES=unset",
+        ),
+        (
+            &["--rich"][..],
+            &[("TERM", "xterm-256color"), ("COLORTERM", "truecolor")][..],
+            "TERM=xterm-256color COLORTERM=truecolor COLUMNS=unset LINES=unset",
+        ),
+    ] {
+        let arguments: Vec<&str> = flags.iter().copied().chain(["-c", probe]).collect();
+        let mut shell = at_a_terminal(dir.path(), &arguments, environment);
+        let seen = everything(&mut shell);
+        assert!(
+            seen.contains(expected),
+            "{flags:?} {environment:?}: the child saw a terminal Ono did not have: {seen:?}"
+        );
+    }
 }
 
 #[test]
@@ -596,6 +630,73 @@ fn should_keep_the_layout_and_markers_without_colour() {
             .is_some_and(|end| tail[end..].starts_with('m'))
     });
     assert!(!painted, "no SGR colour reached the terminal: {seen:?}");
+
+    // The layout is the coloured one's, character for character, with the colour taken out
+    // (FINAL-TST S7): a table of a record list, at the same terminal size, with and without
+    // NO_COLOR.
+    let table = "echo '[{\"name\": \"alpha\", \"size\": \"1 KiB\", \"ok\": true}, \
+                 {\"name\": \"beta\", \"size\": null, \"ok\": false}]' | from json";
+    let drawn = |environment: &[(&str, &str)]| {
+        let mut shell = at_a_terminal(dir.path(), &["-c", table], environment);
+        everything(&mut shell)
+    };
+    let coloured = drawn(&[("TERM", "xterm-256color")]);
+    let colourless = drawn(&[("TERM", "xterm-256color"), ("NO_COLOR", "1")]);
+    assert!(
+        crate::painted(&coloured),
+        "the comparison run is coloured: {coloured:?}"
+    );
+    assert_eq!(
+        without_colour(&coloured),
+        colourless,
+        "NO_COLOR keeps the coloured layout and takes only the colour away"
+    );
+
+    // And the rich editor's guidance stays: two Tabs open the region with its facts and its
+    // paging, which `--plain` replaces by a bare candidate list (ADR-1165) — so NO_COLOR has not
+    // fallen back to plain.
+    let mut shell = at_a_terminal(
+        dir.path(),
+        &[],
+        &[("TERM", "xterm-256color"), ("NO_COLOR", "1")],
+    );
+    let _ = support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    shell.write_all(b"get p\t").expect("input");
+    std::thread::sleep(Duration::from_millis(300));
+    shell.write_all(b"\t").expect("input");
+    let region = support::read_until(&mut shell, "mutation", Duration::from_secs(10));
+    shell.write_all(b"\x1b").expect("input");
+    std::thread::sleep(Duration::from_millis(200));
+    shell.write_all(b"\x03exit\r").expect("input");
+    let region = format!("{region}{}", everything(&mut shell));
+    assert!(
+        region.contains("mutation") && region.contains("stream<ono."),
+        "the guidance region, with its facts and each candidate's kind, is drawn without colour: \
+         {region:?}"
+    );
+    assert!(!crate::painted(&region), "and without colour: {region:?}");
+}
+
+/// `text` with every SGR colour sequence taken out.
+fn without_colour(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("\u{1b}[") {
+        let tail = &rest[at + 2..];
+        let end = tail.find(|c: char| !c.is_ascii_digit() && c != ';');
+        match end {
+            Some(end) if tail[end..].starts_with('m') => {
+                out.push_str(&rest[..at]);
+                rest = &tail[end + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..at + 2]);
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The cursor-position question (`ESC [ 6 n`) a prompt may put to the terminal.
@@ -865,6 +966,7 @@ fn should_keep_committed_output_and_the_prompt_across_a_resize() {
     );
 }
 
+#[cfg(feature = "spatial")]
 #[test]
 fn should_open_no_full_screen_map_at_a_dumb_terminal_even_when_asked() {
     // v0.7 §4.8 is a MUST: "For TERM=dumb, Ono MUST use a plain, line-oriented presentation and

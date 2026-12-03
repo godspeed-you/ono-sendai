@@ -26,6 +26,16 @@ fn at_a_colour_terminal_with(
     arguments: &[&str],
     environment: &[(&str, &str)],
 ) -> String {
+    String::from_utf8_lossy(&bytes_at_a_colour_terminal(home, arguments, environment)).into_owned()
+}
+
+/// The bytes `ono` wrote at a real colour terminal, undecoded: a raw single-byte C1 control would
+/// turn into U+FFFD in a lossy decoding and slip past a check for the character.
+fn bytes_at_a_colour_terminal(
+    home: &std::path::Path,
+    arguments: &[&str],
+    environment: &[(&str, &str)],
+) -> Vec<u8> {
     let mut command = Command::new(ono_testkit::ono_binary())
         .args(arguments)
         .env("HOME", home.display().to_string())
@@ -41,12 +51,12 @@ fn at_a_colour_terminal_with(
         .map(|session| ono_testkit::Guarded::new(session, PtySession::pid))
         .expect("a pseudo-terminal");
     let deadline = Instant::now() + Duration::from_secs(30);
-    let mut seen = String::new();
+    let mut seen = Vec::new();
     let mut buffer = [0u8; 4096];
     while Instant::now() < deadline {
         match session.read_timeout(&mut buffer, Duration::from_millis(200)) {
             Ok(Some(0)) | Err(_) => break,
-            Ok(Some(count)) => seen.push_str(&String::from_utf8_lossy(&buffer[..count])),
+            Ok(Some(count)) => seen.extend_from_slice(&buffer[..count]),
             Ok(None) => {}
         }
     }
@@ -63,7 +73,8 @@ fn plainly(home: &std::path::Path, arguments: &[&str]) -> String {
     run.output()
 }
 
-/// A directory of files whose names carry CSI, OSC (title, 52, 8), C0, C1 and a bare ESC.
+/// A directory of files whose names carry CSI, OSC (title, 52, 8), C0 (BEL, BS, CR, VT, FF, DEL),
+/// C1 (CSI, OSC, DCS, ST, NEL) and a bare ESC.
 fn hostile_names(dir: &Scratch) -> std::path::PathBuf {
     for name in [
         "title\u{1b}]0;pwned\u{7}x",
@@ -71,12 +82,49 @@ fn hostile_names(dir: &Scratch) -> std::path::PathBuf {
         "link\u{1b}]8;;https:evil\u{1b}\\x",
         "clear\u{1b}[2Jx",
         "c1\u{9b}31mx",
+        "osc1\u{9d}0;pwned\u{9c}x",
+        "dcs\u{90}q\u{9c}x",
+        "nel\u{85}x",
         "bare\u{1b}x",
         "bell\u{7}\u{8}\u{d}x",
+        "ff\u{b}\u{c}\u{7f}x",
     ] {
         dir.write(format!("names/{name}"), "");
     }
     dir.path().join("names")
+}
+
+/// Every control a terminal would act on that `bytes` carries outside the renderer's own colour:
+/// a C0 control other than a line end and a tab, a carriage return not ending a line, DEL, a C1
+/// control written as a character, a single raw byte 0x80–0x9F that is not part of a UTF-8
+/// character, and any escape sequence that is not a complete SGR colour sequence.
+fn raw_controls(bytes: &[u8]) -> Vec<String> {
+    let mut found = Vec::new();
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) => {
+            let at = error.valid_up_to();
+            found.push(format!(
+                "a byte that is not UTF-8 at {at}: {:?}",
+                &bytes[at..bytes.len().min(at + 8)]
+            ));
+            return found;
+        }
+    };
+    let characters: Vec<char> = text.chars().collect();
+    for (at, character) in characters.iter().enumerate() {
+        let code = u32::from(*character);
+        let line_end =
+            *character == '\n' || (*character == '\r' && characters.get(at + 1) == Some(&'\n'));
+        if (code < 0x20 && *character != '\u{1b}' && *character != '\t' && !line_end)
+            || code == 0x7f
+            || (0x80..=0x9f).contains(&code)
+        {
+            found.push(format!("{character:?} at {at}"));
+        }
+    }
+    found.extend(foreign_sequences(text));
+    found
 }
 
 /// Every escape sequence in `text` that is not a complete SGR colour sequence.
@@ -121,20 +169,59 @@ fn should_render_hostile_value_text_inert_in_every_profile() {
         plain.contains("title\\u{1b}]0;pwned"),
         "and stayed visible: {plain:?}"
     );
-    let rich = at_a_colour_terminal(dir.path(), &["-c", &listing]);
+    let plain_bytes = Shell::new()
+        .env("HOME", dir.path().display().to_string())
+        .env(
+            "ONO_CONFIG_DIR",
+            dir.path().join("ono").display().to_string(),
+        )
+        .args(["-c", listing.as_str()])
+        .run();
+    let piped = [plain_bytes.stdout_bytes(), plain_bytes.stderr_bytes()].concat();
+    assert!(
+        raw_controls(&piped).is_empty(),
+        "a control reached the pipe raw: {:?}",
+        raw_controls(&piped)
+    );
+    let bytes = bytes_at_a_colour_terminal(dir.path(), &["-c", &listing], &[]);
+    let rich = String::from_utf8_lossy(&bytes);
     assert!(
         rich.contains("\u{1b}["),
         "the rich projection is coloured: {rich:?}"
     );
     assert!(
-        foreign_sequences(&rich).is_empty(),
-        "only the renderer's colour reached the terminal: {:?}",
-        foreign_sequences(&rich)
+        raw_controls(&bytes).is_empty(),
+        "only the renderer's colour and line ends reached the terminal: {:?}",
+        raw_controls(&bytes)
     );
-    assert!(
-        rich.contains("title\\u{1b}]0;pwned"),
-        "and the name stayed visible: {rich:?}"
-    );
+    for visible in [
+        "title\\u{1b}]0;pwned",
+        "bell\\u{7}\\u{8}\\u{d}x",
+        "nel\\u{85}x",
+    ] {
+        assert!(
+            rich.contains(visible),
+            "and the name stayed visible as {visible:?}: {rich:?}"
+        );
+    }
+    // The other profiles a terminal can be put in: plain, colourless by NO_COLOR, and colour forced.
+    for (flags, environment) in [
+        (&["--plain"][..], &[][..]),
+        (&[][..], &[("NO_COLOR", "1")][..]),
+        (&["--color=always"][..], &[][..]),
+    ] {
+        let arguments: Vec<&str> = flags.iter().copied().chain(["-c", &listing]).collect();
+        let bytes = bytes_at_a_colour_terminal(dir.path(), &arguments, environment);
+        assert!(
+            raw_controls(&bytes).is_empty(),
+            "{flags:?} {environment:?}: a control reached the terminal raw: {:?}",
+            raw_controls(&bytes)
+        );
+        assert!(
+            String::from_utf8_lossy(&bytes).contains("title\\u{1b}]0;pwned"),
+            "{flags:?} {environment:?}: the name stayed visible"
+        );
+    }
 }
 
 #[test]
@@ -248,11 +335,14 @@ fn should_write_json_that_carries_no_raw_c1_del_or_format_character() {
 }
 
 /// Hostile text a peer, a package or an agent's caller can put in front of the shell: an OSC title
-/// write, a screen clear and a bell.
+/// write, a screen clear and a bell. Only the feature-gated proofs below use it, and the core build
+/// lints without them.
+#[cfg(any(feature = "remote", feature = "kuang"))]
 const HOSTILE: &str = "\u{1b}]0;pwned\u{7}\u{1b}[2J";
 
 /// Asserts that `output` carries no control of `HOSTILE` raw and shows it as visible text, and,
 /// for a terminal's output, that the only escape sequences in it are the renderer's colour.
+#[cfg(any(feature = "remote", feature = "kuang"))]
 fn assert_inert(output: &str, what: &str, terminal: bool) {
     assert!(
         output.contains("\\u{1b}]0;pwned\\u{7}"),
@@ -275,6 +365,7 @@ fn assert_inert(output: &str, what: &str, terminal: bool) {
 
 /// `ono` without a terminal, with every home under `home` and `environment` added; its stdout and
 /// stderr together.
+#[cfg(any(feature = "remote", feature = "kuang"))]
 fn plainly_with(
     home: &std::path::Path,
     arguments: &[&str],
@@ -510,4 +601,49 @@ fn without_colour(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(feature = "spatial")]
+#[test]
+fn should_draw_a_hostile_place_name_inert_in_the_full_screen_map() {
+    // v0.7 §32.1: "No path from a value to the terminal bypasses the boundary". A process's name is
+    // whatever its executable was called, and the map names the place it opens on — a process
+    // among them — in its first frame, before the projection is drawn (FINAL-TST S9: the frame
+    // painter's callers were exempt from the boundary scan).
+    let dir = scratch();
+    let program = dir.path().join("e\u{1b}]0;pwned\u{7}x");
+    std::fs::copy("/bin/sleep", &program).expect("a copy of sleep under a hostile name");
+    let mut sleeper = std::process::Command::new(&program)
+        .arg("60")
+        .spawn()
+        .expect("the hostile-named process runs");
+    let mut session = history_session(dir.path(), true);
+    let budget = Duration::from_secs(20);
+    let mut seen = support::read_until(&mut session, "> ", budget);
+    session
+        .write_all(format!("enter process {}\r", sleeper.id()).as_bytes())
+        .expect("input");
+    seen.push_str(&support::read_until(&mut session, "> ", budget));
+    let mark = seen.len();
+    session.write_all(b"map\r").expect("input");
+    seen.push_str(&support::read_until(&mut session, "\u{1b}[?1049h", budget));
+    std::thread::sleep(Duration::from_millis(1500));
+    session.write_all(b"q").expect("input");
+    seen.push_str(&support::read_until(&mut session, "> ", budget));
+    session.write_all(b"exit\r").expect("input");
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    let map = &seen[mark..];
+    assert!(
+        map.contains("\u{1b}[?1049h"),
+        "the full-screen map opened: {map:?}"
+    );
+    assert!(
+        !map.contains("\u{1b}]0;pwned") && !map.contains('\u{7}'),
+        "the place's name reached the terminal raw: {map:?}"
+    );
+    assert!(
+        map.contains("\\u{1b}]0;pwned"),
+        "and is shown as visible text: {map:?}"
+    );
 }

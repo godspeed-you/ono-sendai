@@ -1,6 +1,6 @@
 # ADR-1216: The rows of ADR-1127's crosswalk and inventory that #236 closes
 
-- Status: accepted
+- Status: accepted — amended by ADR-1313 (the "in-place repaint" row: six writers, one per phase, not two owners)
 - Date: 2026-12-01
 - Spec refs: v0.7 §48.1, §48.2; v0.7 §7.9, §18, §19, §41.3, §45.8
 - Issues: #236

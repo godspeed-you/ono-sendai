@@ -171,10 +171,26 @@ pub enum Proof {
 }
 
 /// Every proof a passage names, in the order it names them.
+///
+/// A backticked `::item` is the checklists' shorthand for another item of the file named last —
+/// `spatial_navigation.rs` (`::should_a`, `::should_b`) — and resolves to that file. One named
+/// before any file is still a proof, with an empty path, so the box that carries it is reported
+/// rather than the name silently dropped.
 #[must_use]
 pub fn proofs(text: &str) -> Vec<Proof> {
     let mut found = Vec::new();
+    let mut last_file: Option<String> = None;
     for (segment, quoted) in segments(text) {
+        if quoted
+            && let Some(item) = segment.strip_prefix("::")
+            && is_identifier(item)
+        {
+            found.push(Proof::Tree {
+                path: last_file.clone().unwrap_or_default(),
+                item: Some(item.to_owned()),
+            });
+            continue;
+        }
         if !quoted {
             found.extend(case_names(segment).into_iter().map(|name| Proof::Case {
                 name,
@@ -194,6 +210,11 @@ pub fn proofs(text: &str) -> Vec<Proof> {
                 line: segment.to_owned(),
             });
         } else if let Some(proof) = tree_proof(segment) {
+            if let Proof::Tree { path, .. } = &proof
+                && !path.ends_with('/')
+            {
+                last_file = Some(path.clone());
+            }
             found.push(proof);
         }
     }
@@ -358,6 +379,16 @@ fn resolve_tree(
     path: &str,
     item: Option<&str>,
 ) -> Vec<Problem> {
+    if path.is_empty() {
+        return vec![Problem::new(
+            at.to_owned(),
+            format!(
+                "`{title}` is ticked on `::{}`, and no file is named before it for the shorthand \
+                 to belong to",
+                item.unwrap_or_default()
+            ),
+        )];
+    }
     let Some(resolved) = locate(root, path) else {
         return vec![Problem::new(
             at.to_owned(),
