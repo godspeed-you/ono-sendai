@@ -118,33 +118,20 @@ pub fn read_input() -> io::Result<Input> {
 /// An event read while a paste's tail was collected that is not part of it: the next read's.
 static HELD: std::sync::Mutex<Option<Event>> = std::sync::Mutex::new(None);
 
-/// How soon after a paste a key must arrive to be the paste's own: the rest of one burst arrives
-/// within a few milliseconds, and a person's next key does not (ADR-1333).
-const PASTE_BURST: std::time::Duration = std::time::Duration::from_millis(50);
-
-/// `text` with what arrived in the same burst after it. A paste-end sequence inside the pasted
-/// data cannot be told from the real one — a terminal or a multiplexer that passes ESC through
-/// ends the paste there — so the keys that follow a paste within [`PASTE_BURST`] of it, or of
-/// each other, are the paste's: a character is text and a line break a pasted newline, held
-/// until Enter (v0.7 §20.5; FINAL-SEC N3, ADR-1333).
+/// `text` with what was already waiting behind it when its end was read. A paste-end sequence
+/// inside the pasted data cannot be told from the real one — a terminal or a multiplexer that
+/// passes ESC through ends the paste there — and the rest of the paste is then already waiting:
+/// it arrived in the same write. So what the terminal holds at that moment is the paste's — a
+/// character is text, and CR, LF and Ctrl-J are pasted newlines, held until Enter — and a key
+/// that arrives after it, the Enter a program sends to run the paste, is a key (v0.7 §20.5;
+/// FINAL-SEC N3, DELTA-REV SF2 and SF3, ADR-1344).
 fn with_its_tail(mut text: String) -> io::Result<String> {
-    while event::poll(PASTE_BURST)? {
+    // Asked with the shortest look the reader knows, which hands over only what is waiting.
+    while event::poll(SHORTEST_LOOK)? {
         let event = read()?;
         match &event {
             Event::Key(key) if key.kind == KeyEventKind::Release => {}
-            Event::Key(key)
-                if (key.modifiers - KeyModifiers::SHIFT).is_empty()
-                    && matches!(
-                        key.code,
-                        event::KeyCode::Char(_) | event::KeyCode::Enter | event::KeyCode::Tab
-                    ) =>
-            {
-                match key.code {
-                    event::KeyCode::Char(character) => text.push(character),
-                    event::KeyCode::Tab => text.push('\t'),
-                    _ => text.push('\n'),
-                }
-            }
+            Event::Key(key) if pasted(key).is_some() => text.extend(pasted(key)),
             Event::Paste(more) => text.push_str(more),
             _ => {
                 *HELD
@@ -155,6 +142,20 @@ fn with_its_tail(mut text: String) -> io::Result<String> {
         }
     }
     Ok(text)
+}
+
+/// The character `key` stands for in pasted text, where it is one: in raw mode a line feed
+/// arrives as Ctrl-J and a carriage return as Enter or Ctrl-M, and each is a newline of the paste.
+fn pasted(key: &event::KeyEvent) -> Option<char> {
+    let modifiers = key.modifiers - KeyModifiers::SHIFT;
+    match key.code {
+        event::KeyCode::Char('j' | 'm') if modifiers == KeyModifiers::CONTROL => Some('\n'),
+        _ if !modifiers.is_empty() => None,
+        event::KeyCode::Char(character) => Some(character),
+        event::KeyCode::Enter => Some('\n'),
+        event::KeyCode::Tab => Some('\t'),
+        _ => None,
+    }
 }
 
 /// v0.7 §34.2's `presentation.resize`: the size the terminal now reports (ADR-1268).

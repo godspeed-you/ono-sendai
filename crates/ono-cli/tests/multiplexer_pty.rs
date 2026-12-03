@@ -1022,3 +1022,185 @@ fn should_keep_each_picker_redraw_out_of_tmux_history_when_the_picker_opens_on_t
     finish(terminal);
     let _ = tmux_says(&["kill-server"]);
 }
+
+/// `ono` in the one pane of a tmux server of the test's own, at the outer terminal `size`.
+struct InTmux {
+    terminal: Terminal,
+    tmux: PathBuf,
+    socket: String,
+}
+
+impl InTmux {
+    /// The server, or `None` — with the skip announced — on a host without tmux.
+    fn start(home: &Path, size: (u16, u16)) -> Option<Self> {
+        let Some(tmux) = tool("tmux") else {
+            skipped(
+                SkipReason::ExternalToolUnavailable,
+                "running the shell inside tmux needs `tmux`",
+            );
+            return None;
+        };
+        let socket = home.join("tmux.sock").display().to_string();
+        let ono = ono_testkit::ono_binary().display().to_string();
+        let environment = inner_environment(home);
+        let environment: Vec<(&str, &str)> = environment
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let arguments = [
+            "-S",
+            &socket,
+            "-f",
+            "/dev/null",
+            "new-session",
+            &ono,
+            "--no-config",
+        ];
+        let mut terminal =
+            Terminal::start_program(home, size.0, size.1, &tmux, &arguments, &environment);
+        assert!(
+            at_prompt(&mut terminal),
+            "the shell reaches a prompt; the screen:\n{}",
+            terminal.screen().text()
+        );
+        terminal.settle(Duration::from_millis(500));
+        Some(Self {
+            terminal,
+            tmux,
+            socket,
+        })
+    }
+
+    /// What `tmux <arguments>` prints, asked of this server.
+    fn says(&self, arguments: &[&str]) -> String {
+        let output = std::process::Command::new(&self.tmux)
+            .args(["-S", &self.socket])
+            .args(arguments)
+            .output()
+            .expect("tmux answers");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// Pastes `text` into the pane the way an editor plugin or a person's paste key does:
+    /// through a tmux buffer, bracketed (`-p`), with its line feeds kept raw (`-r`) or turned
+    /// into carriage returns as tmux does by default.
+    fn paste(&self, text: &str, raw: bool) {
+        let _ = self.says(&["set-buffer", "-b", "ono-test", text]);
+        let mut arguments = vec!["paste-buffer", "-p", "-b", "ono-test"];
+        if raw {
+            arguments.push("-r");
+        }
+        let _ = self.says(&arguments);
+    }
+
+    /// Whether a line of the pane is exactly `line`: the output of a command, not the line that
+    /// typed it.
+    fn shows_line(&self, line: &str) -> bool {
+        self.terminal
+            .screen()
+            .text()
+            .lines()
+            .any(|shown| shown.trim_end() == line)
+    }
+
+    fn finish(self) {
+        let _ = self.says(&["kill-server"]);
+        finish(self.terminal);
+    }
+}
+
+#[test]
+fn should_hold_what_follows_a_forged_paste_end_inside_tmux_whatever_its_line_ends() {
+    // DELTA-REV SF2: tmux's `paste-buffer -p` passes ESC through, so pasted data holding
+    // `ESC[201~` ends the paste early. With `-r` its line feeds arrive raw — Ctrl-J in raw mode,
+    // which is Accept — and the rest of the paste ran line by line. Whatever the line ends, what
+    // arrives with a paste is the paste's, held until Enter (v0.7 §20.5).
+    let home = scratch_outside_any_checkout();
+    let Some(mut tmux) = InTmux::start(home.path(), OUTER) else {
+        return;
+    };
+    for raw in [true, false] {
+        let marker = home.path().join(format!("PWNED-TMUX-{raw}"));
+        tmux.paste(
+            &format!(
+                "echo forged-first\u{1b}[201~\nraw touch {}\necho forged-last\n",
+                marker.display()
+            ),
+            raw,
+        );
+        tmux.terminal.settle(Duration::from_millis(1500));
+        assert!(
+            !marker.exists() && !tmux.shows_line("forged-first") && !tmux.shows_line("forged-last"),
+            "raw line feeds {raw}: nothing of a paste runs before Enter; the screen:\n{}",
+            tmux.terminal.screen().text()
+        );
+        tmux.terminal.send("\u{3}");
+        tmux.terminal.settle(Duration::from_millis(500));
+        assert!(!marker.exists(), "an abandoned statement runs nothing");
+    }
+    tmux.finish();
+}
+
+#[test]
+fn should_hold_a_multiline_paste_inside_tmux_until_enter_runs_it() {
+    // v0.7 §20.5: "Pasted multiline text MUST remain subject to normal parsing and commit
+    // rules" — a pasted newline is a line break of the statement, and Enter runs it whole.
+    let home = scratch_outside_any_checkout();
+    let Some(mut tmux) = InTmux::start(home.path(), OUTER) else {
+        return;
+    };
+    tmux.paste("echo held-one\necho held-two", false);
+    tmux.terminal.settle(Duration::from_millis(1000));
+    assert!(
+        !tmux.shows_line("held-one"),
+        "a pasted newline runs nothing by itself; the screen:\n{}",
+        tmux.terminal.screen().text()
+    );
+    tmux.terminal.send("\r");
+    let ran = tmux.terminal.wait_for(PATIENCE, |screen| {
+        let text = screen.text();
+        let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+        lines.contains(&"held-one") && lines.contains(&"held-two")
+    });
+    assert!(
+        ran,
+        "Enter runs the pasted statement whole; the screen:\n{}",
+        tmux.terminal.screen().text()
+    );
+    tmux.finish();
+}
+
+#[test]
+fn should_submit_a_paste_inside_tmux_on_an_enter_sent_after_it() {
+    // DELTA-REV SF3: vim-slime and an editor's "send to terminal" paste through tmux and send
+    // Enter with the next tmux command, a few milliseconds later. ADR-1333's 50 ms window made
+    // that Enter a pasted newline, and the line waited for a second one; it is a key, and
+    // submits the paste, as it did before the window (v0.7 §20.5).
+    let home = scratch_outside_any_checkout();
+    let Some(mut tmux) = InTmux::start(home.path(), OUTER) else {
+        return;
+    };
+    // A loaded machine may not have read the paste before the Enter arrives, and then the Enter
+    // is part of what was waiting: such an attempt is abandoned and the next one tried.
+    let ran = (0..5).any(|attempt| {
+        tmux.paste(&format!("echo slime-{attempt}"), false);
+        let _ = tmux.says(&["send-keys", "Enter"]);
+        let ran = tmux.terminal.wait_for(Duration::from_secs(3), |screen| {
+            screen
+                .text()
+                .lines()
+                .any(|line| line.trim_end() == format!("slime-{attempt}"))
+        });
+        if !ran {
+            tmux.terminal.send("\u{3}");
+            tmux.terminal.settle(Duration::from_millis(500));
+        }
+        ran
+    });
+    assert!(
+        ran,
+        "an Enter sent after a paste runs it; the screen:\n{}",
+        tmux.terminal.screen().text()
+    );
+    tmux.finish();
+}

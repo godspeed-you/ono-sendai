@@ -1,6 +1,6 @@
 # ADR-1333: What arrives in the burst of a paste is the paste's
 
-- Status: accepted
+- Status: superseded by ADR-1344 (what was waiting when a paste ended is the paste's, and a key after it is a key)
 - Date: 2026-12-03
 - Spec refs: v0.7 §20.5, §44.5
 - Issues: FINAL-SEC N3 (the final security review of v0.7 at `9025ffe7`)

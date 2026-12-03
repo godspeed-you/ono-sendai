@@ -425,6 +425,15 @@ declared:
   - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_keep_each_picker_redraw_out_of_tmux_history_when_the_picker_opens_on_the_first_row"
     category: external_tool_unavailable
     prerequisite: "`tmux`, whose history is what the spatial picker's redraw on the screen's first row must not grow (v0.7 §10.4, ADR-1281); CI installs it"
+  - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_hold_what_follows_a_forged_paste_end_inside_tmux_whatever_its_line_ends"
+    category: external_tool_unavailable
+    prerequisite: "`tmux`, whose `paste-buffer -p` passes a forged paste end through with raw line feeds or carriage returns (v0.7 §20.5, ADR-1344); CI installs it"
+  - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_hold_a_multiline_paste_inside_tmux_until_enter_runs_it"
+    category: external_tool_unavailable
+    prerequisite: "`tmux`, so a multi-line paste is made the way a person's paste key and an editor plugin make one (v0.7 §20.5, ADR-1344); CI installs it"
+  - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_submit_a_paste_inside_tmux_on_an_enter_sent_after_it"
+    category: external_tool_unavailable
+    prerequisite: "`tmux`, so a paste and the Enter after it arrive as vim-slime sends them (v0.7 §20.5, ADR-1344); CI installs it"
   - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_render_and_edit_inside_gnu_screen"
     category: external_tool_unavailable
     prerequisite: "GNU `screen`, so the shell can run inside the multiplexer it is proved against (v0.7 §46.3, ADR-1277); CI installs it"

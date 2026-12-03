@@ -526,6 +526,90 @@ fn should_not_run_what_follows_a_forged_paste_end_inside_a_paste() {
 }
 
 #[test]
+fn should_not_run_what_follows_a_forged_paste_end_and_a_line_feed() {
+    // DELTA-REV SF2: in raw mode a line feed is Ctrl-J, which the keymap binds to Accept, and
+    // the tail of a paste took only plain keys — so `ESC[201~` followed by LF, as `tmux
+    // paste-buffer -p -r` writes it, ran both lines. Inside what arrives with a paste, CR, LF
+    // and Ctrl-J are all pasted newlines.
+    for newline in ["\n", "\r", "\r\n"] {
+        let dir = scratch();
+        let marker = dir.path().join("PWNED-NEWLINE");
+        let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "xterm-256color")]);
+        support::read_until(&mut shell, "> ", Duration::from_secs(10));
+        shell
+            .write_all(
+                format!(
+                    "\x1b[200~echo first\x1b[201~{newline}raw touch {}{newline}\x1b[201~",
+                    marker.display()
+                )
+                .as_bytes(),
+            )
+            .expect("paste");
+        let held = support::read_until(&mut shell, "never-printed", Duration::from_secs(3));
+        assert!(
+            !marker.exists(),
+            "{newline:?}: a line after a forged paste end ran by itself: {held:?}"
+        );
+        assert!(
+            !held.split(['\r', '\n']).any(|line| line == "first"),
+            "{newline:?}: and nothing ran before Enter: {held:?}"
+        );
+        shell.write_all(b"\x03").expect("abandon the statement");
+        shell.write_all(b"exit\r").expect("input");
+        let _ = everything(&mut shell);
+        assert!(!marker.exists(), "an abandoned statement runs nothing");
+    }
+}
+
+#[test]
+fn should_run_a_paste_when_enter_follows_it_in_a_separate_write() {
+    // DELTA-REV SF3: ADR-1333 made every key within 50 ms of a paste the paste's, so the Enter a
+    // program sends right after it — an IDE's "run selection", vim-slime, `xdotool type` — was
+    // a pasted newline, and the line waited for a second Enter. Only what was already waiting
+    // when the paste ended is the paste's; an Enter written after it is a key, and submits the
+    // pasted statement under the normal commit rules (v0.7 §20.5), as it did before.
+    let dir = scratch();
+    let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "xterm-256color")]);
+    support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    // Each attempt pastes, lets the shell read the paste, and presses Enter 15 ms later — well
+    // inside the old 50 ms window. A loaded machine may not read the paste in time, which only
+    // makes the Enter a waiting part of it, so an attempt that held its line is abandoned and
+    // the next one tried; a shell that held every one does what the finding says.
+    let mut seen = String::new();
+    let ran = (0..5).any(|attempt| {
+        shell
+            .write_all(format!("\x1b[200~echo pasted-{attempt}\x1b[201~").as_bytes())
+            .expect("paste");
+        std::thread::sleep(Duration::from_millis(15));
+        shell.write_all(b"\r").expect("enter");
+        let output = support::read_until(
+            &mut shell,
+            &format!("\npasted-{attempt}\r\n"),
+            Duration::from_secs(3),
+        );
+        seen.push_str(&output);
+        let ran = output
+            .split(['\r', '\n'])
+            .any(|line| line == format!("pasted-{attempt}"));
+        if !ran {
+            shell.write_all(b"\x03").expect("abandon the statement");
+            seen.push_str(&support::read_until(
+                &mut shell,
+                "> ",
+                Duration::from_secs(3),
+            ));
+        }
+        ran
+    });
+    assert!(
+        ran,
+        "an Enter written after a paste submits it, as a key: {seen:?}"
+    );
+    shell.write_all(b"exit\r").expect("input");
+    let _ = everything(&mut shell);
+}
+
+#[test]
 fn should_give_the_terminal_back_its_modes_when_a_signal_ends_the_shell() {
     // F1-ARC S10: bracketed paste was switched off only by a guard's `Drop`, which a shell ended
     // by SIGTERM or SIGHUP at the prompt never runs, leaving the parent terminal in mode 2004
