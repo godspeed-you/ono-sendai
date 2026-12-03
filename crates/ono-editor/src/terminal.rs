@@ -494,8 +494,12 @@ impl<W: Write> Renderer<W> {
     ///
     /// Fails when the terminal cannot be written to.
     pub fn draw(&mut self, frame: &Frame) -> io::Result<()> {
+        // The frame is composed whole and handed to the terminal in one write: row by row, a
+        // line-buffered standard output flushed at every newline, and a terminal could show the
+        // erased region before the rows arrived (v0.7 §10.4, §46.2; FINAL-PUX S3).
+        let mut bytes: Vec<u8> = Vec::new();
         if self.rows_above_cursor > 0 {
-            self.out.queue(cursor::MoveToPreviousLine(row_count(
+            bytes.queue(cursor::MoveToPreviousLine(row_count(
                 self.rows_above_cursor,
             )))?;
         }
@@ -504,23 +508,23 @@ impl<W: Write> Renderer<W> {
         // row is, to tmux (`scroll-on-clear`), a whole-screen clear whose screen it moves into its
         // history — once per frame of a prompt that stands on the screen's first row (v0.7 §10.4;
         // ADR-1281).
-        self.out.queue(Clear(ClearType::CurrentLine))?;
-        self.out.queue(cursor::MoveToColumn(1))?;
-        self.out.queue(Clear(ClearType::FromCursorDown))?;
-        self.out.queue(cursor::MoveToColumn(0))?;
+        bytes.queue(Clear(ClearType::CurrentLine))?;
+        bytes.queue(cursor::MoveToColumn(1))?;
+        bytes.queue(Clear(ClearType::FromCursorDown))?;
+        bytes.queue(cursor::MoveToColumn(0))?;
         for (index, line) in frame.lines.iter().enumerate() {
             if index > 0 {
-                self.out.write_all(b"\r\n")?;
+                bytes.extend_from_slice(b"\r\n");
             }
-            self.out.write_all(line.as_bytes())?;
+            bytes.extend_from_slice(line.as_bytes());
         }
         let last = frame.lines.len().saturating_sub(1);
         let up = last.saturating_sub(frame.cursor_row);
         if up > 0 {
-            self.out.queue(cursor::MoveToPreviousLine(row_count(up)))?;
+            bytes.queue(cursor::MoveToPreviousLine(row_count(up)))?;
         }
-        self.out
-            .queue(cursor::MoveToColumn(row_count(frame.cursor_column)))?;
+        bytes.queue(cursor::MoveToColumn(row_count(frame.cursor_column)))?;
+        self.out.write_all(&bytes)?;
         self.out.flush()?;
         self.rows_above_cursor = frame.cursor_row;
         Ok(())

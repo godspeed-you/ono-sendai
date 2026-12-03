@@ -97,3 +97,55 @@ fn should_keep_the_typed_line_when_ctrl_l_clears_the_screen() {
         "the line survives the clear and the cursor stands at its end; got {written:?}"
     );
 }
+
+/// A terminal that counts the writes it was handed.
+#[derive(Default)]
+struct Counting {
+    writes: usize,
+    bytes: Vec<u8>,
+}
+
+impl std::io::Write for Counting {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.writes += 1;
+        self.bytes.extend_from_slice(buffer);
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A frame of `rows` rows, `echo line1` … with the prompt on the first, the cursor on `cursor`.
+fn tall_frame(rows: usize, cursor: usize, typed: &str) -> ono_editor::Frame {
+    let mut lines: Vec<String> = (1..=rows).map(|row| format!("echo line{row}")).collect();
+    lines[0] = format!("> {}", lines[0]);
+    lines[cursor].push_str(typed);
+    ono_editor::Frame {
+        cursor_column: ono_render::display_width(&lines[cursor]),
+        lines,
+        cursor_row: cursor,
+    }
+}
+
+#[test]
+fn should_write_a_frame_to_the_terminal_in_one_write() {
+    // FINAL-PUX S3: each row of a frame was its own write — line-buffered standard output flushes
+    // at every newline — so a keystroke with the guidance region open was an erase and seventeen
+    // writes after it: a terminal could show the cleared region before the rows arrived, and
+    // over SSH each was a packet (v0.7 §10.4, §46.2).
+    let mut renderer = Renderer::new(Counting::default());
+    renderer
+        .draw(&tall_frame(17, 0, ""))
+        .expect("a counter accepts bytes");
+    assert_eq!(renderer.output().writes, 1, "one frame, one write");
+    renderer
+        .draw(&tall_frame(17, 0, "x"))
+        .expect("a counter accepts bytes");
+    assert_eq!(
+        renderer.output().writes,
+        2,
+        "the next frame, the next write"
+    );
+}
