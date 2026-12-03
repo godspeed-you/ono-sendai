@@ -1,6 +1,6 @@
 # ADR-1268: Presentation tracing is a JSON Lines file named by `ONO_PRESENTATION_TRACE`
 
-- Status: accepted
+- Status: accepted — amended by ADR-1331 (the file is opened without following a symlink, must be a regular file the user owns, and is made 0600 when it already exists)
 - Date: 2026-12-01
 - Spec refs: v0.7 §5.8, §27.3, §31.2, §34.1–§34.3, §44.4
 - Issues: #238

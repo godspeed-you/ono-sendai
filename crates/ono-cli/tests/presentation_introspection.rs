@@ -168,6 +168,69 @@ fn introspect(home: &Scratch, script: &str) -> ono_testkit::Run {
 }
 
 #[test]
+fn should_follow_no_symlink_and_keep_the_trace_file_private() {
+    // FINAL-SEC N1: the trace file was opened following symlinks, and an existing file kept its
+    // mode — with the variable naming a symlink to a 0644 file, the trace went into the target,
+    // which stayed readable by everyone (ADR-1268 says "opened … with mode 0600").
+    use std::os::unix::fs::PermissionsExt;
+    let home = scratch();
+    let target = home.path().join("elsewhere.txt");
+    std::fs::write(&target, "untouched\n").expect("a file to point at");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).expect("0644");
+    let link = home.path().join("trace-link.jsonl");
+    std::os::unix::fs::symlink(&target, &link).expect("a symlink");
+    isolated(&home)
+        .env(TRACE, link.display().to_string())
+        .args(["-c", "echo traced"])
+        .run()
+        .assert_success();
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("the target"),
+        "untouched\n",
+        "nothing was traced through the symlink"
+    );
+
+    let existing = home.path().join("existing.jsonl");
+    std::fs::write(&existing, "").expect("an existing trace file");
+    std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o644)).expect("0644");
+    isolated(&home)
+        .env(TRACE, existing.display().to_string())
+        .args(["-c", "echo traced"])
+        .run()
+        .assert_success();
+    let mode = std::fs::metadata(&existing)
+        .expect("the trace file")
+        .permissions()
+        .mode();
+    assert_eq!(
+        mode & 0o777,
+        0o600,
+        "an existing trace file is made private"
+    );
+    assert!(
+        !events(&home, "existing.jsonl").is_empty(),
+        "and it is traced into"
+    );
+
+    let fifo = home.path().join("trace.fifo");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success(), "a FIFO to point at");
+    let started = std::time::Instant::now();
+    isolated(&home)
+        .env(TRACE, fifo.display().to_string())
+        .args(["-c", "echo traced"])
+        .run()
+        .assert_success();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "a FIFO nobody reads is not waited on"
+    );
+}
+
+#[test]
 fn should_answer_help_and_completion_from_the_registry() {
     // §39.2: "through the existing command vocabulary"; AGENTS.md §7: help and completion come
     // from the registry, and no `console` namespace exists.

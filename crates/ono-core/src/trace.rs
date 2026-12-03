@@ -34,6 +34,11 @@ pub enum Field<'a> {
 
 /// The trace file, opened once for appending; `None` when tracing is off or the file could not be
 /// opened.
+///
+/// The variable is inherited by every `ono` a session starts, so the file is opened as one the
+/// person owns or nothing: a symlink is not followed, a FIFO or a device is not waited on or
+/// written to, a file another account owns is left alone, and an existing file is made private
+/// before the first line goes in (FINAL-SEC N1, ADR-1331).
 fn sink() -> Option<&'static Mutex<File>> {
     static SINK: OnceLock<Option<Mutex<File>>> = OnceLock::new();
     SINK.get_or_init(|| {
@@ -43,9 +48,22 @@ fn sink() -> Option<&'static Mutex<File>> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options.mode(0o600).custom_flags(
+                (nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits(),
+            );
         }
-        options.open(path).ok().map(Mutex::new)
+        let file = options.open(path).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let metadata = file.metadata().ok()?;
+            if !metadata.is_file() || metadata.uid() != nix::unistd::geteuid().as_raw() {
+                return None;
+            }
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .ok()?;
+        }
+        Some(Mutex::new(file))
     })
     .as_ref()
 }
