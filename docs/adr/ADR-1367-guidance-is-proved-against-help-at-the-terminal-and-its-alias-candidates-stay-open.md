@@ -1,6 +1,6 @@
 # ADR-1367: Guidance is proved against `help` at the terminal, and its candidates under a definition stay open
 
-- Status: accepted
+- Status: accepted — its open part closed: the completer resolves an alias to its expansion and offers no option for a session function, and a set with nothing in it but facts gets the region on the second Tab
 - Date: 2026-12-03
 - Spec refs: v0.7 §12.3, §13.1–§13.5, §22.2, §23.2, §23.3
 - Issues: #232, #239 (FINAL-TST NOTE 17; ADR-1356's open box "Guidance is registry metadata,

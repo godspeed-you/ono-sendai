@@ -680,12 +680,6 @@ fn option_rows(rows: &[String]) -> Vec<String> {
 }
 
 #[test]
-// The completer offers the options of the native command a definition shadows: under `alias
-// get = stop`, `get process --` lists `get process`'s `--tree`, `--sample`, `--user` … beneath facts
-// that say the line is `stop process`; under `fn stop()`, the native `--confirm` and `--timeout`.
-// REASON: product defect, staged in docs/STATE.md (Deferred, ADR-1367) — the facts resolve the
-// head in ADR-0011's order (ADR-1231), the option candidates do not. Un-ignore when they do.
-#[ignore = "product defect: guidance's candidate rows describe the command a definition shadows"]
 fn should_describe_under_an_alias_or_a_function_no_option_of_what_it_shadows() {
     // v0.7 §12.3, §13.1, ADR-1231: the region states the facts of what the head resolves to, and
     // the candidates beneath them — each with its type and doc — are options of that, never of

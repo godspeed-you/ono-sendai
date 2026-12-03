@@ -211,6 +211,41 @@ impl ShellCompleter {
 }
 
 impl ShellCompleter {
+    /// `line` and `cursor` with the stage's head resolved as ADR-0011 resolves it: an alias's
+    /// expansion in its place, once; `None` for a session function, which declares no option.
+    fn resolved(&self, line: &str, cursor: usize) -> Option<(String, usize)> {
+        let unresolved = Some((line.to_owned(), cursor));
+        let Some(Ok(definitions)) = self.definitions.as_ref().map(|shared| shared.read()) else {
+            return unresolved;
+        };
+        let context = ono_command::StageContext::from_line(line, cursor);
+        let Some(head) = context.head() else {
+            return unresolved;
+        };
+        let named = |kind| {
+            definitions
+                .iter()
+                .find(|defined| defined.name == head && defined.kind == kind)
+        };
+        if named(CandidateKind::Function).is_some() {
+            return None;
+        }
+        let Some(alias) = named(CandidateKind::Alias) else {
+            return unresolved;
+        };
+        let stage_start = line[..cursor].rfind(['|', ';', '&']).map_or(0, |at| at + 1);
+        let head_at = stage_start + line[stage_start..cursor].find(head)?;
+        let expansion = alias.doc.trim();
+        Some((
+            format!(
+                "{}{expansion}{}",
+                &line[..head_at],
+                &line[head_at + head.len()..]
+            ),
+            cursor - head.len() + expansion.len(),
+        ))
+    }
+
     /// What the word ending at `cursor` could become: the one completion pipeline behind both the
     /// prompt's Tab and `ono --complete` (ADR-0945).
     #[must_use]
@@ -245,9 +280,19 @@ impl ShellCompleter {
         // providers nor its filesystem are that context (v0.7 §12.2, ADR-1230, ADR-1294).
         let remote = self.remote_frame().is_some();
 
-        if let Ok(registry) = crate::eval::native::registry() {
-            let context =
-                ono_command::StageContext::from_line(line, cursor).with_schema(if is_head {
+        // The candidates describe the command the line will run, as the facts do (ADR-1231): an
+        // alias's stage is completed as its expansion, and a function declares no option, so
+        // none of the native command it shadows is offered (ADR-1367).
+        let resolved = if is_head {
+            Some((line.to_owned(), cursor))
+        } else {
+            self.resolved(line, cursor)
+        };
+        if let Some((resolved_line, resolved_cursor)) = resolved
+            && let Ok(registry) = crate::eval::native::registry()
+        {
+            let context = ono_command::StageContext::from_line(&resolved_line, resolved_cursor)
+                .with_schema(if is_head {
                     None
                 } else {
                     self.upstream_schema(line, cursor)

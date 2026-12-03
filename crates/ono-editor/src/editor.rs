@@ -566,9 +566,10 @@ impl Editor {
     fn complete(&mut self) -> Outcome {
         let completion: Completion = self.ask();
         if completion.is_empty() {
-            // A partial set with nothing in it yet, but facts about the command, is still worth
-            // the region on the second Tab: the facts say why nothing is offered (ADR-1230).
-            if self.guidance_enabled && completion.incomplete && !completion.facts.is_empty() {
+            // A set with nothing in it, but facts about the command, is still worth the region on
+            // the second Tab: the facts say why nothing is offered — a partial set's (ADR-1230),
+            // or a session function's, which declares no option (ADR-1367).
+            if self.guidance_enabled && !completion.facts.is_empty() {
                 if self.completion_offered {
                     self.show(completion);
                 } else {
