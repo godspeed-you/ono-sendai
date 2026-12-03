@@ -116,8 +116,9 @@ pub(crate) const fn rows_for(height: usize) -> usize {
 /// Drains `stream` into an in-place table until the stream ends or is cancelled.
 ///
 /// Each event either replaces one row (`snapshot`, `added`, `changed` — by the identity of the
-/// object it carries) or removes one (`removed`). Errors go to stderr as they arrive; they scroll
-/// above the table rather than corrupting it.
+/// object it carries) or removes one (`removed`). Failures are collected and returned when the
+/// stream ends, for the caller to report below the last frame, so none is written into the
+/// table while it is repainted.
 pub async fn show(
     stream: ValueStream,
     width: usize,

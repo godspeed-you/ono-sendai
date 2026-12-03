@@ -188,6 +188,13 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
+- [v070-product | 2026-12-03] The product findings of the final independent reviews of v0.7
+  (FINAL-SEC, FINAL-COD, FINAL-ARC, FINAL-PUX at `9025ffe7`) and three staged defects — branch
+  `implementation-v070-product`, ADR-1326 … ADR-1340. Not taken, with the reason in the run's
+  report: FINAL-ARC N2 (`View`/`ViewFamily` are one refactor of the sink, and the core binary is
+  at its budget), FINAL-PUX N12 (the footer's default is DF-15's, ADR-1302), and the notes that
+  are refactors, design questions or performance margins rather than presentation defects.
+
 - [t4-proof-v070 | 2026-12-02] v0.7 issue #239 (the release proof: the verification of the tranche
   against `docs/ACCEPTANCE.md` §4.13) — branch `implementation-v070-proof`. Everything else of the
   tranche — #225–#238 and the review remediation of the interaction (#231–#233) and rich (#230,
