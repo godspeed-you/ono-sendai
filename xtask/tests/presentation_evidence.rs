@@ -2269,7 +2269,7 @@ const PRODUCT_WORDS: [&str; 3] = [
 
 /// Where a character predicate a sanitiser is built from may appear outside the one boundary,
 /// and why it is not a second sanitiser (ADR-1149 decision 4).
-const CONTROL_PREDICATES: [(&str, &str); 3] = [
+const CONTROL_PREDICATES: [(&str, &str); 4] = [
     // The protocol strips control characters from text it stores and bounds; where that text is
     // shown it passes `sanitise` on the way out (ADR-1149 decision 4, #237).
     (
@@ -2282,6 +2282,8 @@ const CONTROL_PREDICATES: [(&str, &str); 3] = [
         "crates/ono-kuang-protocol/src/manifest.rs",
         "c.is_control()",
     ),
+    // A branch name git would refuse is not drawn in the prompt at all (ADR-1327).
+    ("crates/ono-cli/src/repl.rs", "c.is_ascii_control()"),
     // A key's character is classified as input, not shown.
     ("crates/ono-editor/src/key.rs", "!character.is_control()"),
 ];

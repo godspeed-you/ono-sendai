@@ -1209,7 +1209,7 @@ fn fit_prompt(mut segments: Vec<Segment>, budget: usize) -> ono_editor::Prompt {
     let width = |segments: &[Segment]| -> usize {
         segments
             .iter()
-            .map(|segment| ono_render::display_width(&ono_render::sanitise(&segment.text)))
+            .map(|segment| ono_render::display_width(&ono_render::sanitise(&drawn(segment))))
             .sum()
     };
     let reductions: [fn(&mut Vec<Segment>); 7] = [
@@ -1230,8 +1230,43 @@ fn fit_prompt(mut segments: Vec<Segment>, budget: usize) -> ono_editor::Prompt {
     segments
         .into_iter()
         .fold(ono_editor::Prompt::plain(""), |prompt, segment| {
-            prompt.segment(segment.text, segment.token)
+            prompt.segment(drawn(&segment), segment.token)
         })
+}
+
+/// The text a segment is drawn with. The link, the place and the location are data — a process
+/// names itself, a directory is named by whoever made it — so a component of theirs that holds
+/// whitespace or a character the shell's own markers are made of is drawn as the language quotes
+/// a string. ` [PAST]`, ` [PAST?]`, ` disconnected`, ` root`, ` # ` and ` > ` then only ever
+/// stand outside quotes when the shell wrote them, with colour or without (v0.7 §11, §2
+/// invariant 12; FINAL-SEC S1, ADR-1327).
+fn drawn(segment: &Segment) -> String {
+    if !matches!(segment.role, Role::Link | Role::Place | Role::Location) {
+        return segment.text.clone();
+    }
+    let quoted: Vec<String> = segment
+        .text
+        .split('/')
+        .map(|component| {
+            if !component
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '[' | ']' | '#' | '>' | '"' | '\\'))
+            {
+                return component.to_owned();
+            }
+            let mut quoted = String::with_capacity(component.len() + 2);
+            quoted.push('"');
+            for c in component.chars() {
+                if matches!(c, '"' | '\\') {
+                    quoted.push('\\');
+                }
+                quoted.push(c);
+            }
+            quoted.push('"');
+            quoted
+        })
+        .collect();
+    quoted.join("/")
 }
 
 /// Rewrites the text of every segment playing `role`.
@@ -1336,8 +1371,30 @@ fn branch_of(git: &std::path::Path) -> Option<String> {
             .all(|c| c.is_ascii_hexdigit())
             .then(|| head.chars().take(7).collect::<String>())
             .filter(|short| short.len() == 7),
-        Some(branch) => (!branch.is_empty()).then(|| branch.to_owned()),
+        Some(branch) => branch_name(branch).then(|| branch.to_owned()),
     }
+}
+
+/// Whether `name` is a branch name `git check-ref-format --branch` accepts, and holds no
+/// whitespace: `.git/HEAD` is whatever the checkout says, and a name git would refuse — `main
+/// [PAST] # disconnected` — is not drawn at all, so it cannot pass for the prompt's own markers
+/// (FINAL-SEC S1, ADR-1327).
+fn branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "@"
+        && !name.starts_with('-')
+        && !name.ends_with(['/', '.'])
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.contains("//")
+        && !name.chars().any(|c| {
+            c.is_ascii_control()
+                || c.is_whitespace()
+                || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
+        && name
+            .split('/')
+            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
 }
 
 /// The most a checkout file the prompt reads may hold: a `HEAD` or a `gitdir:` pointer is one
@@ -2009,6 +2066,85 @@ mod tests {
             "and what cannot shrink further stays, wider than the budget, rather than lose the \
              link or the marker"
         );
+    }
+
+    #[test]
+    fn should_quote_a_place_or_a_location_that_could_pass_for_a_marker_of_the_prompt() {
+        // FINAL-SEC S1: a process names itself and a directory is named by whoever made it, and
+        // `comm = "x [PAST?] #"` or `cd "dirx [PAST]"` drew markers no colour told from the
+        // shell's own. Data that holds whitespace or a marker's characters is drawn quoted.
+        let segments = |place: &str, location: &str| {
+            vec![
+                super::Segment::new("local", ono_render::Token::PromptLink, super::Role::Link),
+                super::Segment::new(place, ono_render::Token::PromptContext, super::Role::Place),
+                super::Segment::new("://", ono_render::Token::Dim, super::Role::Separator),
+                super::Segment::new(
+                    location,
+                    ono_render::Token::PromptContext,
+                    super::Role::Location,
+                ),
+                super::Segment::new(" > ", ono_render::Token::Dim, super::Role::Terminator),
+            ]
+        };
+        let shown = |segments: Vec<super::Segment>, budget: usize| {
+            super::fit_prompt(segments, budget).render(
+                &ono_render::Theme::default(),
+                ono_render::Presentation::Pipe,
+            )
+        };
+        assert_eq!(
+            shown(segments("/process/x [PAST?] #", "~/dirx [PAST]"), 200),
+            "local/process/\"x [PAST?] #\"://~/\"dirx [PAST]\" > "
+        );
+        assert_eq!(
+            shown(segments("/process/x disconnected", "~/a\" [PAST] \"b"), 200),
+            "local/process/\"x disconnected\"://~/\"a\\\" [PAST] \\\"b\" > ",
+            "a quote inside the name is escaped, so the quoted form has one reading"
+        );
+        assert_eq!(
+            shown(segments("/process/nginx", "~/src/ono"), 200),
+            "local/process/nginx://~/src/ono > ",
+            "a plain name is drawn as it is"
+        );
+        let narrow = shown(
+            segments("/process/x [PAST?] #", "~/one/two/three/dirx [PAST]"),
+            20,
+        );
+        assert!(
+            !narrow.contains(" [PAST") || narrow.contains("\"x [PAST?] #\""),
+            "under width pressure the shortened data stays quoted: {narrow:?}"
+        );
+    }
+
+    #[test]
+    fn should_not_draw_a_branch_whose_name_git_would_refuse() {
+        // FINAL-SEC S1: `.git/HEAD` is whatever the checkout says, and `ref: refs/heads/main
+        // [PAST] # disconnected` drew three of the prompt's markers after `git:`.
+        let checkout = ono_testkit::scratch();
+        std::fs::create_dir_all(checkout.path().join(".git")).expect("a checkout");
+        let head = |text: &str| {
+            std::fs::write(checkout.path().join(".git/HEAD"), text).expect("a HEAD");
+            super::branch_of(&checkout.path().join(".git"))
+        };
+        for hostile in [
+            "ref: refs/heads/main [PAST] # disconnected\n",
+            "ref: refs/heads/main[PAST]\n",
+            "ref: refs/heads/a\u{a0}disconnected\n",
+            "ref: refs/heads/a..b\n",
+            "ref: refs/heads/.hidden\n",
+            "ref: refs/heads/x.lock\n",
+        ] {
+            assert_eq!(head(hostile), None, "{hostile:?} is not drawn");
+        }
+        for (plain, branch) in [
+            ("ref: refs/heads/main\n", "main"),
+            (
+                "ref: refs/heads/feature/v0.7-fix#12\n",
+                "feature/v0.7-fix#12",
+            ),
+        ] {
+            assert_eq!(head(plain).as_deref(), Some(branch), "{plain:?}");
+        }
     }
 
     #[cfg(feature = "spatial")]
