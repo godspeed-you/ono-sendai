@@ -684,14 +684,14 @@ impl Registry {
             .collect();
         if supported.is_empty() {
             // Nothing adapts; report the most specific refusal, deterministically.
-            answers.sort_by(|a, b| a.0.cmp(&b.0));
+            answers.sort_by(by_rank);
             return answers
                 .into_iter()
                 .next()
                 .map(|(_, answer)| answer)
                 .unwrap_or(Negotiation::NotApplicable);
         }
-        supported.sort_by(|a, b| a.0.cmp(&b.0));
+        supported.sort_by(by_rank);
         let candidates: Vec<String> = {
             let mut ids: Vec<String> = supported.iter().map(|(rank, _)| rank.id.clone()).collect();
             ids.sort();
@@ -1068,4 +1068,10 @@ fn unreported_fields(adapter: &Adapter) -> Vec<String> {
 
 fn basename(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program)
+}
+
+/// The order negotiation ranks its answers in. One function for both of its sorts, so the build
+/// carries one sort of them rather than two (ADR-0912).
+fn by_rank(left: &(Ranked, Negotiation), right: &(Ranked, Negotiation)) -> std::cmp::Ordering {
+    left.0.cmp(&right.0)
 }
