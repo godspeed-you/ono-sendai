@@ -51,9 +51,15 @@ pub fn recovery_table(assets: &[RecordValue], now: Timestamp) -> Table {
         table.push_row(vec![
             Cell::new(format!("recovery/{}", crate::plan::short(asset, "id"))),
             Cell::new(text(asset, "type").unwrap_or_else(|| UNKNOWN.to_owned())),
-            Cell::new(match text(asset, "source_plan") {
-                Some(_) => crate::plan::short(asset, "source_plan"),
-                None => "none".to_owned(),
+            // A null plan is null — an asset that predates any plan (§11.1) — spelled as every
+            // view spells a null; a record that does not carry the field says nothing, which is
+            // unknown (v0.7 §14.3, §2 invariant 11; ADR-1339).
+            Cell::new(match asset.get("source_plan") {
+                None => UNKNOWN.to_owned(),
+                Some(_) if text(asset, "source_plan").is_some() => {
+                    crate::plan::short(asset, "source_plan")
+                }
+                Some(_) => ono_render::NULL_TEXT.to_owned(),
             }),
             Cell::new(age(asset, now)),
             Cell::new(cost(asset)),

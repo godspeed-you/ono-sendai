@@ -49,12 +49,57 @@ fn should_name_the_plan_the_asset_belongs_to() {
 }
 
 #[test]
-fn should_say_none_for_an_asset_that_predates_any_plan() {
+fn should_spell_the_null_plan_of_an_asset_that_predates_any_plan_as_null() {
+    // §11.1: an asset with no source plan has none, and `unknown` would claim otherwise. v0.7
+    // §14.3 and §2 invariant 11 give a null value one spelling in every view, `null`; the staged
+    // v0.7 defect drew it `none`, a word no other view uses for it (ADR-1160, ADR-1339).
     let lines = table(&[unmeasured_asset()]);
-    assert!(
-        contains(&lines, "none"),
-        "§11.1: an asset with no source plan has none, and `unknown` would claim otherwise"
+    let row = lines
+        .iter()
+        .find(|line| line.contains("recovery/"))
+        .expect("the asset's row");
+    let plan = row.split_whitespace().nth(2).expect("the PLAN column");
+    assert_eq!(plan, ono_render::NULL_TEXT, "{lines:#?}");
+}
+
+#[test]
+fn should_say_unknown_for_a_plan_the_record_does_not_carry() {
+    // A record that does not carry the field — an earlier build's, a provider's that never
+    // knew it — says nothing about the plan: that is a state nobody established, `unknown`,
+    // never `none` (v0.2 §35.3, v0.7 §2 invariant 11; ADR-1339).
+    let schema = std::sync::Arc::new(
+        ono_value::Schema::builder(
+            ono_value::SchemaId::new("ono.test.recovery-asset", 1),
+            "RecoveryAsset",
+        )
+        .field(ono_value::FieldDef::new("id", ono_value::FieldType::String))
+        .field(ono_value::FieldDef::new(
+            "type",
+            ono_value::FieldType::String,
+        ))
+        .field(ono_value::FieldDef::new(
+            "state",
+            ono_value::FieldType::String,
+        ))
+        .build()
+        .expect("a schema without a plan field"),
     );
+    let asset = RecordValue::builder(
+        std::sync::Arc::clone(&schema),
+        ono_value::Provenance::local("test", schema.id().clone()),
+    )
+    .set("id", Value::string("b8170000000000000000000000000000"))
+    .and_then(|builder| builder.set("type", Value::string("zfs-snapshot")))
+    .and_then(|builder| builder.set("state", Value::string("ready")))
+    .expect("an asset record without a plan field")
+    .build();
+    let lines = table(&[asset]);
+    let row = lines
+        .iter()
+        .find(|line| line.contains("recovery/"))
+        .expect("the asset's row");
+    let plan = row.split_whitespace().nth(2).expect("the PLAN column");
+    assert_eq!(plan, ono_render::UNKNOWN_TEXT, "{lines:#?}");
 }
 
 #[test]
