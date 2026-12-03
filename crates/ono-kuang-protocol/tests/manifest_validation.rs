@@ -320,3 +320,60 @@ fn should_refuse_a_nested_document_before_it_costs_anything_to_refuse_it() {
         );
     }
 }
+
+#[test]
+fn should_refuse_a_package_name_that_is_not_one_short_display_line() {
+    // FINAL-SEC B1: the name is printed into the install and consent dialogues. Padded with
+    // spaces to the terminal's width, its next words soft-wrapped onto a row of their own and
+    // read as a trust fact of the host's dialogue. A display name is one line of words.
+    let padded = format!("users{}Publisher trust: system-trusted", " ".repeat(95));
+    let long = "n".repeat(65);
+    for hostile in [
+        padded.as_str(),
+        "users\\nSignature: valid",
+        "users\\tSignature",
+        "users\\u200bx",
+        "users\\u202ex",
+        " users",
+        "users ",
+        "two  spaces",
+        long.as_str(),
+    ] {
+        let manifest = valid_manifest().replace("name: echo", &format!("name: \"{hostile}\""));
+        let error = Manifest::parse(&manifest)
+            .err()
+            .unwrap_or_else(|| panic!("the name {hostile:?} must be refused"));
+        assert_eq!(error.code(), KuangErrorCode::PackageInvalid, "{hostile:?}");
+        assert!(
+            !error.message().contains("system-trusted"),
+            "the refusal does not repeat the hostile name: {}",
+            error.message()
+        );
+    }
+    for plain in ["echo", "Packet Eye", "Kubernetes (kubectl) adapter", "café"] {
+        let manifest = valid_manifest().replace("name: echo", &format!("name: \"{plain}\""));
+        assert!(
+            Manifest::parse(&manifest).is_ok(),
+            "the display name {plain:?} is accepted"
+        );
+    }
+}
+
+#[test]
+fn should_refuse_a_version_whose_suffix_is_not_made_of_semantic_version_identifiers() {
+    // FINAL-SEC B1: the version stands beside the name in the dialogue's first line, and only
+    // its numeric core was checked — a pre-release suffix carried any text.
+    let padded = format!("0.1.0-x{}Signature: valid", " ".repeat(90));
+    for hostile in [padded.as_str(), "0.1.0-a b", "0.1.0+x\\ny", "0.1.0-é"] {
+        let manifest =
+            valid_manifest().replace("version: 0.1.0", &format!("version: \"{hostile}\""));
+        let error = Manifest::parse(&manifest)
+            .err()
+            .unwrap_or_else(|| panic!("the version {hostile:?} must be refused"));
+        assert_eq!(error.code(), KuangErrorCode::PackageInvalid, "{hostile:?}");
+    }
+    for plain in ["0.1.0", "1.2.3-rc.1", "1.2.3-alpha-2+build.7"] {
+        let manifest = valid_manifest().replace("version: 0.1.0", &format!("version: \"{plain}\""));
+        assert!(Manifest::parse(&manifest).is_ok(), "{plain:?} is a version");
+    }
+}

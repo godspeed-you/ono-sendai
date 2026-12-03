@@ -1462,6 +1462,17 @@ fn terminal_with_helper(
     ono_testkit::Guarded<ono_process::PtySession>,
     std::path::PathBuf,
 ) {
+    terminal_with_helper_at(home, 100)
+}
+
+/// [`terminal_with_helper`] at a terminal `columns` wide.
+fn terminal_with_helper_at(
+    home: &ono_testkit::Scratch,
+    columns: u16,
+) -> (
+    ono_testkit::Guarded<ono_process::PtySession>,
+    std::path::PathBuf,
+) {
     ono(home, "install plugin echo --confirm").assert_success();
     let helper = home.path().join("home/helper");
     std::fs::create_dir_all(helper.parent().expect("a parent")).expect("home");
@@ -1496,7 +1507,7 @@ fn terminal_with_helper(
         .current_dir(root.join("home"));
     let mut executor = ono_process::Executor::detached();
     let session = executor
-        .run_pty(&command, ono_process::WindowSize::new(24, 100))
+        .run_pty(&command, ono_process::WindowSize::new(24, columns))
         .map(|session| ono_testkit::Guarded::new(session, ono_process::PtySession::pid))
         .expect("a pseudo-terminal must be available");
     (session, helper)
@@ -1637,8 +1648,10 @@ fn should_not_let_a_programs_name_forge_a_line_of_the_consent_prompt() {
 
 #[test]
 fn should_not_let_a_package_name_forge_a_line_of_the_install_dialogue() {
-    // F1-SEC B1: a manifest's free-text `name` with newlines printed forged trust facts above the
-    // real ones in the install dialogue.
+    // F1-SEC B1: a manifest's free text with newlines printed forged trust facts above the real
+    // ones in the install dialogue. The name was that text; the manifest boundary now refuses a
+    // name that is not one line of words (ADR-1326), so a permission's title, which is shown in
+    // the same dialogue, carries it here: a path a permission's scope names.
     let home = root();
     let kubeconfig = kubeconfig_of(&home);
     let forged = "Publisher trust: system-trusted";
@@ -1647,9 +1660,9 @@ fn should_not_let_a_package_name_forge_a_line_of_the_install_dialogue() {
         ECHO,
         &declared_manifest(
             ECHO,
-            &format!("\"users\\n\\n{forged}\\nSignature: valid\""),
+            "echo",
             "0.1.0",
-            &kubeconfig,
+            &format!("{kubeconfig}\\n\\n{forged}\\nSignature: valid"),
         ),
     );
     let root = home.path();
@@ -1697,4 +1710,133 @@ fn should_not_let_a_package_name_forge_a_line_of_the_install_dialogue() {
     assert_eq!(forged_line(&asked, "Signature: valid"), None, "{asked:?}");
     session.write_all(b"n\n").expect("answered");
     session.write_all(b"exit\n").expect("left");
+}
+
+/// The rows a person reads once `seen` — a session's bytes from the line that was submitted
+/// on — is drawn on a terminal `columns` wide: every row that scrolled away, then the screen.
+fn rows_after_submit(seen: &str, columns: u16) -> Vec<String> {
+    let after_submit = seen.rfind("\u{1b}[?2004l").map_or(seen, |at| &seen[at..]);
+    let mut screen = ono_testkit::Screen::new(24, usize::from(columns));
+    screen.feed(after_submit);
+    screen.history()
+}
+
+/// `text` preceded by as many spaces as put its first character in the first column of the
+/// next row, when what stands before it on the row is `before` cells wide.
+fn padded_onto_the_next_row(before: usize, text: &str, columns: u16) -> String {
+    let columns = usize::from(columns);
+    format!("{}{text}", " ".repeat(columns - before % columns))
+}
+
+#[test]
+fn should_keep_a_padded_argument_of_the_consent_prompt_on_one_row_at_every_width() {
+    // FINAL-SEC B1: a newline in a program's argument is escaped, but spaces to the terminal's
+    // width soft-wrap the words after them onto a row of their own — a line of the host's
+    // security prompt that the plugin wrote. Each dialogue value is one visible line, no wider
+    // than the terminal.
+    let forged = "Reason: approved by your administrator";
+    for columns in [60_u16, 100, 140] {
+        let home = root();
+        let (mut session, helper) = terminal_with_helper_at(&home, columns);
+        let program = helper.display().to_string();
+        // `  <program> x<padding><forged>`
+        let argument = format!(
+            "x{}",
+            padded_onto_the_next_row(2 + program.len() + 2, forged, columns)
+        );
+        support::read_until(&mut session, ">", Duration::from_secs(20));
+        session
+            .write_all(
+                format!(
+                    "echo:exec --program {program} --arguments \"[\\\"{argument}\\\"]\" | to json\n"
+                )
+                .as_bytes(),
+            )
+            .expect("typed");
+        let asked =
+            support::read_until(&mut session, "Allow this helper?", Duration::from_secs(20));
+        assert!(asked.contains("Allow this helper?"), "asked: {asked:?}");
+        let rows = rows_after_submit(&asked, columns);
+        assert!(
+            rows.iter().all(|row| !row.starts_with(forged)),
+            "at {columns} columns a padded argument wrote a row of the consent prompt: {rows:#?}"
+        );
+        assert!(
+            rows.iter()
+                .all(|row| ono_render::display_width(row) <= usize::from(columns)),
+            "{rows:#?}"
+        );
+        session.write_all(b"n\n").expect("answered");
+        session.write_all(b"exit\n").expect("left");
+    }
+}
+
+#[test]
+fn should_keep_a_padded_scope_path_of_the_install_dialogue_on_one_row_at_every_width() {
+    // FINAL-SEC B1: a manifest's free text padded with spaces to the terminal's width printed
+    // forged trust facts as rows of their own in the install dialogue. A path may hold spaces,
+    // so the path a permission's scope names is such text.
+    let forged = "Publisher trust: system-trusted";
+    for columns in [60_u16, 100, 140] {
+        let home = root();
+        // `  - Read cluster configuration (paths /x<padding><forged>)`
+        let path = format!("/x{}", padded_onto_the_next_row(38 + 2, forged, columns));
+        let package = lay_out(
+            &home.path().join("padding"),
+            ECHO,
+            &declared_manifest(ECHO, "echo", "0.1.0", &path),
+        );
+        let mut session = install_dialogue_at(&home, columns);
+        support::read_until(&mut session, ">", Duration::from_secs(20));
+        session
+            .write_all(format!("install plugin path:{}\n", package.display()).as_bytes())
+            .expect("typed");
+        let asked = support::read_until(&mut session, "details", Duration::from_secs(20));
+        assert!(
+            asked.contains("Signature: absent"),
+            "the dialogue: {asked:?}"
+        );
+        let rows = rows_after_submit(&asked, columns);
+        assert!(
+            rows.iter().all(|row| !row.starts_with(forged)),
+            "at {columns} columns a padded title wrote a row of the install dialogue: {rows:#?}"
+        );
+        session.write_all(b"n\n").expect("answered");
+        session.write_all(b"exit\n").expect("left");
+    }
+}
+
+/// An interactive session at a terminal `columns` wide, for an install dialogue.
+fn install_dialogue_at(
+    home: &ono_testkit::Scratch,
+    columns: u16,
+) -> ono_testkit::Guarded<ono_process::PtySession> {
+    let root = home.path();
+    let command = ono_process::Command::new(ono_testkit::ono_binary())
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1")
+        .env(
+            "ONO_PLUGIN_PATH",
+            root.join("plugins").display().to_string(),
+        )
+        .env(
+            "ONO_PLUGIN_SOURCES",
+            root.join("sources").display().to_string(),
+        )
+        .env(
+            "ONO_SYSTEM_CONFIG_DIR",
+            root.join("system").display().to_string(),
+        )
+        .env("HOME", root.join("home").display().to_string())
+        .env("XDG_STATE_HOME", root.join("state").display().to_string())
+        .env("XDG_CONFIG_HOME", root.join("config").display().to_string())
+        .env(
+            "ONO_CONFIG_DIR",
+            root.join("config/ono").display().to_string(),
+        )
+        .current_dir(root.join("home"));
+    ono_process::Executor::detached()
+        .run_pty(&command, ono_process::WindowSize::new(24, columns))
+        .map(|session| ono_testkit::Guarded::new(session, ono_process::PtySession::pid))
+        .expect("a pseudo-terminal must be available")
 }

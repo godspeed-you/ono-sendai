@@ -2269,11 +2269,17 @@ const PRODUCT_WORDS: [&str; 3] = [
 
 /// Where a character predicate a sanitiser is built from may appear outside the one boundary,
 /// and why it is not a second sanitiser (ADR-1149 decision 4).
-const CONTROL_PREDICATES: [(&str, &str); 2] = [
+const CONTROL_PREDICATES: [(&str, &str); 3] = [
     // The protocol strips control characters from text it stores and bounds; where that text is
     // shown it passes `sanitise` on the way out (ADR-1149 decision 4, #237).
     (
         "crates/ono-kuang-protocol/src/permission.rs",
+        "c.is_control()",
+    ),
+    // A package's name that holds a control character is refused at the manifest boundary, not
+    // shown (ADR-1326).
+    (
+        "crates/ono-kuang-protocol/src/manifest.rs",
         "c.is_control()",
     ),
     // A key's character is classified as input, not shown.

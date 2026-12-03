@@ -1303,8 +1303,9 @@ fn confirm_widening(
         .any(|descriptor| descriptor.risk == ono_kuang_protocol::PermissionRisk::Destructive);
     if session.is_interactive() {
         crate::report::say!("{summary}");
-        crate::report::say!(
-            "Individual mutate/destructive commands keep their own confirmations and dry-run rules."
+        crate::report::say_static(
+            "",
+            "Individual mutate/destructive commands keep their own confirmations and dry-run rules.",
         );
         loop {
             let answer = read_answer("Allow changes? [y/N/details] ").unwrap_or_default();
@@ -1609,7 +1610,7 @@ impl ConsentSource for ShellConsent {
             return ConsentAnswer::required(request, &remedy);
         }
         let name = &self.package.manifest.package.name;
-        let display = capitalise(name);
+        let display = crate::report::one_line(&capitalise(name));
         let correlation = format!(
             "{}:jit:{}",
             request.package,
@@ -1620,25 +1621,31 @@ impl ConsentSource for ShellConsent {
             match request.program() {
                 Some(program) => {
                     crate::report::say!("{display} needs to run:");
-                    crate::report::say!("  {program} {}", request.arguments.join(" "));
+                    crate::report::say!(
+                        "  {} {}",
+                        crate::report::one_line(program),
+                        crate::report::one_line(&request.arguments.join(" "))
+                    );
                 }
                 None => {
                     crate::report::say!(
                         "{display} needs permission to {}:",
-                        lowercase_first(&request.permission.title)
+                        crate::report::one_line(&lowercase_first(&request.permission.title))
                     );
-                    crate::report::say!("  {subject}");
+                    crate::report::say!("  {}", crate::report::one_line(&subject));
                 }
             }
             ono_core::diagnostic!();
             crate::report::say!("Reason:");
             crate::report::say!(
                 "  {}",
-                request
-                    .permission
-                    .purpose
-                    .clone()
-                    .unwrap_or_else(|| lowercase_first(&request.permission.title))
+                crate::report::one_line(
+                    &request
+                        .permission
+                        .purpose
+                        .clone()
+                        .unwrap_or_else(|| lowercase_first(&request.permission.title))
+                )
             );
             ono_core::diagnostic!();
             let question = match request.program() {

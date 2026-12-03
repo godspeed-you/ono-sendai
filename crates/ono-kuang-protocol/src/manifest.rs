@@ -756,6 +756,44 @@ fn valid_namespace(id: &str) -> bool {
         })
 }
 
+/// The most characters a package's display name may hold (ADR-1326).
+const NAME_LIMIT: usize = 64;
+
+/// Whether `name` is a display name the host may print into a dialogue as it stands: words
+/// separated by single spaces, at most [`NAME_LIMIT`] characters, and no control, separator or
+/// invisible format character — nothing that can start a row, push words onto a row of their
+/// own, or make two names look alike (FINAL-SEC B1, ADR-1326).
+fn display_name(name: &str) -> bool {
+    let invisible = |c: char| {
+        matches!(
+            c,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'
+                | '\u{1160}'
+                | '\u{17b4}'
+                | '\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+    };
+    !name.is_empty()
+        && name.chars().count() <= NAME_LIMIT
+        && name.split(' ').all(|word| !word.is_empty())
+        && !name
+            .chars()
+            .any(|c| (c != ' ' && c.is_whitespace()) || c.is_control() || invisible(c))
+}
+
 fn validate_package(package: &RawPackage) -> Result<(), KuangError> {
     if !valid_namespace(&package.id) {
         return Err(invalid(format!(
@@ -798,10 +836,22 @@ fn validate_package(package: &RawPackage) -> Result<(), KuangError> {
         .split('.');
     let numeric = version_parts.clone().count() == 3
         && version_parts.all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
-    if !numeric {
+    // The suffix after the numeric core is pre-release and build identifiers; nothing else may
+    // stand there, because the version is printed beside the name in the install dialogue
+    // (FINAL-SEC B1, ADR-1326).
+    let identifiers = package
+        .version
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+    if !numeric || !identifiers {
+        return Err(invalid(
+            "`package.version` is not a semantic version (spec §31.7)",
+        ));
+    }
+    if !display_name(&package.name) {
         return Err(invalid(format!(
-            "`{}` is not a semantic version (spec §31.7)",
-            package.version
+            "`package.name` must be one line of at most {NAME_LIMIT} characters: words separated \
+             by single spaces, without control or invisible characters (spec §31.7)"
         )));
     }
     if package.description.trim().is_empty() {

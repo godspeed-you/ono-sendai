@@ -1,6 +1,6 @@
 # ADR-1164: A dialogue line is sanitised whole, and a value never ends it
 
-- Status: accepted
+- Status: accepted — amended by ADR-1326 (one line of bytes is not one row on the screen: a value is collapsed and the line cut to the terminal)
 - Date: 2026-11-30
 - Spec refs: v0.7 §2 (invariant 20), §32.1; K11P §13.2, §14.2
 - Issues: #229

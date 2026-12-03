@@ -235,7 +235,10 @@ impl Reporter {
 ///
 /// Exactly one line: the composed text is sanitised whole, so a newline a value carries is shown
 /// as an escape and never starts a line of its own (ADR-1149 decision 3, ADR-1164). A dialogue of
-/// several lines is several `say!`s.
+/// several lines is several `say!`s. At a terminal the line is also cut, with the visible marker,
+/// to the terminal's width: a value padded with spaces would otherwise soft-wrap, and its next
+/// words would stand at the start of a row of their own and read as a line of the dialogue
+/// (FINAL-SEC B1, ADR-1326). An untrusted value inside it goes through [`one_line`].
 ///
 /// For dialogue that carries no styling of its own; a styled line goes through a [`Reporter`].
 /// Only the package dialogues speak this way, so the core build, which has none, leaves it out.
@@ -243,11 +246,41 @@ impl Reporter {
 macro_rules! say {
     ($($argument:tt)*) => {{
         let text = format!($($argument)*);
-        ono_core::diagnostic!("{}", ono_render::sanitise(&text));
+        ono_core::diagnostic!("{}", ono_render::sanitise(&$crate::report::dialogue_line(&text)));
     }};
 }
 #[cfg(feature = "kuang")]
 pub(crate) use say;
+
+/// A composed dialogue line as it reaches standard error: sanitised, and at a terminal cut to the
+/// terminal's width (ADR-1326).
+#[cfg(feature = "kuang")]
+pub(crate) fn dialogue_line(text: &str) -> String {
+    let line = ono_render::sanitise(text);
+    if !crate::terminal::capabilities().facts().stderr_is_tty {
+        return line;
+    }
+    ono_render::truncate(&line, crate::terminal::profile().editor_width())
+}
+
+/// A line of the host's own prose in a dialogue — `'static`, so no value can be in it — written
+/// whole: the terminal may wrap it, and nothing a package wrote can stand at the start of its
+/// next row (ADR-1326).
+#[cfg(feature = "kuang")]
+pub(crate) fn say_static(indent: &'static str, text: &'static str) {
+    ono_core::diagnostic!("{}", ono_render::sanitise(&format!("{indent}{text}")));
+}
+
+/// An untrusted value of a dialogue as one visible line: sanitised, and every run of whitespace
+/// one space, so padding can neither push words onto a row of their own nor hide them past the
+/// cut (FINAL-SEC B1, ADR-1326).
+#[cfg(feature = "kuang")]
+pub(crate) fn one_line(value: &str) -> String {
+    ono_render::sanitise(value)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// How many of a refusal's listed candidates reach the terminal.
 ///

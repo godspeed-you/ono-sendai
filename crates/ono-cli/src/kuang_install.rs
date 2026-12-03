@@ -25,6 +25,7 @@ use crate::kuang_permissions::{
 };
 use crate::kuang_trust::Trust;
 use crate::plugins::Produced;
+use crate::report::one_line;
 use crate::session::Session;
 
 /// What `install plugin` was told besides the reference.
@@ -559,10 +560,10 @@ fn prompt(
         ono_core::diagnostic!();
         crate::report::say!(
             "{} {}",
-            capitalise(&manifest.package.name),
+            one_line(&capitalise(&manifest.package.name)),
             manifest.package.version
         );
-        crate::report::say!("Publisher: {}", trust.publisher);
+        crate::report::say!("Publisher: {}", one_line(&trust.publisher));
         crate::report::say!("Signature: {}", trust.signature);
         crate::report::say!(
             "Publisher trust: {}",
@@ -584,7 +585,7 @@ fn prompt(
             }
         );
         if let Some((catalog, verification)) = &located.catalog {
-            crate::report::say!("Catalog: {catalog} ({})", verification.id());
+            crate::report::say!("Catalog: {} ({})", one_line(catalog), verification.id());
         }
         // Where the payload came from, as a fact beside the trust facts and never in place of
         // the permission plan (K11A §11.1, §12).
@@ -598,37 +599,42 @@ fn prompt(
                 .origin
                 .system_package
                 .as_deref()
-                .map_or_else(String::new, |package| format!(" ({package})"))
+                .map_or_else(String::new, |package| format!(" ({})", one_line(package)))
         );
         if native {
             // Gate M: the isolation statement of K11P §18.2, on every native install.
-            crate::report::say!("  {}", isolation_statement(manifest));
+            crate::report::say_static("  ", isolation_statement(manifest));
         }
         if unknown_native {
             ono_core::diagnostic!();
             crate::report::say!("Runtime warning");
-            crate::report::say!("This is a native plugin. It runs as your user account.");
-            crate::report::say!(
-                "Ono can mediate brokered capabilities, but this execution tier does not prevent"
+            crate::report::say_static("", "This is a native plugin. It runs as your user account.");
+            crate::report::say_static(
+                "",
+                "Ono can mediate brokered capabilities, but this execution tier does not prevent",
             );
-            crate::report::say!("direct filesystem or network access available to your user.");
+            crate::report::say_static(
+                "",
+                "direct filesystem or network access available to your user.",
+            );
             crate::report::say!("No trust store enrols its publisher key ({}).", trust.key);
         } else if native && trust.signature == "absent" {
             ono_core::diagnostic!();
-            crate::report::say!(
+            crate::report::say_static(
+                "",
                 "Warning: this package is unsigned; it installs with local-development semantics \
-                 (K11P §13.4)."
+                 (K11P §13.4).",
             );
         }
         if let Some(entries) = plan.delta.as_ref().filter(|entries| !entries.is_empty()) {
             ono_core::diagnostic!();
             crate::report::say!(
                 "{} {} requests additional access:",
-                capitalise(&manifest.package.name),
+                one_line(&capitalise(&manifest.package.name)),
                 manifest.package.version
             );
             for entry in entries {
-                crate::report::say!("  {}", entry.detail);
+                crate::report::say!("  {}", one_line(&entry.detail));
             }
             ono_core::diagnostic!();
             crate::report::say!("Existing access is unchanged.");
@@ -638,9 +644,9 @@ fn prompt(
                 |profile| profile_title(&plan.set, profile),
             );
             ono_core::diagnostic!();
-            crate::report::say!("{profile_title} access:");
+            crate::report::say!("{} access:", one_line(&profile_title));
             for descriptor in plan.granted.iter().chain(&plan.automatic) {
-                crate::report::say!("  - {}", line_of(descriptor));
+                crate::report::say!("  - {}", one_line(&line_of(descriptor)));
             }
             if plan.granted.is_empty() && plan.automatic.is_empty() {
                 crate::report::say!("  (nothing)");
@@ -649,14 +655,14 @@ fn prompt(
                 ono_core::diagnostic!();
                 crate::report::say!("Asked only when needed:");
                 for descriptor in &plan.jit {
-                    crate::report::say!("  - {}", descriptor.title);
+                    crate::report::say!("  - {}", one_line(&descriptor.title));
                 }
             }
             if !plan.explicit.is_empty() {
                 ono_core::diagnostic!();
                 crate::report::say!("Not granted:");
                 for descriptor in &plan.explicit {
-                    crate::report::say!("  - {}", descriptor.title);
+                    crate::report::say!("  - {}", one_line(&descriptor.title));
                 }
             }
         }
