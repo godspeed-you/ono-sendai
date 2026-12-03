@@ -286,7 +286,7 @@ fn body(
         Section::Verification => cells(or_else(
             items(plan, "verification_contracts")
                 .iter()
-                .map(|contract| fit(&contract_line(contract), width))
+                .map(|contract| fit(&contract_line(contract, width), width))
                 .collect(),
             "no verification contract is attached",
             width,
@@ -367,19 +367,25 @@ fn proposed_values(effect: &Item) -> Option<String> {
 }
 
 /// `  nginx.service == running  (advisory)` — a contract and what a failure of it would mean.
-fn contract_line(contract: &Item) -> String {
+fn contract_line(contract: &Item, width: usize) -> String {
     let subject = text(contract, "subject").unwrap_or_else(|| "unnamed".to_owned());
-    let mut line = match text(contract, "expression") {
-        Some(expression) => format!("  {subject} {expression}"),
-        None => format!("  {subject}"),
-    };
+    let expression = text(contract, "expression").map(|expression| format!(" {expression}"));
     // §23.2: an advisory expectation means something different from a required one, and a reader
     // who cannot tell them apart cannot tell DEGRADED from FAILED either.
-    match text(contract, "class").as_deref() {
-        Some("required") | None => {}
-        Some(class) => line.push_str(&format!("  ({class})")),
-    }
-    line
+    let class = match text(contract, "class").as_deref() {
+        Some("required") | None => None,
+        Some(class) => Some(format!("  ({class})")),
+    };
+    // The subject names what is checked — `file /srv/app/config` — and is cut in the middle, so
+    // the checks of two files in one directory stay two different lines (DELTA-REV SF6, ADR-1343).
+    let after = expression.as_deref().map_or(0, ono_render::display_width)
+        + class.as_deref().map_or(0, ono_render::display_width);
+    let subject = crate::identity_in(2, &subject, after, width);
+    format!(
+        "  {subject}{}{}",
+        expression.unwrap_or_default(),
+        class.unwrap_or_default()
+    )
 }
 
 /// The key under which the shell attaches the acknowledgements it will ask for (§19.4, §40.3).

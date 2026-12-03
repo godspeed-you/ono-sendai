@@ -717,6 +717,47 @@ fn should_carry_a_candidate_exclusion_into_the_coverage_matrix() {
 }
 
 #[test]
+fn should_name_on_each_row_and_each_exclusion_the_target_it_is_about() {
+    // DELTA-REV SF6: a plan over five files carried five `filesystem-persistent` rows and five
+    // `metadata coverage` exclusions, none of which said which file it was about, so the plan
+    // view drew five identical lines a person could not tell apart before `apply`.
+    let registry =
+        registry_with(vec![
+        TestProvider::new("ono.recovery.files")
+            .offering(file_archive("ono.recovery.files", "/etc/nginx/nginx.conf").excluding(
+                RecoveryExclusion::new(
+                    "metadata coverage",
+                    "Appendix C.7: a restore from this archive does not put back owner/group",
+                ),
+            ))
+            .shared(),
+    ]);
+    let policy = ProtectionPolicy::default();
+    let analysis = analyse(
+        &CoverageRequest::new(&registry, &policy)
+            .over(nginx_conf())
+            .mutating(config_mutation()),
+    );
+    let summary = analysis.summary();
+    let row = &summary.rows()[0];
+    assert_eq!(
+        row.target(),
+        Some("/etc/nginx/nginx.conf"),
+        "the row names the object whose change it is about"
+    );
+    let exclusions = summary.exclusions();
+    let exclusion = exclusions
+        .iter()
+        .find(|exclusion| exclusion.subject() == "metadata coverage")
+        .expect("the candidate's exclusion reaches the matrix");
+    assert_eq!(
+        exclusion.target(),
+        Some("/etc/nginx/nginx.conf"),
+        "and so does each exclusion: the gap is in the protection of that file"
+    );
+}
+
+#[test]
 fn should_read_a_mutation_domain_out_of_a_proposed_effect() {
     let plan = PlanId::of("session-1", "2026-09-09T10:00:00Z", "replace nginx.conf");
     let action = ActionId::of(&plan, 1, "restart nginx");

@@ -697,3 +697,112 @@ fn should_keep_the_end_of_every_target_path_that_tells_two_targets_apart() {
         }
     }
 }
+
+#[test]
+fn should_name_the_target_of_every_verification_coverage_and_exclusion_line() {
+    // DELTA-REV SF6: the `verification` lines were cut from the right, and the `by domain` and
+    // `not covered` rows named no target at all, so a plan over five files in one directory drew
+    // five identical lines in each block (v0.7 §2 invariant 13, §23.1; ADR-1328).
+    let base = "/home/operator/projects/review/scratch/review-sec/work/plan/a-rather-long-name";
+    let names = ["one", "two", "three", "four", "five"];
+    let path = |name: &str| format!("{base}/file-{name}.txt");
+    let targets = Value::list(names.iter().map(|name| {
+        support::map(&[
+            ("schema", support::s("ono.file/1")),
+            ("identity", support::s(&path(name))),
+            ("label", support::s(&path(name))),
+        ])
+    }));
+    let exclusion = |name: &str| {
+        support::map(&[
+            ("domain", support::s("filesystem-persistent")),
+            ("subject", support::s("metadata coverage")),
+            (
+                "reason",
+                support::s(
+                    "Appendix C.7: a restore from this archive does not put back owner/group, \
+                     file capabilities, SELinux labels, hard-link relationships",
+                ),
+            ),
+            ("irreversible", Value::Bool(false)),
+            ("target", support::s(&path(name))),
+        ])
+    };
+    let rows = Value::list(names.iter().map(|name| {
+        support::nested(
+            "ono.protection-coverage",
+            &[
+                ("domain", support::s("filesystem-persistent")),
+                ("objective", support::s("preserve-exact")),
+                ("protection", support::s("protected")),
+                ("satisfied", Value::Bool(true)),
+                ("required", Value::Bool(true)),
+                ("declared_irrelevant", Value::Bool(false)),
+                ("consistency", support::s("byte-consistent")),
+                ("exclusions", Value::list([exclusion(name)])),
+                ("note", support::s("a copy in the Ono recovery store")),
+                ("target", support::s(&path(name))),
+            ],
+        )
+    }));
+    let contracts = Value::list(names.iter().map(|name| {
+        support::contract(
+            "required",
+            &format!("file {}", path(name)),
+            "exists == false",
+        )
+    }));
+    let plan = support::record(
+        "ono.change-plan",
+        &[
+            ("id", support::s("0102030405060708")),
+            ("revision", support::i(1)),
+            ("state", support::s("sealed")),
+            ("intent", support::s("remove file")),
+            ("targets", targets),
+            ("protection_level", support::s("protected")),
+            ("protection", rows),
+            (
+                "coverage_exclusions",
+                Value::list(names.iter().map(|name| exclusion(name))),
+            ),
+            ("verification_contracts", contracts),
+        ],
+    );
+    for width in [60usize, 80, 100] {
+        let lines = plan_view(&plan, &[], width, Charset::Ascii);
+        let block = |heading: &str, end: &str| -> Vec<String> {
+            let from = lines
+                .iter()
+                .position(|line| line == heading)
+                .expect("the block is drawn");
+            lines[from..]
+                .iter()
+                .skip(1)
+                .take_while(|line| !line.trim_start().starts_with(end))
+                .cloned()
+                .collect()
+        };
+        for (what, rows) in [
+            ("verification", block("verification", "approval")),
+            ("by domain", block("  by domain", "not covered")),
+            ("not covered", block("  not covered", "not recoverable")),
+        ] {
+            for name in names {
+                assert_eq!(
+                    rows.iter()
+                        .filter(|line| line.contains(&format!("{name}.txt")))
+                        .count(),
+                    1,
+                    "at {width} columns one `{what}` line names {name}: {lines:#?}"
+                );
+            }
+        }
+        for line in &lines {
+            assert!(
+                ono_render::display_width(line) <= width,
+                "the layout keeps its width at {width} columns: {line:?}"
+            );
+        }
+    }
+}

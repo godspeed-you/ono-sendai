@@ -1,6 +1,6 @@
 # ADR-1328: A path in a line of the plan view is cut in the middle
 
-- Status: accepted
+- Status: accepted — amended by ADR-1343 (verification lines are cut in the middle; coverage rows and exclusions name their target)
 - Date: 2026-12-03
 - Spec refs: v0.7 §2 invariant 13, §15.3, §23.1; v0.6 §20.2, §20.3; v0.2 §13.3
 - Issues: FINAL-SEC S4 (the final security review of v0.7 at `9025ffe7`)

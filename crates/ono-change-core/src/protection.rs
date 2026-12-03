@@ -209,6 +209,7 @@ pub struct CoverageExclusion {
     subject: Arc<str>,
     reason: Arc<str>,
     irreversible: bool,
+    target: Option<Arc<str>>,
 }
 
 impl CoverageExclusion {
@@ -224,7 +225,17 @@ impl CoverageExclusion {
             subject: subject.into(),
             reason: reason.into(),
             irreversible: false,
+            target: None,
         }
+    }
+
+    /// Names the object of the plan whose protection leaves the subject out — a file a
+    /// candidate's `metadata coverage` gap is about — so two exclusions alike in every other word
+    /// are told apart (DELTA-REV SF6, ADR-1343).
+    #[must_use]
+    pub fn about(mut self, target: impl Into<Arc<str>>) -> Self {
+        self.target = Some(target.into());
+        self
     }
 
     /// Marks the excluded subject as one nothing can restore (§2.13).
@@ -257,6 +268,12 @@ impl CoverageExclusion {
     pub const fn is_irreversible(&self) -> bool {
         self.irreversible
     }
+
+    /// The object of the plan the exclusion is about, where it was named.
+    #[must_use]
+    pub fn target(&self) -> Option<&str> {
+        self.target.as_deref()
+    }
 }
 
 /// One row of the coverage matrix: a domain, what recovery it needs, and what it has (§10.3).
@@ -272,6 +289,7 @@ pub struct DomainCoverage {
     not_protected_by: Vec<Arc<str>>,
     note: Arc<str>,
     policy_irrelevant: bool,
+    target: Option<Arc<str>>,
 }
 
 impl DomainCoverage {
@@ -294,7 +312,23 @@ impl DomainCoverage {
             not_protected_by: Vec::new(),
             note: note.into(),
             policy_irrelevant: false,
+            target: None,
         }
+    }
+
+    /// Names the object whose change the row is about: a plan over five files has five
+    /// `filesystem-persistent` rows, and each says which file it covers (DELTA-REV SF6,
+    /// ADR-1343).
+    #[must_use]
+    pub fn about(mut self, target: impl Into<Arc<str>>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
+
+    /// The object whose change the row is about, where it was named.
+    #[must_use]
+    pub fn target(&self) -> Option<&str> {
+        self.target.as_deref()
     }
 
     /// Names an object that encloses this domain and whose snapshot does not reach it (§13.4).

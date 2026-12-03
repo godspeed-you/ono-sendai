@@ -1018,6 +1018,7 @@ struct RowDraft {
     exclusions: Vec<CoverageExclusion>,
     not_protected_by: Vec<std::sync::Arc<str>>,
     irrelevant: bool,
+    target: String,
 }
 
 impl RowDraft {
@@ -1047,6 +1048,15 @@ impl RowDraft {
             }
         }
         exclusions.extend(refused);
+        // Each gap is in the protection of this row's object: a plan over five files has five
+        // `metadata coverage` exclusions, and each names its file (DELTA-REV SF6, ADR-1343).
+        let exclusions = exclusions
+            .into_iter()
+            .map(|exclusion| match exclusion.target() {
+                Some(_) => exclusion,
+                None => exclusion.about(mutation.subject()),
+            })
+            .collect();
         // §13.4: what encloses the target without reaching it, as the providers of the chosen
         // candidates named it — less anything one of those candidates captures after all.
         let mut not_protected_by: Vec<std::sync::Arc<str>> = Vec::new();
@@ -1072,6 +1082,7 @@ impl RowDraft {
             exclusions,
             not_protected_by,
             irrelevant,
+            target: mutation.subject().to_owned(),
         }
     }
 
@@ -1081,7 +1092,8 @@ impl RowDraft {
     }
 
     fn build(self) -> DomainCoverage {
-        let mut row = DomainCoverage::new(self.domain, self.objective, self.protection, self.note);
+        let mut row = DomainCoverage::new(self.domain, self.objective, self.protection, self.note)
+            .about(self.target);
         if self.irrelevant {
             row = row.declared_irrelevant();
         }

@@ -95,5 +95,12 @@ fields:
     type: string
     required: true
     doc: The sentence a person reads beside the row (§13.8's rendering).
+  target:
+    type: string
+    nullable: true
+    doc: >-
+      The object whose change this row is about — the file, the unit, the endpoint — so that the
+      rows of a plan over several objects of one domain are told apart, and each exclusion of the
+      row names it as its own `target` (ADR-1343). Null in a plan stored before the field existed.
 default_view:
   columns: [domain, objective, protection, satisfied]

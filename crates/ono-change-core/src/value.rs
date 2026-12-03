@@ -963,6 +963,7 @@ pub fn coverage_record(row: &DomainCoverage) -> Result<RecordValue, ErrorValue> 
         ),
     );
     let builder = put(builder, "note", Value::string(row.note()));
+    let builder = put(builder, "target", optional_text(row.target()));
     Ok(builder.build())
 }
 
@@ -1227,7 +1228,8 @@ pub fn risk_finding_map(finding: &RiskFinding) -> Value {
 
 /// One coverage exclusion, as both `ono.change-plan/1` and `ono.protection-coverage/1` carry it.
 ///
-/// Keys: `domain`, `subject`, `reason`, `irreversible`. §2.13 makes the last one a separate
+/// Keys: `domain`, `subject`, `reason`, `irreversible`, and `target` where the exclusion names the
+/// object of the plan it is about (ADR-1343). §2.13 makes the last one a separate
 /// question from coverage: an uncovered domain may still be restorable later, and an irreversible
 /// one never will be.
 #[must_use]
@@ -1240,6 +1242,11 @@ pub fn coverage_exclusion_map(exclusion: &CoverageExclusion) -> Value {
         "irreversible".into(),
         Value::Bool(exclusion.is_irreversible()),
     );
+    // The object the exclusion is about arrived after plans were first stored, and travels only
+    // where it was named (ADR-1343).
+    if let Some(target) = exclusion.target() {
+        map.insert("target".into(), Value::string(target));
+    }
     Value::Map(Arc::new(map))
 }
 
@@ -1939,6 +1946,9 @@ pub fn coverage_from_record(record: &RecordValue) -> Result<DomainCoverage, Erro
     if flag(record.get("declared_irrelevant"), "declared_irrelevant")? {
         row = row.declared_irrelevant();
     }
+    if let Some(target) = optional_text_of(record.get("target")) {
+        row = row.about(target);
+    }
     Ok(row)
 }
 
@@ -2095,6 +2105,10 @@ fn coverage_exclusion_from(item: &Value) -> Result<CoverageExclusion, ErrorValue
         text(map.get("subject"), "coverage_exclusions.subject")?,
         text(map.get("reason"), "coverage_exclusions.reason")?,
     );
+    let exclusion = match optional_text_of(map.get("target")) {
+        Some(target) => exclusion.about(target),
+        None => exclusion,
+    };
     if flag(map.get("irreversible"), "coverage_exclusions.irreversible")? {
         return Ok(exclusion.irreversible());
     }

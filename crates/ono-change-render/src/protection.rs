@@ -82,7 +82,7 @@ pub(crate) fn protection_cells(
         // `UNPROTECTED` rows as coverage — §2.5's overstatement, written by the renderer rather
         // than by the engine.
         lines.push(Cell::new("  by domain"));
-        lines.extend(matrix_rows(&rows, 4, width, charset));
+        lines.extend(rows_by_target(&rows, 4, width, charset));
         lines.extend(cells(not_protected_by(&rows, 2, width)));
     }
     lines.push(Cell::new(""));
@@ -103,12 +103,46 @@ pub fn coverage_matrix(plan: &RecordValue, width: usize, charset: Charset) -> Ve
     if rows.is_empty() {
         lines.push(Cell::new(fit("  no domain was analysed", width)));
     } else {
-        lines.extend(matrix_rows(&rows, 2, width, charset));
+        lines.extend(rows_by_target(&rows, 2, width, charset));
         lines.extend(cells(not_protected_by(&rows, 0, width)));
     }
     lines.push(Cell::new(""));
     lines.extend(exclusion_rows(plan, 0, width, charset));
     texts(lines)
+}
+
+/// §10.3's matrix rows, under a line naming the target each group is about when the rows are
+/// about more than one: a plan over five files has five `filesystem-persistent` rows, alike in
+/// every column, and the heading is what tells them apart (DELTA-REV SF6, ADR-1343). The target
+/// is cut in the middle, as every identity of the plan view is (ADR-1328); a plan over one target
+/// names it in its `targets` block, and its rows stand as they always have.
+fn rows_by_target(rows: &[Item], indent: usize, width: usize, charset: Charset) -> Vec<Cell> {
+    let targets: Vec<Option<String>> = rows.iter().map(|row| text(row, "target")).collect();
+    let several = targets
+        .iter()
+        .flatten()
+        .any(|target| Some(target) != targets[0].as_ref());
+    if !several {
+        return matrix_rows(rows, indent, width, charset);
+    }
+    let mut lines = Vec::new();
+    let mut heading: Option<&Option<String>> = None;
+    for (row, target) in matrix_rows(rows, indent + 2, width, charset)
+        .into_iter()
+        .zip(&targets)
+    {
+        if heading != Some(target) {
+            let named = target.as_deref().unwrap_or("unnamed");
+            lines.push(Cell::new(format!(
+                "{}{}",
+                " ".repeat(indent),
+                crate::identity_in(indent, named, 0, width)
+            )));
+            heading = Some(target);
+        }
+        lines.push(row);
+    }
+    lines
 }
 
 /// §13.4's `NOT PROTECTED BY`: the enclosing objects whose snapshot would not reach a row's domain.
@@ -387,11 +421,20 @@ fn exclusion_line(exclusion: &Item, pad: &str, charset: Charset, width: usize) -
         ""
     };
     let subject = text(exclusion, "subject").unwrap_or_else(|| "unnamed".to_owned());
+    // A gap in the protection of one of several targets names the target, or five `metadata
+    // coverage` lines of five files read alike (DELTA-REV SF6, ADR-1343).
+    let subject = match text(exclusion, "target") {
+        Some(target) if !subject.contains(&target) => format!("{subject} of {target}"),
+        _ => subject,
+    };
     let reason = text(exclusion, "reason");
     let before = pad.len() + 2 + ono_render::display_width(mark) + usize::from(irreversible);
+    // The reason is a sentence and the subject the identity: the reason keeps at most a third of
+    // the room, and is what the cut takes first (ADR-1343).
     let after = reason
         .as_deref()
-        .map_or(0, |reason| 3 + ono_render::display_width(reason));
+        .map_or(0, |reason| 3 + ono_render::display_width(reason))
+        .min(width.saturating_sub(before) / 3);
     let subject = crate::identity_in(before, &subject, after, width);
     let mut rest = match reason {
         Some(reason) => format!("{subject} - {reason}"),

@@ -1966,6 +1966,7 @@ Default view: `domain`, `objective`, `protection`, `satisfied`
 | `exclusions` | `list<record>` | — | required | What this row does not cover, each with a reason and whether it is irreversible rather than merely uncovered (§10.3, §2.13). |
 | `not_protected_by` | `list<string>` | — | nullable | §13.4's `NOT PROTECTED BY`: the objects that enclose this domain — a parent dataset, the dataset mounted above it — and whose snapshot would not reach it. Named by the provider that resolved them, never inferred from a path. Null in a plan stored before the field existed. |
 | `note` | `string` | — | required | The sentence a person reads beside the row (§13.8's rendering). |
+| `target` | `string` | — | nullable | The object whose change this row is about — the file, the unit, the endpoint — so that the rows of a plan over several objects of one domain are told apart, and each exclusion of the row names it as its own `target` (ADR-1343). Null in a plan stored before the field existed. |
 
 ## Provider — `ono.provider/1`
 
