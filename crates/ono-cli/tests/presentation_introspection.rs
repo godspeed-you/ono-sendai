@@ -367,6 +367,21 @@ fn should_name_the_precedence_source_that_won() {
 }
 
 #[test]
+fn should_report_the_view_that_was_asked_for_by_its_own_name() {
+    // FINAL-ARC N2: `--view record` reported `requested_view: list`, because the built-in view
+    // it is drawn with is the list form, and the answer was read back from that. The question
+    // the field answers is what the person asked for.
+    let home = scratch();
+    for asked in ["table", "list", "record", "tree", "raw", "hex"] {
+        let answer = presentation(&introspect(
+            &home,
+            &format!("inspect presentation | inspect presentation --view {asked} | to json"),
+        ));
+        assert_eq!(answer["requested_view"], asked, "{answer:?}");
+    }
+}
+
+#[test]
 fn should_refuse_a_view_nobody_can_ask_for() {
     let home = scratch();
     let run = introspect(&home, "inspect presentation --view hologram");

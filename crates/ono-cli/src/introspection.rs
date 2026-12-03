@@ -10,7 +10,7 @@ use std::sync::Arc;
 use ono_command::{CommandImpl, Invocation, Outcome};
 use ono_core::ErrorCode;
 use ono_pipeline::{Boundedness, StreamEvent, ValueStream};
-use ono_render::{ColorPreference, TtyPreference, UnicodePreference, View, ViewFamily, WidthTier};
+use ono_render::{ColorPreference, TtyPreference, UnicodePreference, ViewFamily, WidthTier};
 use ono_value::{ErrorValue, Provenance, RecordValue, SchemaId, Value};
 
 use crate::presentation::{
@@ -98,14 +98,16 @@ impl CommandImpl for InspectPresentation {
 /// What the stage was asked beyond its values: the user's view, and the focus the stages before
 /// it gave.
 struct Asked {
-    view: Option<View>,
+    view: Option<ViewFamily>,
     focus: Vec<String>,
 }
 
-/// The built-in view `word` names, or `type.mismatch` naming the six a person can ask for.
-fn requested_view(word: &str) -> Result<View, ErrorValue> {
+/// The family `word` names where a built-in view draws it, or `type.mismatch` naming the six a
+/// person can ask for. The family is kept as asked: `record` is drawn as the list form of its
+/// value, and is still what was asked for (FINAL-ARC N2, ADR-1348).
+fn requested_view(word: &str) -> Result<ViewFamily, ErrorValue> {
     ViewFamily::from_name(word)
-        .and_then(ViewFamily::builtin)
+        .filter(|family| family.builtin().is_some())
         .ok_or_else(|| {
             ErrorValue::new(
                 ErrorCode::TypeMismatch,
@@ -232,7 +234,7 @@ fn described(values: Option<&[Value]>, asked: &Asked) -> Vec<(&'static str, Valu
     if let Some(limit) = crate::terminal::table_row_limit() {
         sink = sink.with_max_rows(limit);
     }
-    if let Some(view) = asked.view {
+    if let Some(view) = asked.view.and_then(ViewFamily::builtin) {
         sink = sink.with_view(view);
     }
     let Decisions {
@@ -268,8 +270,9 @@ fn described(values: Option<&[Value]>, asked: &Asked) -> Vec<(&'static str, Valu
         ("shape", word(shape_word(descriptor.shape()))),
         (
             "requested_view",
-            request
-                .requested_view()
+            asked
+                .view
+                .or(request.requested_view())
                 .map_or(Value::Null, |family| word(family.name())),
         ),
         (
