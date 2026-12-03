@@ -746,13 +746,19 @@ mod tests {
     #[test]
     fn should_never_exceed_the_terminal() {
         let lines = render(
-            &json!({"component": "LogStream", "lines": (0..50).map(|at| format!("line {at} {}", "x".repeat(100))).collect::<Vec<_>>()}),
+            &json!({"component": "LogStream", "lines": (0..50).map(|at| format!("line {at} {}", "界x".repeat(50))).collect::<Vec<_>>()}),
             30,
             10,
             &plain(),
         );
         assert_eq!(lines.len(), 10);
-        assert!(lines.iter().all(|line| line.chars().count() <= 30));
+        // Measured in the cells the terminal draws: a wide character is two (v0.7 §20.3).
+        assert!(
+            lines
+                .iter()
+                .all(|line| ono_render::display_width(line) <= 30),
+            "{lines:#?}"
+        );
         assert!(
             lines[9].starts_with("line 49"),
             "the newest lines are shown"

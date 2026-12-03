@@ -368,7 +368,7 @@ mod tests {
         );
         row.insert(
             "mount_point".into(),
-            ono_value::Value::string(&format!("/mnt/{}", "deep/".repeat(30))),
+            ono_value::Value::string(&format!("/mnt/{}", "深い/".repeat(30))),
         );
         row.insert("source".into(), ono_value::Value::string("/dev/\u{9b}2J"));
         let schema = ono_value::builtin_schemas()
@@ -390,7 +390,10 @@ mod tests {
                 !line.chars().any(|c| c.is_control() || c == '\u{202e}'),
                 "a control reached the terminal: {line:?}"
             );
-            assert!(line.chars().count() <= 60, "past the edge: {line:?}");
+            assert!(
+                ono_render::display_width(line) <= 60,
+                "past the edge, in the cells the terminal draws: {line:?}"
+            );
         }
         assert!(
             lines

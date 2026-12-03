@@ -1986,7 +1986,7 @@ mod tests {
         // Spec §4.2 asks the prompt to stay short; a prompt wider than the terminal wraps and
         // takes the line being typed with it.
         let shown = short_path(Path::new("/home/case/projects/ono-sendai/crates"), None);
-        assert!(shown.chars().count() <= 32, "got {shown}");
+        assert!(ono_render::display_width(&shown) <= 32, "got {shown}");
         assert!(
             shown.contains("ono-sendai") || shown.contains("crates"),
             "the components nearest the end must survive, got {shown}"
