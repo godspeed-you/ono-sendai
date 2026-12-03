@@ -1079,7 +1079,7 @@ async fn should_shape_ono_job_1_the_way_ono_shell_declares_it() {
         schema: "ono.job/1",
         identity: &["id"],
         identity_fallback: &[],
-        default_view: &["id", "state", "kind", "command", "started"],
+        default_view: &["id", "state", "exit_status", "kind", "command", "started"],
         fields: &[
             harness::FieldContract { name: "id", ty: "int", required: true, nullable: false, unit: None },
             harness::FieldContract { name: "kind", ty: "enum<external|native>", required: true, nullable: false, unit: None },

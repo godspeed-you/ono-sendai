@@ -975,7 +975,7 @@ A backgrounded pipeline — an external process group, or a detached native live
 
 Identity: `id`
 
-Default view: `id`, `state`, `kind`, `command`, `started`
+Default view: `id`, `state`, `exit_status`, `kind`, `command`, `started`
 
 | field | type | unit | presence | meaning |
 |---|---|---|---|---|

@@ -1668,6 +1668,9 @@ impl Session {
                         .any(|process| process.failure.is_some())
                     {
                         ("failed", None)
+                    } else if !status.is_success() {
+                        // The word the prompt counts it by (ADR-1187; FINAL-PUX S4).
+                        ("failed", status.signal().is_none().then_some(status))
                     } else {
                         // A signal death has no exit status to report (job.v1): null, never
                         // 128 + n dressed up as one.
@@ -1697,7 +1700,11 @@ impl Session {
             rows.push(JobRow {
                 number: job.number,
                 kind: "native",
-                state: if finished { "done" } else { "running" },
+                state: match job.handle.status() {
+                    Some(status) if !status.is_success() => "failed",
+                    _ if finished => "done",
+                    _ => "running",
+                },
                 command: job.command.clone(),
                 process_group: None,
                 pids: None,

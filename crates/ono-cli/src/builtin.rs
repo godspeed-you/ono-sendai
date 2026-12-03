@@ -214,10 +214,10 @@ fn jobs(session: &mut Session) -> Eval<ExitStatus> {
         })
         .collect();
     for job in session.native_jobs() {
-        let state = if job.handle.is_finished() {
-            "done"
-        } else {
-            "running"
+        let state = match job.handle.status() {
+            Some(status) => ended(status),
+            None if job.handle.is_finished() => "done".to_owned(),
+            None => "running".to_owned(),
         };
         lines.push((
             job.number,
@@ -233,11 +233,23 @@ fn jobs(session: &mut Session) -> Eval<ExitStatus> {
     Ok(ExitStatus::SUCCESS)
 }
 
-fn describe(state: &ono_process::JobState) -> &'static str {
+fn describe(state: &ono_process::JobState) -> String {
     match state {
-        ono_process::JobState::Running => "running",
-        ono_process::JobState::Stopped(_) => "stopped",
-        ono_process::JobState::Exited(_) => "done",
+        ono_process::JobState::Running => "running".to_owned(),
+        ono_process::JobState::Stopped(_) => "stopped".to_owned(),
+        ono_process::JobState::Exited(status) => ended(*status),
+    }
+}
+
+/// How a job that ended reads: `done`, or `failed` with the status or the signal that ended it —
+/// the word the prompt counts it by (ADR-1187; FINAL-PUX S4).
+fn ended(status: ExitStatus) -> String {
+    if status.is_success() {
+        return "done".to_owned();
+    }
+    match status.signal() {
+        Some(signal) => format!("failed (signal {signal})"),
+        None => format!("failed (status {})", status.code()),
     }
 }
 

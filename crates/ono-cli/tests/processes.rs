@@ -307,6 +307,41 @@ fn should_report_a_finished_job_as_done_with_its_exit_status() {
     );
 }
 
+#[test]
+fn should_say_which_job_failed_and_with_what_status() {
+    // FINAL-PUX S4: the prompt counted a job that exited unsuccessfully as `(1 failed)`, while
+    // `jobs`, `get job` and its default view all said `done` and showed no status — only `to
+    // json` told which job had failed (v0.7 §18.6, ADR-1187).
+    let run = ono("raw false &; let n = 0; \
+         while (get job | where state != \"running\" | count) == 0 and $n < 100 { sleep 0.05; let n = $n + 1 }; \
+         jobs; get job; get job | to json");
+    run.assert_success();
+    let output = run.stdout();
+    assert!(
+        output.contains("[%1] failed (status 1) /usr/bin/false"),
+        "`jobs` names the failure and its status: {output}"
+    );
+    let table = output
+        .lines()
+        .find(|line| line.contains("external"))
+        .unwrap_or_default();
+    assert!(
+        table.contains("failed") && table.split_whitespace().any(|word| word == "1"),
+        "the default view of `get job` shows the state and the exit status: {output}"
+    );
+    let json = output
+        .lines()
+        .find(|line| line.starts_with("[{"))
+        .unwrap_or_else(|| panic!("`to json` printed the job: {output}"));
+    let jobs = rows(json, run.stderr());
+    assert_eq!(
+        text(&jobs[0], "state"),
+        "failed",
+        "job.v1 says `failed`: {jobs:?}"
+    );
+    assert_eq!(field(&jobs[0], "exit_status").as_i64(), Some(1), "{jobs:?}");
+}
+
 // --- enter process ---------------------------------------------------------------------------
 
 #[test]

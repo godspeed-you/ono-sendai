@@ -1387,3 +1387,29 @@ fn should_not_copy_a_pasted_statement_taller_than_the_screen_into_the_scrollback
     terminal.send("\u{3}");
     terminal.leave();
 }
+
+#[test]
+fn should_refresh_the_jobs_in_the_prompt_on_an_empty_enter() {
+    // FINAL-PUX S4: an empty Enter drew the next prompt without asking the job table, so a job
+    // that had failed meanwhile showed only after the next command (v0.7 §18.6, ADR-1187).
+    let home = ono_testkit::scratch_outside_any_checkout();
+    let mut terminal = terminal::Terminal::start(home.path(), 24, 100, &[], &[("NO_COLOR", "1")]);
+    assert!(terminal.wait_for(Duration::from_secs(20), |screen| {
+        screen.cursor_line().ends_with('>')
+    }));
+    terminal.send("raw sh -c 'sleep 0.5; exit 3' &\r");
+    assert!(terminal.wait_for(Duration::from_secs(20), |screen| {
+        screen.cursor_line().contains("+1")
+    }));
+    std::thread::sleep(Duration::from_millis(1500));
+    terminal.send("\r");
+    let refreshed = terminal.wait_for(Duration::from_secs(10), |screen| {
+        screen.cursor_line().contains("(1 failed)")
+    });
+    assert!(
+        refreshed,
+        "the job's failure is in the prompt after an empty Enter: {:?}",
+        terminal.screen().lines()
+    );
+    terminal.leave();
+}

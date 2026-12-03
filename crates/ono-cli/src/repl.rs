@@ -658,6 +658,10 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
             None => break,
         };
         if line.trim().is_empty() {
+            // An empty Enter asks for a fresh prompt, and the prompt counts the jobs: the table
+            // is asked first, so a job that ended meanwhile is in it (FINAL-PUX S4).
+            let _ = session.executor().poll_jobs();
+            session.report_failed_jobs(false);
             continue;
         }
 

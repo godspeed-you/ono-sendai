@@ -1,6 +1,6 @@
 # ADR-1187: The prompt's job summary names stopped and failed jobs in words
 
-- Status: accepted
+- Status: accepted — amended by ADR-1335 (the job table says `failed` with its status, as the prompt counts it)
 - Date: 2026-12-01
 - Spec refs: v0.7 §2 (invariants 12, 13), §10.3, §18.6, §29.4, §43.2, §43.3; v0.2 §18
 - Issues: #236

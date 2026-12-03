@@ -50,4 +50,4 @@ fields:
       The exit status once the job finished; null while it is still running. A job terminated by
       a signal reports its status through the `external.signal` error, not as a fabricated number.
 default_view:
-  columns: [id, state, kind, command, started]
+  columns: [id, state, exit_status, kind, command, started]
