@@ -287,7 +287,8 @@ fn link_line(link: &RecordValue, at: Option<i128>) -> ono_render::Cell {
             ),
             None => format!("last seen {seen}"),
         },
-        _ if state != "connected" => "never connected".to_owned(),
+        // A record with no state says nothing about the link's past (v0.2 §35.3).
+        _ if state != "connected" && !state.is_empty() => "never connected".to_owned(),
         _ => String::new(),
     };
     let same = match link.get("same_host_as") {

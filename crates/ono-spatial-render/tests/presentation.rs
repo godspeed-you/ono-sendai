@@ -106,3 +106,20 @@ fn should_draw_no_state_a_link_does_not_carry() {
         "no state, no word and no role: {rich:#?}"
     );
 }
+
+#[test]
+fn should_not_say_a_link_without_a_state_was_never_connected() {
+    // A record that carries no state says nothing about the link's past: "never connected" is a
+    // state the record did not give, and an unknown is never filled in (v0.2 §35.3, v0.7 §2
+    // invariant 11).
+    let view = root(vec![link("home/nas01", None)]);
+    let words = place_view(&view, 80);
+    let line = words
+        .iter()
+        .find(|line| line.contains("home/nas01"))
+        .expect("the link is drawn");
+    assert!(
+        !line.contains("never connected"),
+        "no state, no claim about it: {words:#?}"
+    );
+}
