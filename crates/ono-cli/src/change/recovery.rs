@@ -487,7 +487,7 @@ impl CommandImpl for RemoveRecovery {
                 for line in ono_change_render::cleanup_preview(
                     &ono_change_core::value::asset_record(&asset)?,
                     &blocked,
-                    80,
+                    super::render::stderr_width(),
                 ) {
                     ono_core::diagnostic!("{line}");
                 }

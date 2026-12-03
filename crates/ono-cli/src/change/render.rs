@@ -259,6 +259,20 @@ fn fit(text: &str, width: usize) -> String {
     ono_render::truncate(text, width)
 }
 
+/// The width a block the shell writes to standard error is laid out for — the apply summary,
+/// the failure display, the recovery verification, the cleanup preview: the terminal's own at a
+/// terminal, `COLUMNS` or the assumed 80 elsewhere, as every other rendering decides it
+/// (FINAL-ARC S4, ADR-1338).
+#[must_use]
+pub fn stderr_width() -> usize {
+    let capabilities = crate::terminal::capabilities();
+    if capabilities.facts().stderr_is_tty {
+        crate::terminal::profile().editor_width()
+    } else {
+        capabilities.redirected_width()
+    }
+}
+
 /// Whether the terminal can be promised box-drawing characters (§20.3, Appendix E.7).
 ///
 /// The same question `crate::sink::map_charset` asks about a map, answered from the same

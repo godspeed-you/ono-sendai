@@ -204,3 +204,40 @@ fn should_name_the_plan_a_blocked_removal_would_leave_unrecoverable() {
         refused.stderr()
     );
 }
+
+#[test]
+fn should_lay_the_cleanup_preview_out_at_the_width_it_is_shown_at() {
+    // FINAL-ARC S4: the cleanup preview, the apply summary and the recovery verification blocks
+    // were laid out at a literal 80 columns, whatever the terminal: wrapped at 40, cut early at
+    // 200 (ADR-1127 part b routed the width to #228, and no later record closed the row). They
+    // take the width of standard error: the terminal's, or `COLUMNS` (ADR-1338).
+    let home = build_disk_home("recovery-assets");
+    let (_, asset) = applied_asset(home.path());
+    let id = text(&asset, "id");
+    let preview = |columns: &str| {
+        let run = ono_with(
+            home.path(),
+            "COLUMNS",
+            columns,
+            &format!("remove recovery {} --dry-run", &id[..8]),
+        );
+        run.assert_success();
+        run.stderr().to_owned()
+    };
+    let narrow = preview("40");
+    assert!(
+        narrow
+            .lines()
+            .any(|line| line.starts_with("CLEANUP PREVIEW"))
+            && narrow
+                .lines()
+                .all(|line| ono_render::display_width(line) <= 40),
+        "at 40 columns no line of the preview is wider: {narrow}"
+    );
+    let wide = preview("200");
+    assert!(
+        wide.lines()
+            .any(|line| ono_render::display_width(line) > 80),
+        "at 200 columns a line is not cut at 80: {wide}"
+    );
+}

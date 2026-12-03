@@ -472,7 +472,11 @@ impl CommandImpl for Verify {
                             .ok()
                     })
                     .collect();
-                for line in ono_change_render::recovery_verification(&record, &results, 80) {
+                for line in ono_change_render::recovery_verification(
+                    &record,
+                    &results,
+                    super::render::stderr_width(),
+                ) {
                     ono_core::diagnostic!("{line}");
                 }
             }
@@ -733,7 +737,7 @@ fn report_progress(plan: &ChangePlan, outcome: &ono_change_executor::ApplyOutcom
             results.push(record);
         }
     }
-    let width = 80;
+    let width = super::render::stderr_width();
     let mut lines = if outcome.is_success() {
         ono_change_render::apply_progress(&record, &results, width)
     } else {
