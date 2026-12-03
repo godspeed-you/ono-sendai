@@ -85,8 +85,8 @@ it was measured, what it holds, and what was measured beside it and is reported 
   own file (ADR-1386 decision 4).
 - Logs and every run's records are under `.ono-v070-run/logs/` (`perf-*-run*.log` and `.json`),
   including two A/A runs, the two runs whose rich start regressed before the starts were separated
-  from the sessions (ADR-1386 decision 2), and the runs that showed the gate fail (a delayed start, a capability record that waits at a
-  terminal, an editor frame that waits).
+  from the sessions (ADR-1386 decision 2), and the runs that showed the gate fail (a delayed
+  start, a capability record that waits at a terminal, an editor frame that waits).
 - Tests: `xtask/tests/perf_relative.rs::should_record_the_v07_baseline_against_v066_on_a_stated_host`,
   `::should_report_a_recorded_candidate_that_regressed_against_its_reference`,
   `::should_freeze_every_recorded_relative_row_in_the_v070_snapshot`.

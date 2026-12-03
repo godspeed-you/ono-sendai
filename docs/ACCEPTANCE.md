@@ -3727,9 +3727,11 @@ Conventions this subsection relies on:
   §30.2's figures.** §30.2 calls a median local edit or guidance update under 16 ms and a 95th
   percentile under 50 ms "engineering targets, not protocol guarantees". So `cargo run -p xtask --
   perf` measures and reports the v0.7 benchmarks against them on every run, and the hard gate is the
-  regression check against the figures recorded in
-  `docs/contracts/hardening/performance_baseline.json` — the rule every earlier benchmark follows.
-  §4.13.15 holds this decision.
+  regression check against a recorded baseline — the rule every earlier benchmark follows. The
+  reference machine of `docs/contracts/hardening/performance_baseline.json` was not available to the
+  v0.7 run, so v0.7's baseline is `docs/contracts/hardening/performance_relative_baseline.json`:
+  v0.7 measured beside v0.6.6's release binary, sampled alternately on a stated host, and held to a
+  stated tolerance (ADR-1386, ADR-1387). §4.13.15 holds this decision.
 
 #### 4.13.1 Consolidation, vocabulary and the drift referee (§46.1, §49 1–3, §50, §51; #225 #226)
 
@@ -3951,11 +3953,14 @@ Conventions this subsection relies on:
 - [x] **Children see an honest terminal.** A child process receives `TERM` and the related
       variables as the terminal really is, and no capability the shell did not make available
       (§43.4, #228) — `crates/ono-cli/tests/presentation_pty.rs::should_pass_the_child_the_terminal_it_really_has`.
-- [ ] **Capability detection is cheap and bounded.** Building the record makes at most one
+- [x] **Capability detection is cheap and bounded.** Building the record makes at most one
       terminal query with a bounded wait, never at a dumb terminal or a redirected stdout, and the
-      measured startup does not regress against the baseline (§30.5, ADR-1153, ADR-1154, #228) —
+      measured startup — redirected, and at a capable terminal where the record is built — does
+      not regress against the v0.7 baseline beside v0.6.6 (§30.5, ADR-1153, ADR-1154, ADR-1386,
+      ADR-1388, #228) —
       `crates/ono-cli/tests/presentation_pty.rs::should_ask_the_terminal_at_most_once_with_a_bounded_wait`,
       `crates/ono-cli/tests/presentation.rs::should_start_no_program_to_measure_a_terminal_when_none_is_attached`,
+      `xtask/tests/perf_relative.rs::should_record_the_v07_baseline_against_v066_on_a_stated_host`,
       case `507-startup-is-not-slower`.
 
 #### 4.13.4 Sanitisation and security (§32, §20.4; #229)
@@ -4489,25 +4494,36 @@ Conventions this subsection relies on:
 
 #### 4.13.15 Performance (§30, §46.7)
 
-- [ ] **The §30.2 budget is measured and reported, and the baseline is the gate.** `cargo run -p
+- [x] **The §30.2 budget is measured and reported, and the baseline is the gate.** `cargo run -p
       xtask -- perf` measures the local edit and guidance update and prints median and 95th
       percentile beside §30.2's 16 ms and 50 ms; a figure that regresses against the one recorded
-      in `docs/contracts/hardening/performance_baseline.json` fails, as for every earlier benchmark;
-      missing §30.2's figures on a reference host is reported, not failed, because §30.2 calls them
-      engineering targets (#232, #239) — `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`.
-- [ ] **Slow providers cannot freeze input.** A completion provider slower than the hard budget
-      leaves keystroke echo within budget (§30.3, #232) —
+      in the v0.7 baseline `docs/contracts/hardening/performance_relative_baseline.json` beyond
+      ADR-1386's tolerance fails `perf --against` and `scripts/perf-gate.sh`, as for every earlier
+      benchmark; missing §30.2's figures on a reference host is reported, not failed, because
+      §30.2 calls them engineering targets (#232, #239, ADR-1388) —
+      `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`,
+      `xtask/tests/perf_relative.rs::should_hold_keystroke_figures_to_the_recorded_baseline_and_fail_an_injected_delay`,
+      `xtask/tests/perf_relative.rs::should_record_the_v07_baseline_against_v066_on_a_stated_host`.
+- [x] **Slow providers cannot freeze input.** A completion provider slower than the hard budget
+      leaves keystroke echo within budget (§30.3, #232, ADR-1388) —
       `crates/ono-cli/tests/guidance_pty.rs::should_keep_typing_responsive_beside_a_slow_provider`.
 - [x] **Large results stay within preview and memory bounds.** Rendering a huge result under the
       preview limit allocates in proportion to the preview, not the result, and builds no terminal
       string for rows it does not show (§30.4, ADR-1241, #227, #239) —
       `crates/ono-render/tests/rich_golden.rs::should_allocate_in_proportion_to_the_preview`.
-- [ ] **Rich initialisation does not slow startup.** `shell.cold_start` with the capability record
-      and the rich profile does not regress against the baseline (§30.5, #228, #239) —
-      `cargo run -p xtask -- perf`, case `507-startup-is-not-slower`.
-- [ ] **The v0.7 baseline is recorded.** The new benchmarks are in the regression baseline and
-      the tranche's snapshot `docs/baselines/v0.7.0.json` freezes them (#239) —
-      `xtask/tests/perf.rs`.
+- [x] **Rich initialisation does not slow startup.** `shell.cold_start` with the capability record
+      and the rich profile — `shell.rich_start`, the start at a capable pseudo-terminal — does not
+      regress against the v0.7 baseline beside v0.6.6, and neither does the redirected
+      `shell.cold_start` (§30.5, #228, #239, ADR-1386, ADR-1388) —
+      `xtask/tests/perf_relative.rs::should_record_the_v07_baseline_against_v066_on_a_stated_host`,
+      `xtask/tests/perf_relative.rs::should_report_a_recorded_candidate_that_regressed_against_its_reference`,
+      `cargo run -p xtask -- perf --against`, case `507-startup-is-not-slower`.
+- [x] **The v0.7 baseline is recorded.** The new benchmarks are in the v0.7 regression baseline,
+      `docs/contracts/hardening/performance_relative_baseline.json` — measured beside v0.6.6 on a
+      stated host, because the reference machine of `performance_baseline.json` was not available
+      (ADR-1386, ADR-1387) — and the tranche's snapshot `docs/baselines/v0.7.0.json` freezes them
+      (#239) — `xtask/tests/perf_relative.rs::should_record_the_v07_baseline_against_v066_on_a_stated_host`,
+      `xtask/tests/perf_relative.rs::should_freeze_every_recorded_relative_row_in_the_v070_snapshot`.
 
 #### 4.13.16 Acceptance criteria (§46.1–§46.7)
 
@@ -4607,8 +4623,10 @@ Conventions this subsection relies on:
       `crates/ono-render/tests/rich_golden.rs::should_keep_every_meaning_without_colour_or_unicode`.
 - [x] **§46.6 Reduced motion.** "reduced-motion/static progress is possible" (#236) —
       case `550-progress-is-counted-never-a-percentage`.
-- [ ] **§46.7 Responsive editing.** "editing and cached local guidance remain responsive" (#232) —
-      `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`.
+- [x] **§46.7 Responsive editing.** "editing and cached local guidance remain responsive" (#232,
+      ADR-1388) — `xtask/tests/perf.rs::should_report_edit_and_guidance_latency`,
+      `xtask/tests/perf_relative.rs::should_hold_keystroke_figures_to_the_recorded_baseline_and_fail_an_injected_delay`,
+      `xtask/tests/perf_relative.rs::should_record_the_v07_baseline_against_v066_on_a_stated_host`.
 - [x] **§46.7 Slow providers.** "slow provider-backed completion does not freeze input" (#232) —
       case `532-slow-completion-keeps-typing`.
 - [x] **§46.7 Large results.** "large human results obey preview/width policies without excessive

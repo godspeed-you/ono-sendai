@@ -193,9 +193,12 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   tranche — #225–#238 and the review remediation of the interaction (#231–#233) and rich (#230,
   #234–#237) work — is delivered and merged into `implementation`, and `implementation` is merged
   into this branch with #239's verification half (ADR-1276 … ADR-1281: the §49/§50 scans,
-  tmux/screen/SSH, cases 557–558). Open for the rest of #239: §4.13.15's three performance boxes
-  and §4.13.17's release-delivery boxes (release note, migration, reference, documentation
-  examples, run record, independent reviews, `scripts/release-check.sh`).
+  tmux/screen/SSH, cases 557–558). Open for the rest of #239: §4.13.17's release-delivery boxes
+  (release note, run record, independent reviews, `scripts/release-check.sh`). The performance
+  boxes are closed on `implementation-v070-perf` (2026-12-03, ADR-1386 … ADR-1388): v0.7 measured
+  beside v0.6.6, sampled alternately on the run's host, recorded in
+  `docs/contracts/hardening/performance_relative_baseline.json`, re-measured by
+  `scripts/perf-gate.sh` in `scripts/release-check.sh`.
 
 ## What is left, and why
 
@@ -238,6 +241,11 @@ could become ambiguous (`298cec9b`). `scripts/release-check.sh` printed `the she
 ten consecutive times on `8c916c03` (2026-11-16, 09:47–15:37, no failure, no retry), and CI on
 `8c916c03` is green. The run record, `docs/runs/pty-reliability-hardening-2026-11-15.md`, holds the
 reproduction, the evidence and the release-check qualification.
+
+**v0.7's performance baseline is relative** (ADR-1386, ADR-1387): the absolute baseline's
+reference machine was not available, so v0.7 is held to v0.6.6 sampled alternately on the run's
+host (`i7-6600u-4t-ubuntu-2404`), and its keystroke rows to the figure recorded there; another
+host records its own file before `scripts/perf-gate.sh` can adjudicate them.
 
 **The performance baseline was measured again for v0.6.4** (ADR-0989): every §33.2 target holds,
 and every moved row says why. Two rows are worth a look at the next re-measurement:
