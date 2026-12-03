@@ -307,7 +307,7 @@ gh issue list --label class-c    # the large ones, a tranche each
 `implementation-v070-delta`).**
 
 - **The plan view's `unknown` impact row names no target.** A plan removing five files in one
-  directory draws `unknown  ? its \`openers\`, its \`openers\`, its \`openers\`, +2 more` — five
+  directory draws ``unknown  ? its `openers`, its `openers`, its `openers`, +2 more`` — five
   boundaries alike in every word (`get file <dir>/* | plan remove file` at 80 columns). The same
   class as DELTA-REV SF6 (ADR-1343), in a row it did not name. Exit: each boundary of the row names
   the object it bounds, cut in the middle, with a `crates/ono-change-render/tests/impact.rs` case.
