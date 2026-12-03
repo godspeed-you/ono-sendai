@@ -303,6 +303,20 @@ gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
 
+**Found while fixing the delta review of the final-review remediation (2026-12-03,
+`implementation-v070-delta`).**
+
+- **The plan view's `unknown` impact row names no target.** A plan removing five files in one
+  directory draws `unknown  ? its \`openers\`, its \`openers\`, its \`openers\`, +2 more` — five
+  boundaries alike in every word (`get file <dir>/* | plan remove file` at 80 columns). The same
+  class as DELTA-REV SF6 (ADR-1343), in a row it did not name. Exit: each boundary of the row names
+  the object it bounds, cut in the middle, with a `crates/ono-change-render/tests/impact.rs` case.
+- **A paste and its Enter written in one write stay held (ADR-1344's limit).** `tmux paste-buffer
+  -p \; send-keys Enter` in one command, or an editor that sends `ESC[200~…ESC[201~\r` as one
+  string, leaves the statement waiting for a second Enter, because crossterm discards the real
+  paste end that would tell it from a forged one. Exit: the terminal reader reports a paste-end
+  sequence outside a paste instead of dropping it, and a CR after a real end is a key.
+
 **Found by the v0.7 dogfooding session (2026-12-02, `docs/dogfood/v0.7-2026-12-02.md`).** The
 session's other findings are fixed on `implementation-v070-dogfood` (ADR-1291 … ADR-1310); these
 three are left, each for the reason given.
