@@ -857,3 +857,77 @@ fn should_give_a_command_the_same_output_type_under_every_profile() {
         }
     }
 }
+
+/// A value no width of the test can hold whole, whose two ends say which piece of it a line shows.
+const SENTINEL: &str =
+    "BEGIN-sentinel-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-END";
+
+/// The lines of `output` that show a piece of the sentinel but not the whole of it, and do not
+/// carry the one truncation marker: a cut nobody can tell from a whole value (v0.7 §15.3).
+fn silent_cuts(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter(|line| {
+            let piece = line.contains("BEGIN-sen") || line.contains("xxxx-END");
+            piece && !line.contains(SENTINEL) && !line.contains(ono_render::TRUNCATION_MARKER)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn should_mark_every_cut_in_every_renderer() {
+    // v0.7 §15.3: "Truncation MUST be visibly marked." The plain renderer's table, list and tree,
+    // the plan view and the temporal change view each lay a value too wide for 40 columns out,
+    // and every line that shows a piece of it carries the marker. (The spatial views' cut is
+    // `ono-spatial-render`'s `should_mark_a_line_it_had_to_cut_at_the_right_edge`.)
+    let home = scratch();
+    let directory = home.path().join(SENTINEL);
+    std::fs::create_dir_all(&directory).expect("a directory named for the sentinel");
+    std::fs::write(directory.join(format!("{SENTINEL}.conf")), "x\n").expect("a file");
+    let record = format!("[{{\"name\": \"{SENTINEL}\", \"n\": 1}}]");
+    let change = format!(
+        "{{\"$record\":{{\"schema\":\"ono.temporal-change/1\",\"fields\":{{\"change_id\":\"c-1\",\
+         \"kind\":\"changed\",\"subject\":{{\"label\":\"service/{SENTINEL}\",\"object_type\":\
+         \"service\"}},\"from_time\":{{\"$timestamp\":\"2026-08-31T12:17:00Z\"}},\"to_time\":\
+         {{\"$timestamp\":\"2026-08-31T12:25:00Z\"}},\"field_changes\":[{{\"field\":\"state\",\
+         \"before\":\"{SENTINEL}\",\"after\":\"failed\",\"certainty\":\"observed\"}}],\
+         \"relation\":null,\"coverage\":{{\"headline\":\"complete\"}},\"provenance\":{{}}}}}}}}"
+    );
+    std::fs::write(home.path().join("record.json"), &record).expect("a document");
+    std::fs::write(home.path().join("change.json"), &change).expect("a document");
+    let mut scripts = vec![
+        "cat record.json | from json".to_owned(),
+        "cat record.json | from json | format list".to_owned(),
+        "cat record.json | from json | view tree".to_owned(),
+    ];
+    if cfg!(feature = "change") {
+        // Named from the home, so the intent line repeats a name that has to be cut.
+        scripts.push(format!("plan remove file '{SENTINEL}/{SENTINEL}.conf'"));
+    }
+    if cfg!(feature = "temporal") {
+        scripts.push("cat change.json | from json".to_owned());
+    }
+    for script in scripts {
+        let run = Shell::new()
+            .env("NO_COLOR", "1")
+            .env("COLUMNS", "40")
+            .env("TZ", "UTC")
+            .env("HOME", home.path().display().to_string())
+            .cwd(home.path())
+            .args(["--no-config", "-c", &script])
+            .run();
+        run.assert_success();
+        assert!(
+            run.stdout().contains("BEGIN-sen") || run.stdout().contains("xxxx-END"),
+            "`{script}` drew the value at all: {}",
+            run.output()
+        );
+        let silent = silent_cuts(run.stdout());
+        assert!(
+            silent.is_empty(),
+            "`{script}`: a cut without the marker: {silent:#?}\n{}",
+            run.stdout()
+        );
+    }
+}
