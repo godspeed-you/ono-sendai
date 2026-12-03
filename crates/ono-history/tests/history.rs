@@ -202,6 +202,51 @@ fn should_keep_the_file_bounded_and_keep_the_newest_when_it_reaches_its_limit() 
 }
 
 #[test]
+fn should_append_at_its_limit_and_compact_only_once_it_is_a_tenth_over() {
+    // FINAL-PUX S2: once full, every command dropped one entry and rewrote and fsynced the whole
+    // file — at 20,000 entries about a second before every prompt. The file now grows past the
+    // limit by a tenth of it, each command appended, and is rewritten to the limit once that
+    // margin is spent; a reader takes the newest `limit` entries either way (v0.2 §30.1).
+    use std::os::unix::fs::MetadataExt;
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    let policy = || Policy::default().max_entries(100);
+    let mut history = History::open(&path, policy()).expect("open");
+    for index in 0..100 {
+        record(&mut history, &format!("echo {index}"));
+    }
+    history.flush().expect("write");
+    let lines = |path: &Path| raw(path).lines().count();
+    let inode = |path: &Path| std::fs::metadata(path).expect("the file").ino();
+    let full = inode(&path);
+    for index in 100..110 {
+        record(&mut history, &format!("echo {index}"));
+        history.flush().expect("write");
+        assert_eq!(
+            inode(&path),
+            full,
+            "a command at the limit appends, not rewrites"
+        );
+    }
+    assert_eq!(lines(&path), 110, "the file holds the margin");
+    let reopened = History::open(&path, policy()).expect("reopen");
+    assert_eq!(reopened.entries().len(), 100, "a reader takes the limit");
+    assert_eq!(reopened.entries()[0].command_text(), "echo 10");
+    assert_eq!(reopened.entries()[99].command_text(), "echo 109");
+
+    record(&mut history, "echo 110");
+    history.flush().expect("write");
+    assert_eq!(
+        lines(&path),
+        100,
+        "once the margin is spent the file is compacted"
+    );
+    let compacted = History::open(&path, policy()).expect("reopen");
+    assert_eq!(compacted.entries()[0].command_text(), "echo 11");
+    assert_eq!(compacted.entries()[99].command_text(), "echo 110");
+}
+
+#[test]
 fn should_open_a_history_whose_directory_does_not_exist_yet_when_the_shell_first_runs() {
     let dir = scratch();
     let path = dir.path().join("deep/state/ono/history.jsonl");

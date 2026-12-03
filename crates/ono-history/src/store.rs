@@ -62,7 +62,9 @@ pub struct History {
     ids: IdSource,
     /// How many entries the file already holds, so an ordinary flush appends one line.
     persisted: usize,
-    /// Set when trimming dropped an entry the file still holds, forcing a rewrite.
+    /// How many lines the file holds: up to a tenth more than the limit before it is compacted.
+    on_disk: usize,
+    /// Set when the file holds more than the limit and its margin, forcing a rewrite.
     stale: bool,
     /// How many lines of the file could not be read when it was opened (v0.7 §42.3).
     unreadable: usize,
@@ -101,6 +103,7 @@ impl History {
 
         let mut entries = Vec::new();
         let mut unreadable = 0;
+        let mut on_disk = 0;
         match File::open(path) {
             Ok(file) => {
                 // Split on newlines as bytes: a line that is not UTF-8 costs that line and is
@@ -115,6 +118,7 @@ impl History {
                     if line.trim().is_empty() {
                         continue;
                     }
+                    on_disk += 1;
                     match serde_json::from_str::<HistoryEntry>(line) {
                         Ok(entry) => entries.push(entry),
                         Err(_) => unreadable += 1,
@@ -126,15 +130,16 @@ impl History {
         }
 
         let limit = policy.entry_limit();
-        let stale = entries.len() > limit;
-        if stale {
+        if entries.len() > limit {
             entries.drain(..entries.len() - limit);
         }
+        let stale = on_disk > limit + margin(limit);
 
         Ok(Self {
             path: path.to_path_buf(),
             policy,
             persisted: entries.len(),
+            on_disk,
             entries,
             ids: IdSource::new(),
             stale,
@@ -205,21 +210,23 @@ impl History {
         id
     }
 
-    /// Drops the oldest entries beyond the policy's limit, marking the file for a rewrite.
+    /// Drops the oldest entries beyond the policy's limit from memory. The file keeps them until
+    /// it is a tenth over the limit, when a flush compacts it (FINAL-PUX S2).
     fn trim(&mut self) {
         let limit = self.policy.entry_limit();
         if self.entries.len() > limit {
             let excess = self.entries.len() - limit;
             self.entries.drain(..excess);
             self.persisted = self.persisted.saturating_sub(excess);
-            self.stale = true;
         }
     }
 
     /// Writes everything not yet on disk.
     ///
-    /// An ordinary flush appends the new lines. A flush after trimming rewrites the file through
-    /// a temporary and a rename, so a reader never sees a half-written history.
+    /// An ordinary flush appends the new lines, in one buffered write. Once the file would hold
+    /// more than the limit and a tenth of it, the flush rewrites it to the limit through a
+    /// temporary and a rename, so a reader never sees a half-written history — once per tenth of
+    /// the limit, not on every command of a full history (FINAL-PUX S2).
     ///
     /// # Errors
     ///
@@ -231,34 +238,44 @@ impl History {
             cause,
         };
 
-        if self.stale {
+        let pending = self.entries.len().saturating_sub(self.persisted);
+        let limit = self.policy.entry_limit();
+        if self.stale || self.on_disk + pending > limit + margin(limit) {
             let temporary = self.path.with_extension("jsonl.new");
-            let mut file = private_file(&temporary).map_err(|cause| fail("write", cause))?;
+            let file = private_file(&temporary).map_err(|cause| fail("write", cause))?;
+            let mut writer = std::io::BufWriter::new(file);
             // A rewrite is where the file migrates forward (ADR-1194): every line is written in
             // the current format, or in its own where a later build wrote it.
             for entry in &self.entries {
-                write_entry(&mut file, &entry.migrated()).map_err(|cause| fail("write", cause))?;
+                write_entry(&mut writer, &entry.migrated())
+                    .map_err(|cause| fail("write", cause))?;
             }
+            let file = writer
+                .into_inner()
+                .map_err(|error| fail("write", error.into_error()))?;
             file.sync_all().map_err(|cause| fail("write", cause))?;
             drop(file);
             std::fs::rename(&temporary, &self.path).map_err(|cause| fail("replace", cause))?;
             self.persisted = self.entries.len();
+            self.on_disk = self.entries.len();
             self.stale = false;
             return Ok(());
         }
 
-        if self.persisted >= self.entries.len() {
+        if pending == 0 {
             return Ok(());
         }
-        let mut file = private_options()
+        let file = private_options()
             .append(true)
             .open(&self.path)
             .map_err(|cause| fail("append to", cause))?;
+        let mut writer = std::io::BufWriter::new(file);
         for entry in &self.entries[self.persisted..] {
-            write_entry(&mut file, entry).map_err(|cause| fail("append to", cause))?;
+            write_entry(&mut writer, entry).map_err(|cause| fail("append to", cause))?;
         }
-        file.flush().map_err(|cause| fail("append to", cause))?;
+        writer.flush().map_err(|cause| fail("append to", cause))?;
         self.persisted = self.entries.len();
+        self.on_disk += pending;
         Ok(())
     }
 
@@ -329,7 +346,12 @@ fn private_directory(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)
 }
 
-fn write_entry(file: &mut File, entry: &HistoryEntry) -> std::io::Result<()> {
+/// How far past its limit the file may grow before it is compacted: a tenth of the limit.
+const fn margin(limit: usize) -> usize {
+    limit / 10
+}
+
+fn write_entry(file: &mut impl Write, entry: &HistoryEntry) -> std::io::Result<()> {
     let line = serde_json::to_string(entry)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     file.write_all(line.as_bytes())?;
