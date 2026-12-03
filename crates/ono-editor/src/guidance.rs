@@ -205,7 +205,9 @@ impl Guidance {
     /// candidate and a row for the footer — the page and the partial-set marker — are kept back
     /// before the facts have theirs, so facts never push the marker off the region (FINAL-COD S2).
     fn fact_rows(&self, rows: usize) -> usize {
-        let room = rows.saturating_sub(self.shown.len()).max(rows / 4);
+        // At least one row whenever there are facts: a safety fact outranks a candidate row,
+        // which the page shows the rest of (ADR-1341).
+        let room = rows.saturating_sub(self.shown.len()).max(rows / 4).max(1);
         let reserved = usize::from(!self.shown.is_empty())
             + usize::from(self.incomplete || self.shown.len() > 1);
         self.facts

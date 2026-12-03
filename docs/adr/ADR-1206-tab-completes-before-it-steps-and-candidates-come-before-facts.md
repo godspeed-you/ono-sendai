@@ -1,6 +1,6 @@
 # ADR-1206: Tab completes before it steps, and the candidates come before the facts
 
-- Status: accepted
+- Status: accepted — amended by ADR-1341 (one fact row whenever there are facts)
 - Date: 2026-12-01
 - Spec refs: v0.7 §12.6, §13.3, §21.1, §21.2, §44.1, §44.5, §47 ("Height")
 - Issues: #232

@@ -682,3 +682,35 @@ fn should_show_a_tab_in_a_candidate_as_its_escape_and_not_as_a_space() {
         "and only the name that holds a space reads `a b`: {rows:#?}"
     );
 }
+
+#[test]
+fn should_keep_a_safety_fact_beside_many_candidates_on_a_short_terminal() {
+    // ADR-1206 gave the facts a quarter of the region, which rounds to none below eight rows: at a
+    // 6- or 7-row terminal Tab Tab over twenty candidates drew the candidates and neither
+    // `mutation` nor `missing`. A safety fact outranks a candidate row: the region keeps one fact
+    // row whenever there are facts, and the safety facts are the last to go (ADR-1232, ADR-1341).
+    for height in [6, 7] {
+        let mut editor = guided(Guided {
+            candidates: (0..20)
+                .map(|index| Candidate::value(format!("item{index:02}")))
+                .collect(),
+            facts: vec![
+                Fact::new("usage", "stop process [pid]"),
+                Fact::emphasised("mutation", "yes · risk mutate"),
+                Fact::new("more", "help stop process"),
+            ],
+        });
+        editor.set_height(Some(height));
+        type_text(&mut editor, "stop process item");
+        ask(&mut editor);
+        let rows = shown_rows(&editor);
+        assert!(
+            rows.iter().any(|row| row.starts_with("mutation")),
+            "a terminal {height} rows tall keeps the safety fact: {rows:#?}"
+        );
+        assert!(
+            rows.iter().any(|row| row.contains("item00")),
+            "and a candidate: {rows:#?}"
+        );
+    }
+}
