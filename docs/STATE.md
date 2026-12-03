@@ -462,6 +462,33 @@ ADR-1226 … ADR-1235; what they did not close:
   non-blocking now; a per-directory cache needs an invalidation rule. Exit: only if `xtask perf`
   shows it.
 
+**Found by the v0.7 orchestrator in gates and merges (2026-11-30 … 2026-12-03).** Outside every
+v0.7 issue; each seen in a full gate under load (two worktrees building on the run's 2-core host)
+and passing alone, or found while merging, and checked against the tracker (no existing issue).
+
+- `crates/ono-testkit/tests/harness.rs::should_kill_what_the_program_started_when_a_run_exceeds_its_budget`
+  reported a survivor after its 5 s window once (baseline gate on `9e754878`, before any v0.7 code);
+  passes alone. Possibly a zombie counted as alive. Severity low (test). Exit: a reaped or zombie
+  child counts as gone, with the window unchanged.
+- `crates/ono-provider-systemd/tests/service.rs::should_agree_with_the_running_service_manager_when_one_is_present`
+  timed out reading the host's real unit list ("must not hang: Elapsed") while another worktree
+  built; passes alone in 2.6–4.2 s. Host-dependent, provider untouched by v0.7. Severity low (test).
+  Exit: a deadline that scales with the host's unit count, or the test in the expected-skip register
+  as host-dependent.
+- `crates/ono-cli/tests/change_recovery_apply.rs::should_verify_a_copy_by_the_bytes_of_its_source`
+  failed once with `change.verification_failed` from `apply` (gate on the hang-fix branch,
+  2026-12-01); passed 30/30 alone and in about 18 other gates. Could be a real race between the copy
+  and its verification. Severity low–medium until understood. Exit: reproduced under load, root
+  cause named, fixed or recorded.
+- `crates/ono-cli/tests/spatial_interactive.rs`'s map-search test flaked once under load (reported by
+  the #232 agent); passes alone. Severity low (test). Exit: the test waits for the frame it reads.
+- Completion's common-prefix extension of a partial candidate set inserts text derived from an
+  incomplete answer (reported by the #232 agent; pre-existing). Severity low. Exit: no extension
+  while the answer is partial, with a test.
+- The `PATH` command list used for completion is read once at REPL start, so a program installed
+  during the session is not offered (pre-existing). Severity cosmetic. Exit: re-read on a `PATH`
+  change or after a bounded age.
+
 **Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
 issue's scope, found by the three Phase A audits of `9e754878` (the value-to-terminal path, the
 interaction surfaces, the inherited contracts) and re-read there. Defects inside a v0.7 issue's
