@@ -1,6 +1,6 @@
 # ADR-1301: An empty timeline window states its window and its coverage
 
-- Status: accepted
+- Status: accepted — amended by ADR-1340 (a retained timeline result keeps its window, and `@-N` replays it with it)
 - Date: 2026-12-02
 - Spec refs: v0.7 §25.1, §14.7; v0.5 §8.5, §9.6, §11.2, §11.4
 - Issues: dogfood finding DF-14 (`docs/dogfood/v0.7-2026-12-02.md`)

@@ -345,3 +345,30 @@ fn should_state_the_window_and_the_coverage_when_the_window_holds_no_event() {
         after.stdout()
     );
 }
+
+#[test]
+fn should_replay_a_retained_timeline_with_the_window_it_was_drawn_from() {
+    // FINAL-ARC S6: the window a timeline is drawn from — its bounds, coverage and gaps — sat in
+    // a process-global slot outside the value, so `@-N` replayed the events as rows without the
+    // window they are a statement about, and a later stream of events could be drawn with
+    // another run's window. The window belongs to the result it drew (v0.7 §2 invariants 6 and
+    // 11; ADR-1340).
+    let home = support::home_with_a_recorded_action();
+    let run = recording_shell(&home, "timeline --since 5m; @-1");
+    let rendered = run.output();
+    assert_eq!(
+        rendered.matches("window:").count(),
+        2,
+        "the replay states the window the events were drawn from. Got {rendered:?}"
+    );
+    let found = recording_shell(
+        &home,
+        "timeline --since 5m; find event kind == \"action.executed\"",
+    );
+    assert_eq!(
+        found.output().matches("window:").count(),
+        1,
+        "a later stream of events is not drawn with the timeline's window. Got {:?}",
+        found.output()
+    );
+}

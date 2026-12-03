@@ -704,9 +704,24 @@ fn published_timeline() -> &'static std::sync::RwLock<Option<Arc<RecordValue>>> 
 /// Records the window `timeline` just answered over, for the renderer that draws it.
 #[cfg(feature = "temporal")]
 pub fn publish_timeline(record: RecordValue) {
+    republish_timeline(Arc::new(record));
+}
+
+/// Records `window` for this statement again: the window of a retained timeline result `@-N`
+/// replays (ADR-1340).
+#[cfg(feature = "temporal")]
+pub fn republish_timeline(window: Arc<RecordValue>) {
     if let Ok(mut held) = published_timeline().write() {
-        *held = Some(Arc::new(record));
+        *held = Some(window);
     }
+}
+
+/// The window this statement's `timeline` published, where `values` are drawn from it — what
+/// the retained result keeps for `@-N` (ADR-1340).
+#[cfg(feature = "temporal")]
+pub fn published_window_of(values: &[Value]) -> Option<Arc<RecordValue>> {
+    timeline_view_of(values)?;
+    published_timeline().read().ok()?.clone()
 }
 
 /// The fields a command said are its answer, and the schema of the records they belong to: one

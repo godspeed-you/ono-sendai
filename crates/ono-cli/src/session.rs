@@ -119,6 +119,8 @@ impl JobSnapshot {
             },
             history: ResultHistoryState {
                 results: self.results,
+                #[cfg(feature = "temporal")]
+                timeline_windows: Vec::new(),
             },
             jobs: JobState {
                 native_jobs: Vec::new(),
@@ -304,6 +306,11 @@ struct ResultHistoryState {
     /// Recent structured results, newest last (spec §20.2). Bounded, so a long session cannot
     /// hold every table it ever printed.
     results: ono_history::ResultHistory,
+    /// The window a `timeline` result was drawn from, by the number of the result it drew: the
+    /// presentation fact `@-N` replays it with (FINAL-ARC S6, ADR-1340). Only results still
+    /// retained keep theirs.
+    #[cfg(feature = "temporal")]
+    timeline_windows: Vec<(u64, std::sync::Arc<ono_value::RecordValue>)>,
 }
 
 /// Background work, and the tables that make it answerable.
@@ -955,6 +962,8 @@ impl Session {
             },
             history: ResultHistoryState {
                 results: ono_history::ResultHistory::new(ono_history::RetentionLimits::default()),
+                #[cfg(feature = "temporal")]
+                timeline_windows: Vec::new(),
             },
             jobs: JobState {
                 native_jobs: Vec::new(),
@@ -1746,7 +1755,26 @@ impl Session {
     /// result is never truncated merely to fit history"*, and a borrow is how that becomes a
     /// property of the type rather than a promise in a comment (§60.6).
     pub fn retain(&mut self, values: &[Value]) -> ono_history::Retained {
-        self.history.retain(values, &self.presentation.settings)
+        let retained = self.history.retain(values, &self.presentation.settings);
+        // The window a timeline is drawn from is part of the result it draws: kept with its
+        // number, so `@-N` replays it with its own bounds and gaps, never another run's
+        // (v0.7 §2 invariants 6 and 11; FINAL-ARC S6, ADR-1340).
+        #[cfg(feature = "temporal")]
+        {
+            let results = &self.history.results;
+            self.history.timeline_windows.retain(|(number, _)| {
+                ono_history::ResultRef::from_number(*number)
+                    .is_some_and(|reference| results.resolve(reference).is_ok())
+            });
+            if let Some(reference) = retained.reference()
+                && let Some(window) = crate::sink::published_window_of(values)
+            {
+                self.history
+                    .timeline_windows
+                    .push((reference.number(), window));
+            }
+        }
+        retained
     }
 
     /// The values `@-back` names, resolved to the `ResultRef` it stands for (ADR-1132, ADR-1192):
@@ -1775,10 +1803,21 @@ impl Session {
                 .with_metadata("written", Value::string(&written))
                 .with_metadata("reason", Value::string("never_produced")));
         };
-        results
+        let values = results
             .resolve(reference)
             .map(std::sync::Arc::clone)
-            .map_err(|unavailable| unavailable_result(&written, &unavailable))
+            .map_err(|unavailable| unavailable_result(&written, &unavailable))?;
+        // A replayed timeline is drawn from its own window (ADR-1340).
+        #[cfg(feature = "temporal")]
+        if let Some((_, window)) = self
+            .history
+            .timeline_windows
+            .iter()
+            .find(|(number, _)| *number == reference.number())
+        {
+            crate::sink::republish_timeline(std::sync::Arc::clone(window));
+        }
+        Ok(values)
     }
 
     /// The result `@N` reads an item of — the most recent one (v0.2 §6.4) — or, when that result
