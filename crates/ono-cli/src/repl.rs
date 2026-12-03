@@ -250,19 +250,36 @@ impl ShellCompleter {
     /// prompt's Tab and `ono --complete` (ADR-0945).
     #[must_use]
     pub fn answer(&self, line: &str, cursor: usize) -> Answer {
+        // Inside a string the person opened — or one a completed common prefix opened — the word
+        // is the string, from its quote, and the text it holds so far is what is completed; what
+        // may stand there is what may stand where the string begins (DELTA-REV SF5, ADR-1346).
+        let string = open_string(&line[..cursor]);
         // The word starts after the separator, which may be wider than a byte: U+00A0 and U+3000
         // are whitespace too, and a slice inside one panics.
-        let mut start = line[..cursor]
-            .char_indices()
-            .rfind(|&(_, c)| c.is_whitespace() || c == '|')
-            .map_or(0, |(at, c)| at + c.len_utf8());
-        let prefix = &line[start..cursor];
+        let mut start = string.as_ref().map_or_else(
+            || {
+                line[..cursor]
+                    .char_indices()
+                    .rfind(|&(_, c)| c.is_whitespace() || c == '|')
+                    .map_or(0, |(at, c)| at + c.len_utf8())
+            },
+            |(at, _, _)| *at,
+        );
+        let prefix = string
+            .as_ref()
+            .map_or(&line[start..cursor], |(_, _, text)| text);
+        let quote = string.as_ref().map(|(_, quote, _)| *quote);
+        let (asked, asked_cursor) = if string.is_some() {
+            (&line[..start], start)
+        } else {
+            (line, cursor)
+        };
         let is_head = line[..start].trim().is_empty() || line[..start].trim_end().ends_with('|');
 
         // §9.4: after a spatial verb, completion is a lightweight local map — the places or
         // relations the session can see from where it stands, offered at once and *before* the
         // broader matches the registry and the filesystem know about.
-        let (neighbourhood, pending) = if is_head || prefix.starts_with('-') {
+        let (neighbourhood, pending) = if is_head || prefix.starts_with('-') || quote.is_some() {
             (Vec::new(), false)
         } else {
             spatial_offers(line, start, prefix)
@@ -284,9 +301,9 @@ impl ShellCompleter {
         // alias's stage is completed as its expansion, and a function declares no option, so
         // none of the native command it shadows is offered (ADR-1367).
         let resolved = if is_head {
-            Some((line.to_owned(), cursor))
+            Some((asked.to_owned(), asked_cursor))
         } else {
-            self.resolved(line, cursor)
+            self.resolved(asked, asked_cursor)
         };
         if let Some((resolved_line, resolved_cursor)) = resolved
             && let Ok(registry) = crate::eval::native::registry()
@@ -295,12 +312,12 @@ impl ShellCompleter {
                 .with_schema(if is_head {
                     None
                 } else {
-                    self.upstream_schema(line, cursor)
+                    self.upstream_schema(asked, asked_cursor)
                 });
             paths = ono_command::accepts_path(registry, &context);
             // In an expression the token under the cursor is the lexer's, not the word's: in
             // `size>5G` it is `5G`, and that is what a candidate replaces.
-            if context.in_expression() {
+            if quote.is_none() && context.in_expression() {
                 start = cursor - context.prefix().len();
             }
             // Inside a link frame the values this machine's providers hold are not the far
@@ -315,14 +332,17 @@ impl ShellCompleter {
             let completions = ono_command::complete(registry, &context, values);
             incomplete = !completions.is_complete() || (remote && !is_head);
             // A value comes from a provider — a user's, a unit's, a process's name — and is
-            // inserted as the line must hold it (ADR-1329).
-            candidates.extend(completions.into_iter().map(|candidate| {
-                if candidate.kind() == CandidateKind::Value {
-                    insertable_candidate(candidate)
-                } else {
-                    candidate
-                }
-            }));
+            // inserted as the line must hold it (ADR-1329). Inside a string only a path is
+            // offered: a verb, a target or a field is not text a string holds (ADR-1346).
+            if quote.is_none() {
+                candidates.extend(completions.into_iter().map(|candidate| {
+                    if candidate.kind() == CandidateKind::Value {
+                        insertable_candidate(candidate)
+                    } else {
+                        candidate
+                    }
+                }));
+            }
         }
 
         let undocumented = |kind: CandidateKind| move |text: String| Candidate::new(text, kind);
@@ -357,7 +377,7 @@ impl ShellCompleter {
                         Candidate::new(name.clone(), kind)
                     }),
             );
-        } else if prefix.starts_with('-') {
+        } else if prefix.starts_with('-') && quote.is_none() {
             // An adapter's declared invocations are the only flags it can vouch for (spec v0.3
             // §1.59); an undeclared flag is not offered, and not refused either.
             candidates.extend(
@@ -369,12 +389,17 @@ impl ShellCompleter {
         } else if paths && !remote {
             // An option is the registry's business; a path is the filesystem's — this machine's,
             // which is not the one a command in a link frame runs on (ADR-1294).
-            candidates.extend(
-                path_candidates(prefix)
-                    .into_iter()
-                    .map(undocumented(CandidateKind::Path))
-                    .map(insertable_candidate),
-            );
+            candidates.extend(path_candidates(prefix).into_iter().map(|path| {
+                // A directory is not a whole name yet: its quote stays open, so the next Tab
+                // goes on inside it (ADR-1346).
+                let open = path.ends_with('/');
+                let text = match quote {
+                    Some(quote) => quoted(&path, quote, open),
+                    None if bare(&path) => path,
+                    None => quoted(&path, '"', open),
+                };
+                Candidate::new(text, CandidateKind::Path)
+            }));
         }
 
         // One candidate per text, keeping a doc wherever one of its sources had it.
@@ -516,27 +541,64 @@ fn insertable_candidate(candidate: Candidate) -> Candidate {
 }
 
 /// `text` as the line must hold it to mean `text` and nothing more: as it stands when it is a bare
-/// word — letters, digits and `_ - . / + % : @ ~`, not beginning with `-` or `@` — and otherwise as
-/// the language's double-quoted string, with `\`, `"` and `$` escaped and a control character
-/// written as its `\u{…}` escape. A file named `x; touch PWNED` completes to one argument, never
-/// to a second statement (FINAL-SEC S2, ADR-1329).
+/// word, and otherwise as the language's double-quoted string. A file named `x; touch PWNED`
+/// completes to one argument, never to a second statement (FINAL-SEC S2, ADR-1329).
 fn insertable(text: &str) -> String {
+    if bare(text) {
+        text.to_owned()
+    } else {
+        quoted(text, '"', false)
+    }
+}
+
+/// Whether `text` reads as itself as a bare word: letters, digits and `_ - . / + % : @ ~`, not
+/// beginning with `-` or `@` (ADR-1329).
+fn bare(text: &str) -> bool {
     let bare = |c: char| {
         c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '+' | '%' | ':' | '@' | '~')
     };
-    if !text.is_empty() && !text.starts_with(['-', '@']) && text.chars().all(bare) {
-        return text.to_owned();
-    }
-    let mut escaped = String::with_capacity(text.len() + 2);
+    !text.is_empty() && !text.starts_with(['-', '@']) && text.chars().all(bare)
+}
+
+/// `text` as a string in `quote`: a raw string where it can hold the text — no `'`, nothing the
+/// sanitiser would escape — and otherwise a double-quoted one with `\`, `"` and `$` escaped and a
+/// control character written as its `\u{…}` escape. `open` leaves the closing quote off, for a
+/// directory a path goes on inside (ADR-1329, ADR-1346).
+fn quoted(text: &str, quote: char, open: bool) -> String {
+    let raw = quote == '\'' && !text.contains('\'') && ono_render::sanitise(text) == text;
+    let quote = if raw { '\'' } else { '"' };
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push(quote);
     for c in text.chars() {
-        if matches!(c, '\\' | '"' | '$') {
-            escaped.push('\\');
+        if !raw && matches!(c, '\\' | '"' | '$') {
+            quoted.push('\\');
         }
-        escaped.push(c);
+        quoted.push(c);
     }
     // The sanitiser writes a control or invisible character as `\u{…}`, which is the language's
     // own escape for it, so the string means the name it was made from.
-    format!("\"{}\"", ono_render::sanitise(&escaped))
+    let mut quoted = ono_render::sanitise(&quoted);
+    if !open {
+        quoted.push(quote);
+    }
+    quoted
+}
+
+/// The string `before` ends inside, where it does: where it opens, its quote, and the text it
+/// holds so far. The language's own lexer finds it, so a `;` inside it is text. Its text is taken
+/// as written: a double-quoted string holding an escape or an interpolation is not completed
+/// (DELTA-REV SF5, ADR-1346).
+fn open_string(before: &str) -> Option<(usize, char, &str)> {
+    let last = ono_parser::tokens(before).pop()?;
+    let quote = match last.kind {
+        ono_parser::TokenKind::UnterminatedStr => '"',
+        ono_parser::TokenKind::UnterminatedRawStr => '\'',
+        _ => return None,
+    };
+    let at = last.span.start() as usize;
+    let text = before.get(at + 1..)?;
+    (last.span.end() as usize == before.len() && (quote == '\'' || !text.contains(['\\', '$'])))
+        .then_some((at, quote, text))
 }
 
 fn path_candidates(prefix: &str) -> Vec<String> {

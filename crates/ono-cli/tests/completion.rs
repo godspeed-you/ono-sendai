@@ -491,3 +491,52 @@ fn should_insert_a_completed_name_that_holds_syntax_as_one_quoted_argument() {
     shell.write_all(b"exit\n").expect("input");
     let _ = shell.wait();
 }
+
+#[test]
+fn should_complete_on_inside_a_common_prefix_that_opened_a_string() {
+    // DELTA-REV SF5: before `dup one.txt` and `dup two.txt`, Tab inserted their common prefix
+    // `"dup ` — an open string — and no further Tab completed anything, so the line could only
+    // be finished by hand. The open string is the word being completed: typing on and pressing
+    // Tab completes the name and closes the quote, and a quoted directory is descended into.
+    let directory = scratch();
+    std::fs::write(directory.path().join("dup one.txt"), "x\n").expect("a name with a space");
+    std::fs::write(directory.path().join("dup two.txt"), "x\n").expect("a name with a space");
+    std::fs::create_dir(directory.path().join("My Documents")).expect("a directory");
+    std::fs::write(directory.path().join("My Documents/inner.txt"), "x\n").expect("a file");
+    let mut shell = interactive_shell_in(&directory);
+    let _ = read_until(&mut shell, "> ", Duration::from_secs(10));
+    for (keys, line) in [
+        (&["get file du\t", "o\t"][..], "get file \"dup one.txt\""),
+        (
+            &["get file My\t", "\t"][..],
+            "get file \"My Documents/inner.txt\"",
+        ),
+    ] {
+        let mut seen = String::new();
+        for key in keys {
+            shell.write_all(key.as_bytes()).expect("input");
+            seen.push_str(&read_until(
+                &mut shell,
+                "never-printed",
+                Duration::from_millis(800),
+            ));
+        }
+        let mut screen = ono_testkit::Screen::new(24, 100);
+        screen.feed(&seen);
+        assert!(
+            screen.cursor_line().trim_end().ends_with(line),
+            "{keys:?} completes to `{line}`: {:?}",
+            screen.cursor_line()
+        );
+        shell.write_all(b"\r").expect("input");
+        let ran = read_until(&mut shell, "\u{1b}[?2004h", Duration::from_secs(10));
+        // The next prompt is drawn once the terminal has been asked where its cursor stands.
+        let _ = read_until(&mut shell, "> ", Duration::from_secs(10));
+        assert!(
+            !ran.contains("not_found") && !ran.contains("parse") && !ran.contains("\n.."),
+            "`{line}` runs and names the file: {ran:?}"
+        );
+    }
+    shell.write_all(b"exit\n").expect("input");
+    let _ = shell.wait();
+}

@@ -3,6 +3,11 @@
 //! `ono.completion/1` document as JSON: the candidates with their kind and doc, the span they
 //! replace, and whether the set is whole (ADR-0944).
 
+#![allow(
+    clippy::expect_used,
+    reason = "a test states its preconditions directly (AGENTS.md section 16)"
+)]
+
 use ono_testkit::{Shell, scratch};
 
 fn complete(arguments: &[&str]) -> ono_testkit::Run {
@@ -169,4 +174,66 @@ fn should_complete_after_a_multi_byte_space_when_the_line_holds_one() {
             "the word being completed starts after the space, at byte {start}, got {text:?}"
         );
     }
+}
+
+// --- quoted words (DELTA-REV SF5, ADR-1346) ---------------------------------------------------
+
+/// The texts `--complete` offers for `line`, asked in `directory`.
+fn texts_in(directory: &ono_testkit::Scratch, line: &str) -> Vec<String> {
+    let run = Shell::new()
+        .args(["--no-config", "--complete", line])
+        .cwd(directory.path())
+        .run();
+    run.assert_success();
+    let document: serde_json::Value =
+        serde_json::from_str(run.stdout().trim()).expect("a JSON document");
+    document["candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .filter_map(|candidate| candidate["text"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn should_complete_a_word_that_opens_a_string_inside_the_string() {
+    // DELTA-REV SF5: `get file du<Tab>` before `dup one.txt` and `dup two.txt` inserts their common
+    // prefix `"dup `, and `--complete 'get file "dup'` then answered nothing: an open string was
+    // not a word completion could continue. It is the word being completed, from its quote.
+    let directory = scratch();
+    directory.write("dup one.txt", "");
+    directory.write("dup two.txt", "");
+    directory.write("dupe", "");
+    directory.write("My Documents/inner.txt", "");
+    directory.write("zz; echo x", "");
+    assert_eq!(
+        texts_in(&directory, "get file \"dup"),
+        ["\"dup one.txt\"", "\"dup two.txt\"", "\"dupe\""],
+        "an open string completes from its quote, and every candidate keeps the person's quote"
+    );
+    assert_eq!(
+        texts_in(&directory, "get file \"dup o"),
+        ["\"dup one.txt\""],
+        "the text inside the string narrows the candidates"
+    );
+    assert_eq!(
+        texts_in(&directory, "get file 'dup t"),
+        ["'dup two.txt'"],
+        "a raw string is completed as a raw string"
+    );
+    assert_eq!(
+        texts_in(&directory, "get file \"zz;"),
+        ["\"zz; echo x\""],
+        "a `;` inside the string is text, not the end of a statement"
+    );
+    assert_eq!(
+        texts_in(&directory, "get file My"),
+        ["\"My Documents/"],
+        "a directory that needs quoting leaves its quote open: a path goes on inside it"
+    );
+    assert_eq!(
+        texts_in(&directory, "get file \"My Documents/"),
+        ["\"My Documents/inner.txt\""],
+        "and the next Tab descends into it, closing the quote on a whole name"
+    );
 }
