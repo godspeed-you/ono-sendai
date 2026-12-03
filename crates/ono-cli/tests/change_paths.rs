@@ -63,17 +63,26 @@ fn should_draw_a_plan_over_a_wide_path_inside_the_width() {
         .join("プロジェクト東京サーバー設定ファイルのディレクトリ");
     std::fs::create_dir_all(&directory).expect("the directory is created");
     for name in [
-        "設定ファイル名前長い.conf",
+        "設定ファイル名前長い東京大阪名古屋.conf",
         "e\u{301}\u{302}te\u{301}\u{302}-a\u{300}\u{301}ge\u{301}-u\u{308}ber-long-name.conf",
     ] {
         let target = directory.join(name);
         std::fs::write(&target, "x\n").expect("the target is written");
-        for width in [40, 60, 80] {
+        // Named whole and named from its directory: the intent line repeats the name as typed,
+        // which is where a CJK name has fewer characters than the width and more cells.
+        for (written, width) in [
+            (target.display().to_string(), 40),
+            (target.display().to_string(), 60),
+            (target.display().to_string(), 80),
+            (name.to_owned(), 40),
+            (name.to_owned(), 60),
+        ] {
             let run = Shell::new()
                 .env("NO_COLOR", "1")
                 .env("COLUMNS", width.to_string())
                 .env("HOME", home.path().display().to_string())
-                .args(["-c", &format!("plan remove file '{}'", target.display())])
+                .cwd(&directory)
+                .args(["-c", &format!("plan remove file '{written}'")])
                 .timeout(std::time::Duration::from_secs(120))
                 .run();
             run.assert_success();
