@@ -503,19 +503,30 @@ fn draws_two_rows_alike(rows: &[Vec<Cell>], shown: &[Vec<Cell>], widths: &[usize
     if !cut {
         return false;
     }
-    let mut seen: std::collections::HashMap<Vec<String>, &Vec<Cell>> =
-        std::collections::HashMap::with_capacity(rows.len());
-    for (row, drawn) in rows.iter().zip(shown) {
-        let line: Vec<String> = drawn
+    let mut lines = shown.iter().take(rows.len()).map(|drawn| {
+        drawn
             .iter()
             .zip(widths)
             .map(|(cell, width)| shorten(cell.text(), *width))
-            .collect();
+            .collect()
+    });
+    two_lines_alike(&mut lines, &|earlier, later| rows[earlier] != rows[later])
+}
+
+/// Whether two of `lines` are the same text though `differ` says what they stand for differs:
+/// each line is compared with the first one that read the same (ADR-1246, ADR-1300). Shared by
+/// every such check, so the map behind it is one instantiation in the binary.
+pub(crate) fn two_lines_alike(
+    lines: &mut dyn Iterator<Item = Vec<String>>,
+    differ: &dyn Fn(usize, usize) -> bool,
+) -> bool {
+    let mut seen: std::collections::HashMap<Vec<String>, usize> = std::collections::HashMap::new();
+    for (index, line) in lines.enumerate() {
         match seen.get(&line) {
-            Some(earlier) if *earlier != row => return true,
+            Some(&earlier) if differ(earlier, index) => return true,
             Some(_) => {}
             None => {
-                seen.insert(line, row);
+                seen.insert(line, index);
             }
         }
     }

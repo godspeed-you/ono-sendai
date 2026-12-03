@@ -117,22 +117,31 @@ impl Renderer {
         let cell = Cell::new(sanitise(&self.text(value))).with_token(token_of(value));
         // A list of records or maps, and a map, read one item a line where a record view has the
         // room below the label (v0.7 §14.2; ADR-1299). The cell's text is unchanged.
-        let items: Vec<String> = match value {
+        match value {
             Value::List(items)
                 if !items.is_empty()
                     && items
                         .iter()
                         .all(|item| matches!(item, Value::Map(_) | Value::Record(_))) =>
             {
-                items.iter().map(|item| self.text(item)).collect()
+                cell.with_items(self.item_texts(value))
             }
-            Value::Map(map) if !map.is_empty() => map
+            Value::Map(map) if !map.is_empty() => cell.with_items(self.item_texts(value)),
+            _ => cell,
+        }
+    }
+
+    /// What each item of a list, or each entry of a map (`key: value`), reads as; nothing for
+    /// any other value.
+    fn item_texts(&self, value: &Value) -> Vec<String> {
+        match value {
+            Value::List(items) => items.iter().map(|item| self.text(item)).collect(),
+            Value::Map(map) => map
                 .iter()
                 .map(|(key, value)| format!("{key}: {}", self.text(value)))
                 .collect(),
-            _ => return cell,
-        };
-        cell.with_items(items)
+            _ => Vec::new(),
+        }
     }
 
     /// A table over `values` (spec §13.2).
@@ -663,21 +672,8 @@ impl Renderer {
             // A list and a map read their items as a person reads each of them, so an instant
             // inside one is the same wall clock it is everywhere else (v0.7 §14.7; ADR-1245,
             // ADR-1307).
-            Value::Map(map) => format!(
-                "{{{}}}",
-                map.iter()
-                    .map(|(key, value)| format!("{key}: {}", self.text(value)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            Value::List(items) => format!(
-                "[{}]",
-                items
-                    .iter()
-                    .map(|item| self.text(item))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            Value::Map(_) => format!("{{{}}}", self.item_texts(value).join(", ")),
+            Value::List(_) => format!("[{}]", self.item_texts(value).join(", ")),
             Value::Null => crate::NULL_TEXT.to_owned(),
             other => canonical_text(other).unwrap_or_else(|_| other.to_string()),
         }
@@ -748,19 +744,16 @@ pub fn wall_clock(instant: Timestamp, zone: &TimeZone, clock: Clock) -> String {
 /// Whether two rows of `table` read alike, cell for cell, though their values are different
 /// objects (ADR-1300).
 fn reads_two_objects_alike(table: &Table, values: &[Value]) -> bool {
-    let mut seen: std::collections::HashMap<Vec<&str>, &Value> =
-        std::collections::HashMap::with_capacity(values.len());
-    for (index, value) in values.iter().enumerate().take(table.len()) {
-        let row: Vec<&str> = table.row(index).iter().map(Cell::text).collect();
-        match seen.get(&row) {
-            Some(earlier) if *earlier != value => return true,
-            Some(_) => {}
-            None => {
-                seen.insert(row, value);
-            }
-        }
-    }
-    false
+    let mut lines = (0..values.len().min(table.len())).map(|index| {
+        table
+            .row(index)
+            .iter()
+            .map(|cell| cell.text().to_owned())
+            .collect()
+    });
+    crate::table::two_lines_alike(&mut lines, &|earlier, later| {
+        values[earlier] != values[later]
+    })
 }
 
 /// The first field `schema`'s labels name that `shown` does not show: what a person tells two of
