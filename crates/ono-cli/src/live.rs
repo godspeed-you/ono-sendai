@@ -71,29 +71,31 @@ impl Region {
         let room = self
             .height
             .map_or(usize::MAX, |rows| rows.saturating_sub(1).max(1));
-        let shown = if lines.len() > room {
-            let head = room.saturating_sub(2);
-            let mut shown: Vec<&str> = lines[..head].iter().map(String::as_str).collect();
-            let more = format!(
-                "{} {} more rows",
-                ono_render::TRUNCATION_MARKER,
-                lines.len() - head - 1
-            );
-            if room >= 2 {
-                shown.push(&more);
-            }
-            for line in &shown {
-                write!(out, "{line}{end}")?;
-            }
-            let last = lines.last().map_or("", String::as_str);
-            write!(out, "{last}{end}")?;
-            shown.len() + 1
+        let cut = lines.len() > room;
+        let head = if cut {
+            room.saturating_sub(2)
         } else {
-            for line in lines {
-                write!(out, "{line}{end}")?;
-            }
             lines.len()
         };
+        for line in &lines[..head] {
+            write!(out, "{line}{end}")?;
+        }
+        let mut shown = head;
+        if cut {
+            if room >= 2 {
+                let more = lines.len() - head - 1;
+                write!(
+                    out,
+                    "{} {more} more rows{end}",
+                    ono_render::TRUNCATION_MARKER
+                )?;
+                shown += 1;
+            }
+            if let Some(last) = lines.last() {
+                write!(out, "{last}{end}")?;
+                shown += 1;
+            }
+        }
         out.flush()?;
         self.painted = shown;
         Ok(())
