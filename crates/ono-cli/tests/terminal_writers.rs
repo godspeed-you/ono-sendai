@@ -405,13 +405,11 @@ fn should_write_an_error_that_quotes_a_hostile_path_inert() {
 
 #[test]
 fn should_list_a_job_whose_command_line_is_hostile_inert() {
-    // `sink::write_text`: `jobs` lists each job's command line as it was written. The writer takes
-    // text a builtin composed of lines and keeps its newlines as line ends — a help page is lines
-    // (ADR-1158) — so the newline is left out here: a command line that holds one is listed over
-    // two lines, which `docs/STATE.md` records as found.
+    // `sink::write_text`: `jobs` lists each job's command line as it was written, one line per job:
+    // a newline in the command is shown as its escape, never a line end that starts a row of its
+    // own (v0.7 §32.1).
     let home = scratch();
-    let one_line = HOSTILE.replace('\n', " ");
-    let script = format!("sleep 2 | where name == \"{}\" &\njobs", literal(&one_line));
+    let script = format!("sleep 2 | where name == \"{}\" &\njobs", literal(HOSTILE));
     let mut tty = Tty::start(home.path(), home.path(), &["-c", &script], &[], size());
     tty.finish(BUDGET);
     let seen = tty.since(0);
@@ -423,6 +421,12 @@ fn should_list_a_job_whose_command_line_is_hostile_inert() {
         tty.bytes_since(0),
         VISIBLE,
         "the job list at a colour terminal",
+    );
+    assert!(
+        !seen
+            .lines()
+            .any(|line| line.trim_start().starts_with("forged-line")),
+        "a newline in a job's command starts no line of its own: {seen:?}"
     );
 }
 

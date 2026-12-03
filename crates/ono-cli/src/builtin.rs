@@ -209,7 +209,12 @@ fn jobs(session: &mut Session) -> Eval<ExitStatus> {
         .map(|job| {
             (
                 job.id.number(),
-                format!("[{}] {} {}", job.id, describe(&job.state), job.command),
+                format!(
+                    "[{}] {} {}",
+                    job.id,
+                    describe(&job.state),
+                    ono_render::sanitise(&job.command)
+                ),
             )
         })
         .collect();
@@ -221,13 +226,19 @@ fn jobs(session: &mut Session) -> Eval<ExitStatus> {
         };
         lines.push((
             job.number,
-            format!("[%{}] {} {}", job.number, state, job.command),
+            format!(
+                "[%{}] {} {}",
+                job.number,
+                state,
+                ono_render::sanitise(&job.command)
+            ),
         ));
     }
     lines.sort_by_key(|(number, _)| *number);
     for (_, line) in lines {
         // Text that came from the system — a program name, a command line — through the sink's
-        // sanitising text node (ADR-0015 T1, T9; ADR-1158).
+        // sanitising text node (ADR-0015 T1, T9; ADR-1158). The command was sanitised above, so a
+        // newline in it is its escape and a job is one line.
         crate::sink::write_text(&line);
     }
     Ok(ExitStatus::SUCCESS)
