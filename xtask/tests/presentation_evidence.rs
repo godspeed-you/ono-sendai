@@ -4761,3 +4761,222 @@ fn should_declare_the_version_the_tranche_releases() {
         "the release note of the version the workspace declares"
     );
 }
+
+// --- the delivery boxes: the run is recorded, and its reviews are read -----------------------------
+
+/// The files under `root`'s `directory` whose names start with one of `prefixes` and end `.md`.
+fn records(root: &Path, directory: &str, prefixes: &[String]) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(root.join(directory)) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            name.ends_with(".md")
+                && prefixes
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix.as_str()))
+        })
+        .map(|name| format!("{directory}/{name}"))
+        .collect();
+    found.sort();
+    found
+}
+
+/// The run reports of the tranche `version` names: `docs/runs/v<version>-<date>.md`.
+fn run_reports(root: &Path, version: &str) -> Vec<String> {
+    records(root, "docs/runs", &[format!("v{version}-")])
+}
+
+/// Whether the box titled `title` is ticked in `passage`.
+fn ticked(passage: &str, title: &str) -> bool {
+    checkboxes(passage)
+        .into_iter()
+        .any(|checkbox| checkbox.ticked && checkbox.title.starts_with(title))
+}
+
+/// §4.13.17's "The run is recorded.": ticked, it stands on a run report under `docs/runs/` and a
+/// dogfood record under `docs/dogfood/`, each named for the tranche, and on the tranche's frozen
+/// snapshot `docs/baselines/v<version>.json` saying it is that tranche's (v0.7 §49, #239).
+fn check_run_recorded(root: &Path, passage: &str, version: &str) -> String {
+    if !ticked(passage, "The run is recorded.") {
+        return String::new();
+    }
+    let mut found = Vec::new();
+    if run_reports(root, version).is_empty() {
+        found.push(format!(
+            "\"The run is recorded.\" is ticked and docs/runs/ holds no v{version}-<date>.md report"
+        ));
+    }
+    let minor = version.rsplit_once('.').map_or(version, |(minor, _)| minor);
+    let prefixes = [format!("v{minor}-"), format!("v{version}-")];
+    if records(root, "docs/dogfood", &prefixes).is_empty() {
+        found.push(format!(
+            "\"The run is recorded.\" is ticked and docs/dogfood/ holds no v{minor}-<date>.md record"
+        ));
+    }
+    let snapshot = format!("docs/baselines/v{version}.json");
+    let frozen = std::fs::read_to_string(root.join(&snapshot))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|document| document["tranche"].as_str().map(str::to_owned));
+    if frozen.as_deref() != Some(format!("v{version}").as_str()) {
+        found.push(format!(
+            "\"The run is recorded.\" is ticked and {snapshot} is not the frozen snapshot of \
+             v{version} (it reads {frozen:?})"
+        ));
+    }
+    found.join("\n")
+}
+
+/// The header of the review ledger a run report keeps: one row per independent review.
+const LEDGER: &str = "| Review | Read at | Blocking | Should-fix | Notes | Blocking open |";
+
+/// §4.13.17's "Independent reviews found nothing release-blocking.": ticked, the tranche's run
+/// report keeps a review ledger, every review has a row naming the commit it read, and no row
+/// leaves a blocking finding open (v0.7 §51, #239).
+fn check_reviews_recorded(root: &Path, passage: &str, version: &str) -> String {
+    if !ticked(
+        passage,
+        "Independent reviews found nothing release-blocking.",
+    ) {
+        return String::new();
+    }
+    let mut found = Vec::new();
+    let reports = run_reports(root, version);
+    let ledgers: Vec<(String, Vec<Vec<String>>)> = reports
+        .iter()
+        .filter_map(|report| {
+            let text = std::fs::read_to_string(root.join(report)).ok()?;
+            let mut lines = text
+                .lines()
+                .skip_while(|line| line.trim() != LEDGER)
+                .skip(1);
+            lines.next()?;
+            let rows = lines
+                .take_while(|line| line.starts_with('|'))
+                .map(|line| {
+                    line.trim()
+                        .trim_matches('|')
+                        .split('|')
+                        .map(|cell| cell.trim().to_owned())
+                        .collect()
+                })
+                .collect();
+            Some((report.clone(), rows))
+        })
+        .collect();
+    if ledgers.is_empty() {
+        found.push(format!(
+            "\"Independent reviews found nothing release-blocking.\" is ticked and no run report \
+             of v{version} keeps the review ledger `{LEDGER}`"
+        ));
+    }
+    for (report, rows) in &ledgers {
+        if rows.is_empty() {
+            found.push(format!("{report}: the review ledger has no row"));
+        }
+        for row in rows {
+            let review = row.first().map_or("", String::as_str);
+            if row.len() != 6 || row[1].is_empty() {
+                found.push(format!(
+                    "{report}: the ledger's row {review:?} does not name the commit it read in six \
+                     cells"
+                ));
+            } else if row[5] != "0" {
+                found.push(format!(
+                    "{report}: {review} leaves {} blocking findings open, and the box says nothing \
+                     release-blocking was found",
+                    row[5]
+                ));
+            }
+        }
+    }
+    found.join("\n")
+}
+
+/// A scratch tree holding a run report with `ledger` in it, a dogfood record and the snapshot.
+fn recorded_run(ledger: &str) -> Scratch {
+    let tree = scratch();
+    tree.write(
+        "docs/runs/v0.7.0-2026-11-30.md",
+        format!("# Run\n\n{ledger}\n"),
+    );
+    tree.write("docs/dogfood/v0.7-2026-12-02.md", "# Dogfood\n");
+    tree.write("docs/baselines/v0.7.0.json", "{\"tranche\": \"v0.7.0\"}\n");
+    tree
+}
+
+/// The real §4.13 with both delivery boxes ticked, whatever the tree says of them today.
+fn delivery_ticked() -> String {
+    tranche()
+        .replace(
+            "- [ ] **The run is recorded.**",
+            "- [x] **The run is recorded.**",
+        )
+        .replace(
+            "- [ ] **Independent reviews found nothing release-blocking.**",
+            "- [x] **Independent reviews found nothing release-blocking.**",
+        )
+}
+
+#[test]
+fn should_tick_the_run_recorded_only_on_its_report_dogfood_record_and_frozen_snapshot() {
+    assert_clean(
+        &check_run_recorded(&repo(), &tranche(), "0.7.0"),
+        "the run of the tranche is recorded",
+    );
+    let passage = delivery_ticked();
+    let ledger = format!("{LEDGER}\n|---|---|---|---|---|---|\n| R | `abc` | 0 | 1 | 2 | 0 |");
+    assert_clean(
+        &check_run_recorded(recorded_run(&ledger).path(), &passage, "0.7.0"),
+        "a scratch run with all three records",
+    );
+    for (missing, needle) in [
+        ("docs/runs/v0.7.0-2026-11-30.md", "docs/runs/"),
+        ("docs/dogfood/v0.7-2026-12-02.md", "docs/dogfood/"),
+        ("docs/baselines/v0.7.0.json", "frozen snapshot"),
+    ] {
+        let tree = recorded_run(&ledger);
+        std::fs::remove_file(tree.path().join(missing)).expect("the scratch record is removable");
+        assert_reports(&check_run_recorded(tree.path(), &passage, "0.7.0"), needle);
+    }
+    let tree = recorded_run(&ledger);
+    tree.write("docs/baselines/v0.7.0.json", "{\"tranche\": \"v0.6.6\"}\n");
+    assert_reports(
+        &check_run_recorded(tree.path(), &passage, "0.7.0"),
+        "frozen snapshot",
+    );
+}
+
+#[test]
+fn should_tick_the_reviews_box_only_on_a_ledger_that_leaves_nothing_blocking_open() {
+    assert_clean(
+        &check_reviews_recorded(&repo(), &tranche(), "0.7.0"),
+        "the reviews of the tranche are recorded with nothing blocking open",
+    );
+    let passage = delivery_ticked();
+    let rule = "|---|---|---|---|---|---|";
+    let clean =
+        format!("{LEDGER}\n{rule}\n| A | `abc` | 2 | 1 | 0 | 0 |\n| B | `def` | 0 | 0 | 3 | 0 |");
+    assert_clean(
+        &check_reviews_recorded(recorded_run(&clean).path(), &passage, "0.7.0"),
+        "a ledger whose blocking findings are all fixed",
+    );
+    let open =
+        format!("{LEDGER}\n{rule}\n| A | `abc` | 2 | 1 | 0 | 0 |\n| B | `def` | 1 | 0 | 3 | 1 |");
+    assert_reports(
+        &check_reviews_recorded(recorded_run(&open).path(), &passage, "0.7.0"),
+        "B leaves 1 blocking findings open",
+    );
+    let unread = format!("{LEDGER}\n{rule}\n| A |  | 0 | 1 | 0 | 0 |");
+    assert_reports(
+        &check_reviews_recorded(recorded_run(&unread).path(), &passage, "0.7.0"),
+        "does not name the commit it read",
+    );
+    assert_reports(
+        &check_reviews_recorded(recorded_run("no ledger here").path(), &passage, "0.7.0"),
+        "keeps the review ledger",
+    );
+}
