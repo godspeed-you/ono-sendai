@@ -665,7 +665,9 @@ fn should_leave_no_stage_behind_when_the_signal_arrives_while_a_pipeline_is_bein
         .into_iter()
         .find(|candidate| Path::new(candidate).exists())
         .expect("a sleep program");
-    std::fs::copy(sleep, &stage).expect("the stage program");
+    // Copied by the testkit, which leaves no write descriptor a sibling test's fork could inherit
+    // and make the copy unexecutable (ETXTBSY) until that child exec'd (ADR-0891).
+    ono_testkit::executable_copy(sleep, &stage);
     let guard = Stubborn {
         path: stage.clone(),
     };
