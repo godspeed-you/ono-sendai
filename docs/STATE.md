@@ -303,6 +303,19 @@ gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
 
+**Found while merging `implementation` into the dogfood fixes (2026-12-03).**
+
+- **The tmux picker test can fail to start its fixture: "Text file busy".**
+  `crates/ono-cli/tests/multiplexer_pty.rs::should_keep_each_picker_redraw_out_of_tmux_history_when_the_picker_opens_on_the_first_row`
+  panicked at `Namesakes::spawn` (`the fixture process starts: … ExecutableFileBusy`) once in a
+  run of the file with `--all-features`, `RUST_TEST_THREADS=2`; it passed when the file ran again.
+  `Namesakes::spawn` copies `sleep` with `std::fs::copy` and executes the copy at once, while
+  another test of the same binary forks a child (tmux, the shell): a fork between the copy's open
+  and close inherits the writable descriptor, and `execve` of the copy fails with `ETXTBSY` until
+  that child execs. Pre-existing (the test predates v0.7's merge base). Exit: the fixture
+  executes a program no write descriptor can be open on (a hard link or symlink to `sleep` under
+  the namesake name, or a retry on `ETXTBSY`), with the test run in a loop beside a forking test.
+
 **Found by the v0.7 dogfooding session (2026-12-02, `docs/dogfood/v0.7-2026-12-02.md`).** The
 session's other findings are fixed on `implementation-v070-dogfood` (ADR-1291 … ADR-1310); these
 three are left, each for the reason given.
