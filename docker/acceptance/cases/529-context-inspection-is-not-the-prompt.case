@@ -12,8 +12,16 @@ run: |
   cmp -s /tmp/plain.json /tmp/restyled.json && echo "PROVED the record does not depend on the prompt's settings or width" || { echo "FAILED the record changed"; diff /tmp/plain.json /tmp/restyled.json | head -5; }
   grep -q '"identity":"testbox"' /tmp/plain.json && echo "PROVED the link frame carries its identity" || echo "FAILED link identity"
   grep -q '://' /tmp/plain.json && echo "FAILED the record carries the prompt's spelling" || echo "PROVED the record is not the prompt's spelling"
-  ono -c 'help context-summary' > /tmp/help.out 2>&1; ono -c 'get context-summary' > /tmp/get.out 2>&1
-  grep -qi 'ContextSummary' /tmp/help.out /tmp/get.out && echo "FAILED a ContextSummary surface exists" || echo "PROVED no ContextSummary record or command exists"
+  # Neither a command nor a target answers for a context summary: each is refused, by the code
+  # that says nothing of that name exists.
+  ono -c 'help context-summary' > /tmp/help.out 2>&1; helped=$?
+  ono -c 'get context-summary' > /tmp/get.out 2>&1; got=$?
+  if [ "$helped" -ne 0 ] && grep -q 'resolve.command_not_found' /tmp/help.out \
+     && [ "$got" -ne 0 ] && grep -q 'resolve.target_not_found' /tmp/get.out; then
+    echo "PROVED no ContextSummary record or command exists"
+  else
+    echo "FAILED a ContextSummary surface answers"; cat /tmp/help.out /tmp/get.out
+  fi
 exit: 0
 stdout-contains: PROVED the record does not depend on the prompt's settings or width
 stdout-contains: PROVED the link frame carries its identity

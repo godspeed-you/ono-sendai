@@ -318,7 +318,8 @@ fn should_keep_the_link_identity_at_every_width() {
     // link identity and the historical marker are never dropped before it. The prompt fits the
     // budget the editor leaves for typing instead of wrapping the line away.
     let mut seen = Vec::new();
-    for columns in [40u16, 60, 80, 120, 160] {
+    // §47 Width's columns.
+    for columns in [40u16, 59, 60, 79, 80, 120, 200] {
         for environment in [WITHOUT_COLOUR, WITH_COLOUR] {
             let row = crowded(columns, environment);
             assert!(
@@ -702,4 +703,72 @@ fn should_show_past_only_where_the_coverage_is_complete() {
         );
         terminal.leave();
     }
+}
+
+#[test]
+fn should_answer_get_context_the_same_beside_a_drawn_prompt_and_without_one() {
+    // v0.7 §3.8, §46.4: the inspection returns the semantic context, not the prompt's summary. At
+    // a terminal where a prompt is drawn — in colour, then re-told what to show and narrowed to 40
+    // columns — `get context` writes the same record a script without any prompt gets, and none
+    // of the prompt's spelling is in it.
+    let home = scratch();
+    std::fs::create_dir_all(home.path().join("deep/er")).expect("a directory");
+    let file = |name: &str| home.path().join(name).display().to_string();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], &[]);
+    assert!(terminal.wait_text("local://", PATIENCE));
+    run(&mut terminal, "cd deep/er", "er");
+    let drawn = prompt_row(&terminal);
+    run(
+        &mut terminal,
+        &format!("get context | to json > '{}'", file("wide.json")),
+        "er",
+    );
+    run(&mut terminal, "set config prompt.path = \"full\"", ">");
+    run(&mut terminal, "set config prompt.vcs = false", ">");
+    terminal.resize(30, 40);
+    terminal.settle(Duration::from_millis(300));
+    run(
+        &mut terminal,
+        &format!("get context | to json > '{}'", file("narrow.json")),
+        ">",
+    );
+    let redrawn = prompt_row(&terminal);
+    terminal.leave();
+
+    let script = ono_testkit::Shell::new()
+        .env("HOME", home.path().display().to_string())
+        .env(
+            "ONO_CONFIG_DIR",
+            home.path().join("ono").display().to_string(),
+        )
+        .env("NO_COLOR", "1")
+        .cwd(home.path().join("deep/er"))
+        .args(["-c", "get context | to json"])
+        .run();
+    script.assert_success();
+    let read = |name: &str| std::fs::read_to_string(file(name)).expect("the record was written");
+    let (wide, narrow) = (read("wide.json"), read("narrow.json"));
+    assert_ne!(
+        drawn, redrawn,
+        "the prompt did change: {drawn:?} / {redrawn:?}"
+    );
+    assert_eq!(
+        wide.trim(),
+        script.stdout().trim(),
+        "beside a drawn prompt the record is the one a script gets"
+    );
+    assert_eq!(
+        wide, narrow,
+        "re-telling the prompt what to show and narrowing it changes no byte of the record"
+    );
+    for spelling in ["local://", "> ", "\u{1b}"] {
+        assert!(
+            !wide.contains(spelling),
+            "the record carries the prompt's spelling {spelling:?}: {wide}"
+        );
+    }
+    assert!(
+        wide.contains("\"kind\":\"local\""),
+        "the record is the session's frame: {wide}"
+    );
 }
