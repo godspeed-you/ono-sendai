@@ -1081,6 +1081,19 @@ impl InTmux {
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
+    /// How many lines tmux keeps in the pane's history.
+    fn history_size(&self) -> u64 {
+        self.says(&["display-message", "-p", "#{history_size}"])
+            .trim()
+            .parse::<u64>()
+            .expect("tmux reports the size of its history")
+    }
+
+    /// The whole history and screen of the pane, for a failure to show.
+    fn history(&self) -> String {
+        self.says(&["capture-pane", "-p", "-S", "-"])
+    }
+
     /// Pastes `text` into the pane the way an editor plugin or a person's paste key does:
     /// through a tmux buffer, bracketed (`-p`), with its line feeds kept raw (`-r`) or turned
     /// into carriage returns as tmux does by default.
@@ -1201,6 +1214,86 @@ fn should_submit_a_paste_inside_tmux_on_an_enter_sent_after_it() {
         ran,
         "an Enter sent after a paste runs it; the screen:\n{}",
         tmux.terminal.screen().text()
+    );
+    tmux.finish();
+}
+
+#[test]
+fn should_keep_each_frame_of_the_view_browser_out_of_tmux_history() {
+    // DELTA-REV SF4: the browser's frame is the screen less one row (ADR-1337), so the region's
+    // move up over it lands on the screen's home, and its `ESC[0J` from there is a whole-screen
+    // clear to tmux, which keeps the screen in its history: a 23-row frame per key at 100x24.
+    // The region erases as the editor does (ADR-1281): never an erase-below from the home.
+    let home = scratch_outside_any_checkout();
+    let Some(mut tmux) = InTmux::start(home.path(), (24, 100)) else {
+        return;
+    };
+    tmux.terminal.send("get process | view\r");
+    let shown = tmux
+        .terminal
+        .wait_for(PATIENCE, |screen| screen.text().contains("PID"));
+    assert!(
+        shown,
+        "the browser shows the processes; the screen:\n{}",
+        tmux.terminal.screen().text()
+    );
+    tmux.terminal.settle(Duration::from_millis(500));
+    tmux.terminal.send("\r");
+    tmux.terminal.settle(Duration::from_millis(500));
+    let before = tmux.history_size();
+    for _ in 0..5 {
+        tmux.terminal.send("\u{1b}[B");
+        tmux.terminal.settle(Duration::from_millis(300));
+    }
+    assert_eq!(
+        tmux.history_size(),
+        before,
+        "moving through the browser with the inspect pane open adds nothing to tmux's history; \
+         the history:\n{}",
+        tmux.history()
+    );
+    tmux.terminal.send("q");
+    tmux.terminal.settle(Duration::from_millis(500));
+    tmux.finish();
+}
+
+#[test]
+fn should_keep_each_frame_of_a_live_table_out_of_tmux_history() {
+    // DELTA-REV SF4: the live table draws through the same region as the browser. A command that
+    // leaves the cursor at the screen's home — `printf '\033[H'; watch process` — starts it on
+    // the first row, and every repaint erased below from there: tmux kept a frame per repaint.
+    let home = scratch_outside_any_checkout();
+    let Some(mut tmux) = InTmux::start(home.path(), (24, 100)) else {
+        return;
+    };
+    // Processes that come and go, so the table has something to repaint.
+    let mut churn = std::process::Command::new("sh")
+        .args(["-c", "while :; do sleep 0.1 & wait; done"])
+        .spawn()
+        .expect("the churn starts");
+    tmux.terminal.send("printf '\\033[H'; watch process\r");
+    let shown = tmux
+        .terminal
+        .wait_for(PATIENCE, |screen| screen.text().contains("PID"));
+    assert!(
+        shown,
+        "the live table shows the processes; the screen:\n{}",
+        tmux.terminal.screen().text()
+    );
+    tmux.terminal.settle(Duration::from_millis(500));
+    let before = tmux.history_size();
+    std::thread::sleep(Duration::from_secs(3));
+    let after = tmux.history_size();
+    tmux.terminal.send("\u{3}");
+    tmux.terminal.settle(Duration::from_millis(500));
+    let _ = churn.kill();
+    let _ = churn.wait();
+    assert_eq!(
+        after,
+        before,
+        "repainting a live table that starts on the first row adds nothing to tmux's history; \
+         the history:\n{}",
+        tmux.history()
     );
     tmux.finish();
 }

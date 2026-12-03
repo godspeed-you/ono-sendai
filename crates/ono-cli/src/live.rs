@@ -59,13 +59,17 @@ impl Region {
     /// Draws `lines` over the previous frame — up over it, erase to the end of the screen, the new
     /// lines — so the frame below can only shrink through this, never leave stale rows behind.
     ///
+    /// The erase is never an erase-below from the screen's home, which tmux takes for a clear of
+    /// the whole screen and keeps in its history: the first row is erased as a line, the rest
+    /// from its second column, as the editor's frame does (ADR-1281; DELTA-REV SF4, ADR-1345).
+    ///
     /// A frame never takes more than the screen less one row, the row the cursor waits on: a
     /// taller one would scroll, and every redraw would leave a copy of its head in the scrollback
     /// (v0.7 §2 invariant 8, §9.5; FINAL-ARC S1, ADR-1337). Its first rows are kept, then a line
     /// that counts what is left out, then its last line — a view's own footer.
     pub(crate) fn draw(&mut self, out: &mut impl Write, lines: &[String]) -> std::io::Result<()> {
         if self.painted > 0 {
-            write!(out, "\x1b[{}A\x1b[0J", self.painted)?;
+            write!(out, "\x1b[{}A\x1b[2K\x1b[2G\x1b[J\x1b[1G", self.painted)?;
         }
         let end = if self.raw { "\r\n" } else { "\n" };
         let room = self
