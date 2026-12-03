@@ -1211,7 +1211,7 @@ fn should_bound_transient_regions_by_the_terminal_height() {
     // At each height the guidance region keeps to half the screen below the line it belongs to,
     // and a live view's region leaves the line that started it on the screen — a region drawn from
     // the screen's first row is one a multiplexer pushes into scrollback with every frame.
-    for rows in [10u16, 24, 50] {
+    for rows in [10u16, 24, 50, 80] {
         let dir = scratch();
         let mut terminal = terminal::Terminal::start(
             dir.path(),
@@ -1440,4 +1440,69 @@ fn should_build_one_capability_record_per_session_from_each_streams_own_terminal
         flat.contains("\"dumb\":false") && flat.contains("\"stdin_terminal\":true"),
         "the record is the terminal the session started at, not the TERM it later set: {seen:?}"
     );
+}
+
+/// `seen` with its SGR sequences and carriage returns removed: the text a person reads.
+fn uncoloured(seen: &str) -> String {
+    let mut text = String::new();
+    let mut characters = seen.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' && characters.peek() == Some(&'[') {
+            for next in characters.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+            continue;
+        }
+        if character != '\r' {
+            text.push(character);
+        }
+    }
+    text
+}
+
+#[test]
+fn should_draw_one_text_at_every_colour_depth_of_a_real_terminal() {
+    // v0.7 §47 Color: "none, 16, 256, truecolor where supported". At real terminals that declare
+    // each depth, one result reads the same once its colour is taken away; the sixteen-colour
+    // terminal is given only the eight colours and their bright forms, and the colourless one no
+    // escape at all.
+    let dir = scratch();
+    let script = "echo '[{\"name\": \"nginx\", \"pid\": 42, \"note\": null}]' | from json";
+    let at = |environment: &[(&str, &str)]| {
+        let mut all = vec![("COLUMNS", "80")];
+        all.extend_from_slice(environment);
+        let mut shell = at_a_terminal(dir.path(), &["-c", script], &all);
+        everything(&mut shell)
+    };
+    let palette = at(&[("TERM", "xterm-256color")]);
+    let text = uncoloured(&palette);
+    assert!(
+        text.contains("nginx") && text.contains("null"),
+        "{palette:?}"
+    );
+    assert!(palette.contains("\u{1b}[38;5;"), "256 colours: {palette:?}");
+    let sixteen = at(&[("TERM", "xterm")]);
+    let truecolor = at(&[("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]);
+    let none = at(&[("TERM", "xterm-256color"), ("NO_COLOR", "1")]);
+    for (depth, seen) in [("16", &sixteen), ("truecolor", &truecolor), ("none", &none)] {
+        assert_eq!(
+            uncoloured(seen),
+            text,
+            "{depth}: the same text as at 256 colours"
+        );
+    }
+    assert!(sixteen.contains('\u{1b}'), "sixteen colours still colour");
+    for code in sixteen.split("\u{1b}[").skip(1) {
+        let parameters = code.split('m').next().unwrap_or_default();
+        for parameter in parameters.split(';') {
+            let number: u32 = parameter.parse().unwrap_or(0);
+            assert!(
+                matches!(number, 0..=9 | 30..=37 | 39 | 90..=97),
+                "a sixteen-colour terminal was sent `{parameters}`: {sixteen:?}"
+            );
+        }
+    }
+    assert!(!none.contains('\u{1b}'), "no colour: {none:?}");
 }

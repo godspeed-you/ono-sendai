@@ -355,14 +355,31 @@ fn should_drop_secondary_columns_before_identity() {
             " 3  restart  /srv/www                                          operations  null  ok      UNKNOWN  UNPROTECTED",
         ]
     );
-    for width in [79, 60] {
-        assert_eq!(
-            headers(&golden(width)),
-            ["ID", "STATUS", "RISK", "PROTECTION"].map(str::to_owned),
-            "{width} columns: the compact field set is four — identity and safety state, the \
-             failed status among it (ADR-1253)"
-        );
+    // The compact and narrow tiers: the field set is four — identity and safety state, the
+    // failed status among it (ADR-1253) — and the fields left out are named, wrapped where the
+    // line would not hold them (ADR-1254).
+    let compact = [
+        "ID  STATUS  RISK     PROTECTION",
+        " 1  ok      LOW      PROTECTED",
+        " 2  failed  HIGH     PARTIALLY_PROTECTED",
+        " 3  ok      UNKNOWN  UNPROTECTED",
+        "hidden at this width: action, target, owner, note",
+    ];
+    for width in [79, 60, 59] {
+        assert_eq!(golden(width), compact, "{width} columns");
     }
+    assert_eq!(
+        golden(40),
+        [
+            "ID  STATUS  RISK     PROTECTION",
+            " 1  ok      LOW      PROTECTED",
+            " 2  failed  HIGH     PARTIALLY_PROTECTED",
+            " 3  ok      UNKNOWN  UNPROTECTED",
+            "hidden at this width: action, target,",
+            "owner, note",
+        ],
+        "40 columns"
+    );
     // The full tier at 80: the plain columns go for width, the failed status stays whole
     // (ADR-1253), and the label's path is cut — in the middle, marked, keeping the file name that
     // ends it — rather than dropped (ADR-1246).
@@ -376,13 +393,6 @@ fn should_drop_secondary_columns_before_identity() {
             "hidden at this width: owner, note",
         ]
     );
-    for width in [59, 40] {
-        assert_eq!(
-            headers(&golden(width)),
-            ["ID", "STATUS", "RISK", "PROTECTION"].map(str::to_owned),
-            "{width} columns: identity and safety state, the failed status among it, nothing else"
-        );
-    }
     // A record whose protected fields alone do not fit stacks rather than scrolls.
     let wide = vec![
         step(1, "/x", "HIGH", "PARTIALLY_PROTECTED", "ok"),
@@ -641,14 +651,33 @@ fn should_render_one_text_at_every_colour_depth() {
         assert_eq!(stripped, text, "{depth:?}: the same text");
         let codes = sgr_codes(&lines.join("\n"));
         match depth {
-            ColorDepth::Ansi16 => assert!(
-                codes.iter().all(|code| !code.contains("38;5")),
-                "sixteen colours use no palette index: {codes:?}"
-            ),
+            // Sixteen colours: the eight ANSI colours and their bright forms, and attributes —
+            // never a palette index or a direct colour.
+            ColorDepth::Ansi16 => {
+                for code in &codes {
+                    for parameter in code.split(';') {
+                        let number: u32 = parameter.parse().unwrap_or(0);
+                        assert!(
+                            matches!(number, 0..=9 | 30..=37 | 39 | 90..=97),
+                            "sixteen colours wrote `{code}`: {codes:?}"
+                        );
+                    }
+                }
+                assert!(!codes.is_empty(), "sixteen colours still colour");
+            }
             _ => assert!(
                 codes.iter().any(|code| code.contains("38;5;")),
                 "{depth:?} uses the palette: {codes:?}"
             ),
+        }
+        // The themes are drawn from the 256-colour palette (ADR-1141 decision 4), so a truecolor
+        // terminal gets exactly the 256-colour bytes: the depth adds nothing it could get wrong.
+        if depth == ColorDepth::TrueColor {
+            assert_eq!(
+                lines,
+                shown(&values, &[], &profile_with(&[("TERM", "xterm-256color")])),
+                "truecolor draws the palette's bytes"
+            );
         }
     }
     // No colour (`--no-color`): the same layout, no escape at all, the meaning in markers.
