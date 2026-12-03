@@ -14,10 +14,11 @@ use ono_parser::BinaryOp;
 use ono_value::FieldType;
 use serde::Deserialize;
 
-/// `docs/contracts/language.yaml` as it is on disk. Unlike the registries it is not transcoded at
-/// build time (ADR-0571): it is read only when completion first asks, never at startup, and one of
-/// its maps has keys JSON cannot carry.
-const LANGUAGE_FILE: &str = include_str!("../../../docs/contracts/language.yaml");
+/// `docs/contracts/language.yaml` without its comment lines. Unlike the registries it is not
+/// transcoded at build time (ADR-0571): it is read only when completion first asks, never at
+/// startup, and one of its maps has keys JSON cannot carry. The build script checks that the copy
+/// reads as the same document.
+const LANGUAGE_FILE: &str = include_str!(concat!(env!("OUT_DIR"), "/language.yaml"));
 
 /// Equality alone: the value can be told apart from another, and nothing more is meaningful.
 const EQUALITY: &[BinaryOp] = &[BinaryOp::Eq, BinaryOp::NotEq];

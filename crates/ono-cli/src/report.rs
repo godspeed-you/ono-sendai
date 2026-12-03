@@ -350,11 +350,12 @@ fn details(error: &ErrorValue) -> Vec<String> {
     }
 }
 
-/// `docs/contracts/hardening/refusals.yaml` as it is on disk.
+/// `docs/contracts/hardening/refusals.yaml` without its comment lines, which the build script
+/// checks reads as the same document.
 ///
 /// Read only when an error is reported, never at startup, so it is parsed on first use rather than
 /// transcoded at build time — the same trade `ono-command` makes for `language.yaml` (ADR-0571).
-const REFUSALS_FILE: &str = include_str!("../../../docs/contracts/hardening/refusals.yaml");
+const REFUSALS_FILE: &str = include_str!(concat!(env!("OUT_DIR"), "/refusals.yaml"));
 
 /// How many errors of a cause chain reach the terminal under the one reported.
 ///

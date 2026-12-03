@@ -127,6 +127,9 @@ tar = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
 tokio.workspace = true
 
+[build-dependencies]
+serde_yaml_ng.workspace = true
+
 [dev-dependencies]
 ono-testkit.workspace = true
 ono-process.workspace = true

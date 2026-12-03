@@ -19,6 +19,34 @@ fn main() {
             &out.join(format!("{name}.json")),
         );
     }
+    uncomment(&spec.join("language.yaml"), &out.join("language.yaml"));
+}
+
+/// Copies one YAML document without its comment lines — the language document stays YAML, because
+/// one of its maps has keys JSON cannot carry, but its comments are for the people who edit it and
+/// need not ship in the binary. The copy must read as the same document, or the build stops.
+fn uncomment(from: &Path, to: &Path) {
+    println!("cargo:rerun-if-changed={}", from.display());
+    let Ok(yaml) = std::fs::read_to_string(from) else {
+        fail(&format!("cannot read {}", from.display()));
+    };
+    let mut kept = String::with_capacity(yaml.len());
+    for line in yaml.lines() {
+        if !line.trim_start().starts_with('#') {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    let read = |text: &str| serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text).ok();
+    if read(&yaml).is_none() || read(&yaml) != read(&kept) {
+        fail(&format!(
+            "{} does not read the same without its comment lines",
+            from.display()
+        ));
+    }
+    if let Err(error) = std::fs::write(to, kept) {
+        fail(&format!("cannot write {}: {error}", to.display()));
+    }
 }
 
 /// Transcodes every `*.yaml` in `from` into `<to>/<stem>.json`.
