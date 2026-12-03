@@ -91,7 +91,7 @@ fn should_render_in_place_at_a_terminal_and_stop_on_ctrl_c() {
         .write_all(b"watch process --every 200ms\n")
         .expect("the terminal accepts the watch");
     assert!(
-        wait_for(&mut shell, "\x1b[2K\x1b[2G\x1b[J", Duration::from_secs(8)),
+        wait_for(&mut shell, "A\x1b[2K\x1b[2G\x1b[J", Duration::from_secs(8)),
         "the table repaints in place (spec §18.3); saw:\n{seen}"
     );
 
@@ -149,7 +149,7 @@ fn should_reattach_a_backgrounded_watch_and_end_it_with_ctrl_c() {
 
     shell.write_all(b"fg 1\n").expect("the terminal accepts fg");
     assert!(
-        wait_for(&mut shell, "\x1b[2K\x1b[2G\x1b[J", Duration::from_secs(8)),
+        wait_for(&mut shell, "A\x1b[2K\x1b[2G\x1b[J", Duration::from_secs(8)),
         "fg reattaches the in-place rendering (ADR-0024); saw {} bytes",
         seen.len()
     );
