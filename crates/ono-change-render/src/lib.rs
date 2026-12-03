@@ -116,6 +116,31 @@ pub(crate) fn fit(line: &str, width: usize) -> String {
     format!("{kept}{}", ono_render::TRUNCATION_MARKER)
 }
 
+/// The fewest cells a path or another identity keeps in a line too narrow for it, while it is
+/// wider than that: the words after it are cut first (ADR-1328).
+const IDENTITY_FLOOR: usize = 24;
+
+/// `identity` as it can stand in a line `width` cells wide, between `before` cells of words and
+/// `after` cells of words: whole where it fits, otherwise cut in the middle, so the start and the
+/// end that tell two paths apart both stay (v0.7 §2 invariant 13, §23.1; ADR-1246, ADR-1328).
+/// The line it is put in still goes through [`fit`], which cuts the words after it when even the
+/// floor leaves no room for them.
+pub(crate) fn identity_in(before: usize, identity: &str, after: usize, width: usize) -> String {
+    let width = width.max(MIN_WIDTH);
+    let own = display_width(identity);
+    if before + own + after <= width {
+        return identity.to_owned();
+    }
+    let room = width
+        .saturating_sub(before + after)
+        .max(IDENTITY_FLOOR.min(width.saturating_sub(before)));
+    if own <= room {
+        identity.to_owned()
+    } else {
+        ono_render::truncate_middle(identity, room)
+    }
+}
+
 /// A line whose words play roles, cut to `width` cells as [`fit`] cuts a plain one: a role keeps
 /// the part of its word the cut line still shows (ADR-1237).
 pub(crate) fn fit_cell(cell: ono_render::Cell, width: usize) -> ono_render::Cell {
@@ -217,7 +242,12 @@ pub(crate) fn join_fitted(items: &[String], width: usize) -> String {
     let mut shown = 0usize;
     for item in items {
         let candidate = if line.is_empty() {
-            item.clone()
+            let more = if items.len() > 1 {
+                display_width(&format!(", +{} more", items.len() - 1))
+            } else {
+                0
+            };
+            identity_in(0, item, more, width)
         } else {
             format!("{line}, {item}")
         };

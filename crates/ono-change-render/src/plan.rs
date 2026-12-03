@@ -26,7 +26,10 @@ use ono_render::{Cell, Token};
 use ono_value::RecordValue;
 
 use crate::symbols::{Charset, Symbol};
-use crate::{Fields, Item, cells, count, fit, fit_cell, flag, items, labelled, role, text, texts};
+use crate::{
+    Fields, Item, cells, count, fit, fit_cell, flag, identity_in, items, labelled, role, text,
+    texts,
+};
 
 /// The line §2.1 and §62.3 both turn on: nothing has happened yet.
 ///
@@ -246,7 +249,7 @@ fn body(
             items(plan, "targets")
                 .iter()
                 .filter_map(|target| text(target, "label").or_else(|| text(target, "identity")))
-                .map(|label| fit(&format!("  {label}"), width))
+                .map(|label| fit(&format!("  {}", identity_in(2, &label, 0, width)), width))
                 .collect(),
             "no selector has been resolved to an object yet",
             width,
@@ -254,7 +257,7 @@ fn body(
         Section::Planned => {
             let mut lines = Vec::new();
             for action in items(plan, "actions") {
-                lines.push(Cell::new(fit(&action_line(&action, charset), width)));
+                lines.push(Cell::new(fit(&action_line(&action, charset, width), width)));
                 lines.extend(effect_lines(&action, width, charset));
             }
             if lines.is_empty() {
@@ -317,14 +320,21 @@ fn effect_lines(action: &Item, width: usize, charset: Charset) -> Vec<Cell> {
         if let Some(kind) = &kind {
             head.push_str(&format!(" {kind}"));
         }
+        let values = proposed_values(&effect).map(|values| format!("  {values}"));
+        let class = text(&effect, "confidence");
         if let Some(subject) = &subject {
-            head.push_str(&format!(" {subject}"));
+            let after = values.as_deref().map_or(0, ono_render::display_width)
+                + class
+                    .as_deref()
+                    .map_or(0, |class| 2 + ono_render::display_width(class));
+            let before = ono_render::display_width(&head) + 1;
+            head.push_str(&format!(" {}", identity_in(before, subject, after, width)));
         }
-        if let Some(values) = proposed_values(&effect) {
-            head.push_str(&format!("  {values}"));
+        if let Some(values) = values {
+            head.push_str(&values);
         }
         let mut segments: Vec<(String, Token)> = vec![(head, Token::Foreground)];
-        if let Some(class) = text(&effect, "confidence") {
+        if let Some(class) = class {
             segments.push(("  ".to_owned(), Token::Foreground));
             segments.push((class.to_uppercase(), role(&effect, "confidence", &class)));
         }
@@ -426,7 +436,9 @@ fn approvals(plan: &RecordValue) -> Vec<String> {
 /// The mark is the one §20.3 gives the action's first declared effect. An action that declares no
 /// effect gets no mark rather than a guessed one: §1.3 forbids inventing the future, and a `~`
 /// beside an action nobody described would be exactly that.
-fn action_line(action: &Item, charset: Charset) -> String {
+///
+/// The target is an identity, and a line too narrow for it cuts it in the middle (ADR-1328).
+fn action_line(action: &Item, charset: Charset, width: usize) -> String {
     let mark = items(action, "proposed_effects")
         .first()
         .and_then(|effect| text(effect, "kind"))
@@ -436,11 +448,25 @@ fn action_line(action: &Item, charset: Charset) -> String {
         );
     let ordinal = count(action, "ordinal").unwrap_or_default();
     let summary = text(action, "summary").unwrap_or_else(|| "unnamed action".to_owned());
-    let mut line = format!("  {ordinal:>2}  {mark} {summary}");
-    if let Some(target) = text(action, "target").filter(|target| !summary.contains(target)) {
-        line.push_str(&format!("  {target}"));
+    let head = format!("  {ordinal:>2}  {mark} ");
+    let before = ono_render::display_width(&head);
+    match text(action, "target") {
+        Some(target) => match summary.split_once(target.as_str()) {
+            Some((verb, rest)) => {
+                let before = before + ono_render::display_width(verb);
+                let shown = identity_in(before, &target, ono_render::display_width(rest), width);
+                format!("{head}{verb}{shown}{rest}")
+            }
+            None => {
+                let before = before + ono_render::display_width(&summary) + 2;
+                format!(
+                    "{head}{summary}  {}",
+                    identity_in(before, &target, 0, width)
+                )
+            }
+        },
+        None => format!("{head}{summary}"),
     }
-    line
 }
 
 /// What §20.1's question 7 answers: the effects nothing brings back (§2.13, §35.2).
@@ -478,7 +504,13 @@ fn unrecoverable(plan: &RecordValue, width: usize, charset: Charset) -> Vec<Cell
                 Cell::styled([
                     ("  ".to_owned(), Token::Foreground),
                     (mark.to_owned(), Token::Risk),
-                    (format!(" {subject}"), Token::Foreground),
+                    (
+                        format!(
+                            " {}",
+                            identity_in(3 + ono_render::display_width(mark), &subject, 0, width)
+                        ),
+                        Token::Foreground,
+                    ),
                 ]),
                 width,
             )

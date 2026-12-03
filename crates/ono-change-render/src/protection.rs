@@ -367,14 +367,19 @@ fn exclusion_rows(plan: &RecordValue, indent: usize, width: usize, charset: Char
         return lines;
     }
     for exclusion in &exclusions {
-        lines.push(fit_cell(exclusion_line(exclusion, &pad, charset), width));
+        lines.push(fit_cell(
+            exclusion_line(exclusion, &pad, charset, width),
+            width,
+        ));
     }
     lines
 }
 
 /// `! active TCP sessions - a live session cannot be re-established` (§2.13, §20.3), the mark
 /// playing the risk role it stands for.
-fn exclusion_line(exclusion: &Item, pad: &str, charset: Charset) -> Cell {
+///
+/// The subject is an identity, cut in the middle where the line is too narrow (ADR-1328).
+fn exclusion_line(exclusion: &Item, pad: &str, charset: Charset, width: usize) -> Cell {
     let irreversible = flag(exclusion, "irreversible");
     let mark = if irreversible {
         Symbol::Risk.glyph(charset)
@@ -382,7 +387,13 @@ fn exclusion_line(exclusion: &Item, pad: &str, charset: Charset) -> Cell {
         ""
     };
     let subject = text(exclusion, "subject").unwrap_or_else(|| "unnamed".to_owned());
-    let mut rest = match text(exclusion, "reason") {
+    let reason = text(exclusion, "reason");
+    let before = pad.len() + 2 + ono_render::display_width(mark) + usize::from(irreversible);
+    let after = reason
+        .as_deref()
+        .map_or(0, |reason| 3 + ono_render::display_width(reason));
+    let subject = crate::identity_in(before, &subject, after, width);
+    let mut rest = match reason {
         Some(reason) => format!("{subject} - {reason}"),
         None => subject,
     };

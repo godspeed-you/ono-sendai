@@ -7,7 +7,7 @@
 )]
 
 use ono_change_render::{Charset, PLAN_NOT_EXECUTED, QUESTIONS, Section, plan_view};
-use ono_value::RecordValue;
+use ono_value::{RecordValue, Value};
 
 mod support;
 use support::{
@@ -626,4 +626,74 @@ fn should_ask_for_the_acknowledgements_the_shell_says_are_outstanding() {
         !asked.iter().any(|line| line.contains("--accept-risk")),
         "the view does not ask for a flag the shell does not name. Got {asked:?}"
     );
+}
+
+#[test]
+fn should_keep_the_end_of_every_target_path_that_tells_two_targets_apart() {
+    // FINAL-SEC S4: the plan's lines cut a long path from the right, so the removal steps of four
+    // different files read identically — on the view a person reads before `apply`. A path is
+    // an identity, and its cut keeps both ends (v0.7 §2 invariant 13, §23.1; ADR-1246).
+    let base = "/home/operator/projects/review/scratch/review-sec/work/hostile";
+    let names = ["title1", "title2", "nl-file", "csi-file"];
+    let path = |name: &str| format!("{base}/{name}");
+    let targets = Value::list(names.iter().map(|name| {
+        support::map(&[
+            ("schema", support::s("ono.file/1")),
+            ("identity", support::s(&path(name))),
+            ("label", support::s(&path(name))),
+        ])
+    }));
+    let actions = Value::list(names.iter().enumerate().map(|(index, name)| {
+        support::action(
+            index + 1,
+            "mutate",
+            "remove file",
+            Some(&path(name)),
+            "pending",
+            Value::list([support::effect(
+                &path(name),
+                "filesystem-persistent",
+                "delete",
+                true,
+            )]),
+        )
+    }));
+    let exclusions = Value::list(names.iter().map(|name| {
+        support::map(&[
+            ("domain", support::s("filesystem-persistent")),
+            ("subject", support::s(&path(name))),
+            ("reason", support::s("no recovery provider covers it")),
+            ("irreversible", Value::Bool(true)),
+        ])
+    }));
+    let plan = support::record(
+        "ono.change-plan",
+        &[
+            ("id", support::s("0102030405060708")),
+            ("revision", support::i(1)),
+            ("state", support::s("sealed")),
+            ("intent", support::s("remove file")),
+            ("targets", targets),
+            ("actions", actions),
+            ("coverage_exclusions", exclusions),
+        ],
+    );
+    for width in [60usize, 80, 100] {
+        let lines = plan_view(&plan, &[], width, Charset::Ascii);
+        for name in names {
+            let naming: Vec<&String> = lines.iter().filter(|line| line.contains(name)).collect();
+            // The target, its step, the step's proposed effect, the irreversible effect and the
+            // exclusion: every line about the file names the file.
+            assert!(
+                naming.len() >= 4,
+                "at {width} columns every line about {name} keeps the end of its path: {lines:#?}"
+            );
+        }
+        for line in &lines {
+            assert!(
+                ono_render::display_width(line) <= width,
+                "the layout keeps its width at {width} columns: {line:?}"
+            );
+        }
+    }
 }

@@ -1,6 +1,6 @@
 # ADR-1246: Identity outlasts the secondary columns, and two objects never draw as one row
 
-- Status: accepted
+- Status: accepted — amended by ADR-1328 (the change renderer's plan lines cut a path in the middle too)
 - Date: 2026-12-01
 - Spec refs: v0.7 §2 invariant 13, §14.2, §15.2–§15.4, §47 "Width"; v0.2 §13.2
 - Issues: #230 (review R-REV B1)
