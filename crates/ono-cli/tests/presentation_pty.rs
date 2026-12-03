@@ -562,6 +562,46 @@ fn should_not_run_what_follows_a_forged_paste_end_and_a_line_feed() {
 }
 
 #[test]
+fn should_not_run_what_follows_a_forged_paste_end_and_an_editing_key() {
+    // RE-REV S1: the tail of a paste ended at the first key that is neither text nor a newline,
+    // so a forged end followed by Ctrl-U, Backspace or an arrow key had the rest of the paste —
+    // a command and a carriage return — read as typed, and run. Every key that arrives with a
+    // paste is the paste's; only a key written after it is typed.
+    for (name, key) in [
+        ("ctrl-u", "\x15"),
+        ("backspace", "\x7f"),
+        ("left", "\x1b[D"),
+        ("tab", "\t"),
+    ] {
+        let dir = scratch();
+        let marker = dir.path().join("PWNED-KEY");
+        let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "xterm-256color")]);
+        support::read_until(&mut shell, "> ", Duration::from_secs(10));
+        shell
+            .write_all(
+                format!(
+                    "\x1b[200~echo harmless\x1b[201~{key}raw touch {}\r\x1b[201~",
+                    marker.display()
+                )
+                .as_bytes(),
+            )
+            .expect("paste");
+        let held = support::read_until(&mut shell, "never-printed", Duration::from_secs(3));
+        assert!(
+            !marker.exists(),
+            "{name}: a line after a forged paste end ran by itself: {held:?}"
+        );
+        shell.write_all(b"\x03").expect("abandon the statement");
+        shell.write_all(b"exit\r").expect("input");
+        let _ = everything(&mut shell);
+        assert!(
+            !marker.exists(),
+            "{name}: an abandoned statement runs nothing"
+        );
+    }
+}
+
+#[test]
 fn should_run_a_paste_when_enter_follows_it_in_a_separate_write() {
     // DELTA-REV SF3: ADR-1333 made every key within 50 ms of a paste the paste's, so the Enter a
     // program sends right after it — an IDE's "run selection", vim-slime, `xdotool type` — was

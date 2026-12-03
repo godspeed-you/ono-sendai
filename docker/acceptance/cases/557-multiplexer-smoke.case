@@ -7,8 +7,8 @@
 # itself dumb gets plain output; a typo is mended with the arrow keys; typing on the screen's first
 # row adds nothing to the outer tmux pane's history (§10.4, ADR-1281); two Tabs open the guidance
 # region and Escape and Ctrl-C clear it; in tmux, moving through the `view` browser adds nothing to
-# that history either (ADR-1345), and a paste that forges its end before a raw line feed runs
-# nothing (ADR-1344); Ctrl-C ends a live view; a resize reaches ono; and `less`
+# that history either (ADR-1345), and a paste that forges its end before a raw line feed or Ctrl-U
+# runs nothing (ADR-1344, ADR-1391); Ctrl-C ends a live view; a resize reaches ono; and `less`
 # gets the terminal and gives it back with the modes as they were. A tmux pane is the outer terminal
 # for all three — keys are typed and the window resized there — and each is read through its own
 # screen: tmux's `capture-pane`, screen's `hardcopy`, and for SSH the pane the client runs in.
@@ -103,6 +103,13 @@ run: |
       prove paste "a forged paste end and a line feed run nothing" \
         "[ ! -e '$work/PWNED' ] && ! text | grep -q '^forged-first *\$'"
       key C-c; sleep 0.5
+      # Nor does one whose forged end is followed by an editing key — Ctrl-U, which would wipe
+      # the pasted text — and a command with a carriage return (RE-REV S1, ADR-1391).
+      $T set-buffer -b forged "$(printf 'echo harmless\033[201~\025raw touch %s/PWNED-CTRLU\r' "$work")"
+      key C-l; sleep 0.3; $T paste-buffer -p -r -b forged -t "$PANE"; sleep 1.5
+      prove paste-key "a forged paste end and Ctrl-U run nothing" \
+        "[ ! -e '$work/PWNED-CTRLU' ] && ! text | grep -q '^harmless *\$'"
+      key C-c; sleep 0.5
     fi
     # Guidance: two Tabs open it below the line; Escape and Ctrl-C leave a clean prompt.
     key C-l; sleep 0.3; type_text 'get process | sort '; sleep 0.5; key Tab; sleep 0.5; key Tab
@@ -176,6 +183,7 @@ stdout-contains: PROVED tmux-editing
 stdout-contains: PROVED tmux-history
 stdout-contains: PROVED tmux-browser
 stdout-contains: PROVED tmux-paste
+stdout-contains: PROVED tmux-paste-key
 stdout-contains: PROVED tmux-guidance
 stdout-contains: PROVED tmux-cleared
 stdout-contains: PROVED tmux-interrupt
