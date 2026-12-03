@@ -1181,3 +1181,173 @@ fn should_start_with_a_bad_render_setting_and_say_so() {
     );
     assert!(!marker.exists(), "a setting runs nothing at startup");
 }
+
+/// The seven presentation settings of v0.7 §28.2, each with a word a configuration file gives it
+/// and a different word its environment variable gives it.
+const RENDER_SETTINGS: [(&str, &str, &str); 7] = [
+    ("render.tty", "rich", "plain"),
+    ("render.color", "always", "never"),
+    ("render.unicode", "off", "on"),
+    ("render.density", "compact", "normal"),
+    ("render.progress", "off", "on"),
+    ("render.reduced_motion", "true", "false"),
+    ("completion.guidance", "false", "true"),
+];
+
+/// The word a `get config` row's `value` holds, whether a string or a flag.
+fn word(setting: &Value) -> String {
+    match field(setting, "value") {
+        Value::Bool(flag) => flag.to_string(),
+        other => other
+            .as_str()
+            .unwrap_or_else(|| panic!("a word or a flag, got {setting:?}"))
+            .to_owned(),
+    }
+}
+
+#[test]
+fn should_layer_every_render_setting_and_name_the_layer_that_won() {
+    // v0.7 §28.1, §28.2, §28.4: each of the seven settings is in the catalogue as a typed
+    // `config-setting/1` row, a configuration file sets it at the user layer, its environment
+    // variable outranks the file, and `get config` names the layer that won — for every one of
+    // them, not only the two that have a command-line flag.
+    let dir = scratch();
+    let file: String = RENDER_SETTINGS
+        .iter()
+        .map(|(key, configured, _)| format!("set config {key} = {configured}\n"))
+        .collect();
+    dir.write("ono/config.ono", file);
+    let effective = |shell: Shell, key: &str| {
+        let run = shell
+            .args(["-c", &format!("get config {key} | to json")])
+            .run();
+        run.assert_success();
+        assert_eq!(run.stderr(), "", "the file is read without a problem");
+        single(&run)
+    };
+    for (key, configured, environment) in RENDER_SETTINGS {
+        let variable = format!("ONO_{}", key.to_ascii_uppercase().replace('.', "_"));
+        let shell = || isolated(&dir).env_remove(&variable);
+
+        let defaulted = effective(isolated(&scratch()).env_remove(&variable), key);
+        assert_eq!(text(&defaulted, "key"), key, "{key} is in the catalogue");
+        assert_eq!(text(&defaulted, "layer"), "default", "{defaulted:?}");
+        let typed = text(&defaulted, "type");
+        assert!(
+            typed == "string" || typed == "bool",
+            "{key} is typed: {defaulted:?}"
+        );
+
+        let filed = effective(shell(), key);
+        assert_eq!(
+            (word(&filed), text(&filed, "layer")),
+            (configured.to_owned(), "user".to_owned()),
+            "{key}: the configuration file's word, at the user layer"
+        );
+
+        let overridden = effective(shell().env(&variable, environment), key);
+        assert_eq!(
+            (word(&overridden), text(&overridden, "layer")),
+            (environment.to_owned(), "environment".to_owned()),
+            "{key}: `{variable}` outranks the configuration file"
+        );
+    }
+
+    // `NO_COLOR` is the environment layer's `render.color = never`, and the two flags outrank
+    // the environment.
+    let no_color = effective(isolated(&dir).env("NO_COLOR", "1"), "render.color");
+    assert_eq!(
+        (word(&no_color), text(&no_color, "layer")),
+        ("never".to_owned(), "environment".to_owned())
+    );
+    let flagged = effective(
+        isolated(&dir).env("NO_COLOR", "1").args(["--color=always"]),
+        "render.color",
+    );
+    assert_eq!(
+        (word(&flagged), text(&flagged, "layer")),
+        ("always".to_owned(), "invocation".to_owned())
+    );
+    let plain = effective(
+        isolated(&dir)
+            .env("ONO_RENDER_TTY", "rich")
+            .args(["--plain"]),
+        "render.tty",
+    );
+    assert_eq!(
+        (word(&plain), text(&plain, "layer")),
+        ("plain".to_owned(), "invocation".to_owned())
+    );
+}
+
+#[test]
+fn should_run_no_command_a_render_setting_names_at_startup() {
+    // v0.7 §28.3: "Presentation settings MUST remain declarative and MUST NOT create a new route
+    // for arbitrary command execution during startup." A configuration file tries every route a
+    // render setting could open — a subexpression as its value, a program run beside it, a value
+    // that is a command line in ono's or a POSIX shell's spelling — for every render key. None
+    // runs, each refused value is reported, the shell starts and the settings the file gave
+    // correctly are in force.
+    let dir = scratch();
+    let marker = |name: &str| dir.path().join(format!("ran-{name}"));
+    let mut file = String::new();
+    for (key, configured, _) in RENDER_SETTINGS {
+        let slug = key.replace('.', "-");
+        let quoted = |route: &str| format!("\"{}\"", route.replace('"', "\\\""));
+        let touch = |route: &str| format!("touch {}", marker(&format!("{slug}-{route}")).display());
+        file.push_str(&format!("set config {key} = {configured}\n"));
+        file.push_str(&format!(
+            "set config {key} = ({})\n",
+            touch("subexpression")
+        ));
+        file.push_str(&format!("set config {key} = {}\n", quoted(&touch("word"))));
+        file.push_str(&format!(
+            "set config {key} = {}\n",
+            quoted(&format!("$({})", touch("substitution")))
+        ));
+        file.push_str(&format!(
+            "set config {key} = {}\n",
+            quoted(&format!("({})", touch("parenthesised")))
+        ));
+        file.push_str(&format!("{}\n", touch("statement")));
+    }
+    dir.write("ono/config.ono", &file);
+
+    let run = isolated(&dir)
+        .args([
+            "-c",
+            "get config | where key ~= /^(render|completion)\\./ | to json",
+        ])
+        .run();
+    run.assert_success();
+    let ran: Vec<String> = std::fs::read_dir(dir.path())
+        .expect("the scratch directory")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("ran-"))
+        .collect();
+    assert!(
+        ran.is_empty(),
+        "a render setting ran a command at startup: {ran:?}\n{}",
+        run.output()
+    );
+    for (key, _, _) in RENDER_SETTINGS {
+        assert!(
+            run.stderr().contains(key),
+            "the refused value of {key} is reported: {}",
+            run.stderr()
+        );
+    }
+    let settings = rows(&run);
+    for (key, configured, _) in RENDER_SETTINGS {
+        let setting = settings
+            .iter()
+            .find(|setting| text(setting, "key") == key)
+            .unwrap_or_else(|| panic!("{key} is listed: {settings:?}"));
+        assert_eq!(
+            (word(setting), text(setting, "layer")),
+            (configured.to_owned(), "user".to_owned()),
+            "{key}: the word the file gave correctly stays in force"
+        );
+    }
+}
