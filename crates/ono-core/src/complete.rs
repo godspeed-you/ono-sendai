@@ -231,6 +231,13 @@ impl Candidate {
     }
 }
 
+/// Sorts `candidates` by the text each inserts — the order every completer offers them in, and the
+/// one a `dedup_by` on the text needs. One function, so the shell's completer and the registry's
+/// share one sort rather than two of the same.
+pub fn sort_by_text(candidates: &mut [Candidate]) {
+    candidates.sort_by(|left, right| left.text().cmp(right.text()));
+}
+
 /// A bare word, offered as a value: what a completer that knows nothing more about its words
 /// offers.
 impl From<String> for Candidate {

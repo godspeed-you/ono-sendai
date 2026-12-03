@@ -333,7 +333,7 @@ impl ShellCompleter {
         }
 
         // One candidate per text, keeping a doc wherever one of its sources had it.
-        candidates.sort_by(|left, right| left.text().cmp(right.text()));
+        ono_core::complete::sort_by_text(&mut candidates);
         candidates.dedup_by(|later, kept| {
             if later.text() != kept.text() {
                 return false;

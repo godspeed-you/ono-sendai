@@ -408,7 +408,7 @@ pub fn complete(
             .as_ref()
             .map(|watched| watched as &dyn ValueCompleter),
     );
-    candidates.sort_by(|left, right| left.text().cmp(right.text()));
+    ono_core::complete::sort_by_text(&mut candidates);
     candidates.dedup_by(|left, right| left.text() == right.text());
     if watched.is_some_and(|watched| !watched.whole.get()) {
         Completions::partial(candidates)
