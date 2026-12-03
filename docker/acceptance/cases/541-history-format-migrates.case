@@ -1,7 +1,7 @@
 # v0.7 §42.3, §16.5 (ADR-1194): a history file written before formats existed is read whole, and
-# when the shell next rewrites it — trimming it to its 20 000-entry bound — every line is written
-# forward in format 2 with what it said intact. The new entry carries a result summary and none of
-# the result's values.
+# when the shell next rewrites it — compacting it to its 20 000-entry bound once it holds more than
+# a tenth over it (ADR-1334) — every line is written forward in format 2 with what it said intact.
+# The new entry carries a result summary and none of the result's values.
 case: an unversioned history file is read and migrated forward, and keeps no result payload
 timeout: 150
 env: TERM=xterm
@@ -10,7 +10,7 @@ run: |
   cd "$(mktemp -d)"
   export XDG_STATE_HOME="$PWD/state"
   mkdir -p state/ono
-  for i in $(seq 1 20000); do
+  for i in $(seq 1 22001); do
     printf '{"id":"h%s","at":"2026-08-27T10:00:00Z","command":"echo old-%s","cwd":"/srv","status":0,"session":"s1"}\n' "$i" "$i"
   done > state/ono/history.jsonl
   printf '[{"marker":"PAYLOAD-7f3a"}]' > data.json
@@ -20,11 +20,13 @@ run: |
     printf 'exit\n';                       sleep 1
   } | script --quiet --return --command 'stty rows 30 cols 120 2>/dev/null; ono' /dev/null > terminal.txt 2>&1
   file=state/ono/history.jsonl
-  [ "$(wc -l < "$file")" -eq 20000 ] && echo "PROVED the file kept its bound"
-  [ "$(grep -c '"format":2' "$file")" -eq 20000 ] && echo "PROVED every line was migrated to format 2"
-  grep -q '"id":"h3",.*"command":"echo old-3","cwd":"/srv","status":0' "$file" && echo "PROVED an old entry kept what it said"
-  # Two new entries — the command and `exit` — so the two oldest were trimmed.
-  ! grep -qE '"id":"h(1|2)"' "$file" && echo "PROVED the oldest entries were the ones trimmed"
+  # 22 001 lines are more than the bound and its tenth: the first flush compacts the file to the
+  # newest 20 000 entries, and `exit` is appended after them.
+  lines=$(wc -l < "$file")
+  [ "$lines" -ge 20000 ] && [ "$lines" -le 22000 ] && echo "PROVED the file kept its bound"
+  [ "$(grep -c '"format":2' "$file")" -eq "$lines" ] && echo "PROVED every line was migrated to format 2"
+  grep -q '"id":"h3000",.*"command":"echo old-3000","cwd":"/srv","status":0' "$file" && echo "PROVED an old entry kept what it said"
+  ! grep -qE '"id":"h(1|2|2002)"' "$file" && echo "PROVED the oldest entries were the ones trimmed"
   grep 'from json' "$file" | grep -q '"result_summary":{"type":"map","count":1}' && echo "PROVED the new entry carries a result summary"
   grep -q 'PAYLOAD-7f3a' "$file" && echo "FAILED a result payload was persisted"
   grep -q 'PAYLOAD-7f3a' terminal.txt && echo "PROVED the command did show its result"
