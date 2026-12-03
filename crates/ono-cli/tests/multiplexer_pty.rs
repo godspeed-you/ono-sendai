@@ -258,6 +258,114 @@ fn scenario(
     );
     assert!(at_prompt(terminal), "{label}: and the prompt came back");
 
+    // History search: Ctrl-R finds the line just run, and Enter runs it again (§16.4, §47
+    // Interaction).
+    terminal.send("\u{c}");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\u{12}");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("mended-l");
+    assert!(
+        terminal.wait_for(PATIENCE, |screen| screen
+            .cursor_line()
+            .contains("echo mended-line")),
+        "{label}: the search finds the line; the screen:\n{}",
+        terminal.screen().text()
+    );
+    // Enter runs the line the search found: its answer is drawn below it (the screen was cleared
+    // before the search, so the earlier answer is gone).
+    terminal.send("\r");
+    assert!(
+        terminal.wait_for(PATIENCE, |screen| {
+            let lines = screen.lines();
+            let asked = lines
+                .iter()
+                .position(|line| line.trim_end().ends_with("> echo mended-line"));
+            asked.is_some_and(|at| {
+                lines[at + 1..]
+                    .iter()
+                    .any(|line| line.trim_end() == "mended-line")
+            })
+        }),
+        "{label}: the found line ran; the screen:\n{}",
+        terminal.screen().text()
+    );
+    assert!(at_prompt(terminal), "{label}: and the prompt came back");
+
+    // Paste: a pasted text of two lines is inserted, not run line by line (§20.5, §47 Interaction).
+    terminal.send("\u{c}");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\u{1b}[200~echo pasted-one\necho pasted-two\u{1b}[201~");
+    terminal.settle(Duration::from_millis(800));
+    assert!(
+        !terminal
+            .screen()
+            .lines()
+            .iter()
+            .any(|line| line.trim_end() == "pasted-one" || line.trim_end() == "pasted-two"),
+        "{label}: a pasted newline ran a line; the screen:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("\u{3}");
+    assert!(
+        at_prompt(terminal),
+        "{label}: Ctrl-C abandons the pasted text; the screen:\n{}",
+        terminal.screen().text()
+    );
+
+    // Inherited selection: a row picked in `view` is the current value after it (§6.4, §47
+    // Interaction).
+    terminal.send("\u{c}");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("let xs = [\"alpha\", \"beta\", \"gamma\"]; $xs | view table\r");
+    assert!(
+        terminal.wait_text("keep selection and leave", PATIENCE),
+        "{label}: the view opens; the screen:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("\u{1b}[B");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("q");
+    assert!(
+        at_prompt(terminal),
+        "{label}: q leaves the view; the screen:\n{}",
+        terminal.screen().text()
+    );
+    run(terminal, "@ | to json", "[\"beta\"]");
+
+    // A terminal that declares itself dumb inside the multiplexer, in an interactive session: its
+    // commands run and its errors are shown, and it writes no escape sequence at all (§4.8,
+    // §46.3). `script` keeps the bytes the dumb session wrote.
+    let typescript = home.path().join("dumb.typescript");
+    terminal.send("\u{c}");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send(&format!(
+        "/usr/bin/script -qfec '/usr/bin/env TERM=dumb {} --no-config' {}\r",
+        ono.display(),
+        typescript.display()
+    ));
+    terminal.settle(Duration::from_millis(1500));
+    terminal.send("echo dumb-answer\r");
+    terminal.settle(Duration::from_millis(800));
+    terminal.send("get nothing-is-called-this\r");
+    terminal.settle(Duration::from_millis(800));
+    terminal.send("exit\r");
+    assert!(
+        at_prompt(terminal),
+        "{label}: the dumb session ends and the prompt comes back; the screen:\n{}",
+        terminal.screen().text()
+    );
+    let written = std::fs::read(&typescript).expect("the dumb session's bytes");
+    let written = String::from_utf8_lossy(&written);
+    assert!(
+        written.contains("dumb-answer") && written.contains("resolve.target_not_found"),
+        "{label}: the dumb session ran its command and showed its error: {written:?}"
+    );
+    assert!(
+        !written.contains('\u{1b}'),
+        "{label}: a dumb terminal inside the multiplexer received an escape sequence: {written:?}"
+    );
+
     // Completion guidance: two Tabs open the region below the line, Escape closes it (§12, §13).
     terminal.send("\u{c}");
     terminal.settle(Duration::from_millis(300));

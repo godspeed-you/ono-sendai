@@ -181,7 +181,7 @@ fn should_leave_the_buffer_unchanged_on_escape() {
 fn should_page_a_large_candidate_set() {
     // §12.6: a set taller than the region is paged inside it, and the region keeps to a part of
     // the screen at every height (§47 "Height").
-    for rows in [10u16, 24, 50] {
+    for rows in [10u16, 24, 50, 80] {
         let (_home, mut terminal) = shell(rows, &[]);
         type_and_settle(&mut terminal, "get process | sort ");
         type_and_settle(&mut terminal, TAB);
@@ -239,6 +239,10 @@ fn should_draw_no_region_when_guidance_is_off() {
     terminal.leave();
 }
 
+/// The default of `limits.completion_hard_ms`: the most a completion may cost the line (§30.3).
+#[cfg(feature = "remote")]
+const HARD_BUDGET: Duration = Duration::from_millis(150);
+
 #[cfg(feature = "remote")]
 #[test]
 fn should_keep_typing_responsive_beside_a_slow_provider() {
@@ -257,29 +261,45 @@ fn should_keep_typing_responsive_beside_a_slow_provider() {
     assert!(terminal.wait_for(PATIENCE, |screen| screen.cursor_line().ends_with('>')));
     terminal.settle(Duration::from_millis(300));
 
+    // The slowest echo of three keystrokes typed after `prefix`, in this session as it is now.
+    let echoes = |terminal: &mut Terminal, prefix: &str| {
+        type_and_settle(terminal, prefix);
+        let mut slowest = Duration::ZERO;
+        let mut expected = format!("> {prefix}");
+        for character in ["x", "y", "z"] {
+            let sent = Instant::now();
+            terminal.send(character);
+            expected.push_str(character);
+            assert!(
+                terminal.wait_for(PATIENCE, |screen| screen.cursor_line().ends_with(&expected)),
+                "the line shows what was typed; row {:?}",
+                terminal.screen().cursor_line()
+            );
+            slowest = slowest.max(sent.elapsed());
+        }
+        terminal.send("\u{15}");
+        terminal.settle(Duration::from_millis(200));
+        slowest
+    };
+    // What a keystroke costs here with nothing pending: the measure the slow case is held to,
+    // taken on the same machine under the same load a moment before.
+    let unhurried = echoes(&mut terminal, "echo ");
+
     type_and_settle(&mut terminal, "get host ");
     for _ in 0..4 {
         terminal.send(TAB);
     }
-    // Every keystroke typed after the slow completions is echoed promptly. (What the Tabs
-    // themselves inserted — a directory of the home, say — is cleared first.)
+    // Every keystroke typed into the host's argument while the provider still has not answered
+    // is echoed within the hard completion budget of one typed with nothing pending
+    // (`limits.completion_hard_ms`, 150 ms by default): a provider that never answers costs
+    // typing at most what the budget allows. (What the Tabs themselves inserted — a directory of
+    // the home, say — is cleared first.)
     terminal.send("\u{15}");
-    let mut slowest = Duration::ZERO;
-    let mut expected = "> ".to_owned();
-    for character in ["x", "y", "z"] {
-        let sent = Instant::now();
-        terminal.send(character);
-        expected.push_str(character);
-        assert!(
-            terminal.wait_for(PATIENCE, |screen| screen.cursor_line().ends_with(&expected)),
-            "the line shows what was typed; row {:?}",
-            terminal.screen().cursor_line()
-        );
-        slowest = slowest.max(sent.elapsed());
-    }
+    let beside = echoes(&mut terminal, "get host ");
     assert!(
-        slowest < ono_testkit::under_load(Duration::from_millis(500)),
-        "a keystroke echoed in {slowest:?} beside a provider that never answered"
+        beside <= unhurried + HARD_BUDGET,
+        "a keystroke echoed in {beside:?} beside a provider that never answered, against \
+         {unhurried:?} with nothing pending and a hard budget of {HARD_BUDGET:?}"
     );
 
     // The provider answers at last. A completion for newer text offers only what matches it —

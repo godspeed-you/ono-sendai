@@ -1245,7 +1245,7 @@ fn should_bound_transient_regions_by_the_terminal_height() {
     // At each height the guidance region keeps to half the screen below the line it belongs to,
     // and a live view's region leaves the line that started it on the screen — a region drawn from
     // the screen's first row is one a multiplexer pushes into scrollback with every frame.
-    for rows in [10u16, 24, 50] {
+    for rows in [10u16, 24, 50, 80] {
         let dir = scratch();
         let mut terminal = terminal::Terminal::start(
             dir.path(),
@@ -1412,4 +1412,199 @@ fn should_refresh_the_jobs_in_the_prompt_on_an_empty_enter() {
         terminal.screen().lines()
     );
     terminal.leave();
+}
+
+/// The `presentation.capabilities_detected` events the trace file at `trace` received.
+fn capability_records(trace: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(trace)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("one JSON event a line"))
+        .filter(|event| event["event"] == "presentation.capabilities_detected")
+        .collect()
+}
+
+#[test]
+fn should_build_one_capability_record_per_session_from_each_streams_own_terminal() {
+    // v0.7 §20.1, ADR-1128: the record is built once, from the session's environment, and says of
+    // stdin, stdout and stderr separately whether each is a terminal. Each stream in turn is taken
+    // away from the terminal while the other two stay at it; the one record the session builds
+    // (the trace's `presentation.capabilities_detected`, ADR-1268) says exactly that.
+    let dir = scratch();
+    let elsewhere = dir.path().join("elsewhere");
+    for (redirect, stdin, stdout, stderr) in [
+        (String::new(), true, true, true),
+        ("< /dev/null".to_owned(), false, true, true),
+        (format!("> '{}'", elsewhere.display()), true, false, true),
+        (format!("2> '{}'", elsewhere.display()), true, true, false),
+    ] {
+        let trace = dir.path().join("streams.jsonl");
+        let _ = std::fs::remove_file(&trace);
+        let command = Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!(
+                    "exec '{}' -c 'echo streams' {redirect}",
+                    ono_testkit::ono_binary().display()
+                ),
+            ])
+            .env("HOME", dir.path().display().to_string())
+            .env(
+                "ONO_CONFIG_DIR",
+                dir.path().join("ono").display().to_string(),
+            )
+            .env(
+                "XDG_STATE_HOME",
+                dir.path().join("state").display().to_string(),
+            )
+            .env("LANG", "C.UTF-8")
+            .env("TERM", "xterm-256color")
+            .env("ONO_PRESENTATION_TRACE", trace.display().to_string())
+            .env_remove("NO_COLOR");
+        let mut shell = Executor::detached()
+            .run_pty(&command, WindowSize::new(30, 100))
+            .map(|session| ono_testkit::Guarded::new(session, PtySession::pid))
+            .expect("a pseudo-terminal");
+        let _ = everything(&mut shell);
+        let _ = shell.wait();
+        let records = capability_records(&trace);
+        assert_eq!(
+            records.len(),
+            1,
+            "`{redirect}`: one record for the session: {records:?}"
+        );
+        let record = &records[0];
+        assert_eq!(
+            (
+                record["stdin_terminal"].as_bool(),
+                record["stdout_terminal"].as_bool(),
+                record["stderr_terminal"].as_bool(),
+            ),
+            (Some(stdin), Some(stdout), Some(stderr)),
+            "`{redirect}`: each stream's own answer: {record:?}"
+        );
+    }
+
+    // An interactive session builds its record once, however long it runs: settings change the
+    // profile (which is derived again), a resize changes the size, and a `TERM` the session
+    // sets is its children's — none of them builds a second record, and the record the session
+    // reports is still the terminal it started at.
+    let trace = dir.path().join("session.jsonl");
+    let mut shell = at_a_terminal(
+        dir.path(),
+        &[],
+        &[
+            ("TERM", "xterm-256color"),
+            ("ONO_PRESENTATION_TRACE", &trace.display().to_string()),
+        ],
+    );
+    let budget = Duration::from_secs(15);
+    let mut seen = support::read_until(&mut shell, "> ", budget);
+    for line in [
+        "echo one",
+        "set env TERM dumb",
+        "set config render.color = never",
+        "set config render.density = compact",
+        "echo two",
+    ] {
+        shell
+            .write_all(format!("{line}\r").as_bytes())
+            .expect("input");
+        seen.push_str(&support::read_until(&mut shell, "> ", budget));
+    }
+    shell.resize(WindowSize::new(24, 70)).expect("a resize");
+    shell
+        .write_all(b"inspect presentation | select dumb stdin_terminal width height | to json\r")
+        .expect("input");
+    seen.push_str(&support::read_until(&mut shell, "}]", budget));
+    shell.write_all(b"exit\r").expect("input");
+    seen.push_str(&everything(&mut shell));
+    let records = capability_records(&trace);
+    assert_eq!(
+        records.len(),
+        1,
+        "one record for the whole session: {records:?}\n{seen:?}"
+    );
+    let profiles = std::fs::read_to_string(&trace)
+        .unwrap_or_default()
+        .matches("presentation.profile_selected")
+        .count();
+    assert!(
+        profiles >= 3,
+        "the profile is derived again as the settings change ({profiles} times): {seen:?}"
+    );
+    let flat: String = seen.chars().filter(|c| *c != '\r' && *c != '\n').collect();
+    assert!(
+        flat.contains("\"dumb\":false") && flat.contains("\"stdin_terminal\":true"),
+        "the record is the terminal the session started at, not the TERM it later set: {seen:?}"
+    );
+    assert!(
+        flat.contains("\"width\":70") && flat.contains("\"height\":24"),
+        "the one record answers at the terminal's size after the resize to 24 rows of 70: {seen:?}"
+    );
+}
+
+/// `seen` with its SGR sequences and carriage returns removed: the text a person reads.
+fn uncoloured(seen: &str) -> String {
+    let mut text = String::new();
+    let mut characters = seen.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' && characters.peek() == Some(&'[') {
+            for next in characters.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+            continue;
+        }
+        if character != '\r' {
+            text.push(character);
+        }
+    }
+    text
+}
+
+#[test]
+fn should_draw_one_text_at_every_colour_depth_of_a_real_terminal() {
+    // v0.7 §47 Color: "none, 16, 256, truecolor where supported". At real terminals that declare
+    // each depth, one result reads the same once its colour is taken away; the sixteen-colour
+    // terminal is given only the eight colours and their bright forms, and the colourless one no
+    // escape at all.
+    let dir = scratch();
+    let script = "echo '[{\"name\": \"nginx\", \"pid\": 42, \"note\": null}]' | from json";
+    let at = |environment: &[(&str, &str)]| {
+        let mut all = vec![("COLUMNS", "80")];
+        all.extend_from_slice(environment);
+        let mut shell = at_a_terminal(dir.path(), &["-c", script], &all);
+        everything(&mut shell)
+    };
+    let palette = at(&[("TERM", "xterm-256color")]);
+    let text = uncoloured(&palette);
+    assert!(
+        text.contains("nginx") && text.contains("null"),
+        "{palette:?}"
+    );
+    assert!(palette.contains("\u{1b}[38;5;"), "256 colours: {palette:?}");
+    let sixteen = at(&[("TERM", "xterm")]);
+    let truecolor = at(&[("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]);
+    let none = at(&[("TERM", "xterm-256color"), ("NO_COLOR", "1")]);
+    for (depth, seen) in [("16", &sixteen), ("truecolor", &truecolor), ("none", &none)] {
+        assert_eq!(
+            uncoloured(seen),
+            text,
+            "{depth}: the same text as at 256 colours"
+        );
+    }
+    assert!(sixteen.contains('\u{1b}'), "sixteen colours still colour");
+    for code in sixteen.split("\u{1b}[").skip(1) {
+        let parameters = code.split('m').next().unwrap_or_default();
+        for parameter in parameters.split(';') {
+            let number: u32 = parameter.parse().unwrap_or(0);
+            assert!(
+                matches!(number, 0..=9 | 30..=37 | 39 | 90..=97),
+                "a sixteen-colour terminal was sent `{parameters}`: {sixteen:?}"
+            );
+        }
+    }
+    assert!(!none.contains('\u{1b}'), "no colour: {none:?}");
 }

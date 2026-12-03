@@ -1120,7 +1120,17 @@ security review — and because re-testing these later costs nothing if they are
 Work blocked on something outside this repository, and every `#[ignore]`d test: `cargo xtask
 spec-check`'s unfinished-work scan refuses an `#[ignore]`d test that no entry here names, and
 `cargo xtask state-check` refuses an entry that names no ADR. Work that is merely unfinished is an
-issue. No test in the workspace is `#[ignore]`d.
+issue.
+
+- **A plain terminal's tree overflows its width where a null is cut.** ADR-1354.
+  `Layout::render_tree_styled` (`crates/ono-render/src/table.rs`) cuts a tree's line to the width
+  and then paints it, and the plain presentation's null marker is written by the painting: at 20
+  columns `virtual_mem: null` is drawn `+-- virtual_mem: null ...` (25 cells), with the marker
+  inside the cut; reproduced at a plain terminal with `ono --plain -c 'get process | take 1 | view
+  tree'` at `COLUMNS=20`. Ignored test:
+  `crates/ono-render/tests/plain_golden.rs::should_keep_a_plain_tree_inside_its_width_where_a_null_is_cut`;
+  the fuzz target's plain-tree exemption goes with it. **Exit test:** that test un-ignored, and the
+  exemption in `fuzz/src/targets.rs` removed.
 
 - **The local rebuild comparison packages one binary twice.** ADR-0527. A second release *compile*
   needs a second target directory this machine cannot afford, so `rebuild-check.sh` locally proves

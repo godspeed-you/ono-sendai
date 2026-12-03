@@ -1726,9 +1726,22 @@ fn schema_literals(source: &str) -> Vec<String> {
     found
 }
 
-/// Where presentation used to be decided by a table of schema ids, and the literals each may still
-/// name, with the reason (ADR-1131, ADR-1156, ADR-1157).
-const PRESENTATION_SITES: [(&str, &[&str]); 3] = [
+/// Every place that decides how a value is drawn, labelled or painted: the renderer and the
+/// renderers of the domain view families, the editor, the label resolver, and the shell's own
+/// render paths (ADR-1127's map). The commands that produce records of a schema — `explain`,
+/// `inspect presentation`, the map and the neighbourhood as values — name the schema they build,
+/// which is no choice of how it is drawn, and are not sites. A schema id named here is a row of a presentation table unless
+/// its entry says why it is not (ADR-1131, ADR-1156, ADR-1157, ADR-1351).
+const PRESENTATION_SITES: [(&str, &[&str]); 24] = [
+    // `select`'s projection schema, which is the user's projection (ADR-1156 decision 3).
+    ("crates/ono-render/src", &["ono.selection"]),
+    // Appendix E.5's failure display counts only a record of the asset schema as an asset: a type
+    // check on its input, not a choice of how anything is drawn.
+    ("crates/ono-change-render/src", &["ono.recovery-asset/1"]),
+    ("crates/ono-spatial-render/src", &[]),
+    ("crates/ono-temporal-render/src", &[]),
+    ("crates/ono-editor/src", &[]),
+    ("crates/ono-provider-api/src/label.rs", &[]),
     // A domain family checks that the values it was handed are the records it draws.
     (
         "crates/ono-cli/src/sink.rs",
@@ -1738,10 +1751,32 @@ const PRESENTATION_SITES: [(&str, &[&str]); 3] = [
             "ono.temporal-change/1",
         ],
     ),
-    ("crates/ono-provider-api/src/label.rs", &[]),
-    // `select`'s projection schema, which is the user's projection (ADR-1156 decision 3).
-    ("crates/ono-render/src", &["ono.selection"]),
+    ("crates/ono-cli/src/view.rs", &[]),
+    ("crates/ono-cli/src/live.rs", &[]),
+    ("crates/ono-cli/src/report.rs", &[]),
+    ("crates/ono-cli/src/presentation.rs", &[]),
+    ("crates/ono-cli/src/terminal.rs", &[]),
+    ("crates/ono-cli/src/theme.rs", &[]),
+    ("crates/ono-cli/src/kuang_views.rs", &[]),
+    ("crates/ono-cli/src/repl.rs", &[]),
+    ("crates/ono-cli/src/guidance.rs", &[]),
+    ("crates/ono-cli/src/progress.rs", &[]),
+    ("crates/ono-cli/src/context_jobs.rs", &[]),
+    ("crates/ono-cli/src/change/render.rs", &[]),
+    ("crates/ono-cli/src/spatial/interactive.rs", &[]),
+    ("crates/ono-cli/src/spatial/prompt.rs", &[]),
+    ("crates/ono-cli/src/spatial/live.rs", &[]),
+    ("crates/ono-cli/src/temporal/timeline_view.rs", &[]),
+    ("crates/ono-cli/src/temporal/prompt.rs", &[]),
 ];
+
+/// The part of `source` that ships: everything before its first `#[cfg(test)]` item, whose
+/// fixtures build records of a schema without deciding how one is drawn.
+fn shipped(source: &str) -> &str {
+    source
+        .find("\n#[cfg(test)]")
+        .map_or(source, |at| &source[..at])
+}
 
 /// The schema ids `source` names that `allowed` does not, each a row of a presentation table that
 /// should live in the schema contract.
@@ -1775,18 +1810,29 @@ fn rust_sources(path: &Path) -> Vec<std::path::PathBuf> {
     files
 }
 
-#[test]
-fn should_find_no_presentation_table_outside_the_schema_contract() {
-    let root = repo();
+/// Every schema id a presentation site of the tree at `root` names outside its entry's list.
+fn presentation_table_rows(root: &Path) -> Vec<String> {
     let mut found = Vec::new();
     for (site, allowed) in PRESENTATION_SITES {
-        for file in rust_sources(&root.join(site)) {
+        let path = root.join(site);
+        if !path.exists() {
+            found.push(format!("{site}: a presentation site that is gone"));
+            continue;
+        }
+        for file in rust_sources(&path) {
             let source = std::fs::read_to_string(&file).expect("a readable source file");
-            for literal in presentation_tables(&source, allowed) {
-                found.push(format!("{}: {literal}", file.display()));
+            for literal in presentation_tables(shipped(&source), allowed) {
+                let relative = file.strip_prefix(root).unwrap_or(&file).display();
+                found.push(format!("{relative}: {literal}"));
             }
         }
     }
+    found
+}
+
+#[test]
+fn should_find_no_presentation_table_outside_the_schema_contract() {
+    let found = presentation_table_rows(&repo());
     assert!(
         found.is_empty(),
         "v0.7 §5.4, ADR-1131: which schema is drawn how, labelled how and painted how is the schema \
@@ -1798,6 +1844,56 @@ fn should_find_no_presentation_table_outside_the_schema_contract() {
     assert_eq!(
         presentation_tables(switch, &["ono.temporal-event/1"]),
         ["ono.change-plan/1"]
+    );
+}
+
+#[test]
+fn should_report_a_presentation_table_in_a_mutated_copy() {
+    // A copy of every presentation site with a schema-keyed table written into four of them —
+    // a domain renderer, the editor, the label resolver and the shell's live view — reports each,
+    // and a site that disappears is reported rather than skipped.
+    let root = repo();
+    let tree = scratch();
+    for (relative, text) in shipped_sources(&root) {
+        tree.write(&relative, text);
+    }
+    let table = "\npub fn painted(schema: &str) -> &'static str {\n    match schema {\n        \
+                 \"ono.process/1\" => \"ui.accent\",\n        \"ono.service/1\" => \"ui.dim\",\n        \
+                 _ => \"ui.text\",\n    }\n}\n";
+    for relative in [
+        "crates/ono-temporal-render/src/lib.rs",
+        "crates/ono-editor/src/lib.rs",
+        "crates/ono-provider-api/src/label.rs",
+        "crates/ono-cli/src/live.rs",
+    ] {
+        let original = std::fs::read_to_string(root.join(relative)).expect("a readable source");
+        // Before the first test module, where shipped code lives.
+        let mutated = match original.find("\n#[cfg(test)]") {
+            Some(at) => format!("{}{table}{}", &original[..at], &original[at..]),
+            None => format!("{original}{table}"),
+        };
+        tree.write(relative, mutated);
+    }
+    std::fs::remove_file(tree.path().join("crates/ono-cli/src/guidance.rs"))
+        .expect("the copy has the guidance surface");
+
+    let found = presentation_table_rows(tree.path()).join("\n");
+    for relative in [
+        "crates/ono-temporal-render/src/lib.rs",
+        "crates/ono-editor/src/lib.rs",
+        "crates/ono-provider-api/src/label.rs",
+        "crates/ono-cli/src/live.rs",
+    ] {
+        assert_reports(&found, &format!("{relative}: ono.process/1"));
+        assert_reports(&found, &format!("{relative}: ono.service/1"));
+    }
+    assert_reports(
+        &found,
+        "crates/ono-cli/src/guidance.rs: a presentation site that is gone",
+    );
+    assert!(
+        presentation_table_rows(&root).is_empty(),
+        "the real tree has no such table"
     );
 }
 
@@ -1889,6 +1985,315 @@ fn should_find_no_ad_hoc_column_layout_outside_the_renderer() {
         ["{name:>width$}"]
     );
     assert!(padded_columns("format!(\"{a} {b:?} {c:.1}\")").is_empty());
+}
+
+// --- #228: the width tiers live in one place -------------------------------------------------------
+
+/// The widths at which v0.7 §9.4's tiers change: the first and last column of each band.
+const TIER_THRESHOLDS: [&str; 4] = ["59", "60", "79", "80"];
+
+/// The one place the tiers' thresholds may be spelled (ADR-1129, ADR-1352).
+const TIER_OWNER: &str = "crates/ono-render/src/terminal.rs";
+
+/// Whether `word` names a width: `width`, `self.width`, `columns()`, `cols`.
+fn names_a_width(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    word.contains("width") || word.contains("column") || word.contains("cols")
+}
+
+/// The comparisons and ranges on `line` that hold a width against a tier threshold:
+/// `width < 60`, `80 <= columns`, `match width { 0..=59 => … }`.
+fn tier_thresholds(line: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let characters: Vec<char> = line.chars().collect();
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut at = 0;
+    while at < characters.len() {
+        if !characters[at].is_ascii_digit() || (at > 0 && is_word(characters[at - 1])) {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < characters.len() && is_word(characters[at]) {
+            at += 1;
+        }
+        let number: String = characters[start..at].iter().collect();
+        if !TIER_THRESHOLDS.contains(&number.as_str())
+            || characters.get(at) == Some(&'.') && characters.get(at + 1) != Some(&'.')
+        {
+            continue;
+        }
+        let before: String = characters[..start].iter().collect();
+        let after: String = characters[at..].iter().collect();
+        let left = before.trim_end();
+        let right = after.trim_start();
+        let operator = |side: &str, leading: bool| {
+            ["<=", ">=", "<", ">"].into_iter().find(|op| {
+                if leading {
+                    side.starts_with(op) && !side.starts_with("<<") && !side.starts_with(">>")
+                } else {
+                    side.ends_with(op) && !side.ends_with("->") && !side.ends_with("=>")
+                }
+            })
+        };
+        let neighbour = |side: &str, leading: bool| -> String {
+            let side = side.trim();
+            let word: String = if leading {
+                side.chars()
+                    .take_while(|c| is_word(*c) || matches!(c, '.' | '(' | ')' | ':'))
+                    .collect()
+            } else {
+                let reversed: String = side
+                    .chars()
+                    .rev()
+                    .take_while(|c| is_word(*c) || matches!(c, '.' | '(' | ')' | ':'))
+                    .collect();
+                reversed.chars().rev().collect()
+            };
+            word
+        };
+        let compared = operator(left, false)
+            .map(|op| neighbour(&left[..left.len() - op.len()], false))
+            .filter(|word| names_a_width(word))
+            .or_else(|| {
+                operator(right, true)
+                    .map(|op| neighbour(&right[op.len()..], true))
+                    .filter(|word| names_a_width(word))
+            });
+        let ranged = (left.ends_with("..") || left.ends_with("..=") || right.starts_with(".."))
+            && names_a_width(line);
+        if compared.is_some() || ranged {
+            found.push(line.trim().to_owned());
+        }
+    }
+    found
+}
+
+/// Every line of the tree at `root`'s shipped sources, outside the tiers' owner, that holds a
+/// width against a tier threshold.
+fn width_thresholds_outside_the_tiers(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for (relative, text) in shipped_sources(root) {
+        if relative == TIER_OWNER {
+            continue;
+        }
+        for (number, line) in live_lines(&text).iter().enumerate() {
+            for hit in tier_thresholds(line) {
+                found.push(format!("{relative}:{}: {hit}", number + 1));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_find_no_width_threshold_outside_the_tiers() {
+    // v0.7 §9.4: the thresholds "MUST be centralized"; ADR-1129: they are density defaults over
+    // ADR-0073 and ADR-0979, asked for through `WidthTier`, never compared against a number of a
+    // feature's own.
+    let found = width_thresholds_outside_the_tiers(&repo());
+    assert!(
+        found.is_empty(),
+        "a width compared against a tier threshold outside `{TIER_OWNER}`: {found:#?}"
+    );
+
+    // The rule reads the forms a threshold takes, and not a number that is no width.
+    for spelled in [
+        "if width >= 80 {",
+        "let narrow = self.width() < 60;",
+        "if 79 < columns {",
+        "match width { 0..=59 => Narrow, 60..80 => Compact, _ => Full }",
+    ] {
+        assert_eq!(tier_thresholds(spelled).len().min(1), 1, "{spelled}");
+    }
+    for innocent in [
+        "let seconds = minutes * 60;",
+        "if retries > 60 {",
+        "width.saturating_sub(80)",
+        "let ratio = 0.80;",
+        "Some(n) if n > 60 => {}",
+    ] {
+        assert!(tier_thresholds(innocent).is_empty(), "{innocent}");
+    }
+}
+
+#[test]
+fn should_report_a_width_threshold_in_a_mutated_copy() {
+    // A copy of the tree in which the editor's guidance and a domain renderer each decide for
+    // themselves where narrow begins reports both, and the tiers' own spelling is not reported.
+    let root = repo();
+    let tree = scratch();
+    for (relative, text) in shipped_sources(&root) {
+        tree.write(&relative, text);
+    }
+    for (relative, line) in [
+        (
+            "crates/ono-editor/src/lib.rs",
+            "\npub fn tight(width: usize) -> bool {\n    width < 60\n}\n",
+        ),
+        (
+            "crates/ono-change-render/src/lib.rs",
+            "\npub fn wide(columns: usize) -> bool {\n    columns >= 80\n}\n",
+        ),
+    ] {
+        let original = std::fs::read_to_string(root.join(relative)).expect("a readable source");
+        let mutated = match original.find("\n#[cfg(test)]") {
+            Some(at) => format!("{}{line}{}", &original[..at], &original[at..]),
+            None => format!("{original}{line}"),
+        };
+        tree.write(relative, mutated);
+    }
+    let found = width_thresholds_outside_the_tiers(tree.path()).join("\n");
+    assert_reports(&found, "crates/ono-editor/src/lib.rs:");
+    assert_reports(&found, "width < 60");
+    assert_reports(&found, "crates/ono-change-render/src/lib.rs:");
+    assert_reports(&found, "columns >= 80");
+    assert!(
+        !found.contains(TIER_OWNER),
+        "the tiers' own thresholds are where they belong: {found}"
+    );
+}
+
+// --- #228: one grapheme and display-width implementation -------------------------------------------
+
+/// The crate that owns measuring text in terminal cells (v0.7 §20.3, ADR-1143).
+const WIDTH_OWNER: &str = "crates/ono-render/";
+
+/// The crates that measure text for a terminal: only the owner may depend on them outside a
+/// test, and the testkit's screen model is a test's independent oracle.
+const WIDTH_CRATES: [&str; 2] = ["unicode-width", "unicode-segmentation"];
+
+/// Whether `line` measures text by counting characters or bytes where a width is meant.
+fn counts_characters_as_cells(line: &str) -> bool {
+    let counts = line.contains(".chars().count()") || line.contains(".graphemes(");
+    let lower = line.to_ascii_lowercase();
+    counts
+        && ["width", "column", "cells", "pad", "fit", "cut", "truncat"]
+            .iter()
+            .any(|word| lower.contains(word))
+}
+
+/// Every place in the tree at `root` that measures text for a terminal outside the owner: a
+/// manifest that depends on a width crate for shipped code, a shipped source that names one, and
+/// a shipped line that counts characters as cells.
+fn widths_outside_the_owner(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(root.join("crates")).expect("the crates directory") {
+        let directory = entry.expect("a crate").path();
+        let manifest = directory.join("Cargo.toml");
+        let Ok(text) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let relative = format!(
+            "crates/{}/",
+            directory.file_name().unwrap_or_default().to_string_lossy()
+        );
+        if relative == WIDTH_OWNER || relative == "crates/ono-testkit/" {
+            continue;
+        }
+        let mut section = String::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                section = line.to_owned();
+                continue;
+            }
+            if section == "[dependencies]" && WIDTH_CRATES.iter().any(|name| line.starts_with(name))
+            {
+                found.push(format!("{relative}Cargo.toml: {line}"));
+            }
+        }
+    }
+    for (relative, text) in shipped_sources(root) {
+        if relative.starts_with(WIDTH_OWNER) {
+            continue;
+        }
+        for (number, line) in live_lines(&text).iter().enumerate() {
+            if line.contains("unicode_width") || line.contains("unicode_segmentation") {
+                found.push(format!("{relative}:{}: {}", number + 1, line.trim()));
+            } else if counts_characters_as_cells(line) {
+                found.push(format!(
+                    "{relative}:{}: counts characters as cells: {}",
+                    number + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_measure_text_for_the_terminal_in_one_place() {
+    // v0.7 §20.3: "Use one grapheme/display-width implementation for renderer, editor caret,
+    // diagnostics carets, completion and history rows" (ADR-1143). The width crates are the
+    // renderer's alone, and nothing that ships counts characters where it lays out cells.
+    let found = widths_outside_the_owner(&repo());
+    assert!(
+        found.is_empty(),
+        "text measured for the terminal outside `{WIDTH_OWNER}`: {found:#?}"
+    );
+    assert!(counts_characters_as_cells(
+        "let width = name.chars().count();"
+    ));
+    assert!(!counts_characters_as_cells(
+        "let budget = typed.chars().count().div_ceil(3);"
+    ));
+}
+
+#[test]
+fn should_report_a_second_width_implementation_in_a_mutated_copy() {
+    // A copy of the tree in which the prompt measures its path by characters, the editor takes a
+    // width crate of its own and a domain renderer calls it, reports all three.
+    let root = repo();
+    let tree = scratch();
+    for (relative, text) in shipped_sources(&root) {
+        tree.write(&relative, text);
+    }
+    for entry in std::fs::read_dir(root.join("crates")).expect("the crates directory") {
+        let directory = entry.expect("a crate").path();
+        if let Ok(text) = std::fs::read_to_string(directory.join("Cargo.toml")) {
+            let name = directory.file_name().unwrap_or_default().to_string_lossy();
+            tree.write(format!("crates/{name}/Cargo.toml"), text);
+        }
+    }
+    let editor = std::fs::read_to_string(root.join("crates/ono-editor/Cargo.toml"))
+        .expect("the editor's manifest");
+    tree.write(
+        "crates/ono-editor/Cargo.toml",
+        editor.replacen(
+            "[dependencies]\n",
+            "[dependencies]\nunicode-width.workspace = true\n",
+            1,
+        ),
+    );
+    let temporal = std::fs::read_to_string(root.join("crates/ono-temporal-render/src/lib.rs"))
+        .expect("the timeline");
+    tree.write(
+        "crates/ono-temporal-render/src/lib.rs",
+        format!(
+            "{temporal}\npub fn cells(text: &str) -> usize {{\n    \
+             unicode_width::UnicodeWidthStr::width(text)\n}}\n"
+        ),
+    );
+    let repl = std::fs::read_to_string(root.join("crates/ono-cli/src/repl.rs")).expect("the repl");
+    let at = repl.find("\n#[cfg(test)]").unwrap_or(repl.len());
+    tree.write(
+        "crates/ono-cli/src/repl.rs",
+        format!(
+            "{}\nfn shown(path: &str) -> usize {{\n    let width = path.chars().count();\n    width\n}}\n{}",
+            &repl[..at],
+            &repl[at..]
+        ),
+    );
+    let found = widths_outside_the_owner(tree.path()).join("\n");
+    assert_reports(
+        &found,
+        "crates/ono-editor/Cargo.toml: unicode-width.workspace = true",
+    );
+    assert_reports(&found, "crates/ono-temporal-render/src/lib.rs:");
+    assert_reports(&found, "crates/ono-cli/src/repl.rs:");
+    assert_reports(&found, "counts characters as cells");
 }
 
 // --- #228: no terminal check outside the capability layer -----------------------------------------

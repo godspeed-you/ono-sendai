@@ -34,6 +34,8 @@ fn should_delete_a_whole_emoji_sequence_with_one_backspace() {
 #[test]
 fn should_place_the_caret_by_the_renderers_display_width() {
     for (text, cells) in [
+        ("nginx", 5),
+        ("½→—", 3),
         ("日本", 4),
         ("cafe\u{301}", 4),
         ("👨\u{200d}👩\u{200d}👧", 2),

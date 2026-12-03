@@ -227,47 +227,52 @@ fn unpainted(line: &str) -> String {
 fn should_render_a_hostile_plugin_tree_sanitised() {
     // v0.7 §32.1, §35.2: a package's labels, keys, headers and values are untrusted value text.
     // In every profile, every component draws them inert — the escapes shown, never sent — and
-    // within the width (ADR-1149, ADR-1174; ADR-1127 S6, the table header).
-    let width = 60;
-    for (profile, layout, presentation, depth) in [
-        (
-            "rich",
-            Layout::new(width).rich(true, Density::Normal),
-            Presentation::Terminal,
-            ColorDepth::Ansi256,
-        ),
-        (
-            "no-colour",
-            Layout::new(width).rich(false, Density::Normal),
-            Presentation::Plain,
-            ColorDepth::None,
-        ),
-        (
-            "plain",
-            Layout::new(width),
-            Presentation::Plain,
-            ColorDepth::None,
-        ),
-    ] {
-        let theme = Theme::default().with_depth(depth);
-        for tree in hostile_trees() {
-            let lines = render_with(&tree, &layout, 20, &theme, presentation);
-            assert!(!lines.is_empty(), "{profile}: {tree} drew nothing");
-            for line in &lines {
-                let drawn = unpainted(line);
+    // within the width at every width down to twelve columns (ADR-1149, ADR-1174, ADR-1252;
+    // ADR-1127 S6, the table header).
+    for width in [12, 20, 30, 40, 60] {
+        for (profile, layout, presentation, depth) in [
+            (
+                "rich",
+                Layout::new(width).rich(true, Density::Normal),
+                Presentation::Terminal,
+                ColorDepth::Ansi256,
+            ),
+            (
+                "no-colour",
+                Layout::new(width).rich(false, Density::Normal),
+                Presentation::Plain,
+                ColorDepth::None,
+            ),
+            (
+                "plain",
+                Layout::new(width),
+                Presentation::Plain,
+                ColorDepth::None,
+            ),
+        ] {
+            let theme = Theme::default().with_depth(depth);
+            for tree in hostile_trees() {
+                let lines = render_with(&tree, &layout, 20, &theme, presentation);
+                assert!(!lines.is_empty(), "{profile}: {tree} drew nothing");
+                for line in &lines {
+                    let drawn = unpainted(line);
+                    assert!(
+                        !drawn.chars().any(|c| c.is_control() || c == '\u{202e}'),
+                        "{profile}: {tree} sent a control character: {line:?}"
+                    );
+                    assert!(
+                        display_width(&drawn) <= width,
+                        "{profile} at {width}: {tree} drew past the width: {drawn:?}"
+                    );
+                }
+                // The escape is shown, not sent: whole where there is room for its spelling,
+                // and at least begun where a narrow cut takes the rest (marked).
+                let shown = if width >= 30 { "\\u{1b}" } else { "\\u" };
                 assert!(
-                    !drawn.chars().any(|c| c.is_control() || c == '\u{202e}'),
-                    "{profile}: {tree} sent a control character: {line:?}"
-                );
-                assert!(
-                    display_width(&drawn) <= width,
-                    "{profile}: {tree} drew past the width: {drawn:?}"
+                    lines.iter().any(|line| line.contains(shown)),
+                    "{profile} at {width}: {tree} shows the escape it was sent: {lines:?}"
                 );
             }
-            assert!(
-                lines.iter().any(|line| line.contains("\\u{1b}")),
-                "{profile}: {tree} shows the escape it was sent: {lines:?}"
-            );
         }
     }
 

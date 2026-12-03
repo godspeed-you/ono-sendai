@@ -318,7 +318,8 @@ fn should_keep_the_link_identity_at_every_width() {
     // link identity and the historical marker are never dropped before it. The prompt fits the
     // budget the editor leaves for typing instead of wrapping the line away.
     let mut seen = Vec::new();
-    for columns in [40u16, 60, 80, 120, 160] {
+    // §47 Width's columns.
+    for columns in [40u16, 59, 60, 79, 80, 120, 200] {
         for environment in [WITHOUT_COLOUR, WITH_COLOUR] {
             let row = crowded(columns, environment);
             assert!(
@@ -613,4 +614,161 @@ fn should_project_the_place_and_no_trail_however_deep_the_walk() {
         "coming back by another way shows the same place; saw {shallow:?}"
     );
     terminal.leave();
+}
+
+/// A store under `home` whose recorder claims `completeness` for the existence of processes and of
+/// services — the two kinds the session's own recorder watches — from half an hour ago to half an
+/// hour ahead: the coverage a recorder writes (v0.5 §8.3), put there the way
+/// `tests/temporal_objects.rs` writes its fixtures. No source the shell ships claims `complete`,
+/// so this is the one way to stand where `[PAST]` is the honest marker (ADR-1355).
+#[cfg(feature = "temporal")]
+fn covered(home: &ono_testkit::Scratch, completeness: ono_temporal_core::TemporalCompleteness) {
+    use std::sync::Arc;
+    let around = |minutes: i64| {
+        jiff::Timestamp::now()
+            .checked_add(jiff::Span::new().minutes(minutes))
+            .expect("an instant minutes from now")
+    };
+    let ledger = ono_temporal_ledger::Ledger::persistent(&ono_temporal_ledger::StoreOptions::at(
+        &home.path().join("data/ono/temporal/ledger.sqlite3"),
+    ))
+    .expect("the store the shell will open");
+    let coverage: Vec<ono_temporal_core::TemporalCoverage> =
+        ["process.existence", "service.existence"]
+            .into_iter()
+            .map(|capability| ono_temporal_core::TemporalCoverage {
+                scope: ono_cli::spatial::local_scope(),
+                capability: Arc::from(capability),
+                from: around(-30),
+                until: around(30),
+                completeness,
+                sampling_interval: None,
+                source: ono_temporal_core::EvidenceSource::recorder(),
+                permission: ono_spatial_core::PermissionState::Available,
+            })
+            .collect();
+    ono_temporal_core::LedgerWrite::record_coverage(&ledger, &coverage)
+        .expect("the store accepts the coverage");
+}
+
+#[cfg(feature = "temporal")]
+#[test]
+fn should_show_past_only_where_the_coverage_is_complete() {
+    // v0.7 §11.3, v0.5 §8.6: the prompt writes the context's own marker. Over a window a recorder
+    // covered completely it is `[PAST]` — reached end to end from a ledger, not set in a unit
+    // test — and over the same window covered partially it is `[PAST?]`; neither is ever shown
+    // for the other, and back in the present there is none.
+    for (completeness, shown, never) in [
+        (
+            ono_temporal_core::TemporalCompleteness::Complete,
+            "[PAST]",
+            "[PAST?]",
+        ),
+        (
+            ono_temporal_core::TemporalCompleteness::Partial,
+            "[PAST?]",
+            "[PAST]",
+        ),
+    ] {
+        let home = scratch();
+        covered(&home, completeness);
+        let mut terminal = Terminal::start(
+            home.path(),
+            30,
+            100,
+            &[],
+            &[
+                ("ONO_TEMPORAL_RECORDING_ENABLED", "true"),
+                ("NO_COLOR", "1"),
+            ],
+        );
+        assert!(terminal.wait_text("local://", PATIENCE));
+        run(&mut terminal, "at -5m", "[PAST");
+        let row = prompt_row(&terminal);
+        assert!(
+            row.contains(shown) && !row.contains(never),
+            "{completeness:?} coverage is {shown} on the prompt, never {never}; saw {row:?}"
+        );
+        run(&mut terminal, "echo still-here", shown);
+        assert!(
+            prompt_row(&terminal).contains(shown),
+            "the marker stays while the context is active; saw {:?}",
+            prompt_row(&terminal)
+        );
+        run(&mut terminal, "now", "local://");
+        assert!(
+            !prompt_row(&terminal).contains("[PAST"),
+            "back in the present the marker is gone; saw {:?}",
+            prompt_row(&terminal)
+        );
+        terminal.leave();
+    }
+}
+
+#[test]
+fn should_answer_get_context_the_same_beside_a_drawn_prompt_and_without_one() {
+    // v0.7 §3.8, §46.4: the inspection returns the semantic context, not the prompt's summary. At
+    // a terminal where a prompt is drawn — in colour, then re-told what to show and narrowed to 40
+    // columns — `get context` writes the same record a script without any prompt gets, and none
+    // of the prompt's spelling is in it.
+    let home = scratch();
+    std::fs::create_dir_all(home.path().join("deep/er")).expect("a directory");
+    let file = |name: &str| home.path().join(name).display().to_string();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &[], &[]);
+    assert!(terminal.wait_text("local://", PATIENCE));
+    run(&mut terminal, "cd deep/er", "er");
+    let drawn = prompt_row(&terminal);
+    run(
+        &mut terminal,
+        &format!("get context | to json > '{}'", file("wide.json")),
+        "er",
+    );
+    run(&mut terminal, "set config prompt.path = \"full\"", ">");
+    run(&mut terminal, "set config prompt.vcs = false", ">");
+    terminal.resize(30, 40);
+    terminal.settle(Duration::from_millis(300));
+    run(
+        &mut terminal,
+        &format!("get context | to json > '{}'", file("narrow.json")),
+        ">",
+    );
+    let redrawn = prompt_row(&terminal);
+    terminal.leave();
+
+    let script = ono_testkit::Shell::new()
+        .env("HOME", home.path().display().to_string())
+        .env(
+            "ONO_CONFIG_DIR",
+            home.path().join("ono").display().to_string(),
+        )
+        .env("NO_COLOR", "1")
+        .cwd(home.path().join("deep/er"))
+        .args(["-c", "get context | to json"])
+        .run();
+    script.assert_success();
+    let read = |name: &str| std::fs::read_to_string(file(name)).expect("the record was written");
+    let (wide, narrow) = (read("wide.json"), read("narrow.json"));
+    assert_ne!(
+        drawn, redrawn,
+        "the prompt did change: {drawn:?} / {redrawn:?}"
+    );
+    assert_eq!(
+        wide.trim(),
+        script.stdout().trim(),
+        "beside a drawn prompt the record is the one a script gets"
+    );
+    assert_eq!(
+        wide, narrow,
+        "re-telling the prompt what to show and narrowing it changes no byte of the record"
+    );
+    for spelling in ["local://", "> ", "\u{1b}"] {
+        assert!(
+            !wide.contains(spelling),
+            "the record carries the prompt's spelling {spelling:?}: {wide}"
+        );
+    }
+    assert!(
+        wide.contains("\"kind\":\"local\""),
+        "the record is the session's frame: {wide}"
+    );
 }

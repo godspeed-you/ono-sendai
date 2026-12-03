@@ -19,6 +19,7 @@
 mod change_support;
 
 use change_support::{build_disk_home, one, ono_at, text};
+use ono_testkit::Shell;
 
 #[test]
 fn should_apply_a_plan_whose_path_holds_an_at_sign_from_another_process() {
@@ -48,4 +49,55 @@ fn should_apply_a_plan_whose_path_holds_an_at_sign_from_another_process() {
         "after the change\n",
         "§7.3: nothing changed between the seal and the apply, so the plan ran"
     );
+}
+
+#[test]
+fn should_draw_a_plan_over_a_wide_path_inside_the_width() {
+    // v0.7 §20.3 (ADR-1143): the plan view lays a target's path out by the cells the terminal
+    // draws. A path of CJK names is twice as wide as it has characters, and one of combining marks
+    // narrower: at every width each line of the plan fits, measured with the one width function.
+    let home = build_disk_home("change-paths-wide");
+    let directory = home
+        .path()
+        .join("データ")
+        .join("プロジェクト東京サーバー設定ファイルのディレクトリ");
+    std::fs::create_dir_all(&directory).expect("the directory is created");
+    for name in [
+        "設定ファイル名前長い東京大阪名古屋.conf",
+        "e\u{301}\u{302}te\u{301}\u{302}-a\u{300}\u{301}ge\u{301}-u\u{308}ber-long-name.conf",
+    ] {
+        let target = directory.join(name);
+        std::fs::write(&target, "x\n").expect("the target is written");
+        // Named whole and named from its directory: the intent line repeats the name as typed,
+        // which is where a CJK name has fewer characters than the width and more cells.
+        for (written, width) in [
+            (target.display().to_string(), 40),
+            (target.display().to_string(), 60),
+            (target.display().to_string(), 80),
+            (name.to_owned(), 40),
+            (name.to_owned(), 60),
+        ] {
+            let run = Shell::new()
+                .env("NO_COLOR", "1")
+                .env("COLUMNS", width.to_string())
+                .env("HOME", home.path().display().to_string())
+                .cwd(&directory)
+                .args(["-c", &format!("plan remove file '{written}'")])
+                .timeout(std::time::Duration::from_secs(120))
+                .run();
+            run.assert_success();
+            assert!(
+                run.stdout().contains("PLAN NOT EXECUTED"),
+                "the plan was drawn: {}",
+                run.output()
+            );
+            for line in run.stdout().lines() {
+                assert!(
+                    ono_render::display_width(line) <= width,
+                    "{name} at {width} columns: {line:?} is {} cells",
+                    ono_render::display_width(line)
+                );
+            }
+        }
+    }
 }

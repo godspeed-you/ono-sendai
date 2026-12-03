@@ -16,7 +16,8 @@ use std::sync::Arc;
 
 use jiff::tz::TimeZone;
 use ono_render::{
-    Importance, Layout, PresentationDescriptor, Renderer, Request, Tier, Token, View, ViewFamily,
+    Density, Importance, Layout, Node, PresentationDescriptor, Renderer, Request, Tier, Token,
+    Truncation, View, ViewFamily, WidthPolicy,
 };
 use ono_value::{
     Annotation, FieldDef, FieldType, Provenance, RecordValue, Schema, SchemaId, Unit, Value,
@@ -292,4 +293,144 @@ fn should_keep_risk_proposed_and_historical_annotations_in_every_family() {
             .any(|line| line.starts_with("as_of") && line.contains("null")),
         "a historical coordinate that is unknown stays visible as null: {list:?}"
     );
+
+    // A value that is from the past says so in every family: its historical coordinate is drawn,
+    // beside its risk and its proposed confidence, in the table, the record and the list.
+    let schema = schema();
+    let historical = vec![record(
+        &schema,
+        &[
+            ("pid", Value::Int(122)),
+            ("name", Value::string("backup")),
+            ("risk", Value::string("high")),
+            ("confidence", Value::string("possible")),
+            (
+                "as_of",
+                Value::Timestamp("2026-08-31T12:17:00Z".parse().expect("an instant")),
+            ),
+            ("status", Value::string("ok")),
+        ],
+    )];
+    for family in [ViewFamily::Table, ViewFamily::Record, ViewFamily::List] {
+        let descriptor = PresentationDescriptor::compile(&historical, &Request::new().view(family));
+        let drawn = Layout::new(200).render_described(&renderer, &historical, &descriptor);
+        let text = drawn.join("\n");
+        for (annotation, shown) in [
+            ("risk", "HIGH"),
+            ("confidence", "possible"),
+            ("as_of", "2026-08-31 12:17:00"),
+        ] {
+            assert!(
+                text.contains(shown),
+                "v0.7 §6.5: the {annotation} annotation is drawn under the {} family: {drawn:?}",
+                family.name()
+            );
+        }
+        if family == ViewFamily::Table {
+            assert!(
+                drawn[0].contains("AS_OF"),
+                "the historical column has its header: {drawn:?}"
+            );
+        } else {
+            assert!(
+                drawn
+                    .iter()
+                    .any(|line| line.starts_with("as_of") && line.contains("2026-08-31 12:17:00")),
+                "the historical field has its line: {drawn:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn should_answer_presentation_questions_only_and_carry_no_domain_verdict() {
+    let values = changes();
+
+    // §6.2: the density hint is the one the request carries, not a constant.
+    for density in [Density::Compact, Density::Normal] {
+        let descriptor = PresentationDescriptor::compile(&values, &Request::new().density(density));
+        assert_eq!(
+            descriptor.density(),
+            density,
+            "v0.7 §6.2: the descriptor carries the density hint it was asked for"
+        );
+    }
+
+    // §6.2: every field carries its importance, width and truncation policy and unit style.
+    let descriptor = PresentationDescriptor::compile(&values, &Request::new());
+    assert_eq!(descriptor.identity_fields(), ["pid", "started"]);
+    assert_eq!(&descriptor.summary_fields()[..3], ["pid", "name", "cpu"]);
+    for name in descriptor.field_order() {
+        let field = descriptor.field(name).expect("every field is described");
+        assert_eq!(field.width(), WidthPolicy::Natural, "{name}'s width policy");
+        assert_eq!(
+            field.truncation(),
+            Truncation::Marked,
+            "v0.7 §15.3: {name} is never shortened silently"
+        );
+    }
+    assert_eq!(
+        descriptor.field("cpu").and_then(|cpu| cpu.unit()),
+        Some(Unit::Percent)
+    );
+    assert_eq!(
+        descriptor.field("name").and_then(|name| name.unit()),
+        None,
+        "a field without a declared unit is given none"
+    );
+
+    // §6.1: no domain verdict. The same values with every verdict turned round — a failed status
+    // succeeded, a high risk low, a possible effect guaranteed — compile the same descriptor: it
+    // asks which fields are shown and how, never whether the object is in trouble.
+    let schema = schema();
+    let turned = vec![
+        record(
+            &schema,
+            &[
+                ("pid", Value::Int(120)),
+                ("name", Value::string("postgres")),
+                ("cpu", Value::Float(4.0)),
+                ("risk", Value::string("low")),
+                ("confidence", Value::string("guaranteed")),
+                ("status", Value::string("ok")),
+            ],
+        ),
+        record(
+            &schema,
+            &[
+                ("pid", Value::Int(121)),
+                ("name", Value::string("nginx")),
+                ("risk", Value::string("high")),
+                ("confidence", Value::string("possible")),
+                ("status", Value::string("failed")),
+            ],
+        ),
+    ];
+    for request in [
+        Request::new(),
+        Request::new().view(ViewFamily::Table),
+        Request::new().columns(["name", "status"]),
+    ] {
+        assert_eq!(
+            PresentationDescriptor::compile(&values, &request),
+            PresentationDescriptor::compile(&turned, &request),
+            "v0.7 §6.1: a descriptor carries no verdict about the values it presents"
+        );
+    }
+
+    // §6.4: an identity hint never replaces the object. A projection that drops every identity
+    // column still leaves each row acting on the value it was drawn from.
+    let narrow = Request::new().view(ViewFamily::Table).columns(["name"]);
+    let nodes = Renderer::in_zone(TimeZone::UTC)
+        .nodes(&values, &PresentationDescriptor::compile(&values, &narrow));
+    let [Node::Table(table)] = nodes.as_slice() else {
+        panic!("one table: {nodes:?}");
+    };
+    for (index, value) in values.iter().enumerate() {
+        assert_eq!(
+            table.value_of_row(index),
+            Some(value),
+            "v0.7 §6.4: row {index} is still the object, whatever the projection shows of it"
+        );
+    }
 }
