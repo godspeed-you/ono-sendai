@@ -251,3 +251,62 @@ fn should_leave_the_view_on_ctrl_c_with_the_interrupt_status_and_no_pick() {
     shell.write_all(b"exit\r").expect("input");
     let _ = shell.wait();
 }
+
+#[test]
+fn should_keep_every_frame_of_the_browser_within_the_screen() {
+    // FINAL-ARC S1: the browser's frame was the page of rows, and with the inspect pane open the
+    // whole list view of the value and the help line, with nothing bounding it by the screen's
+    // height. A frame taller than the screen scrolled, and every key left one in the
+    // scrollback: from 10 to 146 history lines for five keys at 100x24 (v0.7 §2 invariant 8,
+    // §9.5).
+    let mut executor = Executor::detached();
+    let command = Command::new(ono_testkit::ono_binary())
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1")
+        .env("HOME", std::env::temp_dir().display().to_string());
+    let mut shell = executor
+        .run_pty(&command, WindowSize::new(24, 100))
+        .map(|session| ono_testkit::Guarded::new(session, ono_process::PtySession::pid))
+        .expect("a pseudo-terminal");
+    let mut screen = ono_testkit::Screen::new(24, 100);
+    let mut buffer = [0u8; 8192];
+    let mut pump = |shell: &mut PtySession, screen: &mut ono_testkit::Screen, quiet: Duration| {
+        let mut last = Instant::now();
+        let deadline = Instant::now() + ono_testkit::under_load(Duration::from_secs(10));
+        while Instant::now() < deadline && last.elapsed() < quiet {
+            if let Ok(Some(count)) = shell.read_timeout(&mut buffer, Duration::from_millis(50)) {
+                let answers = screen.feed(&String::from_utf8_lossy(&buffer[..count]));
+                if !answers.is_empty() {
+                    let _ = shell.write_all(answers.as_bytes());
+                }
+                last = Instant::now();
+            }
+        }
+    };
+    pump(&mut shell, &mut screen, Duration::from_millis(1500));
+    shell
+        .write_all(b"get process | view\r")
+        .expect("the terminal accepts the view");
+    pump(&mut shell, &mut screen, Duration::from_millis(1500));
+    shell.write_all(b"\r").expect("open the pane");
+    pump(&mut shell, &mut screen, Duration::from_millis(800));
+    let opened = screen.scrollback().len();
+    for _ in 0..5 {
+        shell.write_all(b"\x1b[B").expect("down");
+        pump(&mut shell, &mut screen, Duration::from_millis(400));
+    }
+    assert!(
+        screen.text().contains("keep selection and leave"),
+        "the help line is on the screen: {}",
+        screen.text()
+    );
+    assert_eq!(
+        screen.scrollback().len(),
+        opened,
+        "moving through the browser added frames to the scrollback: {:#?}",
+        screen.history()
+    );
+    shell.write_all(b"q").expect("leave");
+    shell.write_all(b"exit\r").expect("input");
+    let _ = shell.wait();
+}

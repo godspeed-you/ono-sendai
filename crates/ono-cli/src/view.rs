@@ -82,6 +82,20 @@ enum Left {
     Interrupted,
 }
 
+/// `lines` in at most `room` rows: the first ones, and a last row that counts the rest.
+fn capped(mut lines: Vec<String>, room: usize) -> Vec<String> {
+    if lines.len() > room {
+        let kept = room.saturating_sub(1);
+        let more = lines.len() - kept;
+        lines.truncate(kept);
+        lines.push(format!(
+            "  {} {more} more rows",
+            ono_render::TRUNCATION_MARKER
+        ));
+    }
+    lines
+}
+
 /// The interactive loop: a cursor, a pane, and three keys' worth of contract.
 fn browse(
     values: &[Value],
@@ -130,17 +144,26 @@ fn browse(
                 lines.push(marked);
             }
         }
+        // The frame fits the screen less the row the cursor waits on: the rows above, the pane
+        // in what they leave — a tree no more than half of it when the pane is open — and the
+        // key line (v0.7 §2 invariant 8, §9.5; FINAL-ARC S1, ADR-1337).
+        let budget = height.saturating_sub(2).max(3);
         if pane && let Some(value) = values.get(cursor) {
-            lines.push(theme.paint("--- inspect", Token::Dim, presentation));
-            for line in layout.render_view_styled(
+            if tree {
+                lines = capped(lines, budget / 2);
+            }
+            let mut inspect = vec![theme.paint("--- inspect", Token::Dim, presentation)];
+            inspect.extend(layout.render_view_styled(
                 &renderer,
                 std::slice::from_ref(value),
                 View::List,
                 &theme,
                 presentation,
-            ) {
-                lines.push(line);
-            }
+            ));
+            let room = budget.saturating_sub(lines.len()).max(2);
+            lines.extend(capped(inspect, room));
+        } else {
+            lines = capped(lines, budget);
         }
         lines.push(theme.paint(
             "[up/down] move   [enter] inspect   [q] keep selection and leave",

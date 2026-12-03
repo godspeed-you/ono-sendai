@@ -1,6 +1,6 @@
 # ADR-1188: In-place updates are one region drawn where the profile allows, and `fg` appends elsewhere
 
-- Status: accepted — amended by ADR-1313 (decision 1 holds for output a command repaints on standard output; the terminal has six writers, one per phase)
+- Status: accepted — amended by ADR-1313 (decision 1 holds for output a command repaints on standard output; the terminal has six writers, one per phase); amended by ADR-1337 (the region owns the height rule: a frame fits the screen less one row)
 - Date: 2026-12-01
 - Spec refs: v0.7 §2 (invariants 3, 4, 9, 17), §4.8, §5.6, §18.1, §18.4, §18.5, §43.2, §46.3, §47
   ("Live regression")

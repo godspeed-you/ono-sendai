@@ -31,6 +31,8 @@ pub(crate) struct Region {
     /// Whether the terminal is raw while the region is drawn, so a line feed alone does not
     /// return the carriage.
     raw: bool,
+    /// How many rows the terminal has, where it says: a frame is drawn in one row fewer.
+    height: Option<usize>,
 }
 
 impl Region {
@@ -40,6 +42,7 @@ impl Region {
             Some(Self {
                 painted: 0,
                 raw: false,
+                height: profile.height(),
             })
         } else {
             None
@@ -55,16 +58,44 @@ impl Region {
 
     /// Draws `lines` over the previous frame — up over it, erase to the end of the screen, the new
     /// lines — so the frame below can only shrink through this, never leave stale rows behind.
+    ///
+    /// A frame never takes more than the screen less one row, the row the cursor waits on: a
+    /// taller one would scroll, and every redraw would leave a copy of its head in the scrollback
+    /// (v0.7 §2 invariant 8, §9.5; FINAL-ARC S1, ADR-1337). Its first rows are kept, then a line
+    /// that counts what is left out, then its last line — a view's own footer.
     pub(crate) fn draw(&mut self, out: &mut impl Write, lines: &[String]) -> std::io::Result<()> {
         if self.painted > 0 {
             write!(out, "\x1b[{}A\x1b[0J", self.painted)?;
         }
         let end = if self.raw { "\r\n" } else { "\n" };
-        for line in lines {
-            write!(out, "{line}{end}")?;
-        }
+        let room = self
+            .height
+            .map_or(usize::MAX, |rows| rows.saturating_sub(1).max(1));
+        let shown = if lines.len() > room {
+            let head = room.saturating_sub(2);
+            let mut shown: Vec<&str> = lines[..head].iter().map(String::as_str).collect();
+            let more = format!(
+                "{} {} more rows",
+                ono_render::TRUNCATION_MARKER,
+                lines.len() - head - 1
+            );
+            if room >= 2 {
+                shown.push(&more);
+            }
+            for line in &shown {
+                write!(out, "{line}{end}")?;
+            }
+            let last = lines.last().map_or("", String::as_str);
+            write!(out, "{last}{end}")?;
+            shown.len() + 1
+        } else {
+            for line in lines {
+                write!(out, "{line}{end}")?;
+            }
+            lines.len()
+        };
         out.flush()?;
-        self.painted = lines.len();
+        self.painted = shown;
         Ok(())
     }
 }
@@ -97,6 +128,7 @@ pub async fn show(
     let mut region = Region {
         painted: 0,
         raw: false,
+        height: Some(height),
     };
     let mut dirty = false;
     let renderer = Renderer::new();
