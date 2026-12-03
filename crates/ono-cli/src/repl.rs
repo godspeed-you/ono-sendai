@@ -269,7 +269,15 @@ impl ShellCompleter {
             };
             let completions = ono_command::complete(registry, &context, values);
             incomplete = !completions.is_complete() || (remote && !is_head);
-            candidates.extend(completions);
+            // A value comes from a provider — a user's, a unit's, a process's name — and is
+            // inserted as the line must hold it (ADR-1329).
+            candidates.extend(completions.into_iter().map(|candidate| {
+                if candidate.kind() == CandidateKind::Value {
+                    insertable_candidate(candidate)
+                } else {
+                    candidate
+                }
+            }));
         }
 
         let undocumented = |kind: CandidateKind| move |text: String| Candidate::new(text, kind);
@@ -319,7 +327,8 @@ impl ShellCompleter {
             candidates.extend(
                 path_candidates(prefix)
                     .into_iter()
-                    .map(undocumented(CandidateKind::Path)),
+                    .map(undocumented(CandidateKind::Path))
+                    .map(insertable_candidate),
             );
         }
 
@@ -351,7 +360,7 @@ impl ShellCompleter {
         let kind = neighbourhood_kind(line, start);
         let mut merged: Vec<Candidate> = neighbourhood
             .into_iter()
-            .map(|offer| Candidate::new(offer.insert, kind).with_display(offer.line))
+            .map(|offer| Candidate::new(insertable(&offer.insert), kind).with_display(offer.line))
             .collect();
         for candidate in candidates {
             if !merged.iter().any(|kept| kept.text() == candidate.text()) {
@@ -452,6 +461,37 @@ fn spatial_offers(
         .filter(|offer| offer.insert.to_lowercase().starts_with(&prefix))
         .collect();
     (offers, neighbourhood.pending)
+}
+
+/// `candidate` with its text as the line must hold it — which is also what the listing shows, so
+/// it says what Tab inserts (ADR-1329).
+fn insertable_candidate(candidate: Candidate) -> Candidate {
+    let text = insertable(candidate.text());
+    candidate.with_text(text)
+}
+
+/// `text` as the line must hold it to mean `text` and nothing more: as it stands when it is a bare
+/// word — letters, digits and `_ - . / + % : @ ~`, not beginning with `-` or `@` — and otherwise as
+/// the language's double-quoted string, with `\`, `"` and `$` escaped and a control character
+/// written as its `\u{…}` escape. A file named `x; touch PWNED` completes to one argument, never
+/// to a second statement (FINAL-SEC S2, ADR-1329).
+fn insertable(text: &str) -> String {
+    let bare = |c: char| {
+        c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '+' | '%' | ':' | '@' | '~')
+    };
+    if !text.is_empty() && !text.starts_with(['-', '@']) && text.chars().all(bare) {
+        return text.to_owned();
+    }
+    let mut escaped = String::with_capacity(text.len() + 2);
+    for c in text.chars() {
+        if matches!(c, '\\' | '"' | '$') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    // The sanitiser writes a control or invisible character as `\u{…}`, which is the language's
+    // own escape for it, so the string means the name it was made from.
+    format!("\"{}\"", ono_render::sanitise(&escaped))
 }
 
 fn path_candidates(prefix: &str) -> Vec<String> {

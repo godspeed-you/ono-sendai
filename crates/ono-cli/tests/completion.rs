@@ -442,3 +442,52 @@ fn should_complete_a_function_defined_after_the_prompt_started() {
     shell.write_all(b"exit\n").expect("input");
     let _ = shell.wait();
 }
+
+#[test]
+fn should_insert_a_completed_name_that_holds_syntax_as_one_quoted_argument() {
+    // FINAL-SEC S2: an accepted path candidate was inserted as the file's raw name, so in a
+    // directory holding `zz; echo INJECTED` the line `get file zz<Tab><Enter>` ran a second
+    // statement. A completed name means that name and nothing more (ADR-1329).
+    let directory = scratch();
+    let names = [
+        ("s1", "s1; echo INJ-SEMI", "INJ-SEMI"),
+        ("p1", "p1 | echo INJ-PIPE", "INJ-PIPE"),
+        ("n1", "n1\necho INJ-NEWLINE", "INJ-NEWLINE"),
+        ("q1", "q1\"; echo INJ-QUOTE; \"", "INJ-QUOTE"),
+        ("d1", "d1$(echo INJ-DOLLAR)", "INJ-DOLLAR"),
+    ];
+    for (_, name, _) in names {
+        std::fs::write(directory.path().join(name), "x\n").expect("a hostile name");
+    }
+    let mut shell = interactive_shell_in(&directory);
+    let _ = read_until(&mut shell, "> ", Duration::from_secs(10));
+    for (stem, _, marker) in names {
+        shell
+            .write_all(format!("get file {stem}\t").as_bytes())
+            .expect("input");
+        let inserted = read_until(&mut shell, marker, Duration::from_secs(10));
+        assert!(
+            inserted.contains(marker),
+            "`{stem}<Tab>` completes the one name that starts so: {inserted:?}"
+        );
+        shell.write_all(b"\r").expect("input");
+        // The next prompt turns bracketed paste back on.
+        let seen = read_until(&mut shell, "\u{1b}[?2004h", Duration::from_secs(10));
+        let after_submit = seen
+            .rfind("\u{1b}[?2004l")
+            .map_or(&seen[..], |at| &seen[at..]);
+        let mut screen = ono_testkit::Screen::new(24, 100);
+        screen.feed(after_submit);
+        let rows = screen.history();
+        assert!(
+            rows.iter().all(|row| row.trim() != marker),
+            "the completed name of `{stem}` ran a statement of its own: {rows:#?}"
+        );
+        assert!(
+            !after_submit.contains("not_found") && !after_submit.contains("parse"),
+            "the completed name of `{stem}` names the file: {rows:#?}"
+        );
+    }
+    shell.write_all(b"exit\n").expect("input");
+    let _ = shell.wait();
+}
