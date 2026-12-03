@@ -27,7 +27,7 @@ fn should_write_no_cursor_sequence_from_a_redirected_watch() {
     // unbounded one is refused — neither with an escape sequence.
     for script in [
         "watch process --every 100ms | take 3",
-        "watch process --every 100ms | take 3 | select pid",
+        "watch process --every 100ms | take 3 | select kind at",
         "watch process --every 100ms",
     ] {
         let run = ono_testkit::Shell::new()
@@ -37,11 +37,38 @@ fn should_write_no_cursor_sequence_from_a_redirected_watch() {
             .timeout(Duration::from_secs(60))
             .run();
         let both = format!("{}{}", run.stdout(), run.stderr());
-        assert!(!both.is_empty(), "`{script}` said something into the pipe");
         assert!(
-            !both.contains('\u{1b}'),
-            "`{script}` wrote an escape sequence into a pipe: {both:?}"
+            !both.contains('\u{1b}') && !both.contains('\r'),
+            "`{script}` wrote an escape sequence or a carriage return into a pipe: {both:?}"
         );
+        if script.contains("take 3") {
+            // A bounded watch writes its values, each once, as lines: a header and three rows.
+            run.assert_success();
+            let rows: Vec<&str> = run
+                .stdout()
+                .lines()
+                .filter(|line| !line.is_empty())
+                .collect();
+            assert_eq!(
+                rows.len(),
+                4,
+                "`{script}` wrote a header and its three values: {:?}",
+                run.stdout()
+            );
+            assert!(
+                rows[0]
+                    .split_whitespace()
+                    .all(|word| word == word.to_uppercase()),
+                "`{script}`: a header, then the values, not repainted frames: {:?}",
+                run.stdout()
+            );
+        } else {
+            // An unbounded one is refused as it was before v0.7 (ADR-0954), and says why.
+            assert!(
+                !run.status().is_success() && run.stderr().contains("unbounded"),
+                "`{script}` is refused into a pipe: {both:?}"
+            );
+        }
     }
 }
 
