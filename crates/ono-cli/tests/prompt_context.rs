@@ -614,3 +614,92 @@ fn should_project_the_place_and_no_trail_however_deep_the_walk() {
     );
     terminal.leave();
 }
+
+/// A store under `home` whose recorder claims `completeness` for the existence of processes and of
+/// services — the two kinds the session's own recorder watches — from half an hour ago to half an
+/// hour ahead: the coverage a recorder writes (v0.5 §8.3), put there the way
+/// `tests/temporal_objects.rs` writes its fixtures. No source the shell ships claims `complete`,
+/// so this is the one way to stand where `[PAST]` is the honest marker (ADR-1355).
+#[cfg(feature = "temporal")]
+fn covered(home: &ono_testkit::Scratch, completeness: ono_temporal_core::TemporalCompleteness) {
+    use std::sync::Arc;
+    let around = |minutes: i64| {
+        jiff::Timestamp::now()
+            .checked_add(jiff::Span::new().minutes(minutes))
+            .expect("an instant minutes from now")
+    };
+    let ledger = ono_temporal_ledger::Ledger::persistent(&ono_temporal_ledger::StoreOptions::at(
+        &home.path().join("data/ono/temporal/ledger.sqlite3"),
+    ))
+    .expect("the store the shell will open");
+    let coverage: Vec<ono_temporal_core::TemporalCoverage> =
+        ["process.existence", "service.existence"]
+            .into_iter()
+            .map(|capability| ono_temporal_core::TemporalCoverage {
+                scope: ono_cli::spatial::local_scope(),
+                capability: Arc::from(capability),
+                from: around(-30),
+                until: around(30),
+                completeness,
+                sampling_interval: None,
+                source: ono_temporal_core::EvidenceSource::recorder(),
+                permission: ono_spatial_core::PermissionState::Available,
+            })
+            .collect();
+    ono_temporal_core::LedgerWrite::record_coverage(&ledger, &coverage)
+        .expect("the store accepts the coverage");
+}
+
+#[cfg(feature = "temporal")]
+#[test]
+fn should_show_past_only_where_the_coverage_is_complete() {
+    // v0.7 §11.3, v0.5 §8.6: the prompt writes the context's own marker. Over a window a recorder
+    // covered completely it is `[PAST]` — reached end to end from a ledger, not set in a unit
+    // test — and over the same window covered partially it is `[PAST?]`; neither is ever shown
+    // for the other, and back in the present there is none.
+    for (completeness, shown, never) in [
+        (
+            ono_temporal_core::TemporalCompleteness::Complete,
+            "[PAST]",
+            "[PAST?]",
+        ),
+        (
+            ono_temporal_core::TemporalCompleteness::Partial,
+            "[PAST?]",
+            "[PAST]",
+        ),
+    ] {
+        let home = scratch();
+        covered(&home, completeness);
+        let mut terminal = Terminal::start(
+            home.path(),
+            30,
+            100,
+            &[],
+            &[
+                ("ONO_TEMPORAL_RECORDING_ENABLED", "true"),
+                ("NO_COLOR", "1"),
+            ],
+        );
+        assert!(terminal.wait_text("local://", PATIENCE));
+        run(&mut terminal, "at -5m", "[PAST");
+        let row = prompt_row(&terminal);
+        assert!(
+            row.contains(shown) && !row.contains(never),
+            "{completeness:?} coverage is {shown} on the prompt, never {never}; saw {row:?}"
+        );
+        run(&mut terminal, "echo still-here", shown);
+        assert!(
+            prompt_row(&terminal).contains(shown),
+            "the marker stays while the context is active; saw {:?}",
+            prompt_row(&terminal)
+        );
+        run(&mut terminal, "now", "local://");
+        assert!(
+            !prompt_row(&terminal).contains("[PAST"),
+            "back in the present the marker is gone; saw {:?}",
+            prompt_row(&terminal)
+        );
+        terminal.leave();
+    }
+}

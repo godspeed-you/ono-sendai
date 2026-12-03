@@ -136,14 +136,35 @@ pub fn resolve(
     })?;
     // §10.7: the session's own bounded ledger is an evidence source for the stretch the session
     // has been alive, and §8.3 is the honest word for what it covers — it observes every action
-    // taken through the shell and only what a provider happened to report besides. Declaring it
-    // `partial` is what puts `[PAST?]` on the prompt rather than `[PAST]` (§8.6).
+    // taken through the shell and only what a provider happened to report besides. Where nothing
+    // else covers the window, declaring it `partial` is what puts `[PAST?]` on the prompt rather
+    // than `[PAST]` (§8.6).
+    //
+    // It joins the capabilities the record already speaks about rather than bringing one of its
+    // own, as the spatial layer's evidence does (ADR-0777): under a capability of its own, its
+    // `partial` would hold the headline below `complete` whatever a recorder covered, and `[PAST]`
+    // could never be shown (ADR-1355).
     if state.started_at() <= now {
-        intervals.push(super::session::session_coverage(
-            &scope,
-            state.started_at(),
-            now,
-        ));
+        let mut capabilities: Vec<Arc<str>> = intervals
+            .iter()
+            .map(|interval| Arc::clone(&interval.capability))
+            .collect();
+        capabilities.sort_unstable();
+        capabilities.dedup();
+        if capabilities.is_empty() {
+            intervals.push(super::session::session_coverage(
+                &scope,
+                state.started_at(),
+                now,
+            ));
+        } else {
+            for capability in capabilities {
+                let mut interval =
+                    super::session::session_coverage(&scope, state.started_at(), now);
+                interval.capability = capability;
+                intervals.push(interval);
+            }
+        }
     }
     let coverage = CoverageSummary::compose(&intervals, window);
 
