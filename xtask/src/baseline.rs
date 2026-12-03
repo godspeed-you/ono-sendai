@@ -132,6 +132,7 @@ pub fn capture(root: &Path) -> Result<String, String> {
                     "commit": record.commit,
                 }))
                 .collect::<Vec<_>>(),
+            "relative": relative_section(root),
         },
         "release_inputs": {
             "source": "cargo xtask build-manifest",
@@ -148,6 +149,37 @@ pub fn capture(root: &Path) -> Result<String, String> {
     }))
     .map_err(|error| format!("cannot serialise the snapshot: {error}"))?
         + "\n")
+}
+
+/// The recorded relative baseline of v0.7 (ADR-1386), named row by row as the regression baseline
+/// is: what it holds, never its figures. `null` before the file exists.
+fn relative_section(root: &Path) -> Json {
+    let Ok(text) = std::fs::read_to_string(root.join(crate::perf::relative::RELATIVE_BASELINE))
+    else {
+        return Json::Null;
+    };
+    let Ok(recorded) = crate::perf::relative::RelativeBaseline::parse(&text) else {
+        return Json::Null;
+    };
+    json!({
+        "source": crate::perf::relative::RELATIVE_BASELINE,
+        "written_by": "cargo xtask perf --against <reference ono> --write-relative",
+        "checked_by": "xtask/src/perf/relative.rs::check",
+        "environment": recorded.environment.id,
+        "reference": recorded.reference_version,
+        "note": "v0.7's baseline (ADR-1386): every row measured on the host the file states, \
+                 beside v0.6.6 where v0.6.6 has the row. Named here, not copied.",
+        "measurements": recorded
+            .rows
+            .iter()
+            .map(|row| json!({
+                "benchmark": row.candidate.benchmark,
+                "profile": row.candidate.profile,
+                "temperature": row.candidate.temperature.as_str(),
+                "commit": row.candidate.commit,
+            }))
+            .collect::<Vec<_>>(),
+    })
 }
 
 /// The repository counts of §50, as a document.
@@ -277,6 +309,33 @@ fn check_every_measurement_is_frozen(root: &Path, held: &[(String, Json)]) -> Ve
     let records: Vec<&Json> = raw["measurements"]
         .as_array()
         .map_or_else(Vec::new, |rows| rows.iter().collect());
+    let relative: Json =
+        std::fs::read_to_string(root.join(crate::perf::relative::RELATIVE_BASELINE))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Json::Null);
+    let relative_records: Vec<&Json> = relative["rows"].as_array().map_or_else(Vec::new, |rows| {
+        rows.iter().map(|row| &row["candidate"]).collect()
+    });
+    let relative_named: Vec<&Json> = held
+        .iter()
+        .filter_map(|(_, snapshot)| snapshot["performance"]["relative"]["measurements"].as_array())
+        .flatten()
+        .collect();
+    for record in &relative_records {
+        if !relative_named.iter().any(|row| same(record, row)) {
+            problems.push(Problem::new(
+                &newest,
+                format!(
+                    "says nothing about `{} at profile {} ({})`, which `{}` recorded (ADR-1386)",
+                    record["benchmark"].as_str().unwrap_or("?"),
+                    record["profile"].as_str().unwrap_or("?"),
+                    record["temperature"].as_str().unwrap_or("?"),
+                    crate::perf::relative::RELATIVE_BASELINE
+                ),
+            ));
+        }
+    }
     for record in &records {
         if !named.iter().any(|row| same(record, row)) {
             problems.push(Problem::new(
@@ -487,6 +546,30 @@ fn check_performance(root: &Path, path: &str, snapshot: &Json) -> Vec<Problem> {
                     ),
                 ));
             }
+        }
+    }
+
+    let relative: Json =
+        std::fs::read_to_string(root.join(crate::perf::relative::RELATIVE_BASELINE))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Json::Null);
+    for row in snapshot["performance"]["relative"]["measurements"]
+        .as_array()
+        .map_or_else(Vec::new, |rows| rows.iter().collect::<Vec<_>>())
+    {
+        let held = relative["rows"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|record| same(&record["candidate"], row)));
+        if !held {
+            problems.push(Problem::new(
+                path,
+                format!(
+                    "names `{}`, and `{}` holds no such row",
+                    label(row),
+                    crate::perf::relative::RELATIVE_BASELINE
+                ),
+            ));
         }
     }
 

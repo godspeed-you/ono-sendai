@@ -2944,6 +2944,8 @@ pub fn check_hardening_contracts(root: &Path) -> Vec<Problem> {
     problems.extend(check_remote_limits(root));
     problems.extend(check_authorization_fixtures(root));
     problems.extend(crate::perf::check_registries(root));
+    // v0.7's recorded relative baseline holds against the tolerance it states (ADR-1386).
+    problems.extend(crate::perf::relative::check(root));
     problems
 }
 

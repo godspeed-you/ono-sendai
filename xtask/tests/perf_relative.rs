@@ -1,0 +1,284 @@
+//! v0.7's performance gate: the candidate against the previous release, measured interleaved on
+//! one host and held to a stated tolerance (v0.7 §30.2, §30.5, §46.7; v0.4.1 §32.4; ADR-1386).
+//!
+//! The absolute baseline of `docs/contracts/hardening/performance_baseline.json` was measured on
+//! an eight-core reference machine this run does not have, and the harness rightly refuses to
+//! read a figure from another machine, or from a loaded one, as a verdict. What one host *can*
+//! decide is whether v0.7 is slower than v0.6.6 on that host, if the two are sampled alternately
+//! so that whatever else the host is doing falls on both. That is what these tests hold: a
+//! comparison that fails when the candidate is pushed past the tolerance, a sampler that
+//! interleaves real binaries, and the recorded v0.7 baseline itself.
+
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test states its preconditions directly (AGENTS.md section 16)"
+)]
+
+use xtask::perf::relative::{
+    self, HostEnvironment, KEYSTROKE_TOLERANCE, RelativeBaseline, RelativeTolerance, TOLERANCE,
+};
+use xtask::perf::{Baseline, Benchmark, Comparison, KeystrokeLatency, Measurement, Runner};
+
+/// One complete §32.3 record of `benchmark`, `first_ms` to its first value and `complete_ms` to
+/// its completion, measured on `environment` by a release build.
+fn record(benchmark: &str, environment: &str, first_ms: f64, complete_ms: f64) -> Measurement {
+    let text = format!(
+        r#"{{
+          "version": 1,
+          "environment": "{environment}",
+          "measurements": [{{
+            "benchmark": "{benchmark}",
+            "profile": "S",
+            "commit": "0000000000000000000000000000000000000000",
+            "environment": "{environment}",
+            "temperature": "cold",
+            "iterations": 21,
+            "build": "release",
+            "time_to_first_ms": {first_ms},
+            "time_to_complete_ms": {complete_ms},
+            "p95_ms": {first_ms},
+            "peak_rss_bytes": 16000000,
+            "values": 1,
+            "values_per_second": 100.0,
+            "estimated_bytes": 6,
+            "cancel_ms": null
+          }}]
+        }}"#
+    );
+    Baseline::parse(&text)
+        .expect("the record parses")
+        .measurements
+        .remove(0)
+}
+
+#[test]
+fn should_hold_a_candidate_inside_the_tolerance_and_fail_one_pushed_above_it() {
+    // ADR-1386: a row regresses when the candidate's median exceeds the reference's by more
+    // than the stated percentage plus the stated slack. The slack is what keeps a few hundred
+    // microseconds of scheduler noise on a 6 ms start from reading as a 5 % regression; the
+    // percentage is what makes a 400 ms enumeration's tolerance proportional.
+    let reference = record("shell.cold_start", "host", 10.0, 12.0);
+    let allowed = TOLERANCE.allowed(10.0);
+    assert!(
+        allowed > 10.0,
+        "the tolerance allows something above the reference: {allowed}"
+    );
+
+    let within = record("shell.cold_start", "host", allowed - 0.01, 12.0);
+    assert_eq!(
+        relative::compare_pair(&reference, &within, TOLERANCE),
+        Comparison::Held,
+        "a candidate inside the tolerance holds"
+    );
+
+    // The same candidate with a delay injected past the tolerance — on the first value, and
+    // separately on the completion — is a regression, and the regression names the metric.
+    for (first, complete, metric) in [
+        (allowed + 0.5, 12.0, "time_to_first_ms"),
+        (10.0, TOLERANCE.allowed(12.0) + 0.5, "time_to_complete_ms"),
+    ] {
+        let slower = record("shell.cold_start", "host", first, complete);
+        let verdict = relative::compare_pair(&reference, &slower, TOLERANCE);
+        let Comparison::Regressed(regressions) = &verdict else {
+            panic!("a candidate pushed above the tolerance must regress: {verdict:?}");
+        };
+        assert!(
+            regressions
+                .iter()
+                .any(|regression| regression.metric == metric),
+            "the regression names `{metric}`: {regressions:?}"
+        );
+    }
+
+    // A figure from another host, or another build, is no verdict about this one.
+    let elsewhere = record("shell.cold_start", "other-host", 10.0, 12.0);
+    assert!(
+        matches!(
+            relative::compare_pair(&reference, &elsewhere, TOLERANCE),
+            Comparison::ForeignEnvironment { .. }
+        ),
+        "the two sides of a relative row are measured on one host"
+    );
+}
+
+#[test]
+fn should_state_both_tolerances_as_a_percentage_with_a_slack() {
+    // The tolerances are the ADR's, stated once in code and read by the recorded file.
+    for tolerance in [TOLERANCE, KEYSTROKE_TOLERANCE] {
+        let RelativeTolerance { percent, slack_ms } = tolerance;
+        assert!(
+            percent > 0.0 && percent <= 25.0 && slack_ms > 0.0 && slack_ms <= 5.0,
+            "a tolerance a regression can still fail: {tolerance:?}"
+        );
+        assert!(
+            (tolerance.allowed(100.0) - (100.0 * (1.0 + percent / 100.0) + slack_ms)).abs() < 1e-9,
+            "allowed = reference × (1 + percent) + slack"
+        );
+    }
+}
+
+/// A copy of `ono` that waits `delay` seconds before it starts: the candidate with a delay
+/// injected, as a regression would inject one.
+fn delayed(scratch: &ono_testkit::Scratch, delay: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let path = scratch.path().join(format!("ono-delayed-{delay}"));
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nsleep {delay}\nexec '{}' \"$@\"\n",
+            ono_testkit::ono_binary().display()
+        ),
+    )
+    .expect("the wrapper is written");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+        .expect("the wrapper is executable");
+    path
+}
+
+#[test]
+fn should_report_a_candidate_slowed_by_an_injected_delay_as_a_regression_when_interleaved() {
+    // The sampler, not only the arithmetic: two real binaries, sampled alternately, and a
+    // candidate that starts 300 ms late reads as the regression it is. The same binary on both
+    // sides holds — at a tolerance wide enough for a debug build on a loaded gate host, which is
+    // the half of this test that proves nothing is invented; the injected delay is far outside it.
+    let scratch = ono_testkit::scratch();
+    let home = scratch.path().join("home");
+    let runner = |binary: std::path::PathBuf| {
+        Runner::new(binary, "host", "0".repeat(40))
+            .iterations(3)
+            .build("debug")
+            .home(&home)
+    };
+    let reference = runner(ono_testkit::ono_binary());
+    let candidate = runner(delayed(&scratch, "0.3"));
+
+    let (before, after) = candidate.run_pair(&reference, &Benchmark::probe());
+    assert_eq!(
+        (before.iterations, after.iterations),
+        (3, 3),
+        "both sides ran every iteration"
+    );
+    let verdict = relative::compare_pair(&before, &after, TOLERANCE);
+    assert!(
+        matches!(verdict, Comparison::Regressed(_)),
+        "a candidate 300 ms late was not reported as a regression: {verdict:?}"
+    );
+
+    let same = runner(ono_testkit::ono_binary());
+    let (before, after) = same.run_pair(&reference, &Benchmark::probe());
+    let generous = RelativeTolerance {
+        percent: 100.0,
+        slack_ms: 150.0,
+    };
+    assert_eq!(
+        relative::compare_pair(&before, &after, generous),
+        Comparison::Held,
+        "the same binary on both sides holds"
+    );
+}
+
+#[test]
+fn should_measure_rich_start_echo_and_enter_at_a_terminal_for_both_binaries() {
+    // §30.5's startup at a capable terminal — the capability record built from a real terminal
+    // and the rich profile — and §30.2's keystroke as a person sees it: a key typed at a
+    // pseudo-terminal until the line shows it, and Enter until the next prompt. Both binaries are
+    // driven the same way, so the figures compare.
+    let scratch = ono_testkit::scratch();
+    let home = scratch.path().join("home");
+    let runner = |binary: std::path::PathBuf| {
+        Runner::new(binary, "host", "0".repeat(40))
+            .iterations(2)
+            .build("debug")
+            .home(&home)
+    };
+    let reference = runner(ono_testkit::ono_binary());
+    let candidate = runner(ono_testkit::ono_binary());
+
+    let rows = candidate.run_terminal_pair(&reference);
+    let ids: Vec<&str> = rows
+        .iter()
+        .map(|(_, after)| after.benchmark.as_str())
+        .collect();
+    for declared in relative::TERMINAL_BENCHMARKS {
+        assert!(
+            ids.contains(declared),
+            "the terminal row `{declared}` was measured: {ids:?}"
+        );
+    }
+    for (before, after) in &rows {
+        for side in [before, after] {
+            assert!(
+                side.metric("time_to_first_ms").is_some_and(|ms| ms > 0.0) && side.values > 0.0,
+                "`{}` measured something at a terminal: {side:?}",
+                side.benchmark
+            );
+        }
+    }
+    let echo = rows
+        .iter()
+        .find(|(_, after)| after.benchmark == "editor.echo")
+        .expect("the echo row");
+    assert!(
+        echo.1.values >= 10.0,
+        "every typed key is an echo sample: {}",
+        echo.1.values
+    );
+}
+
+/// A keystroke measurement whose every sample is `ms`.
+fn keystrokes(ms: f64) -> KeystrokeLatency {
+    KeystrokeLatency {
+        edits: vec![ms; 200],
+        guidance: vec![ms * 4.0; 40],
+        typed: Vec::new(),
+        value_asks: 1,
+    }
+}
+
+#[test]
+fn should_hold_keystroke_figures_to_the_recorded_baseline_and_fail_an_injected_delay() {
+    // §4.13.15: "a figure that regresses against the one recorded … fails". The keystroke rows
+    // are measured in this process, so there is no v0.6.6 to sample beside them; they are held
+    // to the figure recorded on the same host.
+    let host = HostEnvironment::detect();
+    let recorded = relative::keystroke_measurements(&keystrokes(0.05), &host, "0".repeat(40));
+    let baseline = RelativeBaseline::of(host.clone(), recorded);
+
+    let again = relative::keystroke_measurements(&keystrokes(0.05), &host, "0".repeat(40));
+    for measured in &again {
+        assert_eq!(
+            baseline.compare_keystrokes(measured, &host),
+            Comparison::Held,
+            "the recorded figure itself holds: {}",
+            measured.benchmark
+        );
+    }
+
+    // Every keystroke made 3 ms slower — a delay a person at a terminal would feel in a burst.
+    let slower = relative::keystroke_measurements(&keystrokes(3.05), &host, "0".repeat(40));
+    for measured in &slower {
+        assert!(
+            matches!(
+                baseline.compare_keystrokes(measured, &host),
+                Comparison::Regressed(_)
+            ),
+            "`{}` 3 ms slower per key is a regression",
+            measured.benchmark
+        );
+    }
+
+    // On another machine the recorded figure says nothing.
+    let mut other = host.clone();
+    other.id = format!("{}-elsewhere", other.id);
+    let elsewhere = relative::keystroke_measurements(&keystrokes(3.05), &other, "0".repeat(40));
+    assert!(
+        matches!(
+            baseline.compare_keystrokes(&elsewhere[0], &other),
+            Comparison::ForeignEnvironment { .. }
+        ),
+        "a keystroke figure from another host is not adjudicated against this one"
+    );
+}

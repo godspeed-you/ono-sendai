@@ -24,6 +24,8 @@ ono-cli.workspace = true
 ono-core.workspace = true
 # The line editor the shell installs, driven by `perf`'s keystroke benchmark (v0.7 §30.2).
 ono-editor.workspace = true
+# The pseudo-terminal the relative gate starts both binaries at (v0.7 §30.2, §30.5; ADR-1386).
+ono-process.workspace = true
 ono-change-core.workspace = true
 ono-change-impact.workspace = true
 ono-change-protection.workspace = true

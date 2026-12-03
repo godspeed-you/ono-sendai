@@ -152,7 +152,9 @@ fn usage() {
 [--profile S|M|L] [--iterations N] [--compare <path>] [--write-baseline] \
 [--skip-temporal] [--skip-completion] [--keystrokes]; --compare exits 0 when every row held, 3 \
 when one regressed, 4 when none regressed and one could not be adjudicated (ADR-0909); \
---keystrokes reports only v0.7 section 30.2's edit and guidance latency"
+--keystrokes reports only v0.7 section 30.2's edit and guidance latency; --against <ono> \
+[--candidate <ono>] [--write-relative] samples the previous release and this build alternately \
+on this host and holds this build to the relative tolerance of ADR-1386"
     );
     eprintln!(
         "  terminology    the documentation terminology contract of section 19.1 over this \
@@ -423,6 +425,9 @@ fn perf(args: &[String]) -> ExitCode {
     /// How many times the keystroke benchmark types its lines: enough keystrokes for a stable
     /// 95th percentile (several thousand), few enough to take seconds.
     const KEYSTROKE_ROUNDS: usize = 5;
+    /// The relative gate's iterations per side unless `--iterations` says otherwise: above
+    /// §37.4's twenty, and odd, so the median is a sample (ADR-1386).
+    const RELATIVE_ITERATIONS: u32 = 31;
 
     let mut profile: Option<String> = None;
     let mut iterations = perf::MIN_ITERATIONS;
@@ -434,6 +439,9 @@ fn perf(args: &[String]) -> ExitCode {
     let mut skip_temporal = false;
     let mut skip_completion = false;
     let mut keystrokes_only = false;
+    let mut against: Option<PathBuf> = None;
+    let mut candidate: Option<PathBuf> = None;
+    let mut write_relative = false;
 
     let mut rest = args.iter();
     while let Some(argument) = rest.next() {
@@ -475,6 +483,17 @@ fn perf(args: &[String]) -> ExitCode {
             // v0.7 §30.2's keystroke path alone: measured in this process, against no binary and
             // no reference environment, so a developer can read it at any time.
             "--keystrokes" => keystrokes_only = true,
+            // v0.7's gate (ADR-1386): the previous release's binary, sampled alternately with
+            // this build's on this host.
+            "--against" => match rest.next() {
+                Some(path) => against = Some(PathBuf::from(path)),
+                None => return usage_error("perf: --against needs the reference `ono`"),
+            },
+            "--candidate" => match rest.next() {
+                Some(path) => candidate = Some(PathBuf::from(path)),
+                None => return usage_error("perf: --candidate needs a path"),
+            },
+            "--write-relative" => write_relative = true,
             other => return usage_error(&format!("perf: unknown argument `{other}`")),
         }
     }
@@ -493,6 +512,24 @@ fn perf(args: &[String]) -> ExitCode {
         println!("perf: v0.7 section 30.2's keystroke path, this process's build");
         println!("{}", perf::measure_keystrokes(KEYSTROKE_ROUNDS).report());
         return ExitCode::SUCCESS;
+    }
+
+    if let Some(reference) = against {
+        let iterations = if iterations == perf::MIN_ITERATIONS {
+            RELATIVE_ITERATIONS
+        } else {
+            iterations
+        };
+        return relative_perf(
+            &reference,
+            candidate,
+            iterations,
+            write_relative,
+            KEYSTROKE_ROUNDS,
+        );
+    }
+    if candidate.is_some() || write_relative {
+        return usage_error("perf: --candidate and --write-relative go with --against");
     }
 
     let root = repo_root();
@@ -729,6 +766,218 @@ fn perf(args: &[String]) -> ExitCode {
         }
         None => ExitCode::SUCCESS,
     }
+}
+
+/// v0.7's gate (ADR-1386): the previous release and this build, sampled alternately on this
+/// host, every row held to the relative tolerance; the keystroke rows held to the figure recorded
+/// on this host. `--write-relative` records the run as the v0.7 baseline.
+fn relative_perf(
+    reference: &Path,
+    candidate: Option<PathBuf>,
+    iterations: u32,
+    write: bool,
+    keystroke_rounds: usize,
+) -> ExitCode {
+    use perf::relative::{self, HostEnvironment, RelativeBaseline, RelativeRow};
+
+    let root = repo_root();
+    let (candidate, build) = match candidate {
+        Some(path) => (path, "release".to_owned()),
+        None => match built_binary(&root) {
+            Some(found) => found,
+            None => {
+                eprintln!("perf: no `ono` binary is built; run `cargo build --release` first");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    if write && (build != "release" || perf::SAMPLER_BUILD != "release") {
+        eprintln!(
+            "perf: --write-relative records release figures, from a release `ono` and a release \
+             xtask (the keystroke rows are sampled in this process). Run `cargo build --release \
+             -p ono-cli` and `cargo run --release -p xtask -- perf --against …`"
+        );
+        return ExitCode::FAILURE;
+    }
+    let version = |binary: &Path| {
+        Command::new(binary)
+            .arg("--version")
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .map(|text| text.trim().to_owned())
+            .unwrap_or_default()
+    };
+    let git = |arguments: &[&str]| {
+        Command::new("git")
+            .args(arguments)
+            .current_dir(&root)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .map(|text| text.trim().to_owned())
+            .unwrap_or_default()
+    };
+    let reference_version = version(reference);
+    let reference_commit = reference_version
+        .split_whitespace()
+        .last()
+        .map(|number| git(&["rev-parse", &format!("v{number}^{{commit}}")]))
+        .unwrap_or_default();
+    let commit = git(&["rev-parse", "HEAD"]);
+    let host = HostEnvironment::detect();
+    let scratch = root.join("target").join("perf-relative");
+    let _ = std::fs::remove_dir_all(&scratch);
+    let runner = |binary: PathBuf, label: &str, side: &str| {
+        perf::Runner::new(binary, host.id.clone(), label.to_owned())
+            .iterations(iterations)
+            .build("release")
+            .home(scratch.join(side))
+    };
+    let before = runner(
+        reference.to_path_buf(),
+        if reference_commit.is_empty() {
+            "unknown"
+        } else {
+            &reference_commit
+        },
+        "reference",
+    );
+    let after = runner(candidate.clone(), &commit, "candidate");
+    let load = perf::read_load_average();
+    println!(
+        "perf: relative gate on `{}` ({} CPUs), {iterations} iterations a side, load average {} \
+         (ADR-1386)\n  reference {} = {}\n  candidate {} = {}",
+        host.id,
+        host.field("cpu_cores").unwrap_or("?"),
+        load.map_or_else(|| "unknown".to_owned(), |load| load.to_string()),
+        reference.display(),
+        reference_version,
+        candidate.display(),
+        version(&candidate),
+    );
+
+    let mut pairs: Vec<(perf::Measurement, perf::Measurement)> = Vec::new();
+    {
+        // Profile S, held for the whole run: both binaries see the same host.
+        let at = ono_testkit::declared_profiles()
+            .into_iter()
+            .find(|declaration| declaration.id == "S")
+            .map(|declaration| declaration.profile());
+        let _processes = at.map(ono_testkit::ProcessPopulation::of);
+        let _sockets = at.map(ono_testkit::SocketPopulation::of);
+        for benchmark in relative::binary_benchmarks() {
+            pairs.push(after.run_pair(&before, benchmark));
+        }
+        pairs.extend(after.run_terminal_pair(&before));
+    }
+
+    let mut outcome = perf::Outcome::default();
+    println!(
+        "  {:<24} {:<9} {:>19} {:>19} {:>7} {:>8}  verdict",
+        "row", "", "reference med/p95", "candidate med/p95", "first", "complete"
+    );
+    for (reference_row, candidate_row) in &pairs {
+        let comparison = relative::compare_pair(reference_row, candidate_row, relative::TOLERANCE);
+        let metric = |row: &perf::Measurement, name: &str| row.metric(name).unwrap_or_default();
+        let ratio = |name: &str| {
+            let before = metric(reference_row, name);
+            if before > 0.0 {
+                metric(candidate_row, name) / before
+            } else {
+                0.0
+            }
+        };
+        println!(
+            "  {:<24} {:<9} {:>9.3} / {:>7.3} {:>9.3} / {:>7.3} {:>7.3} {:>8.3}  {}",
+            candidate_row.benchmark,
+            candidate_row.temperature.as_str(),
+            metric(reference_row, "time_to_first_ms"),
+            reference_row.p95_ms,
+            metric(candidate_row, "time_to_first_ms"),
+            candidate_row.p95_ms,
+            ratio("time_to_first_ms"),
+            ratio("time_to_complete_ms"),
+            match &comparison {
+                perf::Comparison::Held => "held".to_owned(),
+                other => format!("{other:?}"),
+            }
+        );
+        outcome.count(&comparison);
+    }
+
+    let latency = perf::measure_keystrokes(keystroke_rounds);
+    println!("{}", latency.report());
+    let keystrokes = relative::keystroke_measurements(&latency, &host, commit.clone());
+    if !write {
+        let recorded = std::fs::read_to_string(root.join(relative::RELATIVE_BASELINE))
+            .map_err(|error| error.to_string())
+            .and_then(|text| {
+                RelativeBaseline::parse(&text).map_err(|problems| {
+                    problems
+                        .into_iter()
+                        .map(|problem| problem.detail)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+            });
+        match recorded {
+            Ok(recorded) => {
+                for measured in &keystrokes {
+                    let comparison = recorded.compare_keystrokes(measured, &host);
+                    println!(
+                        "  {:<26} against the recorded v0.7 figure: {}",
+                        measured.benchmark,
+                        match &comparison {
+                            perf::Comparison::Held => "held".to_owned(),
+                            other => format!("{other:?}"),
+                        }
+                    );
+                    outcome.count(&comparison);
+                }
+            }
+            Err(error) => {
+                println!("  keystroke rows: no recorded v0.7 figure to hold them to ({error})");
+                outcome.count_unmeasured();
+                outcome.count_unmeasured();
+            }
+        }
+    }
+
+    let mut rows: Vec<RelativeRow> = pairs
+        .into_iter()
+        .map(|(reference_row, candidate_row)| RelativeRow {
+            candidate: candidate_row,
+            reference: Some(reference_row),
+        })
+        .collect();
+    rows.extend(keystrokes.into_iter().map(|candidate_row| RelativeRow {
+        candidate: candidate_row,
+        reference: None,
+    }));
+    let baseline = RelativeBaseline {
+        environment: host,
+        reference_version,
+        load_average: load,
+        rows,
+    };
+    // Every run leaves its records where they can be read, written or not (§37.1: reproducible).
+    let last = scratch.join("last-run.json");
+    if relative::write(&last, &baseline, &reference_commit).is_ok() {
+        println!("perf: this run's records are in {}", last.display());
+    }
+    if write {
+        let path = root.join(relative::RELATIVE_BASELINE);
+        if let Err(error) = relative::write(&path, &baseline, &reference_commit) {
+            eprintln!("perf: {error}");
+            return ExitCode::FAILURE;
+        }
+        println!("perf: wrote {}", path.display());
+    }
+
+    println!("{}", outcome.summary());
+    ExitCode::from(outcome.exit_status())
 }
 
 /// Builds v0.5 §49's fixture ledger and measures every row of [`perf::TEMPORAL_BENCHMARKS`]

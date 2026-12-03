@@ -25,6 +25,7 @@
 //! name are `docs/contracts/hardening/performance_profiles.yaml` (ADR-0488). Decisions: ADR-0489.
 
 pub mod fixture;
+pub mod relative;
 pub mod sample;
 
 use serde_json::Value as Json;
@@ -1300,6 +1301,7 @@ pub struct Runner {
     iterations: u32,
     build: String,
     load: fn() -> Option<f64>,
+    home: Option<std::path::PathBuf>,
 }
 
 impl Runner {
@@ -1317,7 +1319,32 @@ impl Runner {
             iterations: MIN_ITERATIONS,
             build: "release".to_owned(),
             load: read_load_average,
+            home: None,
         }
+    }
+
+    /// Runs the binary with `home` as its home and its XDG directories beneath it, so what it
+    /// reads is the same empty configuration for every binary measured, and none of the
+    /// developer's (ADR-0989 measured inside a scratch `XDG_*` environment for that reason).
+    #[must_use]
+    pub fn home(mut self, home: impl Into<std::path::PathBuf>) -> Self {
+        self.home = Some(home.into());
+        self
+    }
+
+    /// The environment a measured process gets: the caller's, or a scratch home's.
+    fn environment_for(&self, command: &mut std::process::Command) {
+        let Some(home) = &self.home else { return };
+        let _ = std::fs::create_dir_all(home);
+        command
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home.join("xdg-config"))
+            .env("XDG_STATE_HOME", home.join("state"))
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .env_remove("ONO_CONFIG")
+            .env_remove("ONO_CONFIG_DIR")
+            .current_dir(home);
     }
 
     /// How many iterations each benchmark runs (§37.4).
@@ -1390,7 +1417,18 @@ impl Runner {
         let samples: Vec<Sample> = (0..self.iterations)
             .map(|_| self.sample(&script, measured))
             .collect();
+        let cancel = self.cancellation(&script);
+        self.assemble(benchmark, &samples, (load_average, cores), cancel)
+    }
 
+    /// The §32.3 record of `samples` of `benchmark`, taken under `conditions`.
+    fn assemble(
+        &self,
+        benchmark: &Benchmark,
+        samples: &[Sample],
+        (load_average, cores): (Option<f64>, Option<u32>),
+        cancel: Option<f64>,
+    ) -> Measurement {
         let firsts: Vec<f64> = samples.iter().map(|sample| sample.to_first_ms).collect();
         let completes: Vec<f64> = samples.iter().map(|sample| sample.to_complete_ms).collect();
         let values = median(
@@ -1412,7 +1450,7 @@ impl Runner {
             commit: self.commit.clone(),
             environment: self.environment.clone(),
             temperature: benchmark.temperature,
-            iterations: self.iterations,
+            iterations: u32::try_from(samples.len()).unwrap_or(u32::MAX),
             build: self.build.clone(),
             values: round3(values),
             p95_ms: round3(percentile(&firsts, 95.0)),
@@ -1439,7 +1477,7 @@ impl Runner {
                             .collect::<Vec<_>>(),
                     ))),
                 ),
-                ("cancel_ms", self.cancellation(&script).map(round3)),
+                ("cancel_ms", cancel.map(round3)),
             ],
         }
     }
@@ -1454,13 +1492,16 @@ impl Runner {
         use std::io::Read;
         use std::time::Instant;
 
-        let started = Instant::now();
-        let mut child = std::process::Command::new(&self.binary)
+        let mut command = std::process::Command::new(&self.binary);
+        command
             .args(["-c", script])
             .env("NO_COLOR", "1")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        self.environment_for(&mut command);
+        let started = Instant::now();
+        let mut child = command
             .spawn()
             .expect("the ono binary must be built before a benchmark runs it");
         let pid = child.id();
@@ -1550,14 +1591,15 @@ impl Runner {
     fn cancellation_sample(&self, script: &str) -> Option<f64> {
         use std::time::Instant;
 
-        let mut child = std::process::Command::new(&self.binary)
+        let mut command = std::process::Command::new(&self.binary);
+        command
             .args(["-c", script])
             .env("NO_COLOR", "1")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?;
+            .stderr(std::process::Stdio::null());
+        self.environment_for(&mut command);
+        let mut child = command.spawn().ok()?;
         std::thread::sleep(std::time::Duration::from_millis(20));
         if matches!(child.try_wait(), Ok(Some(_))) {
             let _ = child.wait();
