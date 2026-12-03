@@ -21,6 +21,8 @@ use xtask::perf::relative::{
 };
 use xtask::perf::{Baseline, Benchmark, Comparison, KeystrokeLatency, Measurement, Runner};
 
+mod support;
+
 /// One complete §32.3 record of `benchmark`, `first_ms` to its first value and `complete_ms` to
 /// its completion, measured on `environment` by a release build.
 fn record(benchmark: &str, environment: &str, first_ms: f64, complete_ms: f64) -> Measurement {
@@ -280,5 +282,165 @@ fn should_hold_keystroke_figures_to_the_recorded_baseline_and_fail_an_injected_d
             Comparison::ForeignEnvironment { .. }
         ),
         "a keystroke figure from another host is not adjudicated against this one"
+    );
+}
+
+#[test]
+fn should_record_the_v07_baseline_against_v066_on_a_stated_host() {
+    // §4.13.15 "The v0.7 baseline is recorded": the file exists, states the host it was
+    // measured on in §37.2's terms, holds every declared row with at least §37.4's iterations,
+    // names v0.6.6 as the reference of every row measured on both binaries — and every such row
+    // holds under the tolerance. A v0.7 slower than v0.6.6 on this evidence fails here.
+    let root = support::repo();
+    let text = std::fs::read_to_string(root.join(relative::RELATIVE_BASELINE))
+        .expect("the v0.7 relative baseline is recorded");
+    let baseline = RelativeBaseline::parse(&text)
+        .unwrap_or_else(|problems| panic!("the recorded relative baseline parses: {problems:#?}"));
+    for field in [
+        "cpu_model",
+        "cpu_cores",
+        "ram_bytes",
+        "kernel",
+        "distribution",
+        "rust_toolchain",
+        "release_build_flags",
+    ] {
+        assert!(
+            baseline.environment.states(field),
+            "the host is stated: `{field}` (v0.4.1 §37.2)"
+        );
+    }
+    assert!(
+        baseline.missing_rows().is_empty(),
+        "every declared row is recorded: missing {:?}",
+        baseline.missing_rows()
+    );
+    assert!(
+        baseline.reference_version.contains("0.6.6"),
+        "the reference is v0.6.6: {}",
+        baseline.reference_version
+    );
+    for row in &baseline.rows {
+        assert!(
+            row.candidate.iterations >= 21,
+            "`{}` ran {} iterations",
+            row.candidate.benchmark,
+            row.candidate.iterations
+        );
+        assert_eq!(row.candidate.build, "release", "a release figure");
+    }
+    let problems = relative::check(&root);
+    assert!(
+        problems.is_empty(),
+        "the recorded relative baseline holds:\n{}",
+        problems
+            .iter()
+            .map(|problem| format!("  {} — {}", problem.location, problem.detail))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[test]
+fn should_report_a_recorded_candidate_that_regressed_against_its_reference() {
+    // The check over the recorded file is shown to fail: the same file with one candidate's
+    // median pushed above the tolerance is reported, by name.
+    let root = support::repo();
+    let text = std::fs::read_to_string(root.join(relative::RELATIVE_BASELINE))
+        .expect("the v0.7 relative baseline is recorded");
+    let mut document: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    let row = document["rows"]
+        .as_array_mut()
+        .expect("rows")
+        .iter_mut()
+        .find(|row| row["candidate"]["benchmark"] == "shell.rich_start")
+        .expect("the rich start row");
+    let reference = row["reference"]["time_to_first_ms"]
+        .as_f64()
+        .expect("the reference's first value");
+    row["candidate"]["time_to_first_ms"] = serde_json::json!(TOLERANCE.allowed(reference) + 1.0);
+
+    let scratch = ono_testkit::scratch();
+    scratch.write(
+        relative::RELATIVE_BASELINE,
+        serde_json::to_string_pretty(&document).expect("serialises"),
+    );
+    let problems = relative::check(scratch.path());
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.detail.contains("shell.rich_start")
+                && problem.detail.contains("time_to_first_ms")),
+        "a recorded regression is reported: {problems:?}"
+    );
+
+    // And a row left out is reported as well.
+    let mut document: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    document["rows"]
+        .as_array_mut()
+        .expect("rows")
+        .retain(|row| row["candidate"]["benchmark"] != "editor.guidance_update");
+    scratch.write(
+        relative::RELATIVE_BASELINE,
+        serde_json::to_string_pretty(&document).expect("serialises"),
+    );
+    assert!(
+        relative::check(scratch.path())
+            .iter()
+            .any(|problem| problem.detail.contains("editor.guidance_update")),
+        "a declared row the file leaves out is reported"
+    );
+}
+
+#[test]
+fn should_freeze_every_recorded_relative_row_in_the_v070_snapshot() {
+    // §4.13.15: "the tranche's snapshot `docs/baselines/v0.7.0.json` freezes them". The snapshot
+    // names every row the relative baseline records, and a snapshot that leaves one out is
+    // reported, as one that leaves out a row of the absolute baseline is (ADR-0785).
+    let root = support::repo();
+    let read = support::read;
+    let snapshot: serde_json::Value =
+        serde_json::from_str(&read("docs/baselines/v0.7.0.json")).expect("the snapshot is JSON");
+    assert_eq!(
+        snapshot["tranche"], "v0.7.0",
+        "the v0.7.0 tranche's snapshot"
+    );
+    let recorded = RelativeBaseline::parse(&read(relative::RELATIVE_BASELINE))
+        .expect("the relative baseline parses");
+    let named = snapshot["performance"]["relative"]["measurements"]
+        .as_array()
+        .expect("the snapshot names the relative rows");
+    assert_eq!(
+        named.len(),
+        recorded.rows.len(),
+        "every recorded relative row is named, and none is invented"
+    );
+    let problems = xtask::baseline::check(&root);
+    assert!(problems.is_empty(), "the snapshots resolve: {problems:?}");
+
+    let scratch = ono_testkit::scratch();
+    for file in [
+        "docs/contracts/hardening/performance_baseline.json",
+        "docs/contracts/hardening/performance_environment.yaml",
+        relative::RELATIVE_BASELINE,
+    ] {
+        scratch.write(file, read(file));
+    }
+    let mut cut = snapshot.clone();
+    cut["performance"]["relative"]["measurements"]
+        .as_array_mut()
+        .expect("the measurements")
+        .retain(|row| row["benchmark"] != "shell.rich_start");
+    scratch.write(
+        "docs/baselines/v0.7.0.json",
+        serde_json::to_string_pretty(&cut).expect("serialises"),
+    );
+    let problems = xtask::baseline::check(scratch.path());
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.detail.contains("shell.rich_start")
+                && problem.detail.contains("says nothing about")),
+        "a recorded relative row the snapshot leaves out is reported: {problems:?}"
     );
 }

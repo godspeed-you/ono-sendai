@@ -1,0 +1,716 @@
+{
+  "schema": "ono.baseline.v1",
+  "tranche": "v0.7.0",
+  "note": "The v0.7.0 tranche as it stands, captured by `cargo xtask baseline --write`. v0.4.1 §57's phase H0 asked for a snapshot, and one file per tranche is how the register keeps them: an earlier snapshot is history and is never rewritten, because re-capturing it today would name benchmarks that tranche never measured (ADR-0785). It restates nothing: the performance figures live in `docs/contracts/hardening/performance_baseline.json` and the build inputs are captured from `cargo xtask build-manifest`, so the file is a binding rather than a copy (§52.2).",
+  "captured": {
+    "commit": "23644ef3e42726f20acc65c1c67044500fc630d7",
+    "state": "the v0.7.0 tranche complete"
+  },
+  "tests": {
+    "source": "cargo xtask metrics",
+    "checked_by": "xtask/src/metrics.rs::check_readme",
+    "note": "History, not a claim about today. §50.1 makes the README's generated block the live figure and `spec-check` compares it against the tree on every gate run, so a count here that had to equal the present would be that same number typed twice (§52.2).",
+    "at_capture": {
+      "crates": 48,
+      "workspace_members": 50,
+      "tests": 8649,
+      "tests_that_can_skip": 135,
+      "expected_ci_skips": 16,
+      "acceptance_cases": 396,
+      "adrs": 938,
+      "command_contract_files": 16,
+      "commands": 229,
+      "stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu": 5591976,
+      "stripped_bytes.kuang-compile.x86_64-unknown-linux-gnu": 7430152,
+      "stripped_bytes.ono.aarch64-unknown-linux-gnu": 19418112,
+      "stripped_bytes.ono.x86_64-unknown-linux-gnu": 24053640,
+      "stripped_bytes.ono.x86_64-unknown-linux-musl": 7998016
+    }
+  },
+  "performance": {
+    "source": "docs/contracts/hardening/performance_baseline.json",
+    "written_by": "cargo xtask perf --write-baseline",
+    "checked_by": "xtask/src/perf.rs::check_registries",
+    "environment": "ryzen-3900x-ubuntu-2604",
+    "load_average": 1.42,
+    "note": "§32.4's regression baseline is the machine-readable baseline #30 asked for, and H7 wrote it. This names every figure it holds, so a benchmark that disappears from it is visible here, and holds no numbers of its own.",
+    "measurements": [
+      {
+        "benchmark": "shell.cold_start",
+        "profile": "S",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "spatial.look",
+        "profile": "S",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "spatial.look",
+        "profile": "S",
+        "temperature": "cache_hit",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "spatial.map_first_frame",
+        "profile": "S",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "spatial.selector_miss",
+        "profile": "S",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "process.enumeration",
+        "profile": "S",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "service.enumeration",
+        "profile": "S",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "spatial.query",
+        "profile": "M",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "spatial.query",
+        "profile": "M",
+        "temperature": "cache_hit",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "spatial.query",
+        "profile": "M",
+        "temperature": "warm",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "spatial.map_first_frame",
+        "profile": "M",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "spatial.selector_miss",
+        "profile": "M",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "spatial.selector_hit_by_sweep",
+        "profile": "M",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "spatial.map_first_frame",
+        "profile": "L",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "temporal.startup_disabled",
+        "profile": "T",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "temporal.recorder_idle",
+        "profile": "T",
+        "temperature": "warm",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "temporal.timeline_15m",
+        "profile": "T",
+        "temperature": "warm",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "temporal.changes_1h",
+        "profile": "T",
+        "temperature": "warm",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "temporal.reconstruct_recent",
+        "profile": "T",
+        "temperature": "warm",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "temporal.map_historical_l1",
+        "profile": "T",
+        "temperature": "cache_hit",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "temporal.why",
+        "profile": "T",
+        "temperature": "warm",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "temporal.find_event",
+        "profile": "T",
+        "temperature": "warm",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "temporal.retention_sweep",
+        "profile": "T",
+        "temperature": "warm",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      },
+      {
+        "benchmark": "completion.first_candidate",
+        "profile": "S",
+        "temperature": "cold",
+        "commit": "2044456294d4b253c232811fda68288b051b82f9"
+      }
+    ],
+    "relative": {
+      "source": "docs/contracts/hardening/performance_relative_baseline.json",
+      "written_by": "cargo xtask perf --against <reference ono> --write-relative",
+      "checked_by": "xtask/src/perf/relative.rs::check",
+      "environment": "i7-6600u-4t-ubuntu-2404",
+      "reference": "ono 0.6.6",
+      "note": "v0.7's baseline (ADR-1386): every row measured on the host the file states, beside v0.6.6 where v0.6.6 has the row. Named here, not copied.",
+      "measurements": [
+        {
+          "benchmark": "shell.cold_start",
+          "profile": "S",
+          "temperature": "cold",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        },
+        {
+          "benchmark": "spatial.look",
+          "profile": "S",
+          "temperature": "cold",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        },
+        {
+          "benchmark": "spatial.look",
+          "profile": "S",
+          "temperature": "cache_hit",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        },
+        {
+          "benchmark": "spatial.map_first_frame",
+          "profile": "S",
+          "temperature": "cold",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        },
+        {
+          "benchmark": "spatial.selector_miss",
+          "profile": "S",
+          "temperature": "cold",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        },
+        {
+          "benchmark": "process.enumeration",
+          "profile": "S",
+          "temperature": "cold",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        },
+        {
+          "benchmark": "service.enumeration",
+          "profile": "S",
+          "temperature": "cold",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        },
+        {
+          "benchmark": "shell.rich_start",
+          "profile": "S",
+          "temperature": "cold",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        },
+        {
+          "benchmark": "editor.echo",
+          "profile": "S",
+          "temperature": "warm",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        },
+        {
+          "benchmark": "editor.enter_to_prompt",
+          "profile": "S",
+          "temperature": "warm",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        },
+        {
+          "benchmark": "editor.edit_update",
+          "profile": "S",
+          "temperature": "warm",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        },
+        {
+          "benchmark": "editor.guidance_update",
+          "profile": "S",
+          "temperature": "warm",
+          "commit": "5eb21386c925d96afcb6d083ca446321f6cef15e"
+        }
+      ]
+    }
+  },
+  "release_inputs": {
+    "source": "cargo xtask build-manifest",
+    "artifact": "dist/build-inputs.json",
+    "note": "Appendix H's manifest, captured from the generator the release workflow runs rather than transcribed (ADR-0451). A manifest generated outside a workflow run has no tag and no run identity, and says null for both.",
+    "at_capture": {
+      "schema": "ono.build-inputs.v1",
+      "source": {
+        "commit": "23644ef3e42726f20acc65c1c67044500fc630d7",
+        "tag": null,
+        "version": "0.7.0"
+      },
+      "toolchain": {
+        "file": "rust-toolchain.toml",
+        "channel": "1.95",
+        "components": [
+          "rustfmt",
+          "clippy"
+        ],
+        "profile": "minimal"
+      },
+      "lockfile": {
+        "path": "Cargo.lock",
+        "sha256": "6a648b64e87672db4b610022782f01a08ddf84832faee19a38f27b4b5a86122f"
+      },
+      "containers": {
+        "build": [
+          {
+            "file": "docker/Dockerfile",
+            "reference": "rust:1.95-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082"
+          },
+          {
+            "file": "docker/Dockerfile",
+            "reference": "ubuntu:26.04@sha256:513c074113a871b51a8d16ab445c88779d6452d937a164fb5cc479f32668a41d"
+          },
+          {
+            "file": "docker/Dockerfile",
+            "reference": "debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171"
+          },
+          {
+            "file": "docker/core/Dockerfile",
+            "reference": "busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092"
+          },
+          {
+            "file": "scripts/package.sh",
+            "reference": "rust:1.94-slim-bookworm@sha256:cf9dd0ec73e75f827fe59123fff9dc65af1a1c8363c3c31ee8d7f8ad0b6a5fb2"
+          }
+        ],
+        "package_test": [
+          {
+            "file": "scripts/package-check.sh",
+            "reference": "fedora:latest@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "file": ".github/workflows/audit.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/audit.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/audit.yml",
+          "uses": "taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b",
+          "version": "v2.87.4"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6",
+          "version": "v2.9.2"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b",
+          "version": "v2.87.4"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6",
+          "version": "v2.9.2"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b",
+          "version": "v2.87.4"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+          "version": "v7.0.1"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+          "version": "v7.0.1"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+          "version": "v8.0.1"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+          "version": "v8.0.1"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069",
+          "version": "v4.4.1"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487",
+          "version": "v4.0.0"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+          "version": "v6.1.0"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723",
+          "version": "v3.4.0"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+          "version": "v7.0.1"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+          "version": "v8.0.1"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6",
+          "version": "v2.9.2"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+          "version": "v7.0.1"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b",
+          "version": "v2.87.4"
+        },
+        {
+          "file": ".github/workflows/ci.yml",
+          "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+          "version": "v7.0.1"
+        },
+        {
+          "file": ".github/workflows/fuzz.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/fuzz.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/fuzz.yml",
+          "uses": "taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b",
+          "version": "v2.87.4"
+        },
+        {
+          "file": ".github/workflows/fuzz.yml",
+          "uses": "actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830",
+          "version": "v4.3.0"
+        },
+        {
+          "file": ".github/workflows/fuzz.yml",
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "version": "v4.6.2"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b",
+          "version": "v2.87.4"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "version": "v4.6.2"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "version": "v4.6.2"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b",
+          "version": "v2.87.4"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "version": "v4.6.2"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "version": "v4.3.0"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "version": "v4.3.0"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "version": "v4.6.2"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "version": "v4.3.0"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "version": "v4.3.0"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "version": "v4.3.0"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/release.yml",
+          "uses": "sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6",
+          "version": "v4.1.2"
+        },
+        {
+          "file": ".github/workflows/verification.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/verification.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/verification.yml",
+          "uses": "Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6",
+          "version": "v2.9.2"
+        },
+        {
+          "file": ".github/workflows/verification.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/verification.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/verification.yml",
+          "uses": "Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6",
+          "version": "v2.9.2"
+        },
+        {
+          "file": ".github/workflows/verification.yml",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "version": "v4.4.0"
+        },
+        {
+          "file": ".github/workflows/verification.yml",
+          "uses": "dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c",
+          "version": "stable branch, 2026-08-05"
+        },
+        {
+          "file": ".github/workflows/verification.yml",
+          "uses": "Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6",
+          "version": "v2.9.2"
+        }
+      ],
+      "tools": {
+        "cargo-deb": "3.7.0",
+        "cargo-deny": "0.20.2",
+        "cargo-generate-rpm": "0.21.0",
+        "cosign": "3.1.3",
+        "cross": "0.2.5"
+      },
+      "source_date_epoch": "1796320842",
+      "run": {
+        "workflow": null,
+        "repository": null,
+        "id": null,
+        "attempt": null,
+        "ref": null,
+        "runner": {
+          "os": null,
+          "arch": null
+        }
+      },
+      "binaries": {
+        "budget_bytes": {
+          "kuang-compile": {
+            "x86_64-unknown-linux-gnu": 8045823,
+            "aarch64-unknown-linux-gnu": 6151174
+          },
+          "ono": {
+            "x86_64-unknown-linux-gnu": 24350304,
+            "x86_64-unknown-linux-musl": 7999999,
+            "aarch64-unknown-linux-gnu": 21359924
+          }
+        },
+        "recorded": {
+          "record": "docs/baselines/binary-size.yaml",
+          "commit": "23644ef3e42726f20acc65c1c67044500fc630d7",
+          "measured": "by a release build of `commit`, not this release's; this release's own sizes are held to `budget_bytes` and logged where it is packaged (ADR-0866, ADR-0867)",
+          "stripped_bytes": {
+            "kuang-compile": {
+              "aarch64-unknown-linux-gnu": 5591976,
+              "x86_64-unknown-linux-gnu": 7430152
+            },
+            "ono": {
+              "aarch64-unknown-linux-gnu": 19418112,
+              "x86_64-unknown-linux-gnu": 24053640,
+              "x86_64-unknown-linux-musl": 7998016
+            }
+          }
+        }
+      }
+    }
+  },
+  "artifacts": {
+    "hashes": null,
+    "reason": "No v0.4.1 release has been published: no `v*` tag exists, so no artifact has been built by the release workflow and there are no hashes to record. v0.4.1 §2.6 keeps an unknown unknown, so this is null with a reason rather than an empty list that would read as `nothing was published`. The first `v*` tag writes `SHA256SUMS`, the provenance and the signature (§47), and `scripts/verify-release.sh` checks them; re-running `cargo xtask baseline --write` after that tag records the digests here."
+  }
+}

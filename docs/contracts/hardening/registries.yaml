@@ -226,6 +226,18 @@ registries:
       wrote it. JSON rather than YAML because it is written by a command, not by a person
       (ADR-0489).
 
+  - file: performance_relative_baseline.json
+    domain: null
+    validated_by: [xtask/src/perf/relative.rs::check]
+    consumed_by: [xtask]
+    spec: "v0.7 §30.2, §30.5, §46.7; v0.4.1 §32.3, §32.4, §37.2, §37.4"
+    doc: >-
+      The v0.7 baseline (ADR-1386, ADR-1387): every row measured on the host it states, beside
+      v0.6.6's release binary sampled alternately where v0.6.6 has the row, each side a complete
+      §32.3 record, and the tolerances a later run is held to. A second environment's baseline,
+      kept apart from `performance_baseline.json` because one baseline is one environment
+      (ADR-0489). Written by `cargo xtask perf --against <ono> --write-relative`.
+
   - file: expected_test_skips.yaml
     domain: expected_test_skips
     validated_by: [xtask/src/scan.rs::check_expected_skips]
@@ -524,6 +536,16 @@ registries:
       The frozen snapshot of the v0.5 tranche, in the shape of `v0.4.1.json`: one snapshot per
       tranche, never an edit of an earlier one, and together they name every benchmark the
       regression baseline holds (ADR-0785).
+
+  - file: ../../baselines/v0.7.0.json
+    domain: null
+    validated_by: [xtask/src/baseline.rs::check]
+    consumed_by: [xtask]
+    spec: "v0.4.1 §52.3, §57 (H0); v0.7 §30, §46.7"
+    doc: >-
+      The frozen snapshot of the v0.7 tranche, in the shape of `v0.5.0.json`, naming besides the
+      regression baseline's rows every row of `performance_relative_baseline.json` — the v0.7
+      baseline measured beside v0.6.6 (ADR-1386, ADR-1387).
 
   - file: ../../baselines/binary-size.yaml
     domain: null
