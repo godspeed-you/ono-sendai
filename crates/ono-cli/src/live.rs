@@ -293,7 +293,16 @@ fn absorb(rows: &mut BTreeMap<String, Value>, value: &Value, limit: usize) -> bo
     if is_event(value) {
         return false;
     }
-    let key = format!("{:020}:{}", rows.len(), record.identity());
+    // Keyed by arrival, so the rows stay in the order they came and the oldest is the one a full
+    // tail lets go: one more than the newest row's position, whatever the tail holds now
+    // (FINAL-COD S4).
+    let next = rows
+        .keys()
+        .next_back()
+        .and_then(|key| key.split_once(':'))
+        .and_then(|(position, _)| position.parse::<u64>().ok())
+        .map_or(0, |position| position + 1);
+    let key = format!("{next:020}:{}", record.identity());
     let changed = rows.insert(key, value.clone()) != Some(value.clone());
     while rows.len() > limit {
         let Some(oldest) = rows.keys().next().cloned() else {
@@ -411,6 +420,45 @@ mod tests {
             .expect("an event record")
             .build();
         Value::Record(std::sync::Arc::new(record))
+    }
+
+    fn process(pid: i128) -> Value {
+        let schemas = ono_value::builtin_schemas();
+        let schema = schemas
+            .get(&"ono.process/1".parse().expect("a schema id"))
+            .expect("the process schema");
+        let provenance = ono_value::Provenance::local("test", schema.id().clone());
+        let record = ono_value::RecordValue::builder(schema, provenance)
+            .set("pid", Value::Int(pid))
+            .expect("a process record")
+            .build();
+        Value::Record(std::sync::Arc::new(record))
+    }
+
+    #[test]
+    fn should_keep_the_newest_records_of_a_full_tail_in_the_order_they_arrived() {
+        // FINAL-COD S4: once the tail held its limit, every new record got the same position in
+        // its key, so the rows sorted by identity and the eviction took the smallest identity —
+        // `100` before `12` — not the oldest row: the newest entry was the one dropped.
+        let mut rows = BTreeMap::new();
+        for pid in [9, 10, 11, 12, 13, 14, 100] {
+            absorb(&mut rows, &process(pid), 3);
+        }
+        let shown: Vec<i128> = rows
+            .values()
+            .map(|value| {
+                value
+                    .as_record()
+                    .ok()
+                    .and_then(|record| record.get("pid").cloned())
+                    .and_then(|pid| match pid {
+                        Value::Int(pid) => Some(pid),
+                        _ => None,
+                    })
+                    .expect("a pid")
+            })
+            .collect();
+        assert_eq!(shown, vec![13, 14, 100], "the newest three, oldest first");
     }
 
     #[test]
