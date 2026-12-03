@@ -229,6 +229,18 @@ fn should_place_the_caret_under_wide_and_combining_text() {
         "the run covers `日` and not the bytes after it:\n{}",
         lines.join("\n")
     );
+
+    // An emoji joined of three, two cells, and ambiguous-width text, one cell each, before the
+    // error: the caret still starts where the terminal draws `語` (v0.7 §47 Unicode).
+    let source = "echo \"👨\u{200d}👩\u{200d}👧½→\" | where 語 >";
+    let lines = parse_lines(PLAIN, source);
+    assert_eq!(lines[1], format!("  {source}"));
+    assert_eq!(
+        lines[2],
+        format!("{}^^", " ".repeat(2 + 20)),
+        "the caret starts after 20 cells — the family emoji is two:\n{}",
+        lines.join("\n")
+    );
 }
 
 #[test]

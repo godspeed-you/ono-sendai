@@ -2154,6 +2154,148 @@ fn should_report_a_width_threshold_in_a_mutated_copy() {
     );
 }
 
+// --- #228: one grapheme and display-width implementation -------------------------------------------
+
+/// The crate that owns measuring text in terminal cells (v0.7 §20.3, ADR-1143).
+const WIDTH_OWNER: &str = "crates/ono-render/";
+
+/// The crates that measure text for a terminal: only the owner may depend on them outside a
+/// test, and the testkit's screen model is a test's independent oracle.
+const WIDTH_CRATES: [&str; 2] = ["unicode-width", "unicode-segmentation"];
+
+/// Whether `line` measures text by counting characters or bytes where a width is meant.
+fn counts_characters_as_cells(line: &str) -> bool {
+    let counts = line.contains(".chars().count()") || line.contains(".graphemes(");
+    let lower = line.to_ascii_lowercase();
+    counts
+        && ["width", "column", "cells", "pad", "fit", "cut", "truncat"]
+            .iter()
+            .any(|word| lower.contains(word))
+}
+
+/// Every place in the tree at `root` that measures text for a terminal outside the owner: a
+/// manifest that depends on a width crate for shipped code, a shipped source that names one, and
+/// a shipped line that counts characters as cells.
+fn widths_outside_the_owner(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(root.join("crates")).expect("the crates directory") {
+        let directory = entry.expect("a crate").path();
+        let manifest = directory.join("Cargo.toml");
+        let Ok(text) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let relative = format!(
+            "crates/{}/",
+            directory.file_name().unwrap_or_default().to_string_lossy()
+        );
+        if relative == WIDTH_OWNER || relative == "crates/ono-testkit/" {
+            continue;
+        }
+        let mut section = String::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                section = line.to_owned();
+                continue;
+            }
+            if section == "[dependencies]" && WIDTH_CRATES.iter().any(|name| line.starts_with(name))
+            {
+                found.push(format!("{relative}Cargo.toml: {line}"));
+            }
+        }
+    }
+    for (relative, text) in shipped_sources(root) {
+        if relative.starts_with(WIDTH_OWNER) {
+            continue;
+        }
+        for (number, line) in live_lines(&text).iter().enumerate() {
+            if line.contains("unicode_width") || line.contains("unicode_segmentation") {
+                found.push(format!("{relative}:{}: {}", number + 1, line.trim()));
+            } else if counts_characters_as_cells(line) {
+                found.push(format!(
+                    "{relative}:{}: counts characters as cells: {}",
+                    number + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_measure_text_for_the_terminal_in_one_place() {
+    // v0.7 §20.3: "Use one grapheme/display-width implementation for renderer, editor caret,
+    // diagnostics carets, completion and history rows" (ADR-1143). The width crates are the
+    // renderer's alone, and nothing that ships counts characters where it lays out cells.
+    let found = widths_outside_the_owner(&repo());
+    assert!(
+        found.is_empty(),
+        "text measured for the terminal outside `{WIDTH_OWNER}`: {found:#?}"
+    );
+    assert!(counts_characters_as_cells(
+        "let width = name.chars().count();"
+    ));
+    assert!(!counts_characters_as_cells(
+        "let budget = typed.chars().count().div_ceil(3);"
+    ));
+}
+
+#[test]
+fn should_report_a_second_width_implementation_in_a_mutated_copy() {
+    // A copy of the tree in which the prompt measures its path by characters, the editor takes a
+    // width crate of its own and a domain renderer calls it, reports all three.
+    let root = repo();
+    let tree = scratch();
+    for (relative, text) in shipped_sources(&root) {
+        tree.write(&relative, text);
+    }
+    for entry in std::fs::read_dir(root.join("crates")).expect("the crates directory") {
+        let directory = entry.expect("a crate").path();
+        if let Ok(text) = std::fs::read_to_string(directory.join("Cargo.toml")) {
+            let name = directory.file_name().unwrap_or_default().to_string_lossy();
+            tree.write(format!("crates/{name}/Cargo.toml"), text);
+        }
+    }
+    let editor = std::fs::read_to_string(root.join("crates/ono-editor/Cargo.toml"))
+        .expect("the editor's manifest");
+    tree.write(
+        "crates/ono-editor/Cargo.toml",
+        editor.replacen(
+            "[dependencies]\n",
+            "[dependencies]\nunicode-width.workspace = true\n",
+            1,
+        ),
+    );
+    let temporal = std::fs::read_to_string(root.join("crates/ono-temporal-render/src/lib.rs"))
+        .expect("the timeline");
+    tree.write(
+        "crates/ono-temporal-render/src/lib.rs",
+        format!(
+            "{temporal}\npub fn cells(text: &str) -> usize {{\n    \
+             unicode_width::UnicodeWidthStr::width(text)\n}}\n"
+        ),
+    );
+    let repl = std::fs::read_to_string(root.join("crates/ono-cli/src/repl.rs")).expect("the repl");
+    let at = repl.find("\n#[cfg(test)]").unwrap_or(repl.len());
+    tree.write(
+        "crates/ono-cli/src/repl.rs",
+        format!(
+            "{}\nfn shown(path: &str) -> usize {{\n    let width = path.chars().count();\n    width\n}}\n{}",
+            &repl[..at],
+            &repl[at..]
+        ),
+    );
+    let found = widths_outside_the_owner(tree.path()).join("\n");
+    assert_reports(
+        &found,
+        "crates/ono-editor/Cargo.toml: unicode-width.workspace = true",
+    );
+    assert_reports(&found, "crates/ono-temporal-render/src/lib.rs:");
+    assert_reports(&found, "crates/ono-cli/src/repl.rs:");
+    assert_reports(&found, "counts characters as cells");
+}
+
 // --- #228: no terminal check outside the capability layer -----------------------------------------
 
 /// The reads that decide presentation, which only the capability layer may make (v0.7 §20.1,
