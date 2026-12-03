@@ -515,6 +515,9 @@ fn perf(args: &[String]) -> ExitCode {
     }
 
     if let Some(reference) = against {
+        // The measured binaries run in a scratch home, so a relative path would name nothing.
+        let reference = std::fs::canonicalize(&reference).unwrap_or(reference);
+        let candidate = candidate.map(|path| std::fs::canonicalize(&path).unwrap_or(path));
         let iterations = if iterations == perf::MIN_ITERATIONS {
             RELATIVE_ITERATIONS
         } else {

@@ -58,6 +58,12 @@ cargo run --quiet --package xtask -- checksums --dir "$dist"
 cargo run --quiet --package xtask -- checksums --dir "$dist" --verify
 printf 'release-check: the packages and their manifest are in %s\n' "$dist"
 
+# The performance gate (docs/ACCEPTANCE.md section 4.13.15, ADR-1386, ADR-1388): this tree's
+# release build against the previous release's, sampled alternately on this host. A regression
+# beyond the tolerance fails the release, and so does a row that could not be adjudicated.
+printf '\n\033[1m== performance against the previous release\033[0m\n'
+scripts/perf-gate.sh
+
 printf '\n\033[1m== release checklist\033[0m\n'
 if grep -n '^- \[ \]' docs/ACCEPTANCE.md; then
   printf '\n\033[31mrelease-check: open items remain in docs/ACCEPTANCE.md\033[0m\n'
