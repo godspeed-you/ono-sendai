@@ -4,6 +4,11 @@
 //! Presentation is chosen from inspectable facts, the same facts always choose the same thing,
 //! and unknown means the safer choice.
 
+#![allow(
+    clippy::expect_used,
+    reason = "a failed precondition in a test should abort the test loudly"
+)]
+
 use ono_render::{
     ColorDepth, ColorPreference, Density, Preferences, Presentation, Progress, Styling,
     TerminalCapabilities, TerminalFacts, TerminalProfile, TtyPreference, UnicodeLevel, WidthTier,
@@ -478,4 +483,138 @@ fn should_show_progress_statically_where_the_terminal_cannot_be_driven_and_it_is
         profile(at_a_terminal(), CAPABLE, preferences).progress(),
         Progress::Off
     );
+}
+
+/// Six fields of thirteen cells, none of them identity or safety state: 88 columns wide in full,
+/// so every tier's width has to give some up, and below the full tier the tier decides how many.
+fn six_fields() -> Vec<ono_value::Value> {
+    use ono_value::{FieldDef, FieldType, Provenance, RecordValue, Schema, SchemaId, Value};
+    use std::sync::Arc;
+    let mut builder = Schema::builder(SchemaId::new("ono.test.tiers", 1), "Tiers");
+    for name in ["aa", "bb", "cc", "dd", "ee", "ff"] {
+        builder = builder.field(FieldDef::new(name, FieldType::String).nullable());
+    }
+    let schema = Arc::new(builder.build().expect("a valid schema"));
+    (0..3)
+        .map(|row| {
+            let mut record = RecordValue::builder(
+                Arc::clone(&schema),
+                Provenance::local("test", schema.id().clone()),
+            );
+            for name in ["aa", "bb", "cc", "dd", "ee", "ff"] {
+                record = record
+                    .set(name, Value::string(&format!("{row}-{name}-value-x")))
+                    .expect("a declared field");
+            }
+            Value::Record(Arc::new(record.build()))
+        })
+        .collect()
+}
+
+#[test]
+fn should_compact_at_the_tier_thresholds_and_never_switch_a_mode() {
+    // v0.7 §9.4: "There is no normative width at which Ono changes \"mode\"", and the thresholds
+    // MUST be centralised and deterministic; ADR-1129: the tiers are density defaults over
+    // ADR-0073 and ADR-0979, never a mode.
+    let at = |width: usize, density: Density| {
+        let facts = TerminalFacts {
+            size: Some((width, 40)),
+            ..at_a_terminal()
+        };
+        let mut preferences = Preferences::default();
+        preferences.density = density;
+        profile(facts, CAPABLE, preferences)
+    };
+    let reference = at(120, Density::Normal);
+    let bands = [
+        (20, WidthTier::Narrow),
+        (40, WidthTier::Narrow),
+        (59, WidthTier::Narrow),
+        (60, WidthTier::Compact),
+        (79, WidthTier::Compact),
+        (80, WidthTier::Full),
+        (120, WidthTier::Full),
+        (200, WidthTier::Full),
+    ];
+    for (width, tier) in bands {
+        for density in [Density::Normal, Density::Compact] {
+            let chosen = at(width, density);
+            assert_eq!(chosen.width(), width);
+            // The tier is a function of the width and the density alone, the same every time.
+            let expected = if density == Density::Compact && tier == WidthTier::Full {
+                WidthTier::Compact
+            } else {
+                tier
+            };
+            assert_eq!(WidthTier::of(chosen.width(), chosen.density()), expected);
+            assert_eq!(WidthTier::of(width, density), WidthTier::of(width, density));
+            // And it switches no mode: styling, the streams' presentations, colour, Unicode,
+            // cursor movement, line editing, interactive views, guidance and paste are those of a
+            // wide terminal.
+            assert_eq!(
+                (
+                    chosen.styling(),
+                    chosen.stdout(),
+                    chosen.stderr(),
+                    chosen.color_depth(),
+                    chosen.unicode(),
+                    chosen.cursor_movement(),
+                    chosen.line_editing(),
+                    chosen.interactive_views(),
+                    chosen.guidance(),
+                    chosen.bracketed_paste(),
+                ),
+                (
+                    reference.styling(),
+                    reference.stdout(),
+                    reference.stderr(),
+                    reference.color_depth(),
+                    reference.unicode(),
+                    reference.cursor_movement(),
+                    reference.line_editing(),
+                    reference.interactive_views(),
+                    reference.guidance(),
+                    reference.bracketed_paste(),
+                ),
+                "{width} columns at {density:?} density changed a mode"
+            );
+        }
+    }
+
+    // The rich table compacts exactly where the tiers say — from 80 columns every field stays and
+    // the width only shortens them, from 60 the tier keeps four, below 60 three — and is still
+    // the same table of the same rows on both sides of each threshold.
+    let values = six_fields();
+    let renderer = ono_render::Renderer::in_zone(jiff::tz::TimeZone::UTC);
+    let columns = |width: usize, density: Density| {
+        let lines = ono_render::Layout::new(width)
+            .rich(true, density)
+            .render_view(&renderer, &values, ono_render::View::Table);
+        let header = lines.first().cloned().unwrap_or_default();
+        let rows = lines
+            .iter()
+            .skip(1)
+            .filter(|line| line.contains("-value-x"))
+            .count();
+        (header.split_whitespace().count(), rows, lines)
+    };
+    for (width, density, shown) in [
+        (200, Density::Normal, 6),
+        (80, Density::Normal, 6),
+        (79, Density::Normal, 4),
+        (60, Density::Normal, 4),
+        (59, Density::Normal, 3),
+        (40, Density::Normal, 3),
+        (200, Density::Compact, 4),
+    ] {
+        let (count, rows, lines) = columns(width, density);
+        assert_eq!(
+            count, shown,
+            "{width} columns at {density:?}: the tier's field set: {lines:#?}"
+        );
+        assert_eq!(
+            rows, 3,
+            "{width} columns: every row is still drawn: {lines:#?}"
+        );
+    }
 }

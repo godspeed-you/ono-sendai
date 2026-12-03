@@ -1987,6 +1987,173 @@ fn should_find_no_ad_hoc_column_layout_outside_the_renderer() {
     assert!(padded_columns("format!(\"{a} {b:?} {c:.1}\")").is_empty());
 }
 
+// --- #228: the width tiers live in one place -------------------------------------------------------
+
+/// The widths at which v0.7 §9.4's tiers change: the first and last column of each band.
+const TIER_THRESHOLDS: [&str; 4] = ["59", "60", "79", "80"];
+
+/// The one place the tiers' thresholds may be spelled (ADR-1129, ADR-1352).
+const TIER_OWNER: &str = "crates/ono-render/src/terminal.rs";
+
+/// Whether `word` names a width: `width`, `self.width`, `columns()`, `cols`.
+fn names_a_width(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    word.contains("width") || word.contains("column") || word.contains("cols")
+}
+
+/// The comparisons and ranges on `line` that hold a width against a tier threshold:
+/// `width < 60`, `80 <= columns`, `match width { 0..=59 => … }`.
+fn tier_thresholds(line: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let characters: Vec<char> = line.chars().collect();
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut at = 0;
+    while at < characters.len() {
+        if !characters[at].is_ascii_digit() || (at > 0 && is_word(characters[at - 1])) {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < characters.len() && is_word(characters[at]) {
+            at += 1;
+        }
+        let number: String = characters[start..at].iter().collect();
+        if !TIER_THRESHOLDS.contains(&number.as_str())
+            || characters.get(at) == Some(&'.') && characters.get(at + 1) != Some(&'.')
+        {
+            continue;
+        }
+        let before: String = characters[..start].iter().collect();
+        let after: String = characters[at..].iter().collect();
+        let left = before.trim_end();
+        let right = after.trim_start();
+        let operator = |side: &str, leading: bool| {
+            ["<=", ">=", "<", ">"].into_iter().find(|op| {
+                if leading {
+                    side.starts_with(op) && !side.starts_with("<<") && !side.starts_with(">>")
+                } else {
+                    side.ends_with(op) && !side.ends_with("->") && !side.ends_with("=>")
+                }
+            })
+        };
+        let neighbour = |side: &str, leading: bool| -> String {
+            let side = side.trim();
+            let word: String = if leading {
+                side.chars()
+                    .take_while(|c| is_word(*c) || matches!(c, '.' | '(' | ')' | ':'))
+                    .collect()
+            } else {
+                let reversed: String = side
+                    .chars()
+                    .rev()
+                    .take_while(|c| is_word(*c) || matches!(c, '.' | '(' | ')' | ':'))
+                    .collect();
+                reversed.chars().rev().collect()
+            };
+            word
+        };
+        let compared = operator(left, false)
+            .map(|op| neighbour(&left[..left.len() - op.len()], false))
+            .filter(|word| names_a_width(word))
+            .or_else(|| {
+                operator(right, true)
+                    .map(|op| neighbour(&right[op.len()..], true))
+                    .filter(|word| names_a_width(word))
+            });
+        let ranged = (left.ends_with("..") || left.ends_with("..=") || right.starts_with(".."))
+            && names_a_width(line);
+        if compared.is_some() || ranged {
+            found.push(line.trim().to_owned());
+        }
+    }
+    found
+}
+
+/// Every line of the tree at `root`'s shipped sources, outside the tiers' owner, that holds a
+/// width against a tier threshold.
+fn width_thresholds_outside_the_tiers(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for (relative, text) in shipped_sources(root) {
+        if relative == TIER_OWNER {
+            continue;
+        }
+        for (number, line) in live_lines(&text).iter().enumerate() {
+            for hit in tier_thresholds(line) {
+                found.push(format!("{relative}:{}: {hit}", number + 1));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_find_no_width_threshold_outside_the_tiers() {
+    // v0.7 §9.4: the thresholds "MUST be centralized"; ADR-1129: they are density defaults over
+    // ADR-0073 and ADR-0979, asked for through `WidthTier`, never compared against a number of a
+    // feature's own.
+    let found = width_thresholds_outside_the_tiers(&repo());
+    assert!(
+        found.is_empty(),
+        "a width compared against a tier threshold outside `{TIER_OWNER}`: {found:#?}"
+    );
+
+    // The rule reads the forms a threshold takes, and not a number that is no width.
+    for spelled in [
+        "if width >= 80 {",
+        "let narrow = self.width() < 60;",
+        "if 79 < columns {",
+        "match width { 0..=59 => Narrow, 60..80 => Compact, _ => Full }",
+    ] {
+        assert_eq!(tier_thresholds(spelled).len().min(1), 1, "{spelled}");
+    }
+    for innocent in [
+        "let seconds = minutes * 60;",
+        "if retries > 60 {",
+        "width.saturating_sub(80)",
+        "let ratio = 0.80;",
+        "Some(n) if n > 60 => {}",
+    ] {
+        assert!(tier_thresholds(innocent).is_empty(), "{innocent}");
+    }
+}
+
+#[test]
+fn should_report_a_width_threshold_in_a_mutated_copy() {
+    // A copy of the tree in which the editor's guidance and a domain renderer each decide for
+    // themselves where narrow begins reports both, and the tiers' own spelling is not reported.
+    let root = repo();
+    let tree = scratch();
+    for (relative, text) in shipped_sources(&root) {
+        tree.write(&relative, text);
+    }
+    for (relative, line) in [
+        (
+            "crates/ono-editor/src/lib.rs",
+            "\npub fn tight(width: usize) -> bool {\n    width < 60\n}\n",
+        ),
+        (
+            "crates/ono-change-render/src/lib.rs",
+            "\npub fn wide(columns: usize) -> bool {\n    columns >= 80\n}\n",
+        ),
+    ] {
+        let original = std::fs::read_to_string(root.join(relative)).expect("a readable source");
+        let mutated = match original.find("\n#[cfg(test)]") {
+            Some(at) => format!("{}{line}{}", &original[..at], &original[at..]),
+            None => format!("{original}{line}"),
+        };
+        tree.write(relative, mutated);
+    }
+    let found = width_thresholds_outside_the_tiers(tree.path()).join("\n");
+    assert_reports(&found, "crates/ono-editor/src/lib.rs:");
+    assert_reports(&found, "width < 60");
+    assert_reports(&found, "crates/ono-change-render/src/lib.rs:");
+    assert_reports(&found, "columns >= 80");
+    assert!(
+        !found.contains(TIER_OWNER),
+        "the tiers' own thresholds are where they belong: {found}"
+    );
+}
+
 // --- #228: no terminal check outside the capability layer -----------------------------------------
 
 /// The reads that decide presentation, which only the capability layer may make (v0.7 §20.1,
