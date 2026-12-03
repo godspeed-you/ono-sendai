@@ -3960,12 +3960,19 @@ Conventions this subsection relies on:
 
 #### 4.13.4 Sanitisation and security (§32, §20.4; #229)
 
-- [ ] **One sanitisation boundary on every path to a terminal.** Every render path of ADR-1127
+- [x] **One sanitisation boundary on every path to a terminal.** Every render path of ADR-1127
       appendix part e passes `ono_render::sanitise` or its successor, including errors, notices,
-      diagnostics, prompts, overlays and pickers; the duplicate sanitisers are gone or call it
-      (§32.1, ADR-1150, ADR-1155, #229) —
+      diagnostics, prompts, overlays and pickers; the duplicate sanitisers are gone or call it; every
+      registered writer that data reaches names the test that drives hostile text through its real
+      path — notes, notices, warnings, errors, parse diagnostics, an adapter's fallback, the install
+      question, the result footer, a builtin's text, the live and job tables, the view browser, both
+      pickers, the prompt and the line editor, the full-screen painter's map, timeline and package
+      callers, `--complete` and the listening agent's audit line — each shown to fail with the
+      writer's boundary taken out (§32.1, ADR-1150, ADR-1155, ADR-1366, #229) —
       `xtask/tests/presentation_evidence.rs::should_find_no_render_path_around_the_sanitiser`,
-      `xtask/tests/presentation_evidence.rs::should_report_a_render_path_around_the_sanitiser_in_a_mutated_copy`.
+      `xtask/tests/presentation_evidence.rs::should_report_a_render_path_around_the_sanitiser_in_a_mutated_copy`,
+      `xtask/tests/presentation_evidence.rs::should_report_a_terminal_writer_whose_hostile_text_proof_is_missing_in_a_mutated_register`,
+      `crates/ono-cli/tests/terminal_writers.rs`.
 - [x] **Hostile values never reach the terminal raw.** Fixtures put CSI, OSC (OSC 52 and OSC 8
       included), C0 and C1 controls and a bare ESC into filenames, process names, container labels
       and adapted fields; neither rich nor plain output ever contains them raw, and the result stays
@@ -3987,10 +3994,12 @@ Conventions this subsection relies on:
       stdout sanitised: over a `--transport local` link, the far side's object names and the error
       it quotes a hostile path in, a plan's target in what `apply` reports, an agent's diagnostic
       quoting its caller's address, and a package's target summary in `help` — plain and at a
-      colour terminal; every other site is held by the boundary scan, and the audit line is a log
-      record, not a terminal render (§32.1, ADR-1127 S9–S13, ADR-1150, #229, #239) —
+      colour terminal; every other site is held by the boundary scan, and the listening agent's audit
+      line — a log record on the agent's standard error — quotes a peer's target name inert, one
+      line per event (§32.1, ADR-1127 S9–S13, ADR-1150, #229, #239) —
       `crates/ono-cli/tests/presentation_security.rs::should_sanitise_remote_and_plugin_names`,
       `crates/ono-cli/tests/presentation_security.rs::should_sanitise_a_packages_text_in_help`,
+      `crates/ono-remote/tests/audit.rs::should_write_one_inert_audit_line_for_a_hostile_target_a_peer_asked_for`,
       `xtask/tests/presentation_evidence.rs::should_find_no_render_path_around_the_sanitiser`,
       case `512-hostile-remote-and-plugin-names`.
 - [x] **Rich never shows what plain redacts.** A field redacted in the plain projection of a value
@@ -4167,6 +4176,11 @@ Conventions this subsection relies on:
       `::should_offer_no_local_value_inside_a_link_frame_and_say_why`,
       `crates/ono-editor/tests/guidance.rs::should_keep_the_safety_facts_when_rows_run_short`,
       `crates/ono-cli/tests/guidance.rs::should_fabricate_nothing_for_an_opaque_command`,
+      `crates/ono-cli/tests/guidance.rs::should_state_in_the_region_what_help_states_for_the_command_being_written`,
+      `::should_state_the_registrys_facts_of_what_an_alias_resolves_to_and_none_for_a_function`,
+      `::should_show_the_type_the_registry_declares_beside_each_candidate_in_the_region`,
+      `::should_describe_under_an_alias_or_a_function_no_option_of_what_it_shadows` (ignored: the
+      candidates beneath an alias's or a function's facts are the shadowed command's, ADR-1367),
       case `534-opaque-command-gets-no-schema`, case `535-guidance-shows-mutation-from-metadata`.
 - [x] **Guidance keys live in the editor's binding table.** The guidance bindings are entries of
       `ono-editor`'s keymap; no second hard-coded keymap exists (§21.3, ADR-1129, #232) —

@@ -2405,62 +2405,136 @@ const WRITER_MACROS: [&str; 5] = [
 /// what it writes.
 const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 
-/// Every function of a shipped crate that writes to standard output or standard error, and the
-/// call in its body through which value text reaches the stream — or, where the boundary is empty,
-/// why no value text does (ADR-1150, ADR-1155). A function missing here, or one that stops making
-/// its call, is a render path around the sanitiser.
-const TERMINAL_WRITERS: [(&str, &str, &str); 40] = [
+/// Every function of a shipped crate that writes to standard output or standard error, the call in
+/// its body through which value text reaches the stream — or, where the boundary is empty, why no
+/// value text does (ADR-1150, ADR-1155) — and the proofs that hold it at the terminal: each a test,
+/// `path::name`, that drives hostile text through the writer's real path and fails when its
+/// boundary is taken out, or a sentence beginning `no value text: ` that says why none can reach it
+/// (ADR-1366). A function missing here, one that stops making its call, and a writer that value
+/// text reaches with no proof named are render paths around the sanitiser.
+const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 40] = [
     // The notes and notices of the shell (ADR-0015 T1).
-    ("crates/ono-cli/src/report.rs", "note", "sanitise("),
-    ("crates/ono-cli/src/report.rs", "notice", "sanitise("),
+    (
+        "crates/ono-cli/src/report.rs",
+        "note",
+        "sanitise(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_write_a_note_that_names_a_hostile_path_inert",
+        ],
+    ),
+    (
+        "crates/ono-cli/src/report.rs",
+        "notice",
+        "sanitise(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_write_a_scope_notice_that_names_a_hostile_declared_path_inert",
+        ],
+    ),
     // A structured error and a parse diagnostic: lines whose every value-borne part passed the
     // sanitiser as they were composed, colour added after it (v0.7 §26, ADR-1236).
-    ("crates/ono-cli/src/report.rs", "error", "self.error_lines("),
+    (
+        "crates/ono-cli/src/report.rs",
+        "error",
+        "self.error_lines(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_write_an_error_that_quotes_a_hostile_path_inert",
+        ],
+    ),
     (
         "crates/ono-cli/src/report.rs",
         "diagnostic",
         "self.diagnostic_lines(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_write_a_parse_diagnostic_that_quotes_hostile_source_inert",
+        ],
     ),
     // A warning the shell carries on through (v0.7 §45.6, ADR-1195).
-    ("crates/ono-cli/src/report.rs", "warning", "sanitise("),
+    (
+        "crates/ono-cli/src/report.rs",
+        "warning",
+        "sanitise(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_write_a_warning_that_names_a_hostile_history_path_inert",
+        ],
+    ),
     (
         "crates/ono-cli/src/eval/native/external.rs",
         "report_fallback",
         "sanitise(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_write_an_adapters_fallback_note_that_names_a_hostile_path_inert",
+        ],
     ),
     (
         "crates/ono-cli/src/kuang_permissions.rs",
         "read_answer",
         "sanitise(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_refuse_a_hostile_profile_name_before_the_install_question_can_quote_it",
+        ],
     ),
     // Ordinary output: lines of the host view tree, whose cells sanitise as they are built
     // (ADR-1150 S6–S8, ADR-1158).
-    ("crates/ono-cli/src/sink.rs", "write", "self.render("),
-    ("crates/ono-cli/src/sink.rs", "write_text", "Node::text("),
+    (
+        "crates/ono-cli/src/sink.rs",
+        "write",
+        "self.render(",
+        &[
+            "crates/ono-cli/tests/presentation_security.rs::should_render_hostile_value_text_inert_in_every_profile",
+        ],
+    ),
+    (
+        "crates/ono-cli/src/sink.rs",
+        "write_text",
+        "Node::text(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_list_a_job_whose_command_line_is_hostile_inert",
+        ],
+    ),
     // The retained-result footer, a status node of the host view tree (ADR-1196).
     (
         "crates/ono-cli/src/sink.rs",
         "write_footer",
         "Node::status(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_write_the_result_footer_inert_whatever_it_is_given",
+        ],
     ),
     (
         "crates/ono-cli/src/live.rs",
         "repaint",
         "render_view_styled(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_a_live_table_whose_rows_are_hostile_inert",
+        ],
     ),
     // A live stream at a terminal whose output may not be repainted appends its frames: the
     // rows as the host view tree, the identities of rows that left through the sanitiser
     // (ADR-1166).
-    ("crates/ono-cli/src/live.rs", "write", "render_view_styled("),
+    (
+        "crates/ono-cli/src/live.rs",
+        "write",
+        "render_view_styled(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_a_live_table_whose_rows_are_hostile_inert",
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_a_live_jobs_table_whose_rows_are_hostile_inert_on_fg",
+        ],
+    ),
     (
         "crates/ono-cli/src/context_jobs.rs",
         "repaint",
         "render_view_styled(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_a_live_jobs_table_whose_rows_are_hostile_inert_on_fg",
+        ],
     ),
     (
         "crates/ono-cli/src/view.rs",
         "browse",
         "render_view_styled(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_the_view_browser_and_its_pane_inert_over_hostile_rows",
+        ],
     ),
     // A package's view where output may not be repainted appends its frames: the tree parsed into
     // the host view tree and drawn by the renderer, whose cells sanitise as they are built
@@ -2469,6 +2543,7 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 40] = [
         "crates/ono-cli/src/kuang_views.rs",
         "append_frame",
         "render_nodes_styled(",
+        &["crates/ono-cli/tests/kuang_views.rs::should_render_a_hostile_plugin_tree_sanitised"],
     ),
     // The transient progress line: the host view tree's `Progress` node, whose label the
     // renderer makes inert, and the fixed sequence that erases it (ADR-1186).
@@ -2476,13 +2551,17 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 40] = [
         "crates/ono-cli/src/progress.rs",
         "draw",
         "render_nodes_styled(",
+        &["no value text: its label is a `&'static str` the shell wrote, and the rest are counts"],
     ),
-    ("crates/ono-cli/src/progress.rs", "clear", ""),
+    ("crates/ono-cli/src/progress.rs", "clear", "", &[]),
     // The picker composes its frame in one sanitising function, `picker_screen` (ADR-1150 S3).
     (
         "crates/ono-cli/src/spatial/interactive.rs",
         "pick",
         "draw_picker(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_the_picker_inert_when_the_places_a_selector_names_are_hostile",
+        ],
     ),
     // The same question asked by number where output may not be repainted: the selector and
     // every row pass the boundary as they are written (ADR-1166).
@@ -2490,6 +2569,9 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 40] = [
         "crates/ono-cli/src/spatial/interactive.rs",
         "pick_by_number",
         "sanitise(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_ask_by_number_inert_when_the_places_a_selector_names_are_hostile",
+        ],
     ),
     // The editor's frames show typed text grapheme by grapheme through the boundary
     // (`ono_editor::frame::display_cluster`), and the prompt sanitises its segments.
@@ -2497,63 +2579,100 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 40] = [
         "crates/ono-cli/src/repl.rs",
         "run",
         "ono_editor::Renderer::new(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_pasted_hostile_text_inert_in_the_line_editor",
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_a_prompt_whose_directory_is_hostile_inert_in_every_editor",
+        ],
     ),
     (
         "crates/ono-cli/src/repl.rs",
         "read_plain_line",
         "prompt.render(",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_a_prompt_whose_directory_is_hostile_inert_in_every_editor",
+        ],
     ),
     // The product's name, version and platform: the shell's own words.
-    ("crates/ono-cli/src/repl.rs", "print_identity_line", ""),
+    ("crates/ono-cli/src/repl.rs", "print_identity_line", "", &[]),
     // Whether a stream is a terminal is asked here; nothing is written.
-    ("crates/ono-cli/src/terminal.rs", "facts", ""),
+    ("crates/ono-cli/src/terminal.rs", "facts", "", &[]),
     // The terminal modes put back after a program had the terminal: fixed control sequences,
     // no value text (ADR-1189).
-    ("crates/ono-cli/src/terminal.rs", "write_modes", ""),
+    ("crates/ono-cli/src/terminal.rs", "write_modes", "", &[]),
     // A row of blanks and a carriage return that put standard error on a fresh line after a
     // program's unterminated output: no value text.
     (
         "crates/ono-cli/src/terminal.rs",
         "start_stderr_on_a_fresh_line",
         "",
+        &[],
     ),
     // A shell ended by a signal switches off the modes the editor's and the views' guards hold:
     // fixed control sequences, no value text (ADR-1145).
-    ("crates/ono-cli/src/shutdown.rs", "on_termination", ""),
+    ("crates/ono-cli/src/shutdown.rs", "on_termination", "", &[]),
     // The diagnostic macro itself; every call site is held to the statement rule.
-    ("crates/ono-core/src/diagnostic.rs", "diagnostic", ""),
-    // An invocation flag's one answer (`--version`, `--complete` words), read by a script.
-    ("crates/ono-cli/src/main.rs", "write_answer", ""),
+    ("crates/ono-core/src/diagnostic.rs", "diagnostic", "", &[]),
+    // An invocation flag's one answer (`--version`, `--complete` words), read by a script: the
+    // completion document is JSON whose every control and format character is an escape, the same
+    // value in bytes nothing in a terminal acts on (ADR-1168).
+    (
+        "crates/ono-cli/src/main.rs",
+        "write_answer",
+        "",
+        &[
+            "crates/ono-cli/tests/terminal_writers.rs::should_answer_complete_with_hostile_file_names_inert",
+        ],
+    ),
     // `ono --agent` speaks its protocol on standard output; no person reads it.
-    ("crates/ono-cli/src/main.rs", "main", ""),
+    ("crates/ono-cli/src/main.rs", "main", "", &[]),
     // A plugin process speaks the KUANG/11 protocol to its host on standard output.
-    ("crates/ono-kuang-sdk/src/plugin.rs", "run", ""),
+    ("crates/ono-kuang-sdk/src/plugin.rs", "run", "", &[]),
     // The bytes a serialiser or a program produced are an explicit byte boundary (v0.7 §19.1,
     // §27; ADR-1150 S16): `to json`, `to text`, an adapter's raw fallback, a job's bytes.
-    ("crates/ono-cli/src/eval/native/result.rs", "open", ""),
+    ("crates/ono-cli/src/eval/native/result.rs", "open", "", &[]),
     (
         "crates/ono-cli/src/eval/native/result.rs",
         "write_result",
         "",
+        &[],
     ),
-    ("crates/ono-cli/src/eval/native/mod.rs", "run_from", ""),
-    ("crates/ono-cli/src/context_jobs.rs", "show", ""),
+    ("crates/ono-cli/src/eval/native/mod.rs", "run_from", "", &[]),
+    ("crates/ono-cli/src/context_jobs.rs", "show", "", &[]),
     // A program's own standard error, relayed as the program wrote it to its own terminal.
     (
         "crates/ono-cli/src/eval/pipeline.rs",
         "relay_filtered_stderr",
         "",
+        &[],
     ),
-    // The remote audit record is a log line for a collector, not a render (ADR-1150 S13; SEC-6
-    // on the board).
-    ("crates/ono-remote/src/audit.rs", "record", ""),
+    // The remote audit record: a line for a collector on the listening agent's standard error,
+    // which is the operator's terminal when the agent runs in the foreground, and it quotes a
+    // target name the peer chose — so the line passes the boundary whole (SEC-6).
+    (
+        "crates/ono-remote/src/audit.rs",
+        "record",
+        "sanitise(",
+        &[
+            "crates/ono-remote/tests/audit.rs::should_write_one_inert_audit_line_for_a_hostile_target_a_peer_asked_for",
+        ],
+    ),
     // The terminal's own modes and the alternate screen: control sequences the renderer
     // generates, and frames the view renderers composed, which sanitise every line they accept
     // (ADR-1150 S1, S2).
-    ("crates/ono-editor/src/terminal.rs", "enable", ""),
-    ("crates/ono-editor/src/terminal.rs", "drop", ""),
-    ("crates/ono-editor/src/terminal.rs", "enter", ""),
-    ("crates/ono-editor/src/terminal.rs", "paint", ""),
+    ("crates/ono-editor/src/terminal.rs", "enable", "", &[]),
+    ("crates/ono-editor/src/terminal.rs", "drop", "", &[]),
+    ("crates/ono-editor/src/terminal.rs", "enter", "", &[]),
+    (
+        "crates/ono-editor/src/terminal.rs",
+        "paint",
+        "",
+        &[
+            "crates/ono-cli/tests/presentation_security.rs::should_draw_a_hostile_place_name_inert_in_the_full_screen_map",
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_the_full_screen_timeline_inert_over_a_hostile_place",
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_the_timelines_why_overlay_inert_over_a_hostile_subject",
+            "crates/ono-cli/tests/kuang_views.rs::should_render_a_hostile_plugin_tree_sanitised",
+        ],
+    ),
 ];
 
 /// Expressions a writer statement interpolates without the boundary because they can only hold
@@ -2990,9 +3109,26 @@ fn invocations(text: &str, writer: &str) -> Vec<(usize, Vec<String>)> {
         .collect()
 }
 
+/// Writers that write what they are given unchanged — the full-screen painter — whose callers carry
+/// the boundary: each names its callers' proofs although its own boundary is empty (ADR-1366).
+const PASS_THROUGH_WRITERS: [(&str, &str); 1] = [("crates/ono-editor/src/terminal.rs", "paint")];
+
+/// One entry of [`TERMINAL_WRITERS`]: the file, the function, its boundary and its proofs.
+type TerminalWriter = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+);
+
 /// Every render path from a shipped crate to standard output or standard error that goes around
 /// the sanitisation boundary, and every register entry that no longer names one (ADR-1155).
 fn render_paths_around_the_sanitiser(root: &Path) -> Vec<String> {
+    render_paths_around_the_sanitiser_in(root, &TERMINAL_WRITERS)
+}
+
+/// [`render_paths_around_the_sanitiser`] against the register `writers`.
+fn render_paths_around_the_sanitiser_in(root: &Path, writers: &[TerminalWriter]) -> Vec<String> {
     let mut found = Vec::new();
     let mut writers_seen = std::collections::BTreeSet::new();
     let mut words_seen = std::collections::BTreeSet::new();
@@ -3033,10 +3169,10 @@ fn render_paths_around_the_sanitiser(root: &Path) -> Vec<String> {
                 ));
                 continue;
             };
-            let entry = TERMINAL_WRITERS
+            let entry = writers
                 .iter()
-                .find(|(file, name, _)| *file == relative && *name == item);
-            let Some((_, _, boundary)) = entry else {
+                .find(|(file, name, _, _)| *file == relative && *name == item);
+            let Some((_, _, boundary, _)) = entry else {
                 found.push(format!(
                     "{relative}:{}: `{item}` writes to standard output or standard error and is \
                      not a registered terminal writer",
@@ -3123,13 +3259,14 @@ fn render_paths_around_the_sanitiser(root: &Path) -> Vec<String> {
             }
         }
     }
-    for (file, item, _) in TERMINAL_WRITERS {
-        if !writers_seen.contains(&(file.to_owned(), item.to_owned())) {
+    for (file, item, _, _) in writers {
+        if !writers_seen.contains(&((*file).to_owned(), (*item).to_owned())) {
             found.push(format!(
                 "TERMINAL_WRITERS names {file} `{item}`, which writes to no standard stream"
             ));
         }
     }
+    found.extend(writers_without_a_proof(root, writers));
     for (file, word) in OWN_WORDS {
         if !words_seen.contains(&(file.to_owned(), word.to_owned())) {
             found.push(format!(
@@ -3143,6 +3280,67 @@ fn render_paths_around_the_sanitiser(root: &Path) -> Vec<String> {
                 "CONTROL_PREDICATES names `{}` in {}, which is not there",
                 entry.1, entry.0
             ));
+        }
+    }
+    found
+}
+
+/// Every registered writer that value text reaches and that names no proof at the terminal, and
+/// every proof that names no test, or a test that is ignored (ADR-1366).
+fn writers_without_a_proof(root: &Path, writers: &[TerminalWriter]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (file, item, boundary, proofs) in writers {
+        let carried = PASS_THROUGH_WRITERS.contains(&(*file, *item));
+        if (!boundary.is_empty() || carried) && proofs.is_empty() {
+            found.push(format!(
+                "{file}: `{item}` lets value text reach a terminal and names no test that drives \
+                 hostile text through it"
+            ));
+        }
+        for proof in *proofs {
+            if let Some(reason) = proof.strip_prefix("no value text: ") {
+                if reason.trim().is_empty() {
+                    found.push(format!(
+                        "{file}: `{item}` says no value text reaches it, not why"
+                    ));
+                }
+                continue;
+            }
+            let Some((path, name)) = proof.split_once("::") else {
+                found.push(format!(
+                    "{file}: `{item}` names `{proof}`, which is neither `path::test` nor a reason"
+                ));
+                continue;
+            };
+            let Ok(text) = std::fs::read_to_string(root.join(path)) else {
+                found.push(format!(
+                    "{file}: `{item}` names a proof in {path}, which does not exist"
+                ));
+                continue;
+            };
+            let lines: Vec<&str> = text.lines().collect();
+            let declared = format!("fn {name}(");
+            let Some(at) = lines.iter().position(|line| {
+                let line = line.trim_start();
+                line.strip_prefix("async ")
+                    .unwrap_or(line)
+                    .starts_with(&declared)
+            }) else {
+                found.push(format!(
+                    "{file}: `{item}` names `{proof}`, which is not a test there"
+                ));
+                continue;
+            };
+            let attributes = lines[at.saturating_sub(4)..at].join("\n");
+            if !attributes.contains("#[test]") && !attributes.contains("#[tokio::test]") {
+                found.push(format!(
+                    "{file}: `{item}` names `{proof}`, which is not a test there"
+                ));
+            } else if attributes.contains("#[ignore") {
+                found.push(format!(
+                    "{file}: `{item}` names `{proof}`, which is ignored and proves nothing"
+                ));
+            }
         }
     }
     found
@@ -3213,6 +3411,78 @@ fn should_report_a_render_path_around_the_sanitiser_in_a_mutated_copy() {
     assert_reports(&found, "interpolates `name` without `ono_render::sanitise`");
     assert_reports(&found, "crates/ono-cli/src/sink.rs");
     assert_reports(&found, "a second sanitiser");
+}
+
+#[test]
+fn should_report_a_terminal_writer_whose_hostile_text_proof_is_missing_in_a_mutated_register() {
+    // ADR-1366: a writer value text reaches names the test that drives hostile text through it,
+    // and the test is there, is a test and runs. A copy of the real tree and its proofs, with
+    // four entries of the register broken and two of the proofs broken in the copy.
+    let root = repo();
+    let tree = scratch();
+    for (relative, text) in shipped_sources(&root) {
+        tree.write(&relative, text);
+    }
+    for (_, _, _, proofs) in TERMINAL_WRITERS {
+        for proof in proofs {
+            if let Some((path, _)) = proof.split_once("::") {
+                let text = std::fs::read_to_string(root.join(path)).expect("a proof file");
+                tree.write(path, text);
+            }
+        }
+    }
+    let proofs = "crates/ono-cli/tests/terminal_writers.rs";
+    let text = std::fs::read_to_string(tree.path().join(proofs)).expect("the proofs");
+    let broken = text
+        .replacen(
+            "fn should_write_a_warning_that_names_a_hostile_history_path_inert()",
+            "fn a_warning_proof_that_was_renamed()",
+            1,
+        )
+        .replacen(
+            "#[test]\nfn should_write_a_parse_diagnostic_that_quotes_hostile_source_inert()",
+            "#[test]\n#[ignore]\nfn should_write_a_parse_diagnostic_that_quotes_hostile_source_inert()",
+            1,
+        );
+    assert_ne!(broken, text, "the mutation changed nothing");
+    tree.write(proofs, broken);
+
+    let mut writers: Vec<TerminalWriter> = TERMINAL_WRITERS.to_vec();
+    for writer in &mut writers {
+        match (writer.0, writer.1) {
+            ("crates/ono-cli/src/report.rs", "note")
+            | ("crates/ono-editor/src/terminal.rs", "paint") => {
+                writer.3 = &[];
+            }
+            ("crates/ono-cli/src/view.rs", "browse") => {
+                writer.3 = &["crates/ono-cli/tests/terminal_writers.rs::no_such_test"];
+            }
+            ("crates/ono-cli/src/progress.rs", "draw") => writer.3 = &["no value text: "],
+            _ => {}
+        }
+    }
+    let found = render_paths_around_the_sanitiser_in(tree.path(), &writers).join("\n");
+    assert_reports(
+        &found,
+        "crates/ono-cli/src/report.rs: `note` lets value text reach",
+    );
+    assert_reports(
+        &found,
+        "crates/ono-editor/src/terminal.rs: `paint` lets value text reach",
+    );
+    assert_reports(
+        &found,
+        "`browse` names `crates/ono-cli/tests/terminal_writers.rs::no_such_test`, which is not a test there",
+    );
+    assert_reports(&found, "`draw` says no value text reaches it, not why");
+    assert_reports(
+        &found,
+        "`warning` names `crates/ono-cli/tests/terminal_writers.rs::should_write_a_warning_that_names_a_hostile_history_path_inert`, which is not a test there",
+    );
+    assert_reports(
+        &found,
+        "`diagnostic` names `crates/ono-cli/tests/terminal_writers.rs::should_write_a_parse_diagnostic_that_quotes_hostile_source_inert`, which is ignored",
+    );
 }
 
 // --- #237: the KUANG/11 view contract is not widened ------------------------------------------------

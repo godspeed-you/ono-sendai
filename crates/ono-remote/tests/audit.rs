@@ -354,3 +354,81 @@ async fn should_name_every_event_class_the_specification_lists() {
         ]
     );
 }
+
+/// Set in the copy of this test binary that serves one connection with the agent's own sink.
+const SERVE_WITH_THE_STDERR_SINK: &str = "ONO_AUDIT_SUITE_STDERR_SINK";
+
+/// A target name a peer chose: an OSC title write, BEL, a one-character C1 CSI, a bidi override,
+/// and a newline followed by what would read as a second audit line.
+const HOSTILE_TARGET: &str =
+    "x\u{1b}]0;pwned\u{7}\u{9b}6n\u{202e}\nono-audit event=connection.accepted result=forged";
+
+#[tokio::test]
+async fn should_write_one_inert_audit_line_for_a_hostile_target_a_peer_asked_for() {
+    // v0.7 §32.1 and review SEC-6: the target name of a refused query is the peer's text, and the
+    // listening agent's own sink writes the event to its standard error — the operator's terminal
+    // when the agent runs in the foreground. The line is one line, and nothing in it acts on a
+    // terminal. The sink is the real one, so this test binary runs again with it serving one
+    // connection, and its standard error is read here.
+    if std::env::var_os(SERVE_WITH_THE_STDERR_SINK).is_some() {
+        let (near, far) = tokio::io::duplex(16 * 1024);
+        let blind =
+            AuthorizedClients::of([
+                AuthorizedClient::observing(client_key().fingerprint()).with_observe(false)
+            ]);
+        let config = AgentConfig::new(fixture_registry(Arc::new(FixtureObserved::default())))
+            .with_identity(Identity::new("remote-user"))
+            .with_authorization(ServerAuthorization::Store(Arc::new(blind)))
+            .with_audit(Arc::new(ono_remote::StderrAudit) as ono_protocol::Audit)
+            .with_source_address("127.0.0.1:54321");
+        let listening = UnauthenticatedTransport::new(far).with_peer_key(client_key());
+        tokio::spawn(async move { serve_registry(listening, config).await });
+        let link = within(RemoteLink::connect(
+            UnauthenticatedTransport::new(near),
+            client_config(),
+        ))
+        .await
+        .expect("the client is served");
+        if let Ok(mut answers) = link.protocol().query(&RemoteQuery::target(HOSTILE_TARGET)) {
+            while within(answers.recv()).await.is_some() {}
+        }
+        drop(link);
+        common::settle().await;
+    } else {
+        let ran = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--exact",
+                "should_write_one_inert_audit_line_for_a_hostile_target_a_peer_asked_for",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(SERVE_WITH_THE_STDERR_SINK, "1")
+            .output()
+            .expect("the test binary runs again");
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "the serving copy passed: {stderr}");
+        let denial: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.contains("event=authorization.denied"))
+            .collect();
+        assert_eq!(denial.len(), 1, "one denial, one line: {stderr:?}");
+        assert!(
+            denial[0].contains("\\u{1b}]0;pwned"),
+            "the target the peer asked for is shown as text: {stderr:?}"
+        );
+        for raw in ["\u{1b}", "\u{7}", "\u{9b}", "\u{202e}"] {
+            assert!(
+                !stderr.contains(raw),
+                "{raw:?} reached standard error raw: {stderr:?}"
+            );
+        }
+        assert!(
+            stderr
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .all(|line| line.starts_with("ono-audit event=")
+                    && !line.starts_with("ono-audit event=connection.accepted result=forged")),
+            "every line is one audit event, none of them forged: {stderr:?}"
+        );
+    }
+}

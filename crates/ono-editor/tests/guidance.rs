@@ -537,49 +537,74 @@ fn should_show_why_a_partial_set_offers_nothing_yet() {
 #[test]
 fn should_keep_the_safety_facts_when_rows_run_short() {
     // v0.7 §23.2, §23.3, ADR-1232: under row pressure the facts that are dropped are the ones
-    // that are not about safety — a mutation and a missing requirement are the last to go.
-    let mut editor = guided(Guided {
-        candidates: (0..20)
-            .map(|index| Candidate::value(format!("item{index:02}")))
-            .collect(),
-        facts: vec![
-            Fact::new("usage", "stop process [pid]"),
-            Fact::new(
-                "types",
-                "stream<ono.process/1> → stream<ono.action-result/1>",
-            ),
-            Fact::new("piped", "stream<ono.process/1> from the stages before"),
-            Fact::emphasised("mutation", "yes · risk mutate"),
-            Fact::emphasised(
-                "missing",
-                "--confirm, which this command requires on every run",
-            ),
-            Fact::new("more", "help stop process"),
-        ],
-    });
-    editor.set_height(Some(24));
-    type_text(&mut editor, "stop process item");
-    ask(&mut editor);
-    let rows = shown_rows(&editor);
-    assert!(
-        rows.iter().any(|row| row.starts_with("mutation"))
-            && rows.iter().any(|row| row.starts_with("missing")),
-        "the safety facts are shown however short the rows: {rows:#?}"
-    );
-    let labels: Vec<&str> = rows
-        .iter()
-        .filter_map(|row| row.split_whitespace().next())
-        .filter(|label| ["usage", "types", "piped", "mutation", "missing", "more"].contains(label))
-        .collect();
-    let mut ordered = labels.clone();
-    ordered.sort_by_key(|label| {
-        ["usage", "types", "piped", "mutation", "missing", "more"]
+    // that are not about safety — a mutation and a missing requirement are the last to go. Each
+    // height below is shown to have run short — fewer facts drawn than there are — and the two
+    // safety facts are among those kept, in their order (FINAL-TST NOTE 17).
+    const LABELS: [&str; 6] = ["usage", "types", "piped", "mutation", "missing", "more"];
+    let facts_at = |height: usize| {
+        let mut editor = guided(Guided {
+            candidates: (0..20)
+                .map(|index| Candidate::value(format!("item{index:02}")))
+                .collect(),
+            facts: vec![
+                Fact::new("usage", "stop process [pid]"),
+                Fact::new(
+                    "types",
+                    "stream<ono.process/1> → stream<ono.action-result/1>",
+                ),
+                Fact::new("piped", "stream<ono.process/1> from the stages before"),
+                Fact::emphasised("mutation", "yes · risk mutate"),
+                Fact::emphasised(
+                    "missing",
+                    "--confirm, which this command requires on every run",
+                ),
+                Fact::new("more", "help stop process"),
+            ],
+        });
+        editor.set_height(Some(height));
+        type_text(&mut editor, "stop process item");
+        ask(&mut editor);
+        let rows = shown_rows(&editor);
+        let labels: Vec<String> = rows
             .iter()
-            .position(|known| known == label)
-    });
+            .filter_map(|row| row.split_whitespace().next())
+            .filter(|label| LABELS.contains(label))
+            .map(str::to_owned)
+            .collect();
+        (labels, rows)
+    };
+    // Twenty candidates leave the facts a quarter of the region: fewer rows than there are facts,
+    // at every height up to the tallest region (§9.5).
+    for height in [8, 12, 16, 20, 24, 32, 40] {
+        let (labels, rows) = facts_at(height);
+        assert!(
+            !labels.is_empty() && labels.len() < LABELS.len(),
+            "at {height} rows some facts are shown and not all six fit beside twenty candidates — \
+             the rows ran short: {rows:#?}"
+        );
+        let safety = ["mutation", "missing"];
+        let kept_safety = labels
+            .iter()
+            .filter(|label| safety.contains(&label.as_str()))
+            .count();
+        assert!(
+            kept_safety == labels.len().min(2),
+            "at {height} rows the facts kept are the safety facts first — a fact that is not about \
+             safety is shown only once both are: {rows:#?}"
+        );
+        let mut ordered = labels.clone();
+        ordered.sort_by_key(|label| LABELS.iter().position(|known| known == label));
+        assert_eq!(
+            labels, ordered,
+            "at {height} rows the facts kept stay in their order: {rows:#?}"
+        );
+    }
+    // Where two facts fit, they are the two about safety, though three come before them.
+    let (two, rows) = facts_at(16);
     assert_eq!(
-        labels, ordered,
-        "the facts kept stay in their order: {rows:#?}"
+        two,
+        ["mutation", "missing"],
+        "the facts dropped first are the ones that are not about safety: {rows:#?}"
     );
 }
 

@@ -879,7 +879,9 @@ impl Namesakes {
     fn spawn(directory: &Path, name: &str, count: usize) -> Self {
         let sleep = tool("sleep").expect("`sleep` is on every Linux");
         let program = directory.join(name);
-        std::fs::copy(&sleep, &program).expect("the fixture program is copied");
+        // Copied by the testkit, which leaves no write descriptor a sibling test's fork could
+        // inherit and make the copy unexecutable (ETXTBSY) until that child exec'd (ADR-0891).
+        ono_testkit::executable_copy(&sleep, &program);
         let children = (0..count)
             .map(|_| {
                 std::process::Command::new(&program)

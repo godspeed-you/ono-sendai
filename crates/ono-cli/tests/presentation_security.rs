@@ -612,7 +612,10 @@ fn should_draw_a_hostile_place_name_inert_in_the_full_screen_map() {
     // painter's callers were exempt from the boundary scan).
     let dir = scratch();
     let program = dir.path().join("e\u{1b}]0;pwned\u{7}x");
-    std::fs::copy("/bin/sleep", &program).expect("a copy of sleep under a hostile name");
+    // Copied by the testkit, which leaves no write descriptor for a sibling test's fork to
+    // inherit: with `std::fs::copy` the copy could not be executed (ETXTBSY) until that child
+    // exec'd (issue #188, ADR-0891).
+    ono_testkit::executable_copy("/bin/sleep", &program);
     let mut sleeper = std::process::Command::new(&program)
         .arg("60")
         .spawn()

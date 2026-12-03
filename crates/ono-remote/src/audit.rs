@@ -21,7 +21,12 @@ impl AuditSink for StderrAudit {
         // A failure to write an audit line must not take the connection down with it: the
         // operator loses a line, and the decision the line described has already been made and
         // enforced.
+        //
+        // A target name or an operation is the peer's text, and standard error is the operator's
+        // terminal when the agent runs in the foreground: the line passes the one sanitisation
+        // boundary whole, so nothing in it acts on a terminal and a newline a peer sent is shown
+        // as an escape rather than starting an event of its own (v0.7 §32.1, review SEC-6).
         let mut stderr = std::io::stderr().lock();
-        let _ = writeln!(stderr, "{}", event.render());
+        let _ = writeln!(stderr, "{}", ono_render::sanitise(&event.render()));
     }
 }

@@ -303,18 +303,23 @@ gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
 
-**Found while merging `implementation` into the dogfood fixes (2026-12-03).**
+**Found while proving the terminal writers (2026-12-03, `implementation-v070-boxes2`).**
 
-- **The tmux picker test can fail to start its fixture: "Text file busy".**
-  `crates/ono-cli/tests/multiplexer_pty.rs::should_keep_each_picker_redraw_out_of_tmux_history_when_the_picker_opens_on_the_first_row`
-  panicked at `Namesakes::spawn` (`the fixture process starts: … ExecutableFileBusy`) once in a
-  run of the file with `--all-features`, `RUST_TEST_THREADS=2`; it passed when the file ran again.
-  `Namesakes::spawn` copies `sleep` with `std::fs::copy` and executes the copy at once, while
-  another test of the same binary forks a child (tmux, the shell): a fork between the copy's open
-  and close inherits the writable descriptor, and `execve` of the copy fails with `ETXTBSY` until
-  that child execs. Pre-existing (the test predates v0.7's merge base). Exit: the fixture
-  executes a program no write descriptor can be open on (a hard link or symlink to `sleep` under
-  the namesake name, or a retry on `ETXTBSY`), with the test run in a loop beside a forking test.
+- **`jobs` lists a job whose command line holds a newline over two lines.** `jobs` composes
+  `[%N] <state> <command>` and writes it with `sink::write_text`, which keeps a newline as a line
+  end because a builtin's text is lines (ADR-1158); a backgrounded line whose string literal
+  spans two lines is listed as two, the second starting at column one like a line of its own.
+  Every control is shown inert; only the line structure follows the command's. Reproduce:
+  `ono -c $'sleep 2 | where name == "a\nb" &\njobs'`. Exit: a job's command shown on one line
+  (its newlines as escapes), with
+  `crates/ono-cli/tests/terminal_writers.rs::should_list_a_job_whose_command_line_is_hostile_inert`
+  given the newline back.
+- **Beside many candidates, a terminal under eight rows shows no guidance fact at all.** ADR-1206
+  gives the facts a quarter of the region, which rounds to none: at a 6- or 7-row terminal, Tab Tab
+  over twenty candidates draws the candidates and neither `mutation` nor `missing`
+  (`crates/ono-editor/src/guidance.rs`, `fact_rows`). From eight rows the safety facts are kept
+  first (ADR-1232, ADR-1367). Exit: a decision whether a safety fact outranks a candidate row at
+  that size, and a test at 6 and 7 rows.
 
 **Found by the v0.7 dogfooding session (2026-12-02, `docs/dogfood/v0.7-2026-12-02.md`).** The
 session's other findings are fixed on `implementation-v070-dogfood` (ADR-1291 … ADR-1310); these
@@ -518,9 +523,13 @@ that this run added evidence to are extended where they stand.
 - Audit-trail injection (review SEC-6): a peer-chosen target or operation reaches
   `AuditEvent::render` (`crates/ono-protocol/src/audit.rs`, around line 222) unescaped through
   `with_requested_capability(format!("get {}", …))` in `service.rs`'s query, subscribe and act
-  denials, so a `\n` in a target name forges audit lines. Needs an authorized key. Severity
-  medium. Exit: target and operation validated at decode and free-text fields escaped in `render`;
-  a denied query for target `x\nono-audit event=…` yields exactly one audit line.
+  denials. Needs an authorized key. Severity medium. The listening agent's own sink
+  (`ono_remote::StderrAudit`) now writes the line through `ono_render::sanitise`, so on its
+  standard error a denied query for target `x\nono-audit event=…` is exactly one line with
+  nothing a terminal acts on
+  (`crates/ono-remote/tests/audit.rs::should_write_one_inert_audit_line_for_a_hostile_target_a_peer_asked_for`).
+  Left: target and operation validated at decode, and `render` itself escaping its free-text
+  fields for any other sink.
 - The authorization and trust stores are read without checking their mode or owner (SEC-8):
   `AuthorizedClients::open` (`authorization.rs`) and the trust store's reader honour a group- or
   world-writable file, so any local account that can write `authorized_clients` authorizes itself;
@@ -1114,6 +1123,17 @@ Work blocked on something outside this repository, and every `#[ignore]`d test: 
 spec-check`'s unfinished-work scan refuses an `#[ignore]`d test that no entry here names, and
 `cargo xtask state-check` refuses an entry that names no ADR. Work that is merely unfinished is an
 issue.
+
+- **Guidance's candidate rows describe the command a definition shadows.** ADR-1367. Under
+  `alias get = stop`, `get process --` + Tab Tab lists `get process`'s `--tree`, `--sample`,
+  `--user`, `--group`, `--at` with their types and docs beneath facts that (rightly) say the line
+  is `stop process`; under `fn stop() { … }`, `stop process --` lists the native `stop process`'s
+  `--confirm` and `--timeout` beneath "defined in this session". The facts resolve the head in
+  ADR-0011's order (ADR-1231); the completer (`ShellCompleter`, `crates/ono-cli/src/repl.rs`)
+  completes options for the native command. Ignored test:
+  `crates/ono-cli/tests/guidance.rs::should_describe_under_an_alias_or_a_function_no_option_of_what_it_shadows`.
+  **Exit test:** that test un-ignored, and §4.13.7 "Guidance is registry metadata, never invented"
+  ticked on it with the proofs ADR-1367 names.
 
 - **The local rebuild comparison packages one binary twice.** ADR-0527. A second release *compile*
   needs a second target directory this machine cannot afford, so `rebuild-check.sh` locally proves
