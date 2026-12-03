@@ -314,6 +314,12 @@ gh issue list --label class-c    # the large ones, a tranche each
   (its newlines as escapes), with
   `crates/ono-cli/tests/terminal_writers.rs::should_list_a_job_whose_command_line_is_hostile_inert`
   given the newline back.
+- **Beside many candidates, a terminal under eight rows shows no guidance fact at all.** ADR-1206
+  gives the facts a quarter of the region, which rounds to none: at a 6- or 7-row terminal, Tab Tab
+  over twenty candidates draws the candidates and neither `mutation` nor `missing`
+  (`crates/ono-editor/src/guidance.rs`, `fact_rows`). From eight rows the safety facts are kept
+  first (ADR-1232, ADR-1367). Exit: a decision whether a safety fact outranks a candidate row at
+  that size, and a test at 6 and 7 rows.
 
 **Found by the v0.7 dogfooding session (2026-12-02, `docs/dogfood/v0.7-2026-12-02.md`).** The
 session's other findings are fixed on `implementation-v070-dogfood` (ADR-1291 … ADR-1310); these
