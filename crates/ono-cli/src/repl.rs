@@ -748,7 +748,7 @@ pub(crate) enum TerminalLine {
 pub(crate) fn read_terminal_line(input: &mut std::io::StdinLock<'_>) -> TerminalLine {
     use std::io::BufRead as _;
 
-    let terminal = std::io::IsTerminal::is_terminal(&*input);
+    let terminal = crate::terminal::capabilities().facts().stdin_is_tty;
     let mut bytes = Vec::new();
     loop {
         // A Ctrl-C typed before the read blocks — while `..` was being written, or the shell was
