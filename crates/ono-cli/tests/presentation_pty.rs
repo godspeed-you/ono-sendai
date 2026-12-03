@@ -1315,3 +1315,41 @@ fn should_bound_transient_regions_by_the_terminal_height() {
         terminal.leave();
     }
 }
+
+#[test]
+fn should_not_copy_a_pasted_statement_taller_than_the_screen_into_the_scrollback_per_key() {
+    // FINAL-COD S1: since bracketed paste (ADR-1145) a pasted 40-line script is one statement in
+    // the editor, and a frame taller than the screen was drawn whole on every key — each one
+    // scrolled the statement's head into the scrollback again (v0.7 §9.6, §10.4). On a 24-row
+    // terminal, typing after the paste adds nothing to the scrollback.
+    let home = ono_testkit::scratch_outside_any_checkout();
+    let mut terminal = terminal::Terminal::start(home.path(), 24, 80, &[], &[("NO_COLOR", "1")]);
+    assert!(terminal.wait_for(Duration::from_secs(20), |screen| {
+        screen.cursor_line().ends_with('>')
+    }));
+    let script: Vec<String> = (1..=40).map(|row| format!("echo line{row}")).collect();
+    terminal.send(&format!("\u{1b}[200~{}\u{1b}[201~", script.join("\r")));
+    assert!(terminal.wait_text("echo line40", Duration::from_secs(20)));
+    terminal.settle(Duration::from_millis(400));
+    let after_the_paste = terminal.screen().scrollback().len();
+    for key in ["a", "b", "c", "d", "e"] {
+        terminal.send(key);
+        terminal.settle(Duration::from_millis(200));
+    }
+    assert!(
+        terminal
+            .screen()
+            .cursor_line()
+            .ends_with("echo line40abcde"),
+        "the row being typed is on the screen: {:?}",
+        terminal.screen().lines()
+    );
+    assert_eq!(
+        terminal.screen().scrollback().len(),
+        after_the_paste,
+        "five keys copied rows into the scrollback: {:#?}",
+        terminal.screen().history()
+    );
+    terminal.send("\u{3}");
+    terminal.leave();
+}

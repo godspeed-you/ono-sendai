@@ -452,6 +452,9 @@ impl Drop for RawMode {
 pub struct Renderer<W: Write> {
     out: W,
     rows_above_cursor: usize,
+    /// How many rows the terminal has, where it says; a frame taller than that is drawn as the
+    /// rows around the cursor that fit.
+    height: Option<usize>,
 }
 
 impl<W: Write> Renderer<W> {
@@ -460,7 +463,16 @@ impl<W: Write> Renderer<W> {
         Self {
             out,
             rows_above_cursor: 0,
+            height: None,
         }
+    }
+
+    /// Tells the renderer how tall the terminal is. A frame taller than that is drawn as the rows
+    /// around the cursor that fit: drawn whole, every redraw would scroll its head into the
+    /// scrollback again (v0.7 §9.6, §10.4; FINAL-COD S1). `None` — nobody can say, or a frame
+    /// being committed — draws every row.
+    pub fn set_height(&mut self, rows: Option<usize>) {
+        self.height = rows.filter(|rows| *rows > 0);
     }
 
     /// What has been written so far, for a caller that is inspecting rather than displaying.
@@ -512,21 +524,29 @@ impl<W: Write> Renderer<W> {
         bytes.queue(cursor::MoveToColumn(1))?;
         bytes.queue(Clear(ClearType::FromCursorDown))?;
         bytes.queue(cursor::MoveToColumn(0))?;
-        for (index, line) in frame.lines.iter().enumerate() {
+        // The rows that fit the screen, the cursor's among them: from the cursor's row down as far
+        // as the screen allows, and the rows above it in what is left.
+        let shown = self.height.unwrap_or(usize::MAX).min(frame.lines.len());
+        let top = frame
+            .cursor_row
+            .saturating_sub(shown.saturating_sub(1))
+            .min(frame.lines.len() - shown);
+        let cursor_row = frame.cursor_row - top;
+        for (index, line) in frame.lines[top..top + shown].iter().enumerate() {
             if index > 0 {
                 bytes.extend_from_slice(b"\r\n");
             }
             bytes.extend_from_slice(line.as_bytes());
         }
-        let last = frame.lines.len().saturating_sub(1);
-        let up = last.saturating_sub(frame.cursor_row);
+        let last = shown.saturating_sub(1);
+        let up = last.saturating_sub(cursor_row);
         if up > 0 {
             bytes.queue(cursor::MoveToPreviousLine(row_count(up)))?;
         }
         bytes.queue(cursor::MoveToColumn(row_count(frame.cursor_column)))?;
         self.out.write_all(&bytes)?;
         self.out.flush()?;
-        self.rows_above_cursor = frame.cursor_row;
+        self.rows_above_cursor = cursor_row;
         Ok(())
     }
 

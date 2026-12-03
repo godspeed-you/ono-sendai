@@ -149,3 +149,58 @@ fn should_write_a_frame_to_the_terminal_in_one_write() {
         "the next frame, the next write"
     );
 }
+
+#[test]
+fn should_not_copy_a_statement_taller_than_the_screen_into_the_scrollback_on_every_key() {
+    // FINAL-COD S1: a frame taller than the terminal was drawn whole, so every redraw scrolled
+    // its head into the scrollback again — a pasted 40-line script left one more copy of its
+    // first rows per keystroke (v0.7 §9.6, §10.4). The frame is drawn as the rows around the
+    // cursor that fit, and the whole statement reaches the scrollback once, when it is committed.
+    let mut renderer = Renderer::new(Vec::new());
+    renderer.set_height(Some(24));
+    let mut screen = ono_testkit::Screen::new(24, 80);
+    renderer
+        .draw(&tall_frame(40, 39, ""))
+        .expect("a vector accepts bytes");
+    let mut fed = 0;
+    let mut feed = |renderer: &Renderer<Vec<u8>>, screen: &mut ono_testkit::Screen| {
+        let written = String::from_utf8_lossy(&renderer.output()[fed..]).into_owned();
+        fed = renderer.output().len();
+        screen.feed(&written);
+    };
+    feed(&renderer, &mut screen);
+    let after_the_paste = screen.scrollback().len();
+    for typed in ["a", "ab", "abc", "abcd", "abcde"] {
+        renderer
+            .draw(&tall_frame(40, 39, typed))
+            .expect("a vector accepts bytes");
+        feed(&renderer, &mut screen);
+    }
+    assert_eq!(
+        screen.scrollback().len(),
+        after_the_paste,
+        "typing copied rows into the scrollback: {:#?}",
+        screen.history()
+    );
+    assert!(
+        screen.cursor_line().ends_with("echo line40abcde"),
+        "the row being typed is on the screen: {:?}",
+        screen.lines()
+    );
+    // Committed: the statement is drawn whole, once.
+    renderer.set_height(None);
+    let committed = tall_frame(40, 39, "abcde");
+    renderer.draw(&committed).expect("a vector accepts bytes");
+    renderer.finish(&committed).expect("a vector accepts bytes");
+    feed(&renderer, &mut screen);
+    let history = screen.history();
+    for row in 1..=40 {
+        let copies = history
+            .iter()
+            .filter(|line| {
+                line.trim_start_matches("> ").trim_end_matches("abcde") == format!("echo line{row}")
+            })
+            .count();
+        assert_eq!(copies, 1, "row {row} is in the history once: {history:#?}");
+    }
+}

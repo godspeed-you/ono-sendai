@@ -900,6 +900,7 @@ fn read_line(
         // the size the terminal has then.
         if !resized || (drawn_for != Some(size) && drawn_rows > 1) {
             editor.set_height(size.1);
+            renderer.set_height(size.1);
             let frame = editor.frame(size.0, presentation, theme);
             let _ = renderer.draw(&frame);
             drawn_for = Some(size);
@@ -927,6 +928,9 @@ fn read_line(
                 // wrapped or multiline command after the cursor stay in scrollback (§10.4).
                 editor.set_line(line.clone());
                 let frame = editor.frame(terminal_width(), presentation, theme);
+                // Committed whole: the rows of a statement taller than the screen reach the
+                // scrollback here, once (FINAL-COD S1).
+                renderer.set_height(None);
                 let _ = renderer.draw(&frame);
                 let _ = renderer.finish(&frame);
                 editor.reset();
@@ -936,6 +940,7 @@ fn read_line(
             Outcome::EndOfInput => {
                 drop(paste);
                 let frame = editor.frame(terminal_width(), presentation, theme);
+                renderer.set_height(None);
                 let _ = renderer.draw(&frame);
                 let _ = renderer.finish(&frame);
                 drop(raw);
