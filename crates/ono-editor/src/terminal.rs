@@ -560,20 +560,17 @@ impl<W: Write> Renderer<W> {
         // line-buffered standard output flushed at every newline, and a terminal could show the
         // erased region before the rows arrived (v0.7 §10.4, §46.2; FINAL-PUX S3).
         let mut bytes: Vec<u8> = Vec::new();
+        // The sequences are crossterm's own, `MoveToPreviousLine` (CSI n F), `Clear` (CSI 2 K,
+        // CSI J) and `MoveToColumn` (CSI n+1 G), written straight into the frame's bytes.
         if self.rows_above_cursor > 0 {
-            bytes.queue(cursor::MoveToPreviousLine(row_count(
-                self.rows_above_cursor,
-            )))?;
+            write!(bytes, "\x1b[{}F", row_count(self.rows_above_cursor))?;
         }
         // The frame's first row is erased as a line, and what is below it from the row's second
         // column: an erase to the end of the screen that starts at the first column of the first
         // row is, to tmux (`scroll-on-clear`), a whole-screen clear whose screen it moves into its
         // history — once per frame of a prompt that stands on the screen's first row (v0.7 §10.4;
         // ADR-1281).
-        bytes.queue(Clear(ClearType::CurrentLine))?;
-        bytes.queue(cursor::MoveToColumn(1))?;
-        bytes.queue(Clear(ClearType::FromCursorDown))?;
-        bytes.queue(cursor::MoveToColumn(0))?;
+        bytes.extend_from_slice(b"\x1b[2K\x1b[2G\x1b[J\x1b[1G");
         // The rows that fit the screen, the cursor's among them: from the cursor's row down as far
         // as the screen allows, and the rows above it in what is left.
         let shown = self.height.unwrap_or(usize::MAX).min(frame.lines.len());
@@ -591,9 +588,9 @@ impl<W: Write> Renderer<W> {
         let last = shown.saturating_sub(1);
         let up = last.saturating_sub(cursor_row);
         if up > 0 {
-            bytes.queue(cursor::MoveToPreviousLine(row_count(up)))?;
+            write!(bytes, "\x1b[{}F", row_count(up))?;
         }
-        bytes.queue(cursor::MoveToColumn(row_count(frame.cursor_column)))?;
+        write!(bytes, "\x1b[{}G", frame.cursor_column + 1)?;
         self.out.write_all(&bytes)?;
         self.out.flush()?;
         self.rows_above_cursor = cursor_row;
