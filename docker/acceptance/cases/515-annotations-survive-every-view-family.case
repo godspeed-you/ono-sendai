@@ -1,9 +1,10 @@
 # v0.7 §5.5, §6.5 (ADR-1156, ADR-1157): v0.4–v0.6 safety and uncertainty state survives whatever
 # view family draws it. A change plan's `risk` and `protection_level` and a proposed effect's
 # `confidence` are annotated in their contracts, and each stays visible in the table, the record
-# per value and the tree.
+# per value and the tree. A temporal change's `from_time` is annotated historical in its contract:
+# read typed with `from json`, it stays drawn, with its instant, in the same three families.
 # A risk class and a protection level read as the plan view spells them, upper case (ADR-1306).
-case: risk, protection and proposed state survive the table, list and tree families
+case: risk, protection, proposed and historical state survive the table, list and tree families
 timeout: 90
 env: NO_COLOR=1
 run: |
@@ -40,9 +41,36 @@ run: |
   else
     echo "FAILED proposed"; cat /tmp/515-effects.txt /tmp/515-effects-list.txt
   fi
+
+  export TZ=UTC
+  cat > /tmp/515-change.json <<'JSON'
+  {"$record":{"schema":"ono.temporal-change/1","fields":{"change_id":"c-1","kind":"changed","subject":{"label":"service/backup","object_type":"service"},"from_time":{"$timestamp":"2026-08-31T12:17:00Z"},"to_time":{"$timestamp":"2026-08-31T12:25:00Z"},"field_changes":[],"relation":null,"coverage":{"headline":"complete"},"provenance":{}}}}
+  JSON
+  sed -i 's/^  //' /tmp/515-change.json
+  ono -c "cat /tmp/515-change.json | from json | format table" > /tmp/515-hist-table.txt 2>&1
+  ono -c "cat /tmp/515-change.json | from json | format list" > /tmp/515-hist-list.txt 2>&1
+  ono -c "cat /tmp/515-change.json | from json | view tree" > /tmp/515-hist-tree.txt 2>&1
+  if head -1 /tmp/515-hist-table.txt | grep -q FROM_TIME && sed -n 2p /tmp/515-hist-table.txt | grep -q '2026-08-31 12:17:00'; then
+    echo "PROVED historical-in-table"
+  else
+    echo "FAILED historical table"; cat /tmp/515-hist-table.txt
+  fi
+  if grep -qE '^from_time +2026-08-31 12:17:00' /tmp/515-hist-list.txt; then
+    echo "PROVED historical-in-list"
+  else
+    echo "FAILED historical list"; cat /tmp/515-hist-list.txt
+  fi
+  if grep -qE -- '-- from_time: 2026-08-31 12:17:00' /tmp/515-hist-tree.txt; then
+    echo "PROVED historical-in-tree"
+  else
+    echo "FAILED historical tree"; head -20 /tmp/515-hist-tree.txt
+  fi
 exit: 0
 stdout-contains: PROVED table-keeps-risk-and-protection
 stdout-contains: PROVED list-keeps-risk-and-protection
 stdout-contains: PROVED tree-keeps-risk-and-protection
 stdout-contains: PROVED proposed-confidence-in-table-and-list
 stdout-not-contains: FAILED
+stdout-contains: PROVED historical-in-table
+stdout-contains: PROVED historical-in-list
+stdout-contains: PROVED historical-in-tree
