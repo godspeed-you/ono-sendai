@@ -762,7 +762,8 @@ const NAME_LIMIT: usize = 64;
 /// Whether `name` is a display name the host may print into a dialogue as it stands: words
 /// separated by single spaces, at most [`NAME_LIMIT`] characters, and no control, separator or
 /// invisible format character — nothing that can start a row, push words onto a row of their
-/// own, or make two names look alike (FINAL-SEC B1, ADR-1326).
+/// own, or make two names look alike (FINAL-SEC B1, ADR-1326) — except a joiner or a variation
+/// selector that joins or selects shown characters (ADR-1347).
 fn display_name(name: &str) -> bool {
     let invisible = |c: char| {
         matches!(
@@ -786,12 +787,26 @@ fn display_name(name: &str) -> bool {
                 | '\u{e0000}'..='\u{e0fff}'
         )
     };
+    let shown = |c: &char| !c.is_whitespace() && !c.is_control() && !invisible(*c);
+    let characters: Vec<char> = name.chars().collect();
+    // A joiner (ZWNJ, ZWJ) between two shown characters joins them — Persian and Indic words
+    // need one, and so does an emoji sequence — and a variation selector after a shown character
+    // chooses how it is drawn. Alone, at the edge of a word or beside another, they hide
+    // (DELTA-REV N3, ADR-1347).
+    let hides = |at: usize| {
+        let c = characters[at];
+        let before = at.checked_sub(1).and_then(|before| characters.get(before));
+        let after = characters.get(at + 1);
+        match c {
+            '\u{200c}' | '\u{200d}' => !(before.is_some_and(shown) && after.is_some_and(shown)),
+            '\u{fe00}'..='\u{fe0f}' => !before.is_some_and(shown),
+            _ => (c != ' ' && c.is_whitespace()) || c.is_control() || invisible(c),
+        }
+    };
     !name.is_empty()
-        && name.chars().count() <= NAME_LIMIT
+        && characters.len() <= NAME_LIMIT
         && name.split(' ').all(|word| !word.is_empty())
-        && !name
-            .chars()
-            .any(|c| (c != ' ' && c.is_whitespace()) || c.is_control() || invisible(c))
+        && !(0..characters.len()).any(hides)
 }
 
 fn validate_package(package: &RawPackage) -> Result<(), KuangError> {

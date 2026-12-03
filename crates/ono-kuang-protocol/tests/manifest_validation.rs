@@ -360,6 +360,41 @@ fn should_refuse_a_package_name_that_is_not_one_short_display_line() {
 }
 
 #[test]
+fn should_accept_a_joiner_or_a_variation_selector_that_joins_visible_characters_in_a_name() {
+    // DELTA-REV N3: ADR-1326 refused every ZWNJ, ZWJ and variation selector, and with them
+    // Persian and Indic names that need a joiner and an emoji with its presentation selector.
+    // Between visible characters they join; alone, at the edge of a word or doubled they hide.
+    for plain in [
+        "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645} tools",
+        "\u{915}\u{94d}\u{200d}\u{937} lens",
+        "\u{1f469}\u{200d}\u{1f4bb} pair",
+        "brew \u{2615}\u{fe0f}",
+    ] {
+        let manifest = valid_manifest().replace("name: echo", &format!("name: \"{plain}\""));
+        assert!(
+            Manifest::parse(&manifest).is_ok(),
+            "the display name {plain:?} is accepted"
+        );
+    }
+    for hostile in [
+        "\u{200c}users",
+        "users\u{200d}",
+        "users \u{200d}x",
+        "us\u{200d}\u{200d}ers",
+        "\u{200d}",
+        "\u{fe0f}users",
+        "users \u{fe0f}",
+        "us\u{200c}\u{fe0f}ers",
+    ] {
+        let manifest = valid_manifest().replace("name: echo", &format!("name: \"{hostile}\""));
+        let error = Manifest::parse(&manifest)
+            .err()
+            .unwrap_or_else(|| panic!("the name {hostile:?} must be refused"));
+        assert_eq!(error.code(), KuangErrorCode::PackageInvalid, "{hostile:?}");
+    }
+}
+
+#[test]
 fn should_refuse_a_version_whose_suffix_is_not_made_of_semantic_version_identifiers() {
     // FINAL-SEC B1: the version stands beside the name in the dialogue's first line, and only
     // its numeric core was checked — a pre-release suffix carried any text.

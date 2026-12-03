@@ -1,6 +1,6 @@
 # ADR-1326: A dialogue value is one visible line, and a package's name is a display name
 
-- Status: accepted
+- Status: accepted — amended by ADR-1347 (a joiner between shown characters is part of a name)
 - Date: 2026-12-03
 - Spec refs: v0.7 §2 invariant 12, §32.1; K11P §8.3, §13, §20; spec §31.7
 - Issues: FINAL-SEC B1 (the final security review of v0.7 at `9025ffe7`)
