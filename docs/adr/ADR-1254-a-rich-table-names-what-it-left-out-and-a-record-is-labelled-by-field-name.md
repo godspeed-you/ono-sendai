@@ -1,6 +1,6 @@
 # ADR-1254: A rich table names what it left out, and a record is labelled by field name
 
-- Status: accepted
+- Status: accepted — amended by ADR-1336 (a stacked record hides nothing; the note names six columns and counts the rest)
 - Date: 2026-12-01
 - Spec refs: v0.7 §9.4, §14.2, §15.2, §15.5, §35.2, §38.2, §44.5
 - Issues: #230, #237 (review R-REV item 8)

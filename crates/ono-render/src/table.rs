@@ -1364,32 +1364,43 @@ impl Layout {
         let mut lines = match &projection.fitted {
             Some((widths, shown)) => self.render_table(&projection.projected, shown, widths, paint),
             None => {
+                // A stacked record has no width pressure on how many fields it shows: every one
+                // of them, not the columns a table would have kept (v0.7 §15.4; FINAL-PUX S1,
+                // ADR-1336).
                 let mut lines = Vec::new();
-                for row in &projection.rows {
+                for row in rows {
                     if !lines.is_empty() {
                         lines.push(String::new());
                     }
-                    let pairs: Vec<(String, Cell, bool)> = projection
-                        .projected
+                    let pairs: Vec<(String, Cell, bool)> = table
                         .columns
                         .iter()
-                        .zip(&projection.keys)
+                        .enumerate()
                         .zip(row.iter().cloned())
-                        .map(|((column, key), cell)| (column.label().to_owned(), cell, *key))
+                        .map(|((index, column), cell)| {
+                            (column.label().to_owned(), cell, is_key(table, index))
+                        })
                         .collect();
                     lines.extend(self.rich_record(&pairs, paint));
                 }
-                lines
+                return lines;
             }
         };
         // What the width left out is said, by name, in one quiet line (R-REV item 8, ADR-1254):
-        // a column dropped silently reads as a value the object does not have.
+        // a column dropped silently reads as a value the object does not have. The first few are
+        // named and the rest counted, so the note is never longer than the data (ADR-1336).
         let hidden: Vec<&str> = (0..table.columns.len())
             .filter(|index| !kept.contains(index))
             .map(|index| table.columns[index].label())
             .collect();
         if !hidden.is_empty() {
-            let note = format!("hidden at this width: {}", hidden.join(", "));
+            let mut note = format!(
+                "hidden at this width: {}",
+                hidden[..hidden.len().min(HIDDEN_NAMED)].join(", ")
+            );
+            if hidden.len() > HIDDEN_NAMED {
+                note.push_str(&format!(", +{} more", hidden.len() - HIDDEN_NAMED));
+            }
             for piece in wrap(&crate::sanitise(&note), self.width) {
                 lines.push(self.paint_line(&piece, Token::Dim, paint));
             }
@@ -1495,8 +1506,6 @@ impl Layout {
             table,
             budget,
             projected,
-            keys,
-            rows: projected_rows,
             fitted,
         }
     }
@@ -1933,6 +1942,10 @@ struct ColumnBudget {
 }
 
 /// What the rich projection of more than one row decided (ADR-1246, ADR-1253).
+/// How many of the columns a table left out its note names before it counts the rest
+/// (ADR-1336).
+const HIDDEN_NAMED: usize = 6;
+
 struct RichProjection {
     /// The table's columns, those holding an alarm protected.
     table: Table,
@@ -1940,10 +1953,6 @@ struct RichProjection {
     budget: ColumnBudget,
     /// The kept columns.
     projected: Table,
-    /// Whether each kept column tells the object apart.
-    keys: Vec<bool>,
-    /// The rows, kept columns only, uncut.
-    rows: Vec<Vec<Cell>>,
     /// The widths and the rows as a table draws them, or `None` where the records stack.
     fitted: Option<(Vec<usize>, Vec<Vec<Cell>>)>,
 }
@@ -2039,7 +2048,8 @@ impl Layout {
                 budget.cut = names(&cut);
                 budget
             }
-            None => WidthBudget::of(Arrangement::Stacked, names(&decided.kept)),
+            // A stacked record shows every field (ADR-1336).
+            None => return WidthBudget::of(Arrangement::Stacked, names(&every)),
         };
         budget.dropped_for_tier = names(&decided.for_tier);
         budget.dropped_for_width = names(&decided.for_width);

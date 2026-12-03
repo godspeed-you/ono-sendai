@@ -401,24 +401,29 @@ fn should_drop_secondary_columns_before_identity() {
         narrow,
         [
             "id         1",
+            "action     restart",
+            "target     /x",
+            "owner      operations",
+            "note       null",
             "status     ok",
             "risk       HIGH",
             "protection",
             "  PARTIALLY_PROTECTED",
             "",
             "id         2",
+            "action     restart",
+            "target     /y",
+            "owner      operations",
+            "note       null",
             "status     ok",
             "risk       LOW",
             "protection",
             "  PARTIALLY_PROTECTED",
-            "hidden at this width:",
-            "action, target, owner,",
-            "note",
         ]
         .map(str::to_owned),
-        "stacked, every field on its own line, a wide value below its label and never cut, the \
-         outcome kept though every step succeeded (ADR-1291), and the fields left out named \
-         (ADR-1254)"
+        "stacked, every field on its own line — a stacked record has no width pressure on how \
+         many fields it shows, so none is left out (ADR-1336) — a wide value below its label and \
+         never cut, the outcome kept though every step succeeded (ADR-1291)"
     );
 }
 
@@ -1603,4 +1608,83 @@ fn should_spell_risk_and_protection_as_the_plan_view_does() {
             );
         }
     }
+}
+
+/// `count` records of `fields` fields each, `field000` …, as a JSON array decodes; `value` makes
+/// the value of a field of a record.
+fn wide_records(count: usize, fields: usize, value: fn(usize, usize) -> Value) -> Vec<Value> {
+    (0..count)
+        .map(|record| {
+            let mut map = ono_value::MapValue::new();
+            for field in 0..fields {
+                map.insert(
+                    format!("field{field:03}").as_str().into(),
+                    value(record, field),
+                );
+            }
+            Value::Map(Arc::new(map))
+        })
+        .collect()
+}
+
+#[test]
+fn should_stack_every_field_of_a_record_too_wide_for_a_table() {
+    // FINAL-PUX S1: when no table fitted, the records were stacked — but only the columns the
+    // width tier and the width budget had kept, so 197 of 200 fields were hidden "at this width"
+    // by a layout that has no width pressure on how many fields it shows, and the note naming
+    // them was longer than the data (v0.7 §15.4, §2 invariant 13, §44.1). A stacked record shows
+    // every field.
+    // Values no table of them draws apart at 40 columns: each tells its record apart only in its
+    // middle, which a cut column loses.
+    let values = wide_records(5, 200, |record, field| {
+        Value::string(&format!(
+            "a value long enough to be cut {record}/{field} at either end of it, as said"
+        ))
+    });
+    for width in [40] {
+        let lines = read(&values, &[], &rich_profile(width));
+        for field in ["field000", "field100", "field199"] {
+            assert_eq!(
+                lines
+                    .iter()
+                    .filter(|line| line.split_whitespace().next() == Some(field))
+                    .count(),
+                5,
+                "at {width} columns every stacked record shows `{field}`: {lines:#?}"
+            );
+        }
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.contains("hidden at this width")),
+            "nothing is hidden from a stacked record: {lines:#?}"
+        );
+    }
+}
+
+#[test]
+fn should_name_a_few_hidden_columns_and_count_the_rest() {
+    // FINAL-PUX S1: the note under a table named every column the width left out, wrapped with
+    // no bound — at 40 columns, 99 lines of field names. It names the first few and counts the
+    // rest (v0.7 §44.1, ADR-1309).
+    let values = wide_records(30, 40, |record, field| {
+        Value::Int(i128::try_from(record * 1000 + field).unwrap_or_default())
+    });
+    let lines = read(&values, &[], &rich_profile(80));
+    let note: Vec<&String> = lines
+        .iter()
+        .skip_while(|line| !line.starts_with("hidden at this width"))
+        .collect();
+    assert!(
+        !note.is_empty(),
+        "a table at 80 columns leaves some of 40 fields out, and says so: {lines:#?}"
+    );
+    assert!(
+        note.len() <= 2,
+        "the note takes at most two lines: {note:#?}"
+    );
+    assert!(
+        note.iter().any(|line| line.contains(" more")),
+        "and counts what it does not name: {note:#?}"
+    );
 }
