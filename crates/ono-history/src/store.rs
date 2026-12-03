@@ -242,17 +242,15 @@ impl History {
         let limit = self.policy.entry_limit();
         if self.stale || self.on_disk + pending > limit + margin(limit) {
             let temporary = self.path.with_extension("jsonl.new");
-            let file = private_file(&temporary).map_err(|cause| fail("write", cause))?;
-            let mut writer = std::io::BufWriter::new(file);
+            let mut file = private_file(&temporary).map_err(|cause| fail("write", cause))?;
             // A rewrite is where the file migrates forward (ADR-1194): every line is written in
             // the current format, or in its own where a later build wrote it.
+            let mut lines = Vec::new();
             for entry in &self.entries {
-                write_entry(&mut writer, &entry.migrated())
-                    .map_err(|cause| fail("write", cause))?;
+                write_entry(&mut lines, &entry.migrated()).map_err(|cause| fail("write", cause))?;
             }
-            let file = writer
-                .into_inner()
-                .map_err(|error| fail("write", error.into_error()))?;
+            file.write_all(&lines)
+                .map_err(|cause| fail("write", cause))?;
             file.sync_all().map_err(|cause| fail("write", cause))?;
             drop(file);
             std::fs::rename(&temporary, &self.path).map_err(|cause| fail("replace", cause))?;
@@ -265,15 +263,15 @@ impl History {
         if pending == 0 {
             return Ok(());
         }
-        let file = private_options()
+        let mut lines = Vec::new();
+        for entry in &self.entries[self.persisted..] {
+            write_entry(&mut lines, entry).map_err(|cause| fail("append to", cause))?;
+        }
+        private_options()
             .append(true)
             .open(&self.path)
+            .and_then(|mut file| file.write_all(&lines))
             .map_err(|cause| fail("append to", cause))?;
-        let mut writer = std::io::BufWriter::new(file);
-        for entry in &self.entries[self.persisted..] {
-            write_entry(&mut writer, entry).map_err(|cause| fail("append to", cause))?;
-        }
-        writer.flush().map_err(|cause| fail("append to", cause))?;
         self.persisted = self.entries.len();
         self.on_disk += pending;
         Ok(())
@@ -351,9 +349,11 @@ const fn margin(limit: usize) -> usize {
     limit / 10
 }
 
-fn write_entry(file: &mut impl Write, entry: &HistoryEntry) -> std::io::Result<()> {
+/// Appends `entry` as one line to `lines`, which a flush writes in one go.
+fn write_entry(lines: &mut Vec<u8>, entry: &HistoryEntry) -> std::io::Result<()> {
     let line = serde_json::to_string(entry)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    file.write_all(line.as_bytes())?;
-    file.write_all(b"\n")
+    lines.extend_from_slice(line.as_bytes());
+    lines.push(b'\n');
+    Ok(())
 }
