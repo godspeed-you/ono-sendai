@@ -1327,24 +1327,30 @@ fn fit_prompt(mut segments: Vec<Segment>, budget: usize) -> ono_editor::Prompt {
         })
 }
 
-/// The text a segment is drawn with. The link, the place and the location are data — a process
-/// names itself, a directory is named by whoever made it — so a component of theirs that holds
-/// whitespace or a character the shell's own markers are made of is drawn as the language quotes
-/// a string. ` [PAST]`, ` [PAST?]`, ` disconnected`, ` root`, ` # ` and ` > ` then only ever
-/// stand outside quotes when the shell wrote them, with colour or without (v0.7 §11, §2
-/// invariant 12; FINAL-SEC S1, ADR-1327).
+/// The text a segment is drawn with. The link, the place, the location and the branch are data
+/// — a process names itself, a directory is named by whoever made it, a checkout names its
+/// branch — so a component of theirs is drawn bare only when every character of it is a visible
+/// one, and otherwise as the language quotes a string. Every marker of the prompt — ` [PAST]`,
+/// ` [PAST?]`, ` disconnected`, ` root`, ` +N`, ` # `, ` > ` — stands after a blank, and bare data
+/// holds nothing that draws as one, so outside quotes a marker is only ever the shell's own, with
+/// colour or without (v0.7 §11, §2 invariant 12; FINAL-SEC S1, DELTA-REV SF1, ADR-1327,
+/// ADR-1342).
 fn drawn(segment: &Segment) -> String {
-    if !matches!(segment.role, Role::Link | Role::Place | Role::Location) {
-        return segment.text.clone();
-    }
-    let quoted: Vec<String> = segment
-        .text
+    let (lead, data, plain): (&str, &str, fn(char) -> bool) = match segment.role {
+        Role::Link | Role::Place | Role::Location => ("", &segment.text, |c| {
+            visible(c) && !matches!(c, '[' | ']' | '#' | '>' | '"' | '\\')
+        }),
+        // A branch is what git accepted (ADR-1327), and `#` in it is a person's issue number.
+        Role::Vcs => match segment.text.strip_prefix(" git:") {
+            Some(branch) => (" git:", branch, |c| visible(c) && c != '"'),
+            None => return segment.text.clone(),
+        },
+        _ => return segment.text.clone(),
+    };
+    let quoted: Vec<String> = data
         .split('/')
         .map(|component| {
-            if !component
-                .chars()
-                .any(|c| c.is_whitespace() || matches!(c, '[' | ']' | '#' | '>' | '"' | '\\'))
-            {
+            if component.chars().all(plain) {
                 return component.to_owned();
             }
             let mut quoted = String::with_capacity(component.len() + 2);
@@ -1359,7 +1365,22 @@ fn drawn(segment: &Segment) -> String {
             quoted
         })
         .collect();
-    quoted.join("/")
+    format!("{lead}{}", quoted.join("/"))
+}
+
+/// Whether `c` draws as a mark a reader sees: a printable ASCII character, or a letter or digit
+/// of any script, or the `…` width pressure leaves — never a space, a blank that is not
+/// whitespace (U+2800), a format character, or one of the letters that draw nothing (the Hangul
+/// and Khmer fillers).
+fn visible(c: char) -> bool {
+    c.is_ascii_graphic()
+        || c == '…'
+        || (!c.is_ascii()
+            && c.is_alphanumeric()
+            && !matches!(
+                c,
+                '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{3164}' | '\u{ffa0}'
+            ))
 }
 
 /// Rewrites the text of every segment playing `role`.
@@ -2206,6 +2227,85 @@ mod tests {
         assert!(
             !narrow.contains(" [PAST") || narrow.contains("\"x [PAST?] #\""),
             "under width pressure the shortened data stays quoted: {narrow:?}"
+        );
+    }
+
+    #[test]
+    fn should_quote_data_that_holds_a_character_drawn_blank_before_a_marker_of_the_prompt() {
+        // DELTA-REV SF1: quoting only whitespace left the characters that draw as a blank cell
+        // and are not whitespace — U+2800 above all, which git accepts in a branch name — so
+        // `main⠀#⠀disconnected` and a directory `x⠀disconnected` still drew markers no colour
+        // told from the shell's own. Data is drawn bare only when every character of it is a
+        // visible one; otherwise it is quoted, and a marker inside quotes is never the shell's.
+        let blanks = [
+            '\u{2800}', '\u{3164}', '\u{115f}', '\u{1160}', '\u{ffa0}', '\u{2000}', '\u{2005}',
+            '\u{200a}', '\u{205f}', '\u{a0}', '\u{180e}', '\u{3000}', '\u{200b}', '\u{17b5}',
+        ];
+        let markers = ["[PAST]", "[PAST?]", "#", "disconnected", "root", "+2", ">"];
+        let shown = |link: &str, place: &str, location: &str, branch: &str| {
+            super::fit_prompt(
+                vec![
+                    super::Segment::new(link, ono_render::Token::PromptLink, super::Role::Link),
+                    super::Segment::new(
+                        place,
+                        ono_render::Token::PromptContext,
+                        super::Role::Place,
+                    ),
+                    super::Segment::new("://", ono_render::Token::Dim, super::Role::Separator),
+                    super::Segment::new(
+                        location,
+                        ono_render::Token::PromptContext,
+                        super::Role::Location,
+                    ),
+                    super::Segment::new(
+                        format!(" git:{branch}"),
+                        ono_render::Token::Dim,
+                        super::Role::Vcs,
+                    ),
+                    super::Segment::new(" > ", ono_render::Token::Dim, super::Role::Terminator),
+                ],
+                400,
+            )
+            .render(
+                &ono_render::Theme::default(),
+                ono_render::Presentation::Pipe,
+            )
+        };
+        for blank in blanks {
+            for marker in markers {
+                let hostile = format!("x{blank}{marker}");
+                let quoted = ono_render::sanitise(&format!("\"{hostile}\""));
+                let prompt = shown(
+                    &hostile,
+                    &format!("/process/{hostile}"),
+                    &format!("~/{hostile}"),
+                    &format!("main{blank}{marker}"),
+                );
+                assert_eq!(
+                    prompt,
+                    format!(
+                        "{quoted}/process/{quoted}://~/{quoted} git:{} > ",
+                        ono_render::sanitise(&format!("\"main{blank}{marker}\""))
+                    ),
+                    "U+{:04X} before {marker:?} is drawn only inside quotes",
+                    u32::from(blank)
+                );
+            }
+        }
+        assert_eq!(
+            shown(
+                "local",
+                "/process/nginx",
+                "~/src/ono",
+                "feature/v0.7-fix#12"
+            ),
+            "local/process/nginx://~/src/ono git:feature/v0.7-fix#12 > ",
+            "plain names, and a branch a person names with `#`, are drawn as they are"
+        );
+        assert_eq!(
+            shown("local", "/process/données", "~/日本語/Ωmega", "main"),
+            "local/process/données://~/日本語/Ωmega git:main > ",
+            "the letters and digits of every script are visible, and drawn bare"
         );
     }
 

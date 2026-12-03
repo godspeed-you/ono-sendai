@@ -1,6 +1,6 @@
 # ADR-1327: Data in the prompt is drawn quoted, and a branch git would refuse is not drawn
 
-- Status: accepted
+- Status: accepted — amended by ADR-1342 (data is drawn bare only when every character is visible)
 - Date: 2026-12-03
 - Spec refs: v0.7 §2 invariant 12, §10.3, §11.2, §11.3, §11.5; v0.2 §4.2; v0.4 §21.2; v0.5 §4.6
 - Issues: FINAL-SEC S1 (the final security review of v0.7 at `9025ffe7`)
