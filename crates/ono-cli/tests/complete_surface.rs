@@ -263,8 +263,16 @@ fn should_offer_a_name_as_it_names_its_file_and_list_names_in_their_order() {
     run.assert_success();
     let document: serde_json::Value =
         serde_json::from_str(run.stdout().trim()).expect("a JSON document");
+    // The paths: a provider may offer values of its own beside them (`.`, the file target's).
+    let paths: Vec<&str> = document["candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .filter(|candidate| candidate["kind"] == "path")
+        .filter_map(|candidate| candidate["text"].as_str())
+        .collect();
     assert_eq!(
-        texts_in(&directory, "get file "),
+        paths,
         ["alpha", "\"b c\"", "delta", "\"~\""],
         "a name the language cannot write is not offered, `~` is quoted so it names the file, \
          and the listing is in the order of the names"
