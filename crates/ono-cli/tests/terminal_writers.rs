@@ -269,6 +269,12 @@ fn piped(
     shell.run()
 }
 
+/// `text` as the inside of a string literal of the language: its backslashes and quotes escaped, so
+/// the value is `text` itself.
+fn literal(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 /// A directory named with the hostile text, inside `home`.
 fn hostile_directory(home: &Scratch) -> PathBuf {
     let directory = home.path().join(HOSTILE);
@@ -371,6 +377,85 @@ fn should_write_a_warning_that_names_a_hostile_history_path_inert() {
         tty.bytes_since(0),
         VISIBLE,
         "a warning at a colour terminal",
+    );
+}
+
+#[test]
+fn should_write_an_error_that_quotes_a_hostile_path_inert() {
+    // `Reporter::error`: a refusal quotes the path it could not use, whatever the path is called.
+    let home = scratch();
+    let script = format!(
+        "cd \"{}\"",
+        literal(&format!("{}/missing{HOSTILE}", home.path().display()))
+    );
+    let run = piped(home.path(), home.path(), &script, &[]);
+    assert!(
+        run.stderr().contains("E0301"),
+        "a refusal: {:?}",
+        run.output()
+    );
+    assert_inert(run.stderr_bytes(), VISIBLE, "an error into a pipe");
+    let mut tty = Tty::start(home.path(), home.path(), &["-c", &script], &[], size());
+    tty.finish(BUDGET);
+    assert!(tty.since(0).contains("E0301"), "{:?}", tty.since(0));
+    assert_inert(tty.bytes_since(0), VISIBLE, "an error at a colour terminal");
+}
+
+// --- text a builtin writes ---------------------------------------------------------------------
+
+#[test]
+fn should_list_a_job_whose_command_line_is_hostile_inert() {
+    // `sink::write_text`: `jobs` lists each job's command line as it was written. The writer takes
+    // text a builtin composed of lines and keeps its newlines as line ends — a help page is lines
+    // (ADR-1158) — so the newline is left out here: a command line that holds one is listed over
+    // two lines, which `docs/STATE.md` records as found.
+    let home = scratch();
+    let one_line = HOSTILE.replace('\n', " ");
+    let script = format!("sleep 2 | where name == \"{}\" &\njobs", literal(&one_line));
+    let mut tty = Tty::start(home.path(), home.path(), &["-c", &script], &[], size());
+    tty.finish(BUDGET);
+    let seen = tty.since(0);
+    assert!(
+        seen.contains("running sleep 2"),
+        "the job is listed: {seen:?}"
+    );
+    assert_inert(
+        tty.bytes_since(0),
+        VISIBLE,
+        "the job list at a colour terminal",
+    );
+}
+
+// --- the line editor -------------------------------------------------------------------------------
+
+#[test]
+fn should_draw_pasted_hostile_text_inert_in_the_line_editor() {
+    // `repl::run`'s editor frames: the buffer is drawn grapheme by grapheme through the boundary,
+    // and a paste puts whatever was copied into it.
+    let home = scratch();
+    let mut tty = Tty::start(home.path(), home.path(), &[], &[], size());
+    assert!(
+        tty.wait_for(0, "> ", BUDGET),
+        "a prompt: {:?}",
+        tty.since(0)
+    );
+    let pasted = tty.mark();
+    tty.keys(b"echo ");
+    tty.keys(format!("\u{1b}[200~{HOSTILE}\u{1b}[201~").as_bytes());
+    assert!(
+        tty.wait_for(pasted, "forged-line", BUDGET),
+        "the paste is drawn: {:?}",
+        tty.since(pasted)
+    );
+    tty.settle(Duration::from_millis(400));
+    tty.keys(&[0x03]);
+    tty.settle(Duration::from_millis(300));
+    tty.line("exit");
+    tty.finish(BUDGET);
+    assert_inert(
+        tty.bytes_since(pasted),
+        VISIBLE,
+        "a paste in the line editor",
     );
 }
 
@@ -627,9 +712,12 @@ fn should_draw_the_view_browser_and_its_pane_inert_over_hostile_rows() {
 // --- the picker by number --------------------------------------------------------------------------
 
 /// A process's name is its executable's, cut to fifteen bytes: this one carries a title write,
-/// BEL, a C1 CSI and a bidi override, and leaves room for nothing else.
+/// BEL, a C1 CSI and a bidi override after `initial`, which keeps the processes of two tests that
+/// run at once from answering each other's selector.
 #[cfg(feature = "spatial")]
-const HOSTILE_PROCESS: &str = "q\u{1b}]0;pw\u{7}\u{9b}6\u{202e}";
+fn hostile_process(initial: char) -> String {
+    format!("{initial}\u{1b}]0;pw\u{7}\u{9b}6\u{202e}")
+}
 
 #[cfg(feature = "spatial")]
 #[test]
@@ -637,7 +725,8 @@ fn should_ask_by_number_inert_when_the_places_a_selector_names_are_hostile() {
     // `spatial::interactive::pick_by_number`: at a terminal whose output may not be repainted an
     // ambiguous selector is asked by number, the selector and every candidate's row written out.
     let home = scratch();
-    let program = home.path().join("bin").join(HOSTILE_PROCESS);
+    let name = hostile_process('q');
+    let program = home.path().join("bin").join(&name);
     std::fs::create_dir_all(program.parent().expect("a parent")).expect("a bin directory");
     ono_testkit::executable_copy("/bin/sleep", &program);
     let spawn = || {
@@ -659,7 +748,7 @@ fn should_ask_by_number_inert_when_the_places_a_selector_names_are_hostile() {
         tty.since(0)
     );
     let asked = tty.mark();
-    tty.line(&format!("enter \"{HOSTILE_PROCESS}\""));
+    tty.line(&format!("enter \"{name}\""));
     assert!(
         tty.wait_for(asked, "choose 1-2", BUDGET),
         "the picker asks by number: {:?}",
@@ -694,6 +783,60 @@ fn should_ask_by_number_inert_when_the_places_a_selector_names_are_hostile() {
     );
 }
 
+#[cfg(feature = "spatial")]
+#[test]
+fn should_draw_the_picker_inert_when_the_places_a_selector_names_are_hostile() {
+    // `spatial::interactive::pick`: where output may be repainted the picker is drawn in place by
+    // `draw_picker`, the selector and every candidate's row in its frame. The selector is typed
+    // with the language's escapes, as a person at the line editor would.
+    let home = scratch();
+    let name = hostile_process('r');
+    let program = home.path().join("bin").join(&name);
+    std::fs::create_dir_all(program.parent().expect("a parent")).expect("a bin directory");
+    ono_testkit::executable_copy("/bin/sleep", &program);
+    let spawn = || {
+        ono_testkit::OwnedChild::from(
+            std::process::Command::new(&program)
+                .arg("120")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("the hostile-named process runs"),
+        )
+    };
+    let _twins = [spawn(), spawn()];
+    let mut tty = Tty::start(home.path(), home.path(), &[], &[], size());
+    assert!(
+        tty.wait_for(0, "> ", BUDGET),
+        "a prompt: {:?}",
+        tty.since(0)
+    );
+    let asked = tty.mark();
+    tty.line("enter \"r\\u{1b}]0;pw\\u{7}\\u{9b}6\\u{202e}\"");
+    assert!(
+        tty.wait_for(asked, "names 2 places", BUDGET),
+        "the picker opens: {:?}",
+        tty.since(asked)
+    );
+    tty.settle(Duration::from_millis(500));
+    tty.keys(b"\x1b");
+    tty.settle(Duration::from_millis(500));
+    tty.line("exit");
+    tty.finish(BUDGET);
+    let picker = tty.since(asked);
+    for raw in ["\u{1b}]0;pw", "pw\u{7}", "\u{9b}", "\u{202e}"] {
+        assert!(
+            !picker.contains(raw),
+            "the picker wrote {raw:?} raw: {picker:?}"
+        );
+    }
+    assert!(
+        picker.matches("\\u{1b}]0;pw").count() >= 3,
+        "the selector and both candidates stay visible: {picker:?}"
+    );
+}
+
 // --- the full-screen timeline -----------------------------------------------------------------------
 
 #[cfg(all(feature = "temporal", feature = "spatial"))]
@@ -702,7 +845,8 @@ fn should_draw_the_full_screen_timeline_inert_over_a_hostile_place() {
     // `ono_editor::paint`, called by the timeline view: its header names the place the session
     // stands in, and a process's place is named after the process.
     let home = scratch();
-    let program = home.path().join("bin").join(HOSTILE_PROCESS);
+    let name = hostile_process('s');
+    let program = home.path().join("bin").join(&name);
     std::fs::create_dir_all(program.parent().expect("a parent")).expect("a bin directory");
     ono_testkit::executable_copy("/bin/sleep", &program);
     let sleeper = ono_testkit::OwnedChild::from(

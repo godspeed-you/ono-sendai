@@ -303,6 +303,18 @@ gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
 
+**Found while proving the terminal writers (2026-12-03, `implementation-v070-boxes2`).**
+
+- **`jobs` lists a job whose command line holds a newline over two lines.** `jobs` composes
+  `[%N] <state> <command>` and writes it with `sink::write_text`, which keeps a newline as a line
+  end because a builtin's text is lines (ADR-1158); a backgrounded line whose string literal
+  spans two lines is listed as two, the second starting at column one like a line of its own.
+  Every control is shown inert; only the line structure follows the command's. Reproduce:
+  `ono -c $'sleep 2 | where name == "a\nb" &\njobs'`. Exit: a job's command shown on one line
+  (its newlines as escapes), with
+  `crates/ono-cli/tests/terminal_writers.rs::should_list_a_job_whose_command_line_is_hostile_inert`
+  given the newline back.
+
 **Found by the v0.7 dogfooding session (2026-12-02, `docs/dogfood/v0.7-2026-12-02.md`).** The
 session's other findings are fixed on `implementation-v070-dogfood` (ADR-1291 … ADR-1310); these
 three are left, each for the reason given.
