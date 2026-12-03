@@ -584,20 +584,29 @@ fn should_answer_complete_with_hostile_file_names_inert() {
         .filter_map(|candidate| candidate["text"].as_str())
         .collect();
     // A name holding the language's syntax is offered as the language quotes it (ADR-1329):
-    // the candidate, read back by the language, is the file's own name.
+    // the candidate, read back by the language where Tab puts it — the argument of a command,
+    // in words mode — and as an expression, names the file and is the file's own name, whole
+    // (DELTA-REV N9).
     let [text] = texts.as_slice() else {
         panic!("one candidate: {texts:?}");
     };
-    let read_back = Shell::new()
-        .args(["-c", &format!("let n = {text}; $n | to json")])
-        .run();
-    let names: Vec<String> =
-        serde_json::from_str(read_back.stdout().trim()).expect("a JSON list of one string");
-    assert_eq!(
-        names.concat(),
-        format!("names/{HOSTILE}"),
-        "the same value read back: {texts:?}"
-    );
+    for (mode, script, field) in [
+        ("words", format!("get file {text} | to json"), Some("path")),
+        ("expression", format!("let n = {text}; $n | to json"), None),
+    ] {
+        let read_back = Shell::new().args(["-c", &script]).cwd(home.path()).run();
+        let values: Vec<serde_json::Value> = serde_json::from_str(read_back.stdout().trim())
+            .unwrap_or_else(|_| panic!("{mode}: a JSON list of one value: {read_back:?}"));
+        let names: Vec<&str> = values
+            .iter()
+            .filter_map(|value| field.map_or(value, |field| &value[field]).as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [format!("names/{HOSTILE}")],
+            "{mode}: the same value read back: {texts:?}"
+        );
+    }
 }
 
 // --- live tables -----------------------------------------------------------------------------------
