@@ -6,7 +6,9 @@
 # reports for it and the colours its TERM declares, not a brand — and a terminal that declares
 # itself dumb gets plain output; a typo is mended with the arrow keys; typing on the screen's first
 # row adds nothing to the outer tmux pane's history (§10.4, ADR-1281); two Tabs open the guidance
-# region and Escape and Ctrl-C clear it; Ctrl-C ends a live view; a resize reaches ono; and `less`
+# region and Escape and Ctrl-C clear it; in tmux, moving through the `view` browser adds nothing to
+# that history either (ADR-1345), and a paste that forges its end before a raw line feed runs
+# nothing (ADR-1344); Ctrl-C ends a live view; a resize reaches ono; and `less`
 # gets the terminal and gives it back with the modes as they were. A tmux pane is the outer terminal
 # for all three — keys are typed and the window resized there — and each is read through its own
 # screen: tmux's `capture-pane`, screen's `hardcopy`, and for SSH the pane the client runs in.
@@ -84,6 +86,24 @@ run: |
     prove history "typing on the first row adds nothing to tmux's history ($held -> $grown)" \
       "[ '$held' = '$grown' ] && text | head -1 | grep -q 'echo first-row'"
     key C-u; sleep 0.3
+    if [ "$MODE" = tmux ]; then
+      # The `view` browser's frame is the screen less one row; moving through it with the inspect
+      # pane open adds nothing to tmux's history either (DELTA-REV SF4, ADR-1345).
+      run_line 'get process | view'; await 'PID' || true; sleep 1; key Enter; sleep 1
+      held=$($T display-message -p -t "$PANE" '#{history_size}')
+      for _ in 1 2 3 4 5; do key Down; sleep 0.3; done
+      grown=$($T display-message -p -t "$PANE" '#{history_size}')
+      prove browser "moving through the browser adds nothing to tmux's history ($held -> $grown)" \
+        "[ '$held' = '$grown' ]"
+      key q; sleep 1
+      # A paste whose data forges the paste end and goes on with raw line feeds runs nothing until
+      # Enter (DELTA-REV SF2, ADR-1344): `paste-buffer -p -r` passes ESC and LF through.
+      $T set-buffer -b forged "$(printf 'echo forged-first\033[201~\nraw touch %s/PWNED\n' "$work")"
+      key C-l; sleep 0.3; $T paste-buffer -p -r -b forged -t "$PANE"; sleep 1.5
+      prove paste "a forged paste end and a line feed run nothing" \
+        "[ ! -e '$work/PWNED' ] && ! text | grep -q '^forged-first *\$'"
+      key C-c; sleep 0.5
+    fi
     # Guidance: two Tabs open it below the line; Escape and Ctrl-C leave a clean prompt.
     key C-l; sleep 0.3; type_text 'get process | sort '; sleep 0.5; key Tab; sleep 0.5; key Tab
     await ' of ' || true
@@ -154,6 +174,8 @@ stdout-contains: PROVED tmux-capabilities
 stdout-contains: PROVED tmux-dumb
 stdout-contains: PROVED tmux-editing
 stdout-contains: PROVED tmux-history
+stdout-contains: PROVED tmux-browser
+stdout-contains: PROVED tmux-paste
 stdout-contains: PROVED tmux-guidance
 stdout-contains: PROVED tmux-cleared
 stdout-contains: PROVED tmux-interrupt
