@@ -78,6 +78,10 @@ pub const KEYSTROKE_TOLERANCE: RelativeTolerance = RelativeTolerance {
 /// reported beside them: on a shared host they are the scheduler's as much as the shell's.
 const GATED: [&str; 2] = ["time_to_first_ms", "time_to_complete_ms"];
 
+/// The rows whose answer is no value at all: a selector that misses prints nothing, and that is
+/// what it is measured doing. Every other row a reference answered nothing to is not a verdict.
+pub const ANSWERS_NOTHING: &[&str] = &["spatial.selector_miss"];
+
 /// What `candidate` says against `reference`, at `tolerance`.
 ///
 /// The two must be one benchmark at one profile and temperature, measured on one host by one
@@ -105,6 +109,14 @@ pub fn compare_pair(
         || reference.temperature != candidate.temperature
     {
         return Comparison::Unmeasured;
+    }
+    // A reference that answered nothing — no pseudo-terminal to start it at, a script it could
+    // not run — measured nothing, and two medians of nothing hold whatever the candidate did
+    // (RE-REV S2, ADR-1392). Only a row whose answer is nothing is compared at no values.
+    if reference.values == 0.0 && !ANSWERS_NOTHING.contains(&reference.benchmark.as_str()) {
+        return Comparison::Unanswered {
+            benchmark: reference.label(),
+        };
     }
     // A tenth fewer values is a different answer, not a faster one; a process count that moved by
     // one between two samples is not.
@@ -1032,4 +1044,89 @@ pub fn write(
         .map_err(|error| format!("cannot render the relative baseline: {error}"))?;
     std::fs::write(path, format!("{text}\n"))
         .map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+/// What `binary --version` prints, trimmed, or nothing.
+#[must_use]
+pub fn version_of(binary: &std::path::Path) -> String {
+    std::process::Command::new(binary)
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// The commit of the release tag `version` names in `repository` — `ono 0.6.6` is `v0.6.6` — or
+/// nothing when no tag names it.
+#[must_use]
+pub fn release_commit(version: &str, repository: &std::path::Path) -> String {
+    let Some(number) = version.split_whitespace().last() else {
+        return String::new();
+    };
+    std::process::Command::new("git")
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("refs/tags/v{number}^{{commit}}"))
+        .current_dir(repository)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// Why `reference` cannot be the previous release that `candidate`, built from commit `head` of
+/// `repository`, is measured against — or `None` when it can (RE-REV S2, ADR-1392).
+///
+/// The gate compares a release with the one before it. A reference with the candidate's bytes,
+/// the candidate's version, or the commit under test is the candidate measured twice, and every
+/// row of it holds; a reference whose version names no release tag is not a release. Each is
+/// refused rather than adjudicated.
+#[must_use]
+pub fn reference_refusal(
+    reference: &std::path::Path,
+    candidate: &std::path::Path,
+    head: &str,
+    repository: &std::path::Path,
+) -> Option<String> {
+    let bytes = |path: &std::path::Path| std::fs::read(path).ok();
+    if bytes(reference).is_some_and(|reference| Some(reference) == bytes(candidate)) {
+        return Some(format!(
+            "the reference {} is the candidate {} itself: the same bytes",
+            reference.display(),
+            candidate.display()
+        ));
+    }
+    let version = version_of(reference);
+    if version.is_empty() {
+        return Some(format!(
+            "the reference {} reports no version",
+            reference.display()
+        ));
+    }
+    if version == version_of(candidate) {
+        return Some(format!(
+            "the reference {} reports `{version}`, the candidate's own version: it is not the \
+             previous release",
+            reference.display()
+        ));
+    }
+    let commit = release_commit(&version, repository);
+    if commit.is_empty() {
+        return Some(format!(
+            "the reference {} reports `{version}`, and no release tag of this repository names \
+             it",
+            reference.display()
+        ));
+    }
+    if commit == head {
+        return Some(format!(
+            "the reference {} is `{version}`, whose tag is the commit under test ({head}): this \
+             tree against itself",
+            reference.display()
+        ));
+    }
+    None
 }

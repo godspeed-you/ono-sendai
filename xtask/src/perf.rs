@@ -319,6 +319,12 @@ pub enum Comparison {
         /// How many the result produced.
         measured: f64,
     },
+    /// The figure compared with answered nothing — a reference that could not start at a
+    /// terminal, or failed the script — so neither side's times say anything (ADR-1392).
+    Unanswered {
+        /// The row, as a record names it.
+        benchmark: String,
+    },
 }
 
 /// How far a run's load average may rise above its baseline's, per core the run had, before the

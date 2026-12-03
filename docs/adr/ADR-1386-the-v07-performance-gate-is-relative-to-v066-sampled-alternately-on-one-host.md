@@ -1,6 +1,6 @@
 # ADR-1386: The v0.7 performance gate is relative to v0.6.6, sampled alternately on one host
 
-- Status: accepted
+- Status: accepted — amended by ADR-1392 (only a previous release that answered is adjudicated)
 - Date: 2026-12-03
 - Spec refs: v0.7 §30.1, §30.2, §30.5, §46.7; v0.4.1 §32.3, §32.4, §37.2, §37.3, §37.4
 - Issues: #232, #228, #239

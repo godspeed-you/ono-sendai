@@ -484,3 +484,63 @@ fn should_not_read_a_candidate_that_answers_nothing_as_a_faster_one() {
         );
     }
 }
+
+#[test]
+fn should_not_adjudicate_a_row_the_reference_answered_nothing_to() {
+    // RE-REV S2: a row where the reference answered nothing — no pseudo-terminal to start it at,
+    // a script both binaries fail — compared two medians of nothing, and a candidate that also
+    // answered nothing held. That is no verdict: the gate must fail loudly rather than pass.
+    let scratch = ono_testkit::scratch();
+    let home = scratch.path().join("home");
+    let silent = scratch.path().join("ono-silent");
+    std::fs::write(&silent, "#!/bin/sh\nexit 0\n").expect("the stand-in is written");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o755))
+            .expect("the stand-in is executable");
+    }
+    let runner = |binary: std::path::PathBuf| {
+        Runner::new(binary, "host", "0".repeat(40))
+            .iterations(2)
+            .build("debug")
+            .home(&home)
+    };
+    let reference = runner(silent.clone());
+    let candidate = runner(silent);
+
+    let (before, after) = candidate.run_pair(&reference, &Benchmark::probe());
+    let verdict = relative::compare_pair(&before, &after, TOLERANCE);
+    assert!(
+        !matches!(verdict, Comparison::Held | Comparison::Regressed(_)),
+        "a row neither binary answered was adjudicated: {verdict:?}"
+    );
+    for (before, after) in candidate.run_terminal_pair(&reference) {
+        let verdict = relative::compare_pair(&before, &after, TOLERANCE);
+        assert!(
+            !matches!(verdict, Comparison::Held | Comparison::Regressed(_)),
+            "`{}`: a terminal row neither binary answered was adjudicated: {verdict:?}",
+            after.benchmark
+        );
+    }
+
+    // The same from the records: a row of no values on either side is not a verdict ...
+    let mut before = record("shell.cold_start", "host", 6.0, 6.0);
+    let mut after = record("shell.cold_start", "host", 6.0, 6.0);
+    before.values = 0.0;
+    after.values = 0.0;
+    let verdict = relative::compare_pair(&before, &after, TOLERANCE);
+    assert!(
+        !matches!(verdict, Comparison::Held | Comparison::Regressed(_)),
+        "a binary row of no values on either side was adjudicated: {verdict:?}"
+    );
+    // ... except the row whose answer is nothing: a selector that misses prints no value.
+    let mut before = record("spatial.selector_miss", "host", 300.0, 300.0);
+    let mut after = record("spatial.selector_miss", "host", 300.0, 300.0);
+    before.values = 0.0;
+    after.values = 0.0;
+    assert_eq!(
+        relative::compare_pair(&before, &after, TOLERANCE),
+        Comparison::Held,
+        "a selector miss answers no value on either side, and is compared"
+    );
+}
