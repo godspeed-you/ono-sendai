@@ -702,6 +702,47 @@ fn profile_with(environment: &[(&str, &str)]) -> TerminalProfile {
 }
 
 /// Every SGR parameter list in `text`.
+/// The roles §44.2 reserves emphasis for: an error, a risk, an unknown state, a proposed context
+/// or the user's focus, a degraded state, and an elevated identity.
+const RESERVED_ROLES: [Token; 9] = [
+    Token::Danger,
+    Token::Warning,
+    Token::Risk,
+    Token::Unknown,
+    Token::Accent,
+    Token::Selection,
+    Token::Success,
+    Token::ErrorCode,
+    Token::PromptRoot,
+];
+
+/// The emphasising attributes an SGR sequence's parameters set — bold, underline, blink, reverse
+/// — with a colour's own parameters (`38;5;n`, `38;2;r;g;b`) read as the colour they are.
+fn sgr_attributes(code: &str) -> Vec<u32> {
+    let parameters: Vec<u32> = code
+        .split(';')
+        .map(|parameter| parameter.parse().unwrap_or(0))
+        .collect();
+    let mut emphasis = Vec::new();
+    let mut at = 0;
+    while at < parameters.len() {
+        match parameters[at] {
+            38 | 48 | 58 => {
+                at += match parameters.get(at + 1) {
+                    Some(5) => 3,
+                    Some(2) => 5,
+                    _ => 1,
+                };
+                continue;
+            }
+            attribute @ (1 | 4 | 5 | 7) => emphasis.push(attribute),
+            _ => {}
+        }
+        at += 1;
+    }
+    emphasis
+}
+
 fn sgr_codes(text: &str) -> Vec<String> {
     text.split('\u{1b}')
         .skip(1)
@@ -848,17 +889,94 @@ fn should_emphasise_only_what_section_44_reserves_emphasis_for() {
     );
     for line in &lines[1..] {
         for code in sgr_codes(line) {
-            let parameters: Vec<&str> = code.split(';').collect();
+            let emphasis = sgr_attributes(&code);
             assert!(
-                !parameters.starts_with(&["1"]) && !parameters.contains(&"4"),
-                "a routine value is emphasised: {line:?}"
+                emphasis.is_empty(),
+                "a routine value is emphasised ({emphasis:?} in `{code}`): {line:?}"
             );
         }
     }
-    // A failure, a risk class and an unknown are emphasised, in their own roles.
-    let values = steps();
-    let profile = rich_profile(200);
-    let painted: Vec<String> = Layout::for_profile(&profile)
+    // And no routine value plays a role §44 reserves: painted with a colour per token, the rows
+    // name none of the tokens that stand for an alarm, a state, a context or a focus.
+    let routine: Vec<String> = Layout::for_profile(&rich_profile(120))
+        .render_described_styled(
+            &Renderer::in_zone(TimeZone::UTC),
+            &quiet,
+            &described(&quiet, &[]),
+            &probe_theme(),
+            Presentation::Terminal,
+        )
+        .iter()
+        .map(|line| roles(line))
+        .collect();
+    for line in &routine[1..] {
+        for reserved in RESERVED_ROLES {
+            assert!(
+                !line.contains(&format!("{{{}}}", reserved.name())),
+                "a routine value plays `{}`: {line:?}",
+                reserved.name()
+            );
+        }
+    }
+
+    // A failure, a risk class, an unknown and a degraded protection are each emphasised in their
+    // own role — the roles the contracts give them (`change-plan.v1.yaml`,
+    // ADR-1133) — and only in the cells that carry them: the routine row stays quiet.
+    let plan = Arc::new(
+        Schema::builder(SchemaId::new("ono.test.plan", 1), "Plan")
+            .field(FieldDef::new("id", FieldType::Int).required())
+            .field(
+                FieldDef::new(
+                    "risk",
+                    FieldType::enumeration(&["low", "moderate", "high", "unknown"]),
+                )
+                .with_role("moderate", "ui.risk")
+                .with_role("high", "ui.risk")
+                .with_role("unknown", "ui.unknown")
+                .with_annotation(Annotation::Risk),
+            )
+            .field(
+                FieldDef::new(
+                    "protection",
+                    FieldType::enumeration(&["protected", "partially-protected"]),
+                )
+                .with_role("partially-protected", "ui.warning")
+                .with_annotation(Annotation::Protection),
+            )
+            .field(
+                FieldDef::new(
+                    "confidence",
+                    FieldType::enumeration(&["guaranteed", "possible"]),
+                )
+                .with_annotation(Annotation::Proposed),
+            )
+            .field(
+                FieldDef::new("status", FieldType::enumeration(&["ok", "failed"]))
+                    .with_role("failed", "ui.danger"),
+            )
+            .identity(["id"])
+            .build()
+            .expect("a valid schema"),
+    );
+    let row = |id: i128, risk: &str, protection: &str, confidence: &str, status: &str| {
+        let builder = RecordValue::builder(
+            Arc::clone(&plan),
+            Provenance::local("test", plan.id().clone()),
+        )
+        .set("id", Value::Int(id))
+        .and_then(|b| b.set("risk", Value::string(risk)))
+        .and_then(|b| b.set("protection", Value::string(protection)))
+        .and_then(|b| b.set("confidence", Value::string(confidence)))
+        .and_then(|b| b.set("status", Value::string(status)))
+        .expect("declared fields");
+        Value::Record(Arc::new(builder.build()))
+    };
+    let values = vec![
+        row(1, "low", "protected", "guaranteed", "ok"),
+        row(2, "high", "partially-protected", "possible", "failed"),
+        row(3, "unknown", "protected", "guaranteed", "ok"),
+    ];
+    let painted: Vec<String> = Layout::for_profile(&rich_profile(200))
         .render_described_styled(
             &Renderer::in_zone(TimeZone::UTC),
             &values,
@@ -869,7 +987,38 @@ fn should_emphasise_only_what_section_44_reserves_emphasis_for() {
         .iter()
         .map(|line| roles(line))
         .collect();
-    assert!(painted[2].contains("{ui.danger}failed"), "{painted:?}");
+    for (row, cell) in [
+        (2, "{ui.danger}failed"),
+        (2, "{ui.risk}HIGH"),
+        (2, "{ui.warning}PARTIALLY_PROTECTED"),
+        (3, "{ui.unknown}UNKNOWN"),
+    ] {
+        assert!(
+            painted[row].contains(cell),
+            "§44.2 reserves emphasis for this, and it has it: {cell} in {painted:#?}"
+        );
+    }
+    for reserved in RESERVED_ROLES {
+        assert!(
+            !painted[1].contains(&format!("{{{}}}", reserved.name())),
+            "the routine row plays `{}`: {painted:#?}",
+            reserved.name()
+        );
+    }
+    let routine = Layout::for_profile(&rich_profile(200)).render_described_styled(
+        &Renderer::in_zone(TimeZone::UTC),
+        &values,
+        &described(&values, &[]),
+        &theme,
+        Presentation::Terminal,
+    );
+    for code in sgr_codes(&routine[1]) {
+        assert!(
+            sgr_attributes(&code).is_empty(),
+            "the routine row is emphasised (`{code}`): {:?}",
+            routine[1]
+        );
+    }
     // A user who knows the command meets no extra ceremony (§44.5): no banner, no frame, no
     // line beyond the header and the rows.
     assert_eq!(lines.len(), quiet.len() + 1, "{lines:?}");
