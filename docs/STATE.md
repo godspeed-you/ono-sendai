@@ -1155,13 +1155,6 @@ spec-check`'s unfinished-work scan refuses an `#[ignore]`d test that no entry he
 `cargo xtask state-check` refuses an entry that names no ADR. Work that is merely unfinished is an
 issue.
 
-- **A file table of 100,000 values holds a fifth more than v0.6.6.** ADR-1389. Redirected to a
-  file, every row written, v0.7 peaks at 117.9 MiB against v0.6.6's 97.0 MiB: an `ono_render::Cell`
-  carries two vectors most cells leave empty (80 bytes against 32), and the check that two objects
-  never read as one row keeps a copy of every row. The fix (100.9 MiB) grows the static core binary
-  to 8,006,208 bytes, over its 7,999,999-byte budget, and waits for a decision on that budget. Red
-  test, ignored: `crates/ono-render/tests/file_render_memory.rs::should_hold_a_file_table_in_proportion_to_the_text_it_writes`.
-  **Exit test:** that test, un-ignored and green, with `scripts/build-core.sh` within budget.
 - **The local rebuild comparison packages one binary twice.** ADR-0527. A second release *compile*
   needs a second target directory this machine cannot afford, so `rebuild-check.sh` locally proves
   the packaging layer is deterministic and not the compiler. In the release workflow the two builds

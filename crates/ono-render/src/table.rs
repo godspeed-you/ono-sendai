@@ -147,6 +147,14 @@ impl Column {
 pub struct Cell {
     text: String,
     token: Token,
+    /// What only a few cells carry, boxed so the hundred thousand cells of a large table that
+    /// carry neither cost one pointer for it rather than two empty vectors (v0.7 §30.4).
+    extra: Option<Box<CellExtra>>,
+}
+
+/// The parts of a [`Cell`] most cells do not have.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct CellExtra {
     /// The byte ranges of `text` that play a role of their own, in order and disjoint (ADR-1237).
     roles: Vec<(std::ops::Range<usize>, Token)>,
     /// The lines a list of records or a map reads as, one item each, where a record view draws it
@@ -171,8 +179,7 @@ impl Cell {
         Self {
             text: crate::sanitise(&text.into()),
             token: Token::Foreground,
-            roles: Vec::new(),
-            items: Vec::new(),
+            extra: None,
         }
     }
 
@@ -207,8 +214,12 @@ impl Cell {
         Self {
             text,
             token: Token::Foreground,
-            roles,
-            items: Vec::new(),
+            extra: (!roles.is_empty()).then(|| {
+                Box::new(CellExtra {
+                    roles,
+                    items: Vec::new(),
+                })
+            }),
         }
     }
 
@@ -221,25 +232,22 @@ impl Cell {
     /// assert_eq!(cell.roles(), &[(2..6, Token::Risk)]);
     /// ```
     #[must_use]
-    pub fn prefixed(self, prefix: &str) -> Self {
+    pub fn prefixed(mut self, prefix: &str) -> Self {
         let prefix = crate::sanitise(prefix);
         let shift = prefix.len();
-        Self {
-            text: format!("{prefix}{}", self.text),
-            items: self.items,
-            token: self.token,
-            roles: self
-                .roles
-                .into_iter()
-                .map(|(range, token)| (range.start + shift..range.end + shift, token))
-                .collect(),
+        self.text = format!("{prefix}{}", self.text);
+        if let Some(extra) = &mut self.extra {
+            for (range, _) in &mut extra.roles {
+                *range = range.start + shift..range.end + shift;
+            }
         }
+        self
     }
 
     /// The ranges of the text that play a role of their own, and the token each plays.
     #[must_use]
     pub fn roles(&self) -> &[(std::ops::Range<usize>, Token)] {
-        &self.roles
+        self.extra.as_deref().map_or(&[], |extra| &extra.roles)
     }
 
     /// The same cell showing `text` instead — its own text shortened, a prefix of it with perhaps
@@ -254,19 +262,20 @@ impl Cell {
             .zip(text.chars())
             .find(|((_, old), new)| old != new)
             .map_or_else(|| self.text.len().min(text.len()), |((at, _), _)| at);
-        let roles = self
-            .roles
-            .into_iter()
-            .filter_map(|(range, token)| {
-                let end = range.end.min(kept);
-                (range.start < end).then_some((range.start..end, token))
-            })
-            .collect();
+        let mut extra = self.extra;
+        if let Some(extra) = &mut extra {
+            extra.roles = std::mem::take(&mut extra.roles)
+                .into_iter()
+                .filter_map(|(range, token)| {
+                    let end = range.end.min(kept);
+                    (range.start < end).then_some((range.start..end, token))
+                })
+                .collect();
+        }
         Self {
             text,
             token: self.token,
-            roles,
-            items: self.items,
+            extra,
         }
     }
 
@@ -282,7 +291,8 @@ impl Cell {
     /// view draws it below its label: a list of records, or a map's entries (ADR-1299).
     #[must_use]
     pub fn with_items(mut self, items: Vec<String>) -> Self {
-        self.items = items.iter().map(|item| crate::sanitise(item)).collect();
+        self.extra.get_or_insert_default().items =
+            items.iter().map(|item| crate::sanitise(item)).collect();
         self
     }
 
@@ -290,7 +300,7 @@ impl Cell {
     /// map.
     #[must_use]
     pub fn items(&self) -> &[String] {
-        &self.items
+        self.extra.as_deref().map_or(&[], |extra| &extra.items)
     }
 
     /// The token the cell is painted with.
@@ -503,30 +513,56 @@ fn draws_two_rows_alike(rows: &[Vec<Cell>], shown: &[Vec<Cell>], widths: &[usize
     if !cut {
         return false;
     }
-    let mut lines = shown.iter().take(rows.len()).map(|drawn| {
-        drawn
-            .iter()
-            .zip(widths)
-            .map(|(cell, width)| shorten(cell.text(), *width))
-            .collect()
-    });
-    two_lines_alike(&mut lines, &|earlier, later| rows[earlier] != rows[later])
+    two_lines_alike(
+        shown.len().min(rows.len()),
+        &|index| {
+            shown[index]
+                .iter()
+                .zip(widths)
+                .map(|(cell, width)| shorten(cell.text(), *width))
+                .collect()
+        },
+        &|earlier, later| rows[earlier] != rows[later],
+    )
 }
 
-/// Whether two of `lines` are the same text though `differ` says what they stand for differs:
-/// each line is compared with the first one that read the same (ADR-1246, ADR-1300). Shared by
-/// every such check, so the map behind it is one instantiation in the binary.
+/// Whether two of the `count` lines `line` draws are the same text though `differ` says what they
+/// stand for differs: each line is compared with the first one that read the same (ADR-1246,
+/// ADR-1300). Shared by every such check, so the map behind it is one instantiation in the binary.
+///
+/// The map holds a hash and an index per distinct line, never the line: a line is drawn again
+/// only to confirm a hash it shares, so a file's hundred thousand rows are not copied to be
+/// compared (v0.7 §30.4, ADR-1389).
 pub(crate) fn two_lines_alike(
-    lines: &mut dyn Iterator<Item = Vec<String>>,
+    count: usize,
+    line: &dyn Fn(usize) -> Vec<String>,
     differ: &dyn Fn(usize, usize) -> bool,
 ) -> bool {
-    let mut seen: std::collections::HashMap<Vec<String>, usize> = std::collections::HashMap::new();
-    for (index, line) in lines.enumerate() {
-        match seen.get(&line) {
-            Some(&earlier) if differ(earlier, index) => return true,
+    use std::hash::BuildHasher as _;
+
+    let state = std::collections::hash_map::RandomState::new();
+    let mut first: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    // A distinct line whose hash an earlier line already took: rare, and compared in full.
+    let mut also: Vec<(u64, usize)> = Vec::new();
+    for index in 0..count {
+        let text = line(index);
+        let hash = state.hash_one(&text);
+        let earlier = first
+            .get(&hash)
+            .copied()
+            .into_iter()
+            .chain(
+                also.iter()
+                    .filter(|(taken, _)| *taken == hash)
+                    .map(|(_, earlier)| *earlier),
+            )
+            .find(|earlier| line(*earlier) == text);
+        match earlier {
+            Some(earlier) if differ(earlier, index) => return true,
             Some(_) => {}
+            None if first.contains_key(&hash) => also.push((hash, index)),
             None => {
-                seen.insert(line, index);
+                first.insert(hash, index);
             }
         }
     }
@@ -766,7 +802,7 @@ impl Layout {
                 Presentation::Terminal | Presentation::Plain
             )
         });
-        let nodes = renderer.view_nodes(values, descriptor, person, preview);
+        let nodes = renderer.view_nodes(values, descriptor, person, preview, false);
         self.nodes_with(&nodes, paint)
     }
 
@@ -1977,7 +2013,7 @@ impl Layout {
             presentation,
         });
         let person = matches!(presentation, Presentation::Terminal | Presentation::Plain);
-        let nodes = renderer.view_nodes(values, descriptor, person, self.max_rows);
+        let nodes = renderer.view_nodes(values, descriptor, person, self.max_rows, false);
         let table = match nodes.as_slice() {
             [Node::Table(node)] => node.table(),
             _ => return WidthBudget::of(Arrangement::Lines, Vec::new()),

@@ -1,6 +1,7 @@
 # ADR-1389: A file table of 100,000 values holds a fifth more than v0.6.6, and its fix waits for the core budget
 
-- Status: accepted
+- Status: discharged — the fix landed once ADR-1390 made room in the core binary (see
+  *Discharged*, below)
 - Date: 2026-12-03
 - Spec refs: v0.7 §30.4, §46.7, §15.2, §15.3; v0.4.1 §35.3 (binary size); ADR-0863, ADR-0912
 - Issues: #227, #230, #239
@@ -86,3 +87,21 @@ needs to know whether a line repeats, not to keep it.
 - **Call the cost intended.** Rejected: nothing a v0.7 feature does needs two empty vectors in
   every cell or a copy of every row.
 - **Apply half the fix.** Either half alone crosses the same page.
+
+## Discharged
+
+The orchestrator kept the budget and asked for the room to be found. ADR-1390's shared stable
+sort took the core binary from 7,998,016 to 7,969,344 bytes (`512ae0e4`), and the fix of decision 1
+landed as it was measured here, in the next commit: the core binary stays at 7,969,344 bytes —
+30,655 under budget, with 2,090 bytes of room left in its executable segment and 1,256 in its
+read-only one — and the test of decision 2 runs un-ignored, 83 bytes a cell against the 96
+allowed. The shell, same conditions as the table above (11 runs a side, load 6.2–6.7):
+
+| | v0.6.6 | v0.7 before | v0.7 after |
+|---|---|---|---|
+| at a terminal | 90.0 MiB | 69.1 MiB | 68.7 MiB |
+| to a file, every row | 96.8 MiB, 402 ms | 117.6 MiB, 436 ms | 100.8 MiB, 410 ms |
+
+What remains above v0.6.6 on the file path, 4.0 MiB, is the cell's 40 bytes against 32 — the
+pointer to its rare parts — and the hash map of the alike-rows check.
+

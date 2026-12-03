@@ -112,11 +112,6 @@ fn rows(count: usize) -> Vec<Value> {
 }
 
 #[test]
-// The fix — a cell's rarely used roles and items boxed, the alike-rows check holding a hash per row
-// rather than a copy of it — measures 83 bytes a cell, and grows the static core binary past its
-// 7,999,999-byte budget by 6,209 bytes (ADR-1389, docs/STATE.md → Deferred).
-// REASON: red at this commit, 141 bytes a cell against the 96 allowed; waits for the core budget.
-#[ignore = "red until the compact file table fits the core binary's budget (ADR-1389)"]
 fn should_hold_a_file_table_in_proportion_to_the_text_it_writes() {
     let values = rows(100_000);
     let descriptor = PresentationDescriptor::compile(&values, &Request::new());

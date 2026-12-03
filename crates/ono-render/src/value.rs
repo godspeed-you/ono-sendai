@@ -213,7 +213,7 @@ impl Renderer {
     /// this draws the table every value can be drawn as.
     #[must_use]
     pub fn nodes(&self, values: &[Value], descriptor: &PresentationDescriptor) -> Vec<Node> {
-        self.view_nodes(values, descriptor, false, None)
+        self.view_nodes(values, descriptor, false, None, true)
     }
 
     /// The nodes `descriptor` draws `values` as, in its built-in view family (a table where the
@@ -228,6 +228,7 @@ impl Renderer {
         descriptor: &PresentationDescriptor,
         person: bool,
         preview: Option<usize>,
+        keep_values: bool,
     ) -> Vec<Node> {
         let view = descriptor.view().builtin().unwrap_or(View::Table);
         match view {
@@ -240,7 +241,14 @@ impl Renderer {
                         (
                             self.table_for(&values[..shown], descriptor)
                                 .with_withheld(values.len() - shown),
-                            values[..shown].to_vec(),
+                            // A caller that only draws the nodes never asks which value a row
+                            // came from; a copy of every value beside a file's table is memory
+                            // nobody reads (v0.7 §30.4).
+                            if keep_values {
+                                values[..shown].to_vec()
+                            } else {
+                                Vec::new()
+                            },
                         )
                     });
                 vec![Node::Table(TableNode::new(table, rows))]
@@ -744,16 +752,17 @@ pub fn wall_clock(instant: Timestamp, zone: &TimeZone, clock: Clock) -> String {
 /// Whether two rows of `table` read alike, cell for cell, though their values are different
 /// objects (ADR-1300).
 fn reads_two_objects_alike(table: &Table, values: &[Value]) -> bool {
-    let mut lines = (0..values.len().min(table.len())).map(|index| {
-        table
-            .row(index)
-            .iter()
-            .map(|cell| cell.text().to_owned())
-            .collect()
-    });
-    crate::table::two_lines_alike(&mut lines, &|earlier, later| {
-        values[earlier] != values[later]
-    })
+    crate::table::two_lines_alike(
+        values.len().min(table.len()),
+        &|index| {
+            table
+                .row(index)
+                .iter()
+                .map(|cell| cell.text().to_owned())
+                .collect()
+        },
+        &|earlier, later| values[earlier] != values[later],
+    )
 }
 
 /// The first field `schema`'s labels name that `shown` does not show: what a person tells two of
