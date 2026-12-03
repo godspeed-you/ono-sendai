@@ -650,30 +650,28 @@ impl Layout {
         crate::tree::lines(root, self.max_depth)
             .iter()
             .map(|line| {
-                let plain = match &line.key {
-                    Some(key) => format!("{}{key}: {}", line.indent, line.label),
-                    None => format!("{}{}", line.indent, line.label),
+                // The label is marked before the line is cut, so a plain terminal's marker counts
+                // against the width and the cut's marker stays at the line's end (v0.7 §15.3,
+                // §33.6; ADR-1354): marked after the cut, `virtual_mem: null` at 20 columns was
+                // drawn `virtual_mem: null ...`, past the edge.
+                let indent = theme.mark(&line.indent, Token::Border, presentation);
+                let key = line.key.as_ref().map_or_else(String::new, |key| {
+                    theme.mark(&format!("{key}: "), Token::TableKey, presentation)
+                });
+                let label = theme.mark(&line.label, line.token, presentation);
+                let shown = shorten(&format!("{indent}{key}{label}"), self.width);
+                let Some(rest) = shown.strip_prefix(indent.as_str()) else {
+                    return theme.colour(&shown, Token::Border, presentation);
                 };
-                let shown = shorten(&plain, self.width);
-                let Some(rest) = shown.strip_prefix(line.indent.as_str()) else {
-                    return theme.paint(&shown, Token::Border, presentation);
-                };
-                let mut painted = theme.paint(&line.indent, Token::Border, presentation);
-                match &line.key {
-                    Some(key) if rest.starts_with(key.as_str()) && rest.len() >= key.len() + 2 => {
-                        painted.push_str(&theme.paint(
-                            &rest[..key.len() + 2],
-                            Token::TableKey,
-                            presentation,
-                        ));
-                        painted.push_str(&theme.paint(
-                            &rest[key.len() + 2..],
-                            line.token,
-                            presentation,
-                        ));
+                let mut painted = theme.colour(&indent, Token::Border, presentation);
+                match rest.strip_prefix(key.as_str()) {
+                    Some(value) => {
+                        if !key.is_empty() {
+                            painted.push_str(&theme.colour(&key, Token::TableKey, presentation));
+                        }
+                        painted.push_str(&theme.colour(value, line.token, presentation));
                     }
-                    Some(_) => painted.push_str(&theme.paint(rest, Token::TableKey, presentation)),
-                    None => painted.push_str(&theme.paint(rest, line.token, presentation)),
+                    None => painted.push_str(&theme.colour(rest, Token::TableKey, presentation)),
                 }
                 painted
             })

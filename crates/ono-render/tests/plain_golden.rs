@@ -308,11 +308,6 @@ fn should_align_a_table_when_the_width_is_known() {
 }
 
 #[test]
-// REASON: product defect, staged in docs/STATE.md (Deferred): `Layout::render_tree_styled` cuts a
-// tree's line to the width and only then paints it, and a plain terminal's null marker is written
-// by the painting — so `memory: null` at 20 columns is drawn `memory: null ...`, 25 cells, with
-// the marker inside the truncation. Un-ignore when the cut counts the marker.
-#[ignore = "product defect: a plain terminal's tree overflows its width where a null is cut"]
 fn should_keep_a_plain_tree_inside_its_width_where_a_null_is_cut() {
     // v0.7 §15.3, §33.6: a tree a plain terminal draws stays inside the width it was laid out at,
     // and a cut value carries the one truncation marker at its end.

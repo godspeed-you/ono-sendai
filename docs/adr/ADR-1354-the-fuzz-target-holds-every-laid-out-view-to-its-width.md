@@ -1,6 +1,6 @@
 # ADR-1354: The fuzz target holds every laid-out view to its width
 
-- Status: accepted
+- Status: accepted — decision 2 discharged: the plain terminal's tree marks its label before the cut and is held to its width; the exemption and the `#[ignore]` are gone
 - Date: 2026-12-03
 - Spec refs: v0.7 §15.3, §33.6 ("render width calculations and hostile control characters"),
   §48.9

@@ -896,13 +896,9 @@ fn rendered_values(data: &[u8]) {
     // The width a view is laid out for: the one a terminal reports, or the assumed one below the
     // narrowest usable width (ADR-0979, ADR-1141). A table, a list and a tree stay inside it,
     // measured in the cells the terminal draws; the raw view is one canonical value per line and
-    // is never shortened (v0.2 §13.2). A tree drawn for a plain terminal is not held to it yet:
-    // its null marker is written after the line was cut (`ono-render`'s
-    // `should_keep_a_plain_tree_inside_its_width_where_a_null_is_cut`, on the board).
-    let laid_out = |view: View, presentation: Option<Presentation>| {
-        let exempt =
-            view == View::Raw || view == View::Tree && presentation == Some(Presentation::Plain);
-        (width >= ono_render::NARROWEST_USABLE_WIDTH && !exempt).then_some(width)
+    // is never shortened (v0.2 §13.2).
+    let laid_out = |view: View, _presentation: Option<Presentation>| {
+        (width >= ono_render::NARROWEST_USABLE_WIDTH && view != View::Raw).then_some(width)
     };
     let check = |lines: &[String], view: View, presentation: Option<Presentation>| {
         let colour = presentation == Some(Presentation::Terminal);

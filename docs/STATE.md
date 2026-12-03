@@ -188,13 +188,6 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [v070-product | 2026-12-03] The product findings of the final independent reviews of v0.7
-  (FINAL-SEC, FINAL-COD, FINAL-ARC, FINAL-PUX at `9025ffe7`) and three staged defects — branch
-  `implementation-v070-product`, ADR-1326 … ADR-1340. Not taken, with the reason in the run's
-  report: FINAL-ARC N2 (`View`/`ViewFamily` are one refactor of the sink, and the core binary is
-  at its budget), FINAL-PUX N12 (the footer's default is DF-15's, ADR-1302), and the notes that
-  are refactors, design questions or performance margins rather than presentation defects.
-
 - [t4-proof-v070 | 2026-12-02] v0.7 issue #239 (the release proof: the verification of the tranche
   against `docs/ACCEPTANCE.md` §4.13) — branch `implementation-v070-proof`. Everything else of the
   tranche — #225–#238 and the review remediation of the interaction (#231–#233) and rich (#230,
@@ -1121,16 +1114,6 @@ Work blocked on something outside this repository, and every `#[ignore]`d test: 
 spec-check`'s unfinished-work scan refuses an `#[ignore]`d test that no entry here names, and
 `cargo xtask state-check` refuses an entry that names no ADR. Work that is merely unfinished is an
 issue.
-
-- **A plain terminal's tree overflows its width where a null is cut.** ADR-1354.
-  `Layout::render_tree_styled` (`crates/ono-render/src/table.rs`) cuts a tree's line to the width
-  and then paints it, and the plain presentation's null marker is written by the painting: at 20
-  columns `virtual_mem: null` is drawn `+-- virtual_mem: null ...` (25 cells), with the marker
-  inside the cut; reproduced at a plain terminal with `ono --plain -c 'get process | take 1 | view
-  tree'` at `COLUMNS=20`. Ignored test:
-  `crates/ono-render/tests/plain_golden.rs::should_keep_a_plain_tree_inside_its_width_where_a_null_is_cut`;
-  the fuzz target's plain-tree exemption goes with it. **Exit test:** that test un-ignored, and the
-  exemption in `fuzz/src/targets.rs` removed.
 
 - **The local rebuild comparison packages one binary twice.** ADR-0527. A second release *compile*
   needs a second target directory this machine cannot afford, so `rebuild-check.sh` locally proves
