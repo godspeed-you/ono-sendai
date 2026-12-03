@@ -616,6 +616,11 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     let mut first_prompt = true;
 
     loop {
+        // Every prompt counts the jobs, so the table is asked first — after a command, and after
+        // an empty Enter, which asks for a fresh prompt and nothing else, alike: a job that ended
+        // meanwhile is in it (FINAL-PUX S4).
+        let _ = session.executor().poll_jobs();
+        session.report_failed_jobs(false);
         // Read again at every prompt: `set config render.color never` at the prompt holds from
         // the next line on (ADR-1141).
         let profile = crate::terminal::profile();
@@ -658,10 +663,6 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
             None => break,
         };
         if line.trim().is_empty() {
-            // An empty Enter asks for a fresh prompt, and the prompt counts the jobs: the table
-            // is asked first, so a job that ended meanwhile is in it (FINAL-PUX S4).
-            let _ = session.executor().poll_jobs();
-            session.report_failed_jobs(false);
             continue;
         }
 
@@ -713,8 +714,6 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
         if let Some(status) = session.leaving() {
             return status;
         }
-        let _ = session.executor().poll_jobs();
-        session.report_failed_jobs(false);
     }
 
     session.status()
