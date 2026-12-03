@@ -775,9 +775,10 @@ setting.
 ## tmux, screen and SSH
 
 Ono describes the terminal it is actually given, not a list of products. Inside tmux or GNU
-screen, the size is the pane's and the colour depth is what the multiplexer's `TERM` declares:
-`tmux-256color` or `screen-256color` gives 256 colours, `screen` gives 16, and a `TERM=dumb` inside
-a multiplexer is as plain as anywhere. Editing, the guidance region, Ctrl-C on a live view,
+screen, the size is the pane's and the colour depth is what the pane's `TERM` and `COLORTERM`
+declare together, as at any terminal: `tmux-256color` or `screen-256color` gives 256 colours,
+`screen` gives 16, `COLORTERM=truecolor` in the pane gives truecolor whatever its `TERM`, and a
+`TERM=dumb` inside a multiplexer is as plain as anywhere. Editing, the guidance region, Ctrl-C on a live view,
 resizing and a pager handing the terminal back are proved inside the real tmux, the real screen
 and over a real SSH connection (case `557-multiplexer-smoke`).
 
