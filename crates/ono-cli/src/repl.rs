@@ -748,8 +748,23 @@ pub(crate) enum TerminalLine {
 pub(crate) fn read_terminal_line(input: &mut std::io::StdinLock<'_>) -> TerminalLine {
     use std::io::BufRead as _;
 
+    let terminal = std::io::IsTerminal::is_terminal(&*input);
     let mut bytes = Vec::new();
     loop {
+        // A Ctrl-C typed before the read blocks — while `..` was being written, or the shell was
+        // waiting for the processor — interrupts no read; its note does. So the note is read
+        // before each wait, and the wait is bounded, so a note taken between that check and the
+        // read is seen at the next one rather than lost until the next line arrives (v0.7 §46.3).
+        // A terminal's line discipline hands over at most one line a read, and every read here
+        // takes through its newline, so nothing is left buffered behind a terminal to wait past.
+        if terminal {
+            if ono_process::take_interrupt() {
+                return TerminalLine::Interrupted;
+            }
+            if !readable_soon(input) {
+                continue;
+            }
+        }
         let available = match input.fill_buf() {
             Ok(available) => available,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
@@ -776,6 +791,22 @@ pub(crate) fn read_terminal_line(input: &mut std::io::StdinLock<'_>) -> Terminal
         if ended {
             return TerminalLine::Line(String::from_utf8_lossy(&bytes).into_owned());
         }
+    }
+}
+
+/// Whether `input` has something to read — a line, the end of input, or an error the read will
+/// report — within a tenth of a second. A signal ends the wait early and reads as nothing yet.
+fn readable_soon(input: &std::io::StdinLock<'_>) -> bool {
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    let mut descriptors = [PollFd::new(
+        std::os::fd::AsFd::as_fd(input),
+        PollFlags::POLLIN,
+    )];
+    match poll(&mut descriptors, PollTimeout::from(100u16)) {
+        Ok(ready) => ready > 0,
+        Err(nix::errno::Errno::EINTR) => false,
+        // A descriptor poll cannot wait on is left to the read to report.
+        Err(_) => true,
     }
 }
 
