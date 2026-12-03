@@ -45,22 +45,22 @@ fn names(events: &[Value]) -> Vec<String> {
 fn should_trace_no_result_payload_by_default() {
     // §34.1: presentation decisions are inspectable without a debugger; §34.2 names the events;
     // §34.3: "Tracing MUST NOT record full sensitive command results by default." The results
-    // here carry a payload and a key no trace may contain; the history keeps one result, so the
-    // second evicts the first; the styled rendering fails on purpose (ADR-1173), so the fallback
-    // is traced too.
+    // here carry a payload and a key no trace may contain; the history keeps sixteen results, so
+    // the seventeenth after the first evicts it; the styled rendering fails on purpose
+    // (ADR-1173), so the fallback is traced too. The hook is read by a run that reads no
+    // configuration (ADR-1332), whose history keeps Appendix A's sixteen results.
     let home = scratch();
     let trace = home.path().join("trace.jsonl");
+    let script = format!(
+        "let a = [{{zqpayloadkey: \"zq-secret-payload-1\"}}]; $a; \
+         let b = [{{zqother: \"zq-secret-payload-2\"}}]{}",
+        "; $b".repeat(17)
+    );
     let run = isolated(&home)
         .env(TRACE, trace.display().to_string())
-        .env("ONO_LIMITS_HISTORY_RESULTS", "1")
         .env("ONO_TEST_RENDER_FAILURE", "styled")
         .env_remove("NO_COLOR")
-        .args([
-            "--color=always",
-            "-c",
-            "let a = [{zqpayloadkey: \"zq-secret-payload-1\"}]; $a; \
-             let b = [{zqother: \"zq-secret-payload-2\"}]; $b",
-        ])
+        .args(["--no-config", "--color=always", "-c", &script])
         .run();
     run.assert_success();
     assert!(
@@ -389,6 +389,7 @@ fn should_report_the_fallback_a_failing_renderer_took() {
             .env_remove("NO_COLOR")
             .env_remove(TRACE)
             .args([
+                "--no-config",
                 "--color=always",
                 "-c",
                 "let n = [1, 2]; $n | inspect presentation | to json",

@@ -624,9 +624,14 @@ fn isolated<T>(render: impl FnOnce() -> T) -> Option<T> {
 /// A stand-in for a renderer bug, so the fallback can be proven from outside the binary:
 /// `ONO_TEST_RENDER_FAILURE=styled` fails the richer first attempt — a rendering that paints
 /// colour or draws the rich projection — and `always` fails every one (ADR-1167). Every build
-/// reads it, because the referee runs the release binary, and all it can do is take presentation
-/// away: the result is drawn plain or not at all, and the status stands (ADR-1173).
+/// reads it, because the referee runs the release binary (ADR-1173) — but only in a run that
+/// reads no configuration (`--no-config`), the harness's invocation: inherited by an ordinary
+/// session, the variable could hide every view, a plan's risk and protection among them
+/// (FINAL-SEC N2, ADR-1332).
 fn injected_failure(styled: bool) {
+    if !TEST_HOOKS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let failing = std::env::var_os("ONO_TEST_RENDER_FAILURE");
     let fails = match failing.as_ref().and_then(|value| value.to_str()) {
         Some("always") => true,
@@ -634,6 +639,14 @@ fn injected_failure(styled: bool) {
         _ => false,
     };
     assert!(!fails, "a renderer failure injected for a test");
+}
+
+/// Whether this run reads its test hooks from the environment: a run with `--no-config`.
+static TEST_HOOKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Lets this run read its test hooks — called for a run that reads no configuration (ADR-1332).
+pub fn allow_test_hooks() {
+    TEST_HOOKS.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Writes text a builtin produced — a help page, a job list, a link report — to standard output, as

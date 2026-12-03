@@ -450,7 +450,41 @@ fn should_keep_the_exit_status_when_rendering_degrades() {
 /// colour, `always` in every presentation — so a renderer bug can be stood in for. Release builds
 /// read it too, because the binary the acceptance referee runs is one (ADR-1173); it hides only the
 /// terminal presentation, never data written to a pipe or a file, and leaves the status unchanged.
+/// Only a run with `--no-config` reads it (ADR-1332).
 const RENDER_FAILURE: &str = "ONO_TEST_RENDER_FAILURE";
+
+#[cfg(feature = "change")]
+#[test]
+fn should_not_let_an_inherited_render_failure_hide_a_plan() {
+    // FINAL-SEC N2: inherited by an ordinary session, `ONO_TEST_RENDER_FAILURE=always` hid every
+    // view — `plan remove file` showed only "the result could not be rendered", its risk and
+    // protection with it. The hook is the harness's, read only by a run with `--no-config`.
+    let home = scratch();
+    let victim = home.path().join("victim");
+    std::fs::write(&victim, "x\n").expect("a file to plan the removal of");
+    let script = format!("plan remove file {}", victim.display());
+    let inherited = Shell::new()
+        .env(RENDER_FAILURE, "always")
+        .args(["-c", &script])
+        .run();
+    inherited.assert_success();
+    for heading in ["PLAN", "protection", "risk"] {
+        assert!(
+            inherited.stdout().contains(heading),
+            "an inherited hook hides nothing: `{heading}` is drawn: {}",
+            inherited.output()
+        );
+    }
+    let harness = Shell::new()
+        .env(RENDER_FAILURE, "always")
+        .args(["--no-config", "-c", &script])
+        .run();
+    assert!(
+        harness.stderr().contains("could not be rendered"),
+        "the harness's run still takes it: {}",
+        harness.output()
+    );
+}
 
 #[test]
 fn should_keep_the_exit_status_when_rendering_fails() {
@@ -462,7 +496,7 @@ fn should_keep_the_exit_status_when_rendering_fails() {
         let styled = Shell::new()
             .env(RENDER_FAILURE, "styled")
             .env_remove("NO_COLOR")
-            .args(["--color=always", "-c", script])
+            .args(["--no-config", "--color=always", "-c", script])
             .run();
         assert_eq!(
             styled.status().code(),
@@ -491,7 +525,7 @@ fn should_keep_the_exit_status_when_rendering_fails() {
         // Every renderer fails: nothing is drawn, the diagnostic says so, the status stands.
         let failed = Shell::new()
             .env(RENDER_FAILURE, "always")
-            .args(["-c", script])
+            .args(["--no-config", "-c", script])
             .run();
         assert_eq!(
             failed.status().code(),

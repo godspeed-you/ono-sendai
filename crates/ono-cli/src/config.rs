@@ -92,6 +92,11 @@ pub fn state_dir(session: &Session) -> Option<PathBuf> {
 /// Problems are reported and never fatal, and they stay available as values through
 /// `get config --problems`.
 pub fn load(session: &mut Session, options: &Options, reporter: &Reporter) {
+    // A run that reads no configuration is a harness's, and only it takes a test hook from its
+    // environment (ADR-1332).
+    if options.no_config {
+        crate::sink::allow_test_hooks();
+    }
     load_settings(session, options, reporter);
 
     // Every layer is in, so the figures the session enforces can be taken from them. The result

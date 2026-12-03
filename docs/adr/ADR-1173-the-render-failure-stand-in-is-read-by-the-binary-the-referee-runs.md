@@ -1,6 +1,6 @@
 # ADR-1173: The render-failure stand-in is read by the binary the referee runs
 
-- Status: accepted
+- Status: accepted — amended by ADR-1332 (only a run with `--no-config` reads the stand-in)
 - Date: 2026-12-01
 - Spec refs: v0.7 §5.6, §45.2, §43.2, §49 item 4
 - Issues: #230
