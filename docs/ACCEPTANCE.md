@@ -4176,6 +4176,11 @@ Conventions this subsection relies on:
       `::should_offer_no_local_value_inside_a_link_frame_and_say_why`,
       `crates/ono-editor/tests/guidance.rs::should_keep_the_safety_facts_when_rows_run_short`,
       `crates/ono-cli/tests/guidance.rs::should_fabricate_nothing_for_an_opaque_command`,
+      `crates/ono-cli/tests/guidance.rs::should_state_in_the_region_what_help_states_for_the_command_being_written`,
+      `::should_state_the_registrys_facts_of_what_an_alias_resolves_to_and_none_for_a_function`,
+      `::should_show_the_type_the_registry_declares_beside_each_candidate_in_the_region`,
+      `::should_describe_under_an_alias_or_a_function_no_option_of_what_it_shadows` (ignored: the
+      candidates beneath an alias's or a function's facts are the shadowed command's, ADR-1367),
       case `534-opaque-command-gets-no-schema`, case `535-guidance-shows-mutation-from-metadata`.
 - [x] **Guidance keys live in the editor's binding table.** The guidance bindings are entries of
       `ono-editor`'s keymap; no second hard-coded keymap exists (§21.3, ADR-1129, #232) —
