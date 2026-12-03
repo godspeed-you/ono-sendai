@@ -1726,9 +1726,22 @@ fn schema_literals(source: &str) -> Vec<String> {
     found
 }
 
-/// Where presentation used to be decided by a table of schema ids, and the literals each may still
-/// name, with the reason (ADR-1131, ADR-1156, ADR-1157).
-const PRESENTATION_SITES: [(&str, &[&str]); 3] = [
+/// Every place that decides how a value is drawn, labelled or painted: the renderer and the
+/// renderers of the domain view families, the editor, the label resolver, and the shell's own
+/// render paths (ADR-1127's map). The commands that produce records of a schema — `explain`,
+/// `inspect presentation`, the map and the neighbourhood as values — name the schema they build,
+/// which is no choice of how it is drawn, and are not sites. A schema id named here is a row of a presentation table unless
+/// its entry says why it is not (ADR-1131, ADR-1156, ADR-1157, ADR-1351).
+const PRESENTATION_SITES: [(&str, &[&str]); 24] = [
+    // `select`'s projection schema, which is the user's projection (ADR-1156 decision 3).
+    ("crates/ono-render/src", &["ono.selection"]),
+    // Appendix E.5's failure display counts only a record of the asset schema as an asset: a type
+    // check on its input, not a choice of how anything is drawn.
+    ("crates/ono-change-render/src", &["ono.recovery-asset/1"]),
+    ("crates/ono-spatial-render/src", &[]),
+    ("crates/ono-temporal-render/src", &[]),
+    ("crates/ono-editor/src", &[]),
+    ("crates/ono-provider-api/src/label.rs", &[]),
     // A domain family checks that the values it was handed are the records it draws.
     (
         "crates/ono-cli/src/sink.rs",
@@ -1738,10 +1751,32 @@ const PRESENTATION_SITES: [(&str, &[&str]); 3] = [
             "ono.temporal-change/1",
         ],
     ),
-    ("crates/ono-provider-api/src/label.rs", &[]),
-    // `select`'s projection schema, which is the user's projection (ADR-1156 decision 3).
-    ("crates/ono-render/src", &["ono.selection"]),
+    ("crates/ono-cli/src/view.rs", &[]),
+    ("crates/ono-cli/src/live.rs", &[]),
+    ("crates/ono-cli/src/report.rs", &[]),
+    ("crates/ono-cli/src/presentation.rs", &[]),
+    ("crates/ono-cli/src/terminal.rs", &[]),
+    ("crates/ono-cli/src/theme.rs", &[]),
+    ("crates/ono-cli/src/kuang_views.rs", &[]),
+    ("crates/ono-cli/src/repl.rs", &[]),
+    ("crates/ono-cli/src/guidance.rs", &[]),
+    ("crates/ono-cli/src/progress.rs", &[]),
+    ("crates/ono-cli/src/context_jobs.rs", &[]),
+    ("crates/ono-cli/src/change/render.rs", &[]),
+    ("crates/ono-cli/src/spatial/interactive.rs", &[]),
+    ("crates/ono-cli/src/spatial/prompt.rs", &[]),
+    ("crates/ono-cli/src/spatial/live.rs", &[]),
+    ("crates/ono-cli/src/temporal/timeline_view.rs", &[]),
+    ("crates/ono-cli/src/temporal/prompt.rs", &[]),
 ];
+
+/// The part of `source` that ships: everything before its first `#[cfg(test)]` item, whose
+/// fixtures build records of a schema without deciding how one is drawn.
+fn shipped(source: &str) -> &str {
+    source
+        .find("\n#[cfg(test)]")
+        .map_or(source, |at| &source[..at])
+}
 
 /// The schema ids `source` names that `allowed` does not, each a row of a presentation table that
 /// should live in the schema contract.
@@ -1775,18 +1810,29 @@ fn rust_sources(path: &Path) -> Vec<std::path::PathBuf> {
     files
 }
 
-#[test]
-fn should_find_no_presentation_table_outside_the_schema_contract() {
-    let root = repo();
+/// Every schema id a presentation site of the tree at `root` names outside its entry's list.
+fn presentation_table_rows(root: &Path) -> Vec<String> {
     let mut found = Vec::new();
     for (site, allowed) in PRESENTATION_SITES {
-        for file in rust_sources(&root.join(site)) {
+        let path = root.join(site);
+        if !path.exists() {
+            found.push(format!("{site}: a presentation site that is gone"));
+            continue;
+        }
+        for file in rust_sources(&path) {
             let source = std::fs::read_to_string(&file).expect("a readable source file");
-            for literal in presentation_tables(&source, allowed) {
-                found.push(format!("{}: {literal}", file.display()));
+            for literal in presentation_tables(shipped(&source), allowed) {
+                let relative = file.strip_prefix(root).unwrap_or(&file).display();
+                found.push(format!("{relative}: {literal}"));
             }
         }
     }
+    found
+}
+
+#[test]
+fn should_find_no_presentation_table_outside_the_schema_contract() {
+    let found = presentation_table_rows(&repo());
     assert!(
         found.is_empty(),
         "v0.7 §5.4, ADR-1131: which schema is drawn how, labelled how and painted how is the schema \
@@ -1798,6 +1844,56 @@ fn should_find_no_presentation_table_outside_the_schema_contract() {
     assert_eq!(
         presentation_tables(switch, &["ono.temporal-event/1"]),
         ["ono.change-plan/1"]
+    );
+}
+
+#[test]
+fn should_report_a_presentation_table_in_a_mutated_copy() {
+    // A copy of every presentation site with a schema-keyed table written into four of them —
+    // a domain renderer, the editor, the label resolver and the shell's live view — reports each,
+    // and a site that disappears is reported rather than skipped.
+    let root = repo();
+    let tree = scratch();
+    for (relative, text) in shipped_sources(&root) {
+        tree.write(&relative, text);
+    }
+    let table = "\npub fn painted(schema: &str) -> &'static str {\n    match schema {\n        \
+                 \"ono.process/1\" => \"ui.accent\",\n        \"ono.service/1\" => \"ui.dim\",\n        \
+                 _ => \"ui.text\",\n    }\n}\n";
+    for relative in [
+        "crates/ono-temporal-render/src/lib.rs",
+        "crates/ono-editor/src/lib.rs",
+        "crates/ono-provider-api/src/label.rs",
+        "crates/ono-cli/src/live.rs",
+    ] {
+        let original = std::fs::read_to_string(root.join(relative)).expect("a readable source");
+        // Before the first test module, where shipped code lives.
+        let mutated = match original.find("\n#[cfg(test)]") {
+            Some(at) => format!("{}{table}{}", &original[..at], &original[at..]),
+            None => format!("{original}{table}"),
+        };
+        tree.write(relative, mutated);
+    }
+    std::fs::remove_file(tree.path().join("crates/ono-cli/src/guidance.rs"))
+        .expect("the copy has the guidance surface");
+
+    let found = presentation_table_rows(tree.path()).join("\n");
+    for relative in [
+        "crates/ono-temporal-render/src/lib.rs",
+        "crates/ono-editor/src/lib.rs",
+        "crates/ono-provider-api/src/label.rs",
+        "crates/ono-cli/src/live.rs",
+    ] {
+        assert_reports(&found, &format!("{relative}: ono.process/1"));
+        assert_reports(&found, &format!("{relative}: ono.service/1"));
+    }
+    assert_reports(
+        &found,
+        "crates/ono-cli/src/guidance.rs: a presentation site that is gone",
+    );
+    assert!(
+        presentation_table_rows(&root).is_empty(),
+        "the real tree has no such table"
     );
 }
 
