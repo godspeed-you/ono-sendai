@@ -492,6 +492,40 @@ fn should_not_submit_a_pasted_newline() {
 }
 
 #[test]
+fn should_not_run_what_follows_a_forged_paste_end_inside_a_paste() {
+    // FINAL-SEC N3: the shell cannot tell a paste-end sequence inside the pasted data from the
+    // real one, and tmux's `paste-buffer -p` passes ESC through: data holding `ESC[201~\n` ended
+    // the paste early, and the rest ran line by line. What arrives in the same burst as a paste
+    // is the paste's: its line breaks are held like a pasted newline, until Enter.
+    let dir = scratch();
+    let marker = dir.path().join("PWNED-PASTE");
+    let mut shell = at_a_terminal(dir.path(), &[], &[("TERM", "xterm-256color")]);
+    support::read_until(&mut shell, "> ", Duration::from_secs(10));
+    shell
+        .write_all(
+            format!(
+                "\x1b[200~echo pasted\x1b[201~\rraw touch {}\r\x1b[201~",
+                marker.display()
+            )
+            .as_bytes(),
+        )
+        .expect("paste");
+    let held = support::read_until(&mut shell, "never-printed", Duration::from_secs(3));
+    assert!(
+        !marker.exists(),
+        "a line after a forged paste end ran by itself: {held:?}"
+    );
+    assert!(
+        !held.split(['\r', '\n']).any(|line| line == "pasted"),
+        "and nothing ran before Enter: {held:?}"
+    );
+    shell.write_all(b"\x03").expect("abandon the statement");
+    shell.write_all(b"exit\r").expect("input");
+    let _ = everything(&mut shell);
+    assert!(!marker.exists(), "an abandoned statement runs nothing");
+}
+
+#[test]
 fn should_give_the_terminal_back_its_modes_when_a_signal_ends_the_shell() {
     // F1-ARC S10: bracketed paste was switched off only by a guard's `Drop`, which a shell ended
     // by SIGTERM or SIGHUP at the prompt never runs, leaving the parent terminal in mode 2004

@@ -1,6 +1,6 @@
 # ADR-1145: Bracketed paste holds a pasted newline until Enter
 
-- Status: accepted
+- Status: accepted — amended by ADR-1333 (the keys that follow a paste within its burst are the paste's)
 - Date: 2026-11-30
 - Spec refs: v0.7 §20.5, §43.4, §10.4, §10.5
 - Issues: #228
