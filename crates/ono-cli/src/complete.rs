@@ -410,5 +410,9 @@ pub fn document(answer: &crate::repl::Answer, line: &str, cursor: usize) -> Stri
         }
         Value::Map(Arc::new(map))
     });
-    ono_value::to_json_data(&value).to_string()
+    // `to json`'s encoding includes its escapes: a candidate is a file's name, and the document is
+    // read at a terminal as often as by a script, so DEL, C1 and the format characters are written
+    // as `\u` escapes — the same value, and bytes nothing in a terminal acts on (v0.7 §27, §32.1;
+    // ADR-1168).
+    ono_value::escape_invisible_json(ono_value::to_json_data(&value).to_string())
 }

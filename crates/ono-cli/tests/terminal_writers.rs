@@ -457,6 +457,49 @@ fn should_draw_a_prompt_whose_directory_is_hostile_inert_in_every_editor() {
     }
 }
 
+// --- completion's answer ---------------------------------------------------------------------------
+
+#[test]
+fn should_answer_complete_with_hostile_file_names_inert() {
+    // `--complete`'s words are a JSON document a script reads, and a person runs it at a terminal
+    // as often: a candidate is a file's name, and the document holds nothing a terminal acts on
+    // (v0.7 §27, §32.1; ADR-1168) — the same value, every control and format character a `\u`
+    // escape.
+    let home = scratch();
+    home.write(format!("names/{HOSTILE}"), "");
+    let mut tty = Tty::start(
+        home.path(),
+        home.path(),
+        &["--complete", "get dir names/"],
+        &[],
+        size(),
+    );
+    tty.finish(BUDGET);
+    let seen = tty.since(0);
+    assert!(seen.contains("candidates"), "{seen:?}");
+    assert!(
+        raw_parts(tty.bytes_since(0)).is_empty(),
+        "`--complete` wrote hostile text raw: {:?} in {seen:?}",
+        raw_parts(tty.bytes_since(0))
+    );
+    let answer = Shell::new()
+        .args(["--complete", "get dir names/"])
+        .cwd(home.path())
+        .run();
+    let document: serde_json::Value =
+        serde_json::from_str(answer.stdout().trim()).expect("a JSON document");
+    let texts: Vec<&str> = document["candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .filter_map(|candidate| candidate["text"].as_str())
+        .collect();
+    assert!(
+        texts.iter().any(|text| text.ends_with(HOSTILE)),
+        "the same value read back: {texts:?}"
+    );
+}
+
 // --- live tables -----------------------------------------------------------------------------------
 
 /// The terminals a live table is drawn at: one whose output may be repainted, where the table is
