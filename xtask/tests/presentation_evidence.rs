@@ -2544,9 +2544,10 @@ const TERMINAL_WRITERS: [(&str, &str, &str); 40] = [
         "relay_filtered_stderr",
         "",
     ),
-    // The remote audit record is a log line for a collector, not a render (ADR-1150 S13; SEC-6
-    // on the board).
-    ("crates/ono-remote/src/audit.rs", "record", ""),
+    // The remote audit record: a line for a collector on the listening agent's standard error,
+    // which is the operator's terminal when the agent runs in the foreground, and it quotes a
+    // target name the peer chose — so the line passes the boundary whole (SEC-6).
+    ("crates/ono-remote/src/audit.rs", "record", "sanitise("),
     // The terminal's own modes and the alternate screen: control sequences the renderer
     // generates, and frames the view renderers composed, which sanitise every line they accept
     // (ADR-1150 S1, S2).

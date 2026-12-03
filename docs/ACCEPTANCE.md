@@ -3987,10 +3987,12 @@ Conventions this subsection relies on:
       stdout sanitised: over a `--transport local` link, the far side's object names and the error
       it quotes a hostile path in, a plan's target in what `apply` reports, an agent's diagnostic
       quoting its caller's address, and a package's target summary in `help` — plain and at a
-      colour terminal; every other site is held by the boundary scan, and the audit line is a log
-      record, not a terminal render (§32.1, ADR-1127 S9–S13, ADR-1150, #229, #239) —
+      colour terminal; every other site is held by the boundary scan, and the listening agent's audit
+      line — a log record on the agent's standard error — quotes a peer's target name inert, one
+      line per event (§32.1, ADR-1127 S9–S13, ADR-1150, #229, #239) —
       `crates/ono-cli/tests/presentation_security.rs::should_sanitise_remote_and_plugin_names`,
       `crates/ono-cli/tests/presentation_security.rs::should_sanitise_a_packages_text_in_help`,
+      `crates/ono-remote/tests/audit.rs::should_write_one_inert_audit_line_for_a_hostile_target_a_peer_asked_for`,
       `xtask/tests/presentation_evidence.rs::should_find_no_render_path_around_the_sanitiser`,
       case `512-hostile-remote-and-plugin-names`.
 - [x] **Rich never shows what plain redacts.** A field redacted in the plain projection of a value
