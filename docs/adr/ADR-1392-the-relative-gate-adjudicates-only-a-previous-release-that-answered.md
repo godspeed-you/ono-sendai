@@ -1,6 +1,6 @@
 # ADR-1392: The relative gate adjudicates only a previous release that answered
 
-- Status: accepted
+- Status: accepted — amended by ADR-1393 (the gate builds offline)
 - Date: 2026-12-03
 - Spec refs: v0.7 §30.5, §46.7; v0.4.1 §32.4, §37.1
 - Issues: RE-REV S2 (the bounded re-review of `b5ea5b01..788f66d8`)

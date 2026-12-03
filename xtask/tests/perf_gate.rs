@@ -227,3 +227,44 @@ fn should_refuse_a_reference_that_is_the_candidate() {
         assert!(refusal.is_some(), "a reference that is {why} was accepted");
     }
 }
+
+#[test]
+fn should_build_offline_and_name_the_fetch_when_the_previous_release_is_not_cached() {
+    // RE-REV N3: the previous release was built with `--locked` but not `--offline`, so a release
+    // check whose cargo cache lacked one of its crates fetched it silently. Every build of the
+    // gate is offline; a reference whose dependencies are not cached fails, naming the explicit
+    // fetch that would cache them.
+    let fixture = fixture();
+    let (succeeded, output, calls) = run_gate(fixture.path(), &[]);
+    assert!(succeeded, "the gate runs: {output}\n{calls}");
+    let cargo: Vec<&str> = calls
+        .lines()
+        .filter(|call| call.contains(": cargo "))
+        .collect();
+    assert!(
+        cargo
+            .iter()
+            .any(|call| call.contains("perf-reference/v1.0.0: cargo build")),
+        "the previous release is built: {calls}"
+    );
+    assert!(
+        cargo.iter().all(|call| call.contains("--offline")),
+        "no cargo call of the gate may reach the network: {calls}"
+    );
+
+    std::fs::remove_dir_all(fixture.path().join("target/perf-reference"))
+        .expect("the cached reference is removed");
+    let (succeeded, output, calls) = run_gate(fixture.path(), &[("STUB_NO_CACHE", "1")]);
+    assert!(
+        !succeeded,
+        "a reference whose dependencies are not cached fails the gate: {output}\n{calls}"
+    );
+    assert!(
+        output.contains("not in the local cargo cache") && output.contains("cargo fetch --locked"),
+        "the failure says why, and names the explicit fetch: {output}"
+    );
+    assert!(
+        !calls.contains("xtask perf"),
+        "nothing is measured without the reference: {calls}"
+    );
+}

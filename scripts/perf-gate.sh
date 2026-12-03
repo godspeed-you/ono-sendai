@@ -10,6 +10,8 @@
 # names its binary; otherwise the tag's tree is exported into target/perf-reference/<tag> and
 # built there once, as a release, and a cached build that does not report the tag's version is
 # built again. `perf --against` refuses a reference with the candidate's bytes, version or commit.
+# Every build is offline (ADR-1393): a previous release whose crates are not in the local cargo
+# cache fails the gate with the `cargo fetch` that would cache them, run by whoever decides to.
 #
 # Exit status as `perf --compare` (ADR-0909): 0 every row held, 3 a row regressed, 4 a row could
 # not be adjudicated (a keystroke row on a host no figure was recorded for). Anything but 0 fails.
@@ -40,7 +42,19 @@ if [[ -z "$reference" ]]; then
     rm -rf "$tree"
     mkdir -p "$tree"
     git archive "$tag" | tar -x -C "$tree"
-    (cd "$tree" && cargo build --release --locked --package ono-cli)
+    # Offline: the release check does not reach the network on its own (RE-REV N3, ADR-1393).
+    # A reference whose crates are not all cached fails here, naming the explicit fetch.
+    host="$(rustc -vV | sed -n 's/^host: //p')"
+    if ! (cd "$tree" && cargo fetch --locked --offline --target "$host"); then
+      printf 'perf-gate: the dependencies of %s are not in the local cargo cache, and the gate builds
+' "$tag" >&2
+      printf 'perf-gate: offline. Fetch them explicitly, then run the gate again:
+' >&2
+      printf 'perf-gate:   (cd %s && cargo fetch --locked)
+' "$tree" >&2
+      exit 1
+    fi
+    (cd "$tree" && cargo build --release --locked --offline --package ono-cli)
   fi
   if [[ "$("$reference" --version 2>/dev/null)" != "$expected" ]]; then
     printf 'perf-gate: the build of %s reports %s, not %s\n' "$tag" "$("$reference" --version 2>&1 || true)" "$expected" >&2
@@ -49,5 +63,5 @@ if [[ -z "$reference" ]]; then
 fi
 
 printf 'perf-gate: this tree against %s (%s)\n' "$reference" "$("$reference" --version)"
-cargo build --release --locked --package ono-cli --package xtask
+cargo build --release --locked --offline --package ono-cli --package xtask
 target/release/xtask perf --against "$reference"
