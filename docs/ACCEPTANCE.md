@@ -3840,12 +3840,15 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/presentation.rs::should_tell_a_display_preview_from_take`,
       `crates/ono-cli/tests/presentation.rs::should_keep_every_value_in_a_rendering_the_pipeline_carries`,
       case `518-preview-is-not-take`.
-- [ ] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
+- [x] **One spelling for null and one for unknown.** `null` renders distinct from `0`, `""` and
       `false`; a semantic unknown has one documented marker; every renderer and lens uses the two
-      — the plain and the rich renderer, a package's lens (§14.3, ADR-1160, #227, #239) —
+      — the plain and the rich renderer, a package's lens, the `get recovery` table (§14.3,
+      ADR-1160, ADR-1339, #227, #239) —
       `crates/ono-render/tests/plain_golden.rs::should_spell_null_and_unknown_one_way_each`,
       `crates/ono-render/tests/results_matrix.rs::should_keep_null_and_unknown_visible_plainly_and_richly`,
       `crates/ono-cli/tests/kuang_views.rs::should_draw_a_timeline_spell_null_and_fall_back_to_ascii`,
+      `crates/ono-change-render/tests/assets.rs::should_spell_the_null_plan_of_an_asset_that_predates_any_plan_as_null`,
+      `::should_say_unknown_for_a_plan_the_record_does_not_carry`,
       case `519-one-null-and-one-unknown-spelling`.
 - [x] **Quantities keep their units.** Byte sizes, durations and percentages render unit-aware in
       plain and rich output, and the typed value underneath is unchanged (§14.4, #227, #239) —
@@ -4016,7 +4019,7 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/presentation_security.rs::should_hide_in_every_history_projection_what_command_history_redacts`,
       `crates/ono-cli/tests/history.rs::should_keep_no_secret_in_any_field_of_a_history_entry`,
       case `511-redaction-holds-in-every-projection`.
-- [ ] **A fuzz target holds the boundary.** A target feeds hostile control characters and widths
+- [x] **A fuzz target holds the boundary.** A target feeds hostile control characters and widths
       to the renderer and asserts inert, width-correct output; it runs in the scheduled fuzz tier
       with a persisted corpus (§33.6, §48.9, #229) — `fuzz/tests/corpus.rs::should_replay_the_render_sanitise_corpus`.
 
@@ -4169,7 +4172,7 @@ Conventions this subsection relies on:
       nothing in scrollback (§12.6, §9.5, §9.6, ADR-1233, #232) —
       `crates/ono-cli/tests/guidance_pty.rs::should_page_a_large_candidate_set`,
       `::should_leave_no_guidance_row_in_scrollback_when_the_terminal_shrinks_under_it`.
-- [ ] **Guidance is registry metadata, never invented.** Synopsis, missing required arguments,
+- [x] **Guidance is registry metadata, never invented.** Synopsis, missing required arguments,
       input and output types and mutation or risk facts come from the command and schema registries
       and v0.6 — the risk `help` and `explain` read, never a verb's flag, for what a function or an
       alias resolves to, kept first when rows run short; inside a link frame no value of this
@@ -4184,8 +4187,7 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/guidance.rs::should_state_in_the_region_what_help_states_for_the_command_being_written`,
       `::should_state_the_registrys_facts_of_what_an_alias_resolves_to_and_none_for_a_function`,
       `::should_show_the_type_the_registry_declares_beside_each_candidate_in_the_region`,
-      `::should_describe_under_an_alias_or_a_function_no_option_of_what_it_shadows` (ignored: the
-      candidates beneath an alias's or a function's facts are the shadowed command's, ADR-1367),
+      `::should_describe_under_an_alias_or_a_function_no_option_of_what_it_shadows` (ADR-1367),
       case `534-opaque-command-gets-no-schema`, case `535-guidance-shows-mutation-from-metadata`.
 - [x] **Guidance keys live in the editor's binding table.** The guidance bindings are entries of
       `ono-editor`'s keymap; no second hard-coded keymap exists (§21.3, ADR-1129, #232) —
@@ -4297,11 +4299,12 @@ Conventions this subsection relies on:
       its confidence and evidence label in text, in every profile (§25.3, ADR-1239, #235) —
       `crates/ono-temporal-render/tests/presentation.rs::should_keep_a_hypothesis_apart_from_an_evidenced_edge`,
       case `547-causal-hypothesis-beside-evidence`.
-- [ ] **Every label has a source field.** Removing the source field from a semantic object removes
+- [x] **Every label has a source field.** Removing the source field from a semantic object removes
       its label; no label is inferred from a verb, a name or a colour (§6.5, §23.1, §23.3, #235) —
       `crates/ono-change-render/tests/presentation.rs::should_drop_a_label_whose_source_field_is_gone`,
       `crates/ono-temporal-render/tests/presentation.rs::should_drop_the_time_label_whose_field_is_gone`,
-      `crates/ono-spatial-render/tests/presentation.rs::should_draw_no_state_a_link_does_not_carry`.
+      `crates/ono-spatial-render/tests/presentation.rs::should_draw_no_state_a_link_does_not_carry`,
+      `::should_not_say_a_link_without_a_state_was_never_connected`.
 - [x] **Provenance, scope and relationships stay honest.** Provenance is collapsed but inspectable
       with a compact indicator where it affects trust; host or link scope appears where ambiguous;
       a relationship renders as a tree or edge list only where that is semantically valid (§14.5,
@@ -4637,7 +4640,7 @@ Conventions this subsection relies on:
 
 #### 4.13.17 Definition of done (§49), anti-requirements (§50), release criteria and delivery
 
-- [ ] **§49 item 1.** "earlier presentation contracts have one coherent implementation path": every
+- [x] **§49 item 1.** "earlier presentation contracts have one coherent implementation path": every
       box of §4.13.2 is ticked, and a test refuses this box while one of them is open (#226, #227,
       #239) — `crates/ono-render/tests/descriptor.rs`,
       `xtask/tests/presentation_evidence.rs::should_tick_the_coherent_path_only_when_every_box_of_4_13_2_is`.
