@@ -634,3 +634,26 @@ fn should_keep_the_partial_set_marker_however_many_facts_fill_the_region() {
         }
     }
 }
+
+#[test]
+fn should_show_a_tab_in_a_candidate_as_its_escape_and_not_as_a_space() {
+    // FINAL-COD S3: the listing drew a tab in a candidate as one space — the editor's caret rule
+    // for the line being typed — so `a<TAB>b` and `a b` read alike. A candidate is data, and a
+    // tab in it reads as the escape a table shows for it (v0.7 §32.1, ADR-1149).
+    let mut editor = guided(Guided {
+        candidates: vec![Candidate::value("a\tb"), Candidate::value("a b")],
+        facts: Vec::new(),
+    });
+    type_text(&mut editor, "ls a");
+    ask(&mut editor);
+    let rows = shown_rows(&editor);
+    assert!(
+        rows.iter().any(|row| row.contains("a\\u{9}b")),
+        "the tab is shown as its escape: {rows:#?}"
+    );
+    assert_eq!(
+        rows.iter().filter(|row| row.contains("a b")).count(),
+        1,
+        "and only the name that holds a space reads `a b`: {rows:#?}"
+    );
+}

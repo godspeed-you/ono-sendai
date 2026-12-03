@@ -150,11 +150,12 @@ pub(crate) fn described_lines(
         .collect()
 }
 
-/// `text` with every character in its display form, control characters as visible escapes.
+/// `text` — a candidate, a type, a doc, a fact — in its display form: through the one
+/// sanitisation boundary whole, a tab and every control character as the visible escape a table
+/// shows for it. The one-space tab of [`display_cluster`] is the caret's rule for the line being
+/// typed, and a candidate is data (FINAL-COD S3, ADR-1149).
 pub(crate) fn visible(text: &str) -> String {
-    ono_render::graphemes(text)
-        .map(|cluster| display_cluster(cluster).0)
-        .collect()
+    ono_render::sanitise(text)
 }
 
 /// The width of `text` in terminal cells, counting control characters as they are displayed.
