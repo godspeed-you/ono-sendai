@@ -1316,6 +1316,7 @@ done
         ("scripts/gate.sh", "exit 0\n".to_owned()),
         ("scripts/acceptance.sh", "exit 0\n".to_owned()),
         ("scripts/rebuild-check.sh", "exit 0\n".to_owned()),
+        ("scripts/perf-gate.sh", "exit 0\n".to_owned()),
         (
             "scripts/package.sh",
             format!(
