@@ -99,6 +99,8 @@ pub struct Answer {
     pub discovery: bool,
     /// Whether the candidates are every candidate there is (v0.4.1 §36.2, ADR-0944).
     pub complete: bool,
+    /// Whether a name here was left out because the language cannot write it (DELTA-REV N4).
+    pub unwritable: bool,
 }
 
 impl ShellCompleter {
@@ -293,6 +295,7 @@ impl ShellCompleter {
         let mut paths = true;
         // Whether a source stopped short of everything it could offer (v0.4.1 §36.2).
         let mut incomplete = false;
+        let mut unwritable = false;
         // Inside a link frame the next command runs on the far side, and neither this machine's
         // providers nor its filesystem are that context (v0.7 §12.2, ADR-1230, ADR-1294).
         let remote = self.remote_frame().is_some();
@@ -389,7 +392,10 @@ impl ShellCompleter {
         } else if paths && !remote {
             // An option is the registry's business; a path is the filesystem's — this machine's,
             // which is not the one a command in a link frame runs on (ADR-1294).
-            candidates.extend(path_candidates(prefix).into_iter().map(|path| {
+            let (paths, skipped) = path_candidates(prefix);
+            unwritable = skipped;
+            incomplete |= skipped;
+            candidates.extend(paths.into_iter().map(|path| {
                 // A directory is not a whole name yet: its quote stays open, so the next Tab
                 // goes on inside it (ADR-1346).
                 let open = path.ends_with('/');
@@ -421,6 +427,7 @@ impl ShellCompleter {
                 candidates,
                 discovery: false,
                 complete: !incomplete && !pending,
+                unwritable,
             };
         }
 
@@ -443,6 +450,7 @@ impl ShellCompleter {
             candidates: merged,
             discovery: true,
             complete: !incomplete && !pending,
+            unwritable,
         }
     }
 }
@@ -475,6 +483,12 @@ impl Completer for ShellCompleter {
                     "not offered: the command runs on {host}, and only this machine's providers \
                      can be asked here"
                 ),
+            ));
+        }
+        if answer.unwritable {
+            facts.push(ono_editor::Fact::new(
+                "paths",
+                "a name here is not UTF-8: the language cannot write it, so it is not offered",
             ));
         }
         let completion = Completion::of(answer.span, answer.candidates)
@@ -552,12 +566,12 @@ fn insertable(text: &str) -> String {
 }
 
 /// Whether `text` reads as itself as a bare word: letters, digits and `_ - . / + % : @ ~`, not
-/// beginning with `-` or `@` (ADR-1329).
+/// beginning with `-`, `@` or `~` — a bare `~` is the home directory (ADR-1329, ADR-1349).
 fn bare(text: &str) -> bool {
     let bare = |c: char| {
         c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '+' | '%' | ':' | '@' | '~')
     };
-    !text.is_empty() && !text.starts_with(['-', '@']) && text.chars().all(bare)
+    !text.is_empty() && !text.starts_with(['-', '@', '~']) && text.chars().all(bare)
 }
 
 /// `text` as a string in `quote`: a raw string where it can hold the text — no `'`, nothing the
@@ -601,8 +615,13 @@ fn open_string(before: &str) -> Option<(usize, char, &str)> {
         .then_some((at, quote, text))
 }
 
-fn path_candidates(prefix: &str) -> Vec<String> {
-    path_candidates_in(Path::new("."), prefix)
+/// The paths `prefix` can become here, and whether a name was left out because it is not UTF-8:
+/// no string of the language names it, and a lossy candidate would name another file
+/// (DELTA-REV N4, ADR-1349).
+fn path_candidates(prefix: &str) -> (Vec<String>, bool) {
+    let mut skipped = false;
+    let found = path_candidates_in(Path::new("."), prefix, &mut skipped);
+    (found, skipped)
 }
 
 /// The paths `prefix` can become, read relative to `root`.
@@ -611,7 +630,7 @@ fn path_candidates(prefix: &str) -> Vec<String> {
 /// starts with the stem are offered, a directory with its `/`. `read_dir` never yields `.` or
 /// `..`, so a prefix that itself names an existing directory — `.`, `..`, `../..` — is offered
 /// with its `/` as well, which is what readline does and what makes `cd ..<Tab>` answer.
-fn path_candidates_in(root: &Path, prefix: &str) -> Vec<String> {
+fn path_candidates_in(root: &Path, prefix: &str, skipped: &mut bool) -> Vec<String> {
     let (directory, stem) = match prefix.rfind('/') {
         Some(at) => (&prefix[..=at], &prefix[at + 1..]),
         None => ("", prefix),
@@ -626,7 +645,10 @@ fn path_candidates_in(root: &Path, prefix: &str) -> Vec<String> {
         .flatten()
         .flatten()
         .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(name) = entry.file_name().into_string() else {
+                *skipped = true;
+                return None;
+            };
             if !name.starts_with(stem) || (stem.is_empty() && name.starts_with('.')) {
                 return None;
             }
@@ -2048,9 +2070,12 @@ mod tests {
         std::fs::create_dir_all(directory.path().join("child")).expect("fixture");
         let here = directory.path().join("child");
 
-        assert_eq!(path_candidates_in(&here, ".."), vec!["../".to_owned()]);
         assert_eq!(
-            path_candidates_in(&here, "../.."),
+            path_candidates_in(&here, "..", &mut false),
+            vec!["../".to_owned()]
+        );
+        assert_eq!(
+            path_candidates_in(&here, "../..", &mut false),
             vec!["../../".to_owned()]
         );
     }
@@ -2062,7 +2087,7 @@ mod tests {
         std::fs::create_dir_all(directory.path().join(".git")).expect("fixture");
 
         assert_eq!(
-            path_candidates_in(directory.path(), "."),
+            path_candidates_in(directory.path(), ".", &mut false),
             vec!["./".to_owned(), ".git/".to_owned(), ".hidden".to_owned()]
         );
     }
@@ -2075,11 +2100,11 @@ mod tests {
         directory.write("srv.txt", "");
 
         assert_eq!(
-            path_candidates_in(directory.path(), "src"),
+            path_candidates_in(directory.path(), "src", &mut false),
             vec!["src/".to_owned()]
         );
         assert_eq!(
-            path_candidates_in(directory.path(), "sr"),
+            path_candidates_in(directory.path(), "sr", &mut false),
             vec!["src/".to_owned(), "srv.txt".to_owned()]
         );
     }

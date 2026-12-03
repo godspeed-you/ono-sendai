@@ -237,3 +237,41 @@ fn should_complete_a_word_that_opens_a_string_inside_the_string() {
         "and the next Tab descends into it, closing the quote on a whole name"
     );
 }
+
+#[test]
+fn should_offer_a_name_as_it_names_its_file_and_list_names_in_their_order() {
+    // DELTA-REV N4: a name that is not UTF-8 was offered lossily — `"bad�name"` names no file, or
+    // a different one — a file named `~` completed to a bare `~`, which `cd` reads as the home
+    // directory, and quoted names sorted before every bare one.
+    use std::os::unix::ffi::OsStrExt;
+    // Usually a tmpfs, which takes a name of any bytes; a dataset made `utf8only` refuses one.
+    let directory = ono_testkit::socket_scratch();
+    for name in ["alpha", "b c", "delta", "~"] {
+        directory.write(name, "");
+    }
+    std::fs::write(
+        directory
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"bad\xffname")),
+        "",
+    )
+    .expect("a name that is not UTF-8");
+    let run = Shell::new()
+        .args(["--no-config", "--complete", "get file "])
+        .cwd(directory.path())
+        .run();
+    run.assert_success();
+    let document: serde_json::Value =
+        serde_json::from_str(run.stdout().trim()).expect("a JSON document");
+    assert_eq!(
+        texts_in(&directory, "get file "),
+        ["alpha", "\"b c\"", "delta", "\"~\""],
+        "a name the language cannot write is not offered, `~` is quoted so it names the file, \
+         and the listing is in the order of the names"
+    );
+    assert_eq!(
+        document["complete"],
+        serde_json::Value::Bool(false),
+        "and the set says it is not every name there is"
+    );
+}

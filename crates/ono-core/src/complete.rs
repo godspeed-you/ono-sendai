@@ -231,11 +231,22 @@ impl Candidate {
     }
 }
 
-/// Sorts `candidates` by the text each inserts — the order every completer offers them in, and the
-/// one a `dedup_by` on the text needs. One function, so the shell's completer and the registry's
-/// share one sort rather than two of the same.
+/// Sorts `candidates` by the text each inserts, read without the quote a quoted name opens with —
+/// so a listing is in the order of the names, `"b c"` between `alpha` and `delta` (DELTA-REV N4,
+/// ADR-1349) — and by the whole text among equals, which keeps equal texts together for a
+/// `dedup_by` on the text. One function, so the shell's completer and the registry's share one
+/// sort rather than two of the same.
 pub fn sort_by_text(candidates: &mut [Candidate]) {
-    candidates.sort_by(|left, right| left.text().cmp(right.text()));
+    candidates.sort_by(|left, right| {
+        name(left.text())
+            .cmp(name(right.text()))
+            .then_with(|| left.text().cmp(right.text()))
+    });
+}
+
+/// `text` without the quote a quoted name opens with.
+fn name(text: &str) -> &str {
+    text.strip_prefix(['"', '\'']).unwrap_or(text)
 }
 
 /// A bare word, offered as a value: what a completer that knows nothing more about its words
