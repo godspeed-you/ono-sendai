@@ -147,9 +147,10 @@ fn opening_frame(place: &str, columns: usize, rows: usize) -> Vec<String> {
     frame
 }
 
-/// `text`, cut to `width` characters so a narrow terminal is not written past its edge.
+/// `text`, cut to `width` cells with the visible marker, so a narrow terminal is not written past
+/// its edge and a cut name does not read as whole (v0.7 §15.3, §20.3).
 fn truncated(text: &str, width: usize) -> String {
-    text.chars().take(width).collect()
+    ono_render::truncate(text, width)
 }
 
 /// The next key the terminal has ready, without waiting for one.
@@ -1325,6 +1326,24 @@ mod tests {
             waiting.into_iter().collect::<Vec<_>>(),
             vec![Key::Enter, Key::Backspace],
             "a key pressed during an observation is answered after it, not lost"
+        );
+    }
+
+    #[test]
+    fn should_cut_the_opening_frame_in_cells_and_mark_the_cut() {
+        // FINAL-ARC N4: the map's opening frame cut the place name to `width` characters, with
+        // no marker and no display width — a wide name overran a narrow terminal, and a cut one
+        // read as whole (v0.7 §15.3, §20.3).
+        let frame = super::opening_frame("local/process/界界界界界界界界界界", 12, 4);
+        assert!(
+            frame
+                .iter()
+                .all(|line| ono_render::display_width(line) <= 12),
+            "{frame:#?}"
+        );
+        assert!(
+            frame[0].ends_with(ono_render::TRUNCATION_MARKER),
+            "the cut is visible: {frame:#?}"
         );
     }
 }
