@@ -201,10 +201,18 @@ impl Guidance {
     /// `rows`, so the candidates keep the larger part of it.
     ///
     /// The candidates come first (ADR-1206): the facts take the rows the candidates leave, and
-    /// keep at least a quarter of the region however many candidates there are.
+    /// keep at least a quarter of the region however many candidates there are. A row for one
+    /// candidate and a row for the footer — the page and the partial-set marker — are kept back
+    /// before the facts have theirs, so facts never push the marker off the region (FINAL-COD S2).
     fn fact_rows(&self, rows: usize) -> usize {
         let room = rows.saturating_sub(self.shown.len()).max(rows / 4);
-        self.facts.len().min(MOST_FACTS).min(room)
+        let reserved = usize::from(!self.shown.is_empty())
+            + usize::from(self.incomplete || self.shown.len() > 1);
+        self.facts
+            .len()
+            .min(MOST_FACTS)
+            .min(room)
+            .min(rows.saturating_sub(reserved))
     }
 
     /// The `room` facts shown when not all fit: the safety facts first — a mutation, a missing

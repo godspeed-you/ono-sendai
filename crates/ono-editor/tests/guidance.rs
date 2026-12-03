@@ -582,3 +582,55 @@ fn should_keep_the_safety_facts_when_rows_run_short() {
         "the facts kept stay in their order: {rows:#?}"
     );
 }
+
+/// A partial set of `count` candidates, with five facts about the command being written.
+struct PartialWithFacts {
+    count: usize,
+}
+
+impl Completer for PartialWithFacts {
+    fn complete(&self, _line: &str, cursor: usize) -> Completion {
+        Completion::of(
+            Span::new(cursor as u32, cursor as u32),
+            (0..self.count)
+                .map(|index| Candidate::value(format!("unit{index}")))
+                .collect(),
+        )
+        .incomplete(true)
+        .with_facts(vec![
+            Fact::new("usage", "get unit [selector]"),
+            Fact::new("types", "nothing → stream<ono.unit/1>"),
+            Fact::new("piped", "nothing"),
+            Fact::emphasised("mutation", "no"),
+            Fact::new("more", "help get unit"),
+        ])
+    }
+}
+
+#[test]
+fn should_keep_the_partial_set_marker_however_many_facts_fill_the_region() {
+    // FINAL-COD S2: the facts took their share before the footer had its row, so with five facts
+    // and one candidate of a partial set — or none yet — the region's last line was cut, and the
+    // `…` that says the set is partial with it: a partial set read as a whole one (v0.4.1 §36.2,
+    // v0.7 §12.6).
+    for count in [0, 1] {
+        for height in 6..=33 {
+            let mut editor = guided(PartialWithFacts { count });
+            editor.set_height(Some(height));
+            type_text(&mut editor, "get unit ");
+            ask(&mut editor);
+            let rows = shown_rows(&editor);
+            assert!(
+                rows.last().is_some_and(|row| row.contains('…')),
+                "{count} candidates on a terminal {height} rows tall end with the partial-set \
+                 marker: {rows:#?}"
+            );
+            if count == 1 {
+                assert!(
+                    rows.iter().any(|row| row.contains("unit0")),
+                    "and the candidate is shown: {rows:#?}"
+                );
+            }
+        }
+    }
+}
