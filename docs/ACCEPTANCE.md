@@ -3960,12 +3960,19 @@ Conventions this subsection relies on:
 
 #### 4.13.4 Sanitisation and security (§32, §20.4; #229)
 
-- [ ] **One sanitisation boundary on every path to a terminal.** Every render path of ADR-1127
+- [x] **One sanitisation boundary on every path to a terminal.** Every render path of ADR-1127
       appendix part e passes `ono_render::sanitise` or its successor, including errors, notices,
-      diagnostics, prompts, overlays and pickers; the duplicate sanitisers are gone or call it
-      (§32.1, ADR-1150, ADR-1155, #229) —
+      diagnostics, prompts, overlays and pickers; the duplicate sanitisers are gone or call it; every
+      registered writer that data reaches names the test that drives hostile text through its real
+      path — notes, notices, warnings, errors, parse diagnostics, an adapter's fallback, the install
+      question, the result footer, a builtin's text, the live and job tables, the view browser, both
+      pickers, the prompt and the line editor, the full-screen painter's map, timeline and package
+      callers, `--complete` and the listening agent's audit line — each shown to fail with the
+      writer's boundary taken out (§32.1, ADR-1150, ADR-1155, ADR-1366, #229) —
       `xtask/tests/presentation_evidence.rs::should_find_no_render_path_around_the_sanitiser`,
-      `xtask/tests/presentation_evidence.rs::should_report_a_render_path_around_the_sanitiser_in_a_mutated_copy`.
+      `xtask/tests/presentation_evidence.rs::should_report_a_render_path_around_the_sanitiser_in_a_mutated_copy`,
+      `xtask/tests/presentation_evidence.rs::should_report_a_terminal_writer_whose_hostile_text_proof_is_missing_in_a_mutated_register`,
+      `crates/ono-cli/tests/terminal_writers.rs`.
 - [x] **Hostile values never reach the terminal raw.** Fixtures put CSI, OSC (OSC 52 and OSC 8
       included), C0 and C1 controls and a bare ESC into filenames, process names, container labels
       and adapted fields; neither rich nor plain output ever contains them raw, and the result stays
