@@ -38,7 +38,16 @@ run: |
   grep -q $'\e\\[1;38;5;209mMODERATE\e\\[0m' /tmp/rich.txt && echo "PROVED risk-role" || { echo "FAILED risk-role"; grep -A1 risk /tmp/rich.txt | cat -v; }
   grep -q $'\e\\[38;5;179mPARTIALLY_PROTECTED\e\\[0m' /tmp/rich.txt && echo "PROVED partial-protection-role" || echo "FAILED partial-protection-role"
   grep -q $'\e\\[2;38;5;244m? 1 unknown boundary\e\\[0m' /tmp/rich.txt && echo "PROVED unknown-role" || echo "FAILED unknown-role"
+  # FINAL-SEC S4 (ADR-1328): a step's target is a path, cut in the middle where the line is too
+  # narrow, so two removals of files in one deep directory never read alike.
+  cat > /tmp/steps.json <<'JSON'
+  {"$record":{"schema":"ono.change-plan/1","fields":{"id":"72cd5c0d9e4b7a63","revision":1,"state":"sealed","intent":"remove two files","actions":[{"$record":{"schema":"ono.plan-action/1","fields":{"id":"action/0001","ordinal":1,"role":"mutate","summary":"remove file","target":"/srv/applications/customer-portal/releases/2026-12-01/config/alpha.conf","idempotency":"idempotent","proposed_effects":[],"status":"pending"}}},{"$record":{"schema":"ono.plan-action/1","fields":{"id":"action/0002","ordinal":2,"role":"mutate","summary":"remove file","target":"/srv/applications/customer-portal/releases/2026-12-01/config/bravo.conf","idempotency":"idempotent","proposed_effects":[],"status":"pending"}}}]}}}
+  JSON
+  sed -i 's/^  //' /tmp/steps.json
+  ono --no-config -c 'cat /tmp/steps.json | from json' > /tmp/steps.txt 2>&1
+  grep -E '^ +1 .*remove file .*alpha\.conf$' /tmp/steps.txt > /dev/null && grep -E '^ +2 .*remove file .*bravo\.conf$' /tmp/steps.txt > /dev/null && echo "PROVED steps-keep-the-end-of-their-paths" || { echo "FAILED steps-keep-the-end-of-their-paths"; cat /tmp/steps.txt; }
 exit: 0
+stdout-contains: PROVED steps-keep-the-end-of-their-paths
 stdout-contains: PROVED risk-word-plain
 stdout-contains: PROVED risk-word-nocolour
 stdout-contains: PROVED risk-word-rich

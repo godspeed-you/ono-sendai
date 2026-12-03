@@ -27,7 +27,19 @@ run: |
     lines "$ts" | grep -a 'still-in-the-past' | grep -q '! *\[PAST' && echo "FAILED $kind: a theme marker beside the word" || echo "PROVED $kind: the marker is the word alone"
     lines "$ts" | grep -a '> exit' | tail -1 | grep -q PAST && echo "FAILED $kind: the marker outlived the past" || echo "PROVED $kind: at now the marker is gone"
   done
+  # FINAL-SEC S1 (ADR-1327): a directory's name and a branch git would refuse cannot pass for the
+  # prompt's own markers without colour — the directory is drawn quoted, the branch not at all.
+  mkdir -p "$HOME/repo/.git" "$HOME/repo/dirx [PAST]"
+  echo 'ref: refs/heads/main [PAST] # disconnected' > "$HOME/repo/.git/HEAD"
+  ( sleep 6; printf 'cd "%s"\r' "$HOME/repo/dirx [PAST]"; sleep 2
+    printf 'echo in-the-dir\r'; sleep 2; printf 'exit\r' ) \
+    | NO_COLOR=1 script -qfc 'stty rows 30 cols 120 2>/dev/null; ono' /tmp/hostile.typescript > /dev/null 2>&1
+  prompt=$(lines /tmp/hostile.typescript | grep -a '> echo in-the-dir' | tail -1)
+  case "$prompt" in *'"dirx [PAST]" > echo in-the-dir'*) echo "PROVED a directory named like a marker is drawn quoted";; *) echo "FAILED quoted directory: $prompt";; esac
+  case "$prompt" in *git:*|*disconnected*) echo "FAILED a refused branch name was drawn: $prompt";; *) echo "PROVED a branch git would refuse is not drawn";; esac
 exit: 0
+stdout-contains: PROVED a directory named like a marker is drawn quoted
+stdout-contains: PROVED a branch git would refuse is not drawn
 stdout-contains: PROVED plain: [PAST?] stays on the prompt across a command
 stdout-contains: PROVED colour: [PAST?] stays on the prompt across a command
 stdout-contains: PROVED plain: [PAST?] is never collapsed into [PAST]

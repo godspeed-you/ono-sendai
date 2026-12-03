@@ -34,7 +34,14 @@ run: |
   grep -q '"source":"command:ono.process.get"' /tmp/target.json && echo "PROVED a target names the registry entry it came from" || echo "FAILED target source"
   ono --complete 'get process | where cp' > /tmp/field.json
   grep -q '"text":"cpu","kind":"field"' /tmp/field.json && grep -q '"result_type":"float<percent>?"' /tmp/field.json && echo "PROVED a field carries its schema type, unit and nullability" || { echo "FAILED field type"; cat /tmp/field.json; }
+  # FINAL-SEC S2 (ADR-1329): a name that holds the language's syntax is offered as the language
+  # quotes it, so accepting it can never run a second statement.
+  mkdir -p /tmp/533-names && touch '/tmp/533-names/zz; touch PWNED' && cd /tmp/533-names
+  ono --complete 'get file zz' > /tmp/quoted.json
+  grep -qF '"text":"\"zz; touch PWNED\"","kind":"path"' /tmp/quoted.json && echo "PROVED a completed name that holds syntax is quoted" || { echo "FAILED quoted name"; cat /tmp/quoted.json; }
+  cd - > /dev/null
 exit: 0
+stdout-contains: PROVED a completed name that holds syntax is quoted
 stdout-contains: PROVED guidance off lists the fields of 'where c'
 stdout-contains: PROVED guidance on shows the same candidates in the same order, after Backspace too
 stdout-contains: PROVED a target carries its command's result type
