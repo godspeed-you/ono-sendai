@@ -1,6 +1,6 @@
 # ADR-1329: A completed name is inserted as the language quotes it
 
-- Status: accepted — amended by ADR-1346 (an open string is the word completion continues)
+- Status: accepted — amended by ADR-1346 (an open string is the word completion continues) and ADR-1349 (a completed name names its file, or is not offered)
 - Date: 2026-12-03
 - Spec refs: v0.7 §12.3, §32.1; v0.2 §15.1; `docs/contracts/grammar.ebnf` (`WORD`, `string`)
 - Issues: FINAL-SEC S2 (the final security review of v0.7 at `9025ffe7`)
