@@ -678,6 +678,55 @@ fn should_redact_every_structured_field_with_the_policy_the_command_text_gets() 
 }
 
 #[test]
+fn should_redact_the_working_directory_with_the_policy_the_command_text_gets() {
+    // FINAL-SEC S3: ADR-1207 says every field of an entry passes the policy, but the working
+    // directory was stored as it stood — `cd api_token=SEKRIT1` kept the token in `cwd`, in that
+    // entry and in every later one made there.
+    let dir = scratch();
+    let path = dir.path().join("history.jsonl");
+    let secret_directory = Path::new("/work/api_token=SEKRIT1");
+    {
+        let mut history = history_at(&path);
+        history.record(
+            "cd api_token=SEKRIT1",
+            secret_directory,
+            Outcome::new(ExitStatus::SUCCESS, Duration::ZERO),
+        );
+        history.record(
+            "ls",
+            secret_directory,
+            Outcome::new(ExitStatus::SUCCESS, Duration::ZERO),
+        );
+        history.record(
+            "deploy --token hunter12",
+            Path::new("/srv/hunter12"),
+            Outcome::new(ExitStatus::SUCCESS, Duration::ZERO),
+        );
+        history.record(
+            "ls",
+            Path::new("/srv/plain"),
+            Outcome::new(ExitStatus::SUCCESS, Duration::ZERO),
+        );
+        history.flush().expect("write");
+    }
+    let written = raw(&path);
+    for secret in ["SEKRIT1", "hunter12"] {
+        assert!(
+            !written.contains(secret),
+            "§32.5: no entry's working directory keeps {secret}: {written}"
+        );
+    }
+    assert!(
+        written.contains("/srv/plain"),
+        "a directory that names no secret is kept as it is: {written}"
+    );
+    assert!(
+        written.contains("/work/api_token=<redacted>"),
+        "the directory keeps its shape and loses only the value: {written}"
+    );
+}
+
+#[test]
 fn should_not_keep_a_value_the_command_redaction_removed_in_a_reshaped_plan() {
     // An adapter may reshape the argv (`--token hunter5` becomes `-t hunter5`): the value the
     // command text lost must not survive in the plan under a spelling no pattern names.

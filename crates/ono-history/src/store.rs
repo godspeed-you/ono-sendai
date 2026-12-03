@@ -152,8 +152,16 @@ impl History {
         }
         let text = self.policy.redact(command);
         // Every other field passes the same policy, and loses whatever the command text lost
-        // (v0.7 §32.5, ADR-1207).
-        let outcome = outcome.redacted(&self.policy, &self.policy.secrets_in(command));
+        // (v0.7 §32.5, ADR-1207) — the working directory too, which `cd api_token=…` names.
+        let secrets = self.policy.secrets_in(command);
+        let outcome = outcome.redacted(&self.policy, &secrets);
+        let shown = cwd.to_string_lossy();
+        let redacted = self.policy.redact_with(&shown, &secrets);
+        let cwd = if redacted == shown {
+            cwd.to_path_buf()
+        } else {
+            std::path::PathBuf::from(redacted)
+        };
         let previous = self.entries.last().map(HistoryEntry::command_text);
         if self.policy.collapses(previous, &text) {
             return None;
@@ -164,7 +172,7 @@ impl History {
             id.clone(),
             self.ids.session().to_owned(),
             text,
-            cwd.to_path_buf(),
+            cwd,
             Some(outcome),
         ));
         self.trim();
