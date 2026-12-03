@@ -1416,7 +1416,7 @@ fn should_build_one_capability_record_per_session_from_each_streams_own_terminal
     }
     shell.resize(WindowSize::new(24, 70)).expect("a resize");
     shell
-        .write_all(b"inspect presentation | select dumb stdin_terminal | to json\r")
+        .write_all(b"inspect presentation | select dumb stdin_terminal width height | to json\r")
         .expect("input");
     seen.push_str(&support::read_until(&mut shell, "}]", budget));
     shell.write_all(b"exit\r").expect("input");
@@ -1439,6 +1439,10 @@ fn should_build_one_capability_record_per_session_from_each_streams_own_terminal
     assert!(
         flat.contains("\"dumb\":false") && flat.contains("\"stdin_terminal\":true"),
         "the record is the terminal the session started at, not the TERM it later set: {seen:?}"
+    );
+    assert!(
+        flat.contains("\"width\":70") && flat.contains("\"height\":24"),
+        "the one record answers at the terminal's size after the resize to 24 rows of 70: {seen:?}"
     );
 }
 
