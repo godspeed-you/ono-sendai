@@ -564,6 +564,7 @@ fn should_hold_guidance_beside_a_slow_provider_without_a_stale_candidate() {
     terminal.leave();
 }
 
+#[cfg(feature = "remote")]
 #[test]
 fn should_offer_no_local_path_inside_a_link_frame() {
     // Dogfood DF-4 (v0.7 §12.2, §11.6): inside a link frame the region said this machine's values

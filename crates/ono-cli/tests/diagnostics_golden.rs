@@ -374,6 +374,7 @@ fn should_report_an_error_every_value_raised_alike_once_with_its_count() {
     }
 }
 
+#[cfg(feature = "temporal")]
 #[test]
 fn should_read_an_instant_in_an_error_as_the_prompt_reads_it() {
     // Dogfood DF-22 (v0.7 §14.7; ADR-1245): the prompt read `@05:13:47`, local, and the error of
