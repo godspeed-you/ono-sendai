@@ -1238,7 +1238,7 @@ fn nest(records: Vec<RecordValue>) -> Vec<Value> {
         .enumerate()
         .map(|(index, record)| (depth_of(record), index))
         .collect();
-    order.sort_by(|left, right| right.cmp(left));
+    ono_core::order::sort_stable_by(&mut order, &|left, right| right.cmp(left));
 
     let mut children: HashMap<i128, Vec<Value>> = HashMap::new();
     let mut roots = Vec::new();

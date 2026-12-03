@@ -237,7 +237,7 @@ impl Candidate {
 /// `dedup_by` on the text. One function, so the shell's completer and the registry's share one
 /// sort rather than two of the same.
 pub fn sort_by_text(candidates: &mut [Candidate]) {
-    candidates.sort_by(|left, right| {
+    crate::order::sort_stable_by(candidates, &|left, right| {
         name(left.text())
             .cmp(name(right.text()))
             .then_with(|| left.text().cmp(right.text()))

@@ -20,6 +20,7 @@ pub mod complete;
 mod diagnostic;
 mod error;
 mod exit;
+pub mod order;
 mod span;
 pub mod trace;
 

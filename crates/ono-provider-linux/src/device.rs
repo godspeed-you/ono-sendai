@@ -156,7 +156,7 @@ impl DeviceProvider {
                 });
             }
         }
-        found.sort_by(|a, b| a.path.cmp(&b.path));
+        ono_core::order::sort_stable_by(&mut found, &|a, b| a.path.cmp(&b.path));
         Ok(found)
     }
 

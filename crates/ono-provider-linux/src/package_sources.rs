@@ -493,7 +493,7 @@ pub(crate) fn read_repo_files(root: &Path) -> Result<Vec<Source>, ErrorValue> {
             sources.push(source);
         }
     }
-    sources.sort_by(|left, right| left.id.cmp(&right.id));
+    ono_core::order::sort_stable_by(&mut sources, &|left, right| left.id.cmp(&right.id));
     Ok(sources)
 }
 

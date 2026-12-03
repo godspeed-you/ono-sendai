@@ -113,7 +113,7 @@ impl EnvProvider {
     /// Replaces the bindings with what the session holds now.
     pub fn publish(&self, bindings: impl IntoIterator<Item = EnvBinding>) {
         let mut bindings: Vec<EnvBinding> = bindings.into_iter().collect();
-        bindings.sort_by(|left, right| left.name.cmp(&right.name));
+        ono_core::order::sort_stable_by(&mut bindings, &|left, right| left.name.cmp(&right.name));
         *self.bindings.lock().unwrap_or_else(PoisonError::into_inner) = bindings;
     }
 
