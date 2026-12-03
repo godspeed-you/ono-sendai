@@ -306,3 +306,50 @@ fn should_align_a_table_when_the_width_is_known() {
         "numbers end at the same column: {lines:?}"
     );
 }
+
+#[test]
+// REASON: product defect, staged in docs/STATE.md (Deferred): `Layout::render_tree_styled` cuts a
+// tree's line to the width and only then paints it, and a plain terminal's null marker is written
+// by the painting — so `memory: null` at 20 columns is drawn `memory: null ...`, 25 cells, with
+// the marker inside the truncation. Un-ignore when the cut counts the marker.
+#[ignore = "product defect: a plain terminal's tree overflows its width where a null is cut"]
+fn should_keep_a_plain_tree_inside_its_width_where_a_null_is_cut() {
+    // v0.7 §15.3, §33.6: a tree a plain terminal draws stays inside the width it was laid out at,
+    // and a cut value carries the one truncation marker at its end.
+    // A process of the contract's schema with only its pid and name known: its long null fields
+    // (`virtual_mem`, `pid_namespace`) are cut at these widths.
+    let schemas = ono_value::builtin_schemas();
+    let schema = schemas
+        .get(&"ono.process/1".parse().expect("a schema id"))
+        .expect("the process schema");
+    let record = RecordValue::builder(
+        Arc::clone(&schema),
+        Provenance::local("test", schema.id().clone()),
+    )
+    .set("pid", Value::Int(4242))
+    .expect("pid")
+    .set("name", Value::string("init"))
+    .expect("name")
+    .build();
+    let values = vec![Value::Record(Arc::new(record))];
+    for width in [20, 24, 30] {
+        let lines = Layout::new(width).render_view_styled(
+            &Renderer::in_zone(TimeZone::UTC),
+            &values,
+            View::Tree,
+            &Theme::default(),
+            Presentation::Plain,
+        );
+        for line in &lines {
+            assert!(
+                ono_render::display_width(line) <= width,
+                "{width} columns: {line:?} is {} cells",
+                ono_render::display_width(line)
+            );
+            assert!(
+                !line.contains("...") || line.ends_with("..."),
+                "{width} columns: the marker is the cut's end: {line:?}"
+            );
+        }
+    }
+}

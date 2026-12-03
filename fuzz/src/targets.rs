@@ -893,19 +893,34 @@ fn rendered_values(data: &[u8]) {
     let layout = Layout::new(width.max(1));
     let theme = Theme::default();
     let renderer = Renderer::new();
+    // The width a view is laid out for: the one a terminal reports, or the assumed one below the
+    // narrowest usable width (ADR-0979, ADR-1141). A table, a list and a tree stay inside it,
+    // measured in the cells the terminal draws; the raw view is one canonical value per line and
+    // is never shortened (v0.2 §13.2). A tree drawn for a plain terminal is not held to it yet:
+    // its null marker is written after the line was cut (`ono-render`'s
+    // `should_keep_a_plain_tree_inside_its_width_where_a_null_is_cut`, on the board).
+    let laid_out = |view: View, presentation: Option<Presentation>| {
+        let exempt =
+            view == View::Raw || view == View::Tree && presentation == Some(Presentation::Plain);
+        (width >= ono_render::NARROWEST_USABLE_WIDTH && !exempt).then_some(width)
+    };
+    let check = |lines: &[String], view: View, presentation: Option<Presentation>| {
+        let colour = presentation == Some(Presentation::Terminal);
+        match laid_out(view, presentation) {
+            Some(width) => assert_laid_out(lines, width, colour, view_name(view)),
+            None => lines.iter().for_each(|line| assert_inert(line, colour)),
+        }
+    };
     for view in [View::Table, View::List, View::Tree, View::Raw] {
         for presentation in [
             Presentation::Terminal,
             Presentation::Plain,
             Presentation::Pipe,
         ] {
-            for line in layout.render_view_styled(&renderer, &values, view, &theme, presentation) {
-                assert_inert(&line, presentation == Presentation::Terminal);
-            }
+            let lines = layout.render_view_styled(&renderer, &values, view, &theme, presentation);
+            check(&lines, view, Some(presentation));
         }
-        for line in layout.render_view(&renderer, &values, view) {
-            assert_inert(&line, false);
-        }
+        check(&layout.render_view(&renderer, &values, view), view, None);
     }
 
     // A record of a schema the contract describes, drawn through its compiled descriptor: the
@@ -916,9 +931,7 @@ fn rendered_values(data: &[u8]) {
             for presentation in [Presentation::Terminal, Presentation::Plain] {
                 let lines =
                     layout.render_view_styled(&renderer, &records, view, &theme, presentation);
-                for line in &lines {
-                    assert_inert(line, presentation == Presentation::Terminal);
-                }
+                check(&lines, view, Some(presentation));
             }
         }
     }
@@ -938,6 +951,17 @@ fn rendered_values(data: &[u8]) {
                 what,
             );
         }
+    }
+}
+
+/// The name a failure report gives `view`.
+fn view_name(view: ono_render::View) -> &'static str {
+    match view {
+        ono_render::View::Table => "a table",
+        ono_render::View::List => "a list",
+        ono_render::View::Tree => "a tree",
+        ono_render::View::Raw => "the raw view",
+        _ => "another view",
     }
 }
 
