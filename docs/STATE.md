@@ -1118,6 +1118,17 @@ spec-check`'s unfinished-work scan refuses an `#[ignore]`d test that no entry he
 `cargo xtask state-check` refuses an entry that names no ADR. Work that is merely unfinished is an
 issue.
 
+- **Guidance's candidate rows describe the command a definition shadows.** ADR-1367. Under
+  `alias get = stop`, `get process --` + Tab Tab lists `get process`'s `--tree`, `--sample`,
+  `--user`, `--group`, `--at` with their types and docs beneath facts that (rightly) say the line
+  is `stop process`; under `fn stop() { … }`, `stop process --` lists the native `stop process`'s
+  `--confirm` and `--timeout` beneath "defined in this session". The facts resolve the head in
+  ADR-0011's order (ADR-1231); the completer (`ShellCompleter`, `crates/ono-cli/src/repl.rs`)
+  completes options for the native command. Ignored test:
+  `crates/ono-cli/tests/guidance.rs::should_describe_under_an_alias_or_a_function_no_option_of_what_it_shadows`.
+  **Exit test:** that test un-ignored, and §4.13.7 "Guidance is registry metadata, never invented"
+  ticked on it with the proofs ADR-1367 names.
+
 - **A plain terminal's tree overflows its width where a null is cut.** ADR-1354.
   `Layout::render_tree_styled` (`crates/ono-render/src/table.rs`) cuts a tree's line to the width
   and then paints it, and the plain presentation's null marker is written by the painting: at 20

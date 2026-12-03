@@ -259,9 +259,11 @@ fn should_show_mutation_only_from_command_metadata() {
     terminal.settle(Duration::from_millis(400));
     let get = terminal.screen().text();
     assert!(
-        get.lines()
-            .any(|row| row.starts_with("mutation") && row.contains("no")),
-        "`get` is not: {get}"
+        get.lines().any(|row| {
+            row.split_whitespace().collect::<Vec<_>>() == ["mutation", "no", "·", "risk", "read"]
+        }),
+        "`get` is not, at the risk `help get process` states — `no`, not a row that merely \
+         contains the letters (FINAL-TST NOTE 17): {get}"
     );
     terminal.leave();
 }
@@ -379,4 +381,331 @@ fn should_name_a_bulk_confirmation_only_where_the_command_declares_one() {
             "`{line}` declares `confirm` and mutates: {fact:?}"
         );
     }
+}
+
+// --- guidance states what the registries state (FINAL-TST NOTE 17) -------------------------------
+
+/// What `help <command>` states about a command: its synopsis, its input and output types, its
+/// risk and the options it declares — the registry, read the way a person reads it.
+#[derive(Debug)]
+struct Helped {
+    synopsis: String,
+    input: String,
+    output: String,
+    /// `None` where neither a provider capability nor a package declares one.
+    risk: Option<String>,
+    options: Vec<String>,
+}
+
+fn helped(command: &str) -> Helped {
+    let run = support::isolated(&scratch())
+        .args(["-c", &format!("help {command}")])
+        .run();
+    assert!(
+        run.status().is_success(),
+        "`help {command}`: {}",
+        run.output()
+    );
+    let page = run.stdout();
+    let mut section = "";
+    let (mut synopsis, mut input, mut output, mut risk) = (None, None, None, None);
+    let mut options = Vec::new();
+    for line in page.lines() {
+        if !line.starts_with(' ') && !line.is_empty() {
+            section = line.trim();
+            continue;
+        }
+        let row = line.trim();
+        match section {
+            "SYNOPSIS" if synopsis.is_none() && !row.is_empty() => synopsis = Some(row.to_owned()),
+            "TYPES" => {
+                if let Some(value) = row.strip_prefix("input") {
+                    input = Some(value.trim().to_owned());
+                } else if let Some(value) = row.strip_prefix("output") {
+                    output = Some(value.trim().to_owned());
+                }
+            }
+            "SAFETY" => {
+                if let Some(value) = row.strip_prefix("risk") {
+                    risk = Some(value.trim().to_owned());
+                }
+            }
+            "OPTIONS" if row.starts_with("--") => {
+                options.push(row.split_whitespace().next().unwrap_or_default().to_owned());
+            }
+            _ => {}
+        }
+    }
+    let missing = |what: &str| panic!("`help {command}` states no {what}: {page}");
+    Helped {
+        synopsis: synopsis.unwrap_or_else(|| missing("synopsis")),
+        input: input.unwrap_or_else(|| missing("input type")),
+        output: output.unwrap_or_else(|| missing("output type")),
+        risk,
+        options,
+    }
+}
+
+/// The guidance region after `definitions` are run and `typed` is followed by Tab twice, as the
+/// rows below the line — read off a terminal wide enough that no row is cut.
+fn region(definitions: &[&str], typed: &str) -> Vec<String> {
+    let home = ono_testkit::scratch_outside_any_checkout();
+    let mut terminal = terminal::Terminal::start(home.path(), 40, 240, &[], &[("NO_COLOR", "1")]);
+    assert!(terminal.wait_for(Duration::from_secs(20), |screen| {
+        screen.cursor_line().ends_with('>')
+    }));
+    for definition in definitions {
+        let mark = terminal.mark();
+        terminal.send(&format!("{definition}\r"));
+        assert!(
+            terminal.wait_for_prompt_after(mark, Duration::from_secs(20), |row| row.ends_with('>'))
+        );
+        terminal.settle(Duration::from_millis(200));
+    }
+    for keys in [typed, "\t", "\t"] {
+        terminal.send(keys);
+        terminal.settle(Duration::from_millis(350));
+    }
+    let screen = terminal.screen();
+    let rows = screen
+        .lines()
+        .get(screen.cursor_row() + 1..)
+        .unwrap_or_default()
+        .iter()
+        .map(|row| row.trim_end().to_owned())
+        .filter(|row| !row.is_empty())
+        .collect();
+    terminal.leave();
+    rows
+}
+
+/// The facts of a region, by label, in the order shown.
+fn facts_of(rows: &[String]) -> Vec<(String, String)> {
+    rows.iter()
+        .filter(|row| !row.starts_with(' '))
+        .filter_map(|row| {
+            let (label, text) = row.split_once(' ')?;
+            FACT_LABELS
+                .iter()
+                .chain(&["alias", "function"])
+                .any(|known| *known == label)
+                .then(|| (label.to_owned(), text.trim().to_owned()))
+        })
+        .collect()
+}
+
+/// The facts the region must show for `command` written as `line`, from what `help` states —
+/// and nothing else.
+fn expected_facts(command: &str, line: &str, help: &Helped) -> Vec<(String, String)> {
+    let changes = matches!(help.risk.as_deref(), Some("mutate" | "destructive"));
+    let mut mutation = help
+        .risk
+        .as_ref()
+        .map(|risk| format!("{} · risk {risk}", if changes { "yes" } else { "no" }));
+    let mut missing = Vec::new();
+    let in_pipe = line.contains('|');
+    if !in_pipe && !help.input.split(" | ").any(|accepted| accepted == "null") {
+        missing.push(format!("input {} from a pipeline", help.input));
+    }
+    let required = helped_confirmation_always(command);
+    if required {
+        missing.push("--confirm, which this command requires on every run".to_owned());
+    } else if changes
+        && help.options.iter().any(|option| option == "--confirm")
+        && let Some(mutation) = &mut mutation
+    {
+        mutation.push_str(" · --confirm above the bulk threshold");
+    }
+    let mut facts = vec![
+        ("usage".to_owned(), help.synopsis.clone()),
+        (
+            "types".to_owned(),
+            format!("{} → {}", help.input, help.output),
+        ),
+    ];
+    if let Some(mutation) = mutation {
+        facts.push(("mutation".to_owned(), mutation));
+    }
+    if !missing.is_empty() {
+        facts.push(("missing".to_owned(), missing.join("; ")));
+    }
+    facts.push((
+        "more".to_owned(),
+        format!("help {command}  ·  explain <line>  ·  inspect <value>"),
+    ));
+    facts
+}
+
+/// Whether `command`'s contract asks for `--confirm` on every run (`confirmation: always`), read
+/// from the command contracts themselves.
+fn helped_confirmation_always(command: &str) -> bool {
+    let (verb, target) = command.split_once(' ').unwrap_or((command, ""));
+    let contracts =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/contracts/commands");
+    std::fs::read_dir(contracts)
+        .expect("the command contracts")
+        .filter_map(Result::ok)
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .filter_map(|text| serde_yaml_ng::from_str::<Value>(&text).ok())
+        .flat_map(|document| support::items(&support::field(&document, "commands")).to_vec())
+        .any(|contract| {
+            text(&contract, "verb").as_deref() == Some(verb)
+                && text(&contract, "target").unwrap_or_default() == target
+                && contract
+                    .get("policy")
+                    .and_then(|policy| policy.get("confirmation"))
+                    .or_else(|| contract.get("confirmation"))
+                    .and_then(Value::as_str)
+                    == Some("always")
+        })
+}
+
+#[test]
+fn should_state_in_the_region_what_help_states_for_the_command_being_written() {
+    // v0.7 §13.1–§13.3, §13.5, §23.2 (FINAL-TST NOTE 17): the facts above the candidates are the
+    // registry's, read off the terminal — the synopsis, the input and output types, whether it
+    // changes anything and at which risk, the required argument or confirmation that is missing —
+    // each exactly as `help` states it for the same command, with the route to `help`, `explain`
+    // and `inspect`, and no fact the registry does not hold. A read, a mutation, a destructive
+    // command with a bulk confirmation, one that requires `--confirm` on every run, one that needs
+    // its input from a pipeline, and the same one inside a pipeline.
+    for (command, line) in [
+        ("get process", "get process --"),
+        ("stop process", "stop process --"),
+        ("remove file", "remove file --"),
+        ("stop socket", "stop socket --"),
+        ("format", "format --"),
+    ] {
+        let help = helped(command);
+        let shown = facts_of(&region(&[], line));
+        assert_eq!(
+            shown,
+            expected_facts(command, line, &help),
+            "`{line}`: the region states what `help {command}` states, and nothing else"
+        );
+    }
+}
+
+#[test]
+fn should_state_the_registrys_facts_of_what_an_alias_resolves_to_and_none_for_a_function() {
+    // ADR-1231 with NOTE 17: an alias is named and then the facts of what it expands to are
+    // stated exactly as `help` states them for that command; a function is the session's own and
+    // has no contract, so nothing but that and the route to `explain` is stated — no usage, no
+    // type, no risk.
+    let help = helped("stop process");
+    let mut expected = vec![("alias".to_owned(), "get → stop".to_owned())];
+    expected.extend(expected_facts("stop process", "stop process --", &help));
+    assert_eq!(
+        facts_of(&region(&["alias get = stop"], "get process --")),
+        expected,
+        "under `alias get = stop`, `get process` is `stop process` as `help` states it"
+    );
+    assert_eq!(
+        facts_of(&region(&["fn stop() { echo shadowed }"], "stop process --")),
+        [
+            (
+                "function".to_owned(),
+                "defined in this session: fn stop()".to_owned()
+            ),
+            ("more".to_owned(), "explain <line>".to_owned()),
+        ],
+        "a function's facts are that it is one, and the route to `explain`"
+    );
+}
+
+#[test]
+fn should_show_the_type_the_registry_declares_beside_each_candidate_in_the_region() {
+    // v0.7 §12.3 (FINAL-TST NOTE 17: the earlier proof read `ono --complete`, not the region): a
+    // target is shown with its kind and the output type `help` states for it, and a field with its
+    // kind and the type its schema contract declares — its unit, and `?` where it may be null.
+    let rows = region(&[], "get p");
+    // The targets of the tiers this build carries: a plan is the change tier's, a plugin
+    // KUANG/11's.
+    let targets = [
+        Some("process"),
+        cfg!(feature = "change").then_some("plan"),
+        cfg!(feature = "kuang").then_some("plugin"),
+    ];
+    for target in targets.into_iter().flatten() {
+        let help = helped(&format!("get {target}"));
+        let row = rows
+            .iter()
+            .find(|row| row.split_whitespace().next() == Some(target))
+            .unwrap_or_else(|| panic!("`{target}` is offered: {rows:#?}"));
+        let columns: Vec<&str> = row.split_whitespace().collect();
+        assert_eq!(
+            columns.get(1..3),
+            Some(&["target", help.output.as_str()][..]),
+            "`{target}` is shown with its kind and the type `help get {target}` states: {row}"
+        );
+    }
+    let schema: Value = serde_yaml_ng::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../docs/contracts/schemas/process.v1.yaml"),
+        )
+        .expect("the process schema contract"),
+    )
+    .expect("YAML");
+    let rows = region(&[], "get process | where c");
+    for field in ["cpu", "cwd", "command"] {
+        let declared = support::field(&schema, &format!("fields.{field}"));
+        let mut expected = text(&declared, "type").expect("a declared type");
+        if let Some(unit) = text(&declared, "unit") {
+            expected = format!("{expected}<{unit}>");
+        }
+        if declared.get("nullable").and_then(Value::as_bool) == Some(true) {
+            expected.push('?');
+        }
+        let row = rows
+            .iter()
+            .find(|row| row.split_whitespace().next() == Some(field))
+            .unwrap_or_else(|| panic!("`{field}` is offered: {rows:#?}"));
+        let columns: Vec<&str> = row.split_whitespace().collect();
+        assert_eq!(
+            columns.get(1..3),
+            Some(&["field", expected.as_str()][..]),
+            "`{field}` is shown with its kind and the type `process.v1.yaml` declares: {row}"
+        );
+    }
+}
+
+/// The options the candidate rows of a region name, in the order shown.
+fn option_rows(rows: &[String]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|row| row.trim_start_matches("> ").split_whitespace().next())
+        .filter(|word| word.starts_with("--"))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+// The completer offers the options of the native command a definition shadows: under `alias
+// get = stop`, `get process --` lists `get process`'s `--tree`, `--sample`, `--user` … beneath facts
+// that say the line is `stop process`; under `fn stop()`, the native `--confirm` and `--timeout`.
+// REASON: product defect, staged in docs/STATE.md (Deferred, ADR-1367) — the facts resolve the
+// head in ADR-0011's order (ADR-1231), the option candidates do not. Un-ignore when they do.
+#[ignore = "product defect: guidance's candidate rows describe the command a definition shadows"]
+fn should_describe_under_an_alias_or_a_function_no_option_of_what_it_shadows() {
+    // v0.7 §12.3, §13.1, ADR-1231: the region states the facts of what the head resolves to, and
+    // the candidates beneath them — each with its type and doc — are options of that, never of
+    // the native command the definition shadows ("they describe a command the line will not
+    // run"). An alias of `stop` offers `stop process`'s options as `help stop process` lists them;
+    // a function has no contract, so no option is described for it.
+    let mut options = helped("stop process").options;
+    options.sort();
+    let aliased = region(&["alias get = stop"], "get process --");
+    let mut offered = option_rows(&aliased);
+    offered.sort();
+    assert_eq!(
+        offered, options,
+        "under `alias get = stop` the options offered are `stop process`'s: {aliased:#?}"
+    );
+    let defined = region(&["fn stop() { echo shadowed }"], "stop process --");
+    assert_eq!(
+        option_rows(&defined),
+        Vec::<String>::new(),
+        "a function declares no option, and none of the native command it shadows is offered: \
+         {defined:#?}"
+    );
 }
