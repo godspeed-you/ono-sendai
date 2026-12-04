@@ -199,6 +199,10 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   `crates/ono-remote/`, `crates/ono-protocol/`, `crates/ono-provider-linux/`, `crates/ono-change-protection/src/domain.rs`,
   `crates/ono-adapter/src/registry.rs`, `crates/ono-command/src/explain.rs`, `crates/ono-value/`,
   `scripts/verify-release.sh`, the contracts and documents these touch.
+  **Phase A complete (2026-12-04 ~15:45 UTC):** all 22 issues implemented with regression tests and
+  ADRs (ADR-1400 … ADR-1443, gaps in the reserved ranges), reviewed by the orchestrator, committed
+  locally and **not compiled, run or pushed**. Waiting for the owner's authorization of Phase B,
+  whose plan is in the ledger. No issue is closed.
 
 ## What is left, and why
 
@@ -208,7 +212,9 @@ all 198 boxes of `docs/ACCEPTANCE.md` §4.13 are ticked on named automated proof
 finding of every review is fixed (the ledger in `docs/runs/v0.7.0-2026-11-30.md`). The next milestone
 is `v0.7.1 — Security Fixes` (#316–#337, the findings of the security audit of 2026-12-04 against
 ono 0.7.0; fixes only, no new capability; #316–#324 carry their details in private draft security
-advisories until the fix is released), and it comes **before** `v0.8.0` in the build order. Then
+advisories until the fix is released), and it comes **before** `v0.8.0` in the build order. It is
+implemented on `implementation-v071` and awaits verification (*In progress*, and the ledger
+`docs/runs/v0.7.1-2026-12-04.md`). Then
 v0.8, Deck Workspace Composition, behind which v0.9 and v0.10 follow.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
@@ -495,6 +501,64 @@ and passing alone, or found while merging, and checked against the tracker (no e
   during the session is not offered (pre-existing). Severity cosmetic. Exit: re-read on a `PATH`
   change or after a bounded age.
 
+**Found during the v0.7.1 run (2026-12-04 …).** Outside the milestone's issues, found while
+fixing them, so not fixed in it (AGENTS.md §4). Line numbers are those of `implementation-v071`
+at the end of Phase A.
+
+- **The file provider's restore loses setuid and setgid.** `apply_metadata` in
+  `crates/ono-recovery-files/src/restore.rs` sets the mode before the owner, and `chown` clears
+  `S_ISUID`/`S_ISGID` even for root, so a restored `04755` file comes back `0755`. The Btrfs
+  provider's `write_regular` orders owner, then mode. Severity medium (a restore that silently
+  changes a file's privilege). Exit: a restored setuid file keeps its mode.
+- **Planning-time reads of the recovery providers do not yet use ADR-1400's descriptor walk.**
+  Only a digest or a class results from them; no bytes are stored or restored. Severity low. Exit:
+  the descriptor walk of ADR-1400 for them too.
+- **`FileRecoveryStore::read_blob` opens blobs blocking and following links.** The store is
+  `0700`, so a FIFO there needs the user; it would block a restore for ever (ADR-1401's tests use
+  exactly that as their rendezvous). Severity low.
+- **Capture reads a file to its end.** A file that grows between its statement and its read holds
+  more than the per-object limit in memory before the limit is checked. Pre-existing. Severity low.
+- **The adapter version probe has no time bound at execution** (`probe_version`,
+  `crates/ono-cli/src/session.rs`): v0.3 §1.46 says probes are "declared and bounded". Since
+  ADR-1420 only a command the user runs probes, so a hanging probe hangs that command. Severity low.
+- **`/proc/<pid>/cgroup` is read as UTF-8** (`claimed_by` and `cgroup` in
+  `crates/ono-provider-linux/src/process.rs`): a control group whose path is not UTF-8 reports a
+  read error in the process's `cgroup`, `service` and `container` fields; the process stays
+  listed (ADR-1427). Severity low.
+- **#334's residual:** a user can name a control group inside their own delegation after an engine
+  shape (`…/user@1000.service/docker-<id>.scope`) and is attributed to that id (ADR-1443); rootless
+  Podman lives there. Severity low; an owner decision.
+- **`process.exec` drops the package's environment.** `kuang_services::process_exec` sets
+  `envs(environment)`, then `sandbox::apply` clears the environment and sets only `PATH`, `HOME`,
+  `LC_ALL` and `TZ`: the `environment` parameter of `protocol.v1.yaml` never reaches the program.
+  Severity low (a contract the host does not keep).
+- **The SDK example plugin passes `"deadline": 2000` meaning milliseconds**
+  (`connect`, `listen` in `kuang-example-plugin.rs`); the wire unit is seconds. Since ADR-1412 it
+  is capped at the call deadline. Severity cosmetic.
+- **`kuang_host.rs` waits for an unbounded shutdown** (~line 2333) of a package loaded only to read
+  its contributions; `LoadedPlugin::shutdown_within` (ADR-1412) is the bound to use. Severity low.
+- **`capabilities.check` answers `ask`** for a just-in-time family even when the value carries a
+  pattern character, which a real call now refuses without asking (ADR-1411). Severity cosmetic.
+- **The ancestors of a package's `work` directory** (`kuang/<id>/`) are created with the default
+  mode; ADR-1410 leaves them, as the user's own home. Severity low.
+- **A test writes KUANG/11 state into the real home** rather than its scratch home; related to the
+  test-isolation entry about `audit.jsonl` below. Severity low (test isolation).
+- **E1203's help still says "the action capability"** (`errors.yaml`, `refusal_guidance`) where a
+  read grant is now refused with it too; the metadata (`denied_because=read_not_granted`) tells them
+  apart. Severity cosmetic.
+- **`tail file`'s command contract names `file.watch`** although it delivers content; remotely it
+  needs `file.read` since ADR-1416. Severity cosmetic.
+- **Observe still exposes process command lines and the journal** (`get process`, `get journal`),
+  either of which can carry secrets. v0.4.1 §9.4 sanctions it; ADR-1416 narrowed only file content
+  and environment values. An owner decision.
+- **The listening agent's start-up summary** does not print the per-source pending bound and the
+  first-byte deadline (ADR-1415). Severity cosmetic.
+- **Environment redaction is by name** (ADR-1416): a secret under another name — a URL holding a
+  password — reaches a client granted `env.read`. Severity low; inherent to redaction by name.
+- **The file provider reads content on the verb alone**, for `dir` as for `file`: `read dir --path
+  <file>` returns the file's bytes locally. The remote rule covers it (`03a29ed4`); the local
+  surface accepting `read` and `tail` on `dir` is a contract oddity. Severity cosmetic.
+
 **Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
 issue's scope, found by the three Phase A audits of `9e754878` (the value-to-terminal path, the
 interaction surfaces, the inherited contracts) and re-read there. Defects inside a v0.7 issue's
@@ -620,13 +684,6 @@ that this run added evidence to are extended where they stand.
   remediation did not go red, and the second review (R2R) could not reproduce it over TLS loopback
   either — the `Reject` always arrived, with 0 to 32 MiB of trailing bytes. Severity low. Exit:
   the drain reads raw bytes, bounded by the same deadline.
-- A peer that never completes TLS holds a pending-handshake slot for the whole handshake timeout
-  (ADR-1057's R2R-5 amendment; as in v0.6.5): sixteen TCP connections that stall TLS fill the
-  default pending ceiling (16) for 10 s each, and an authorized client arriving meanwhile is closed
-  before TLS. Inherent to v0.4.1 §12.1/§12.2 as long as the agent cannot know who a peer is before
-  TLS completes; the levers are `limits.remote_pending_handshakes` and
-  `limits.remote_handshake_timeout_ms`. Severity low–medium. Exit: a per-source pending bound, or
-  an ADR that accepts the exhaustion as §12.2's price.
 - Up to `MAX_LINGERING_REFUSALS` (64) refused sockets are read out after their refusal for at most
   the handshake timeout each, outside every ceiling (`crates/ono-remote/src/listener.rs`,
   ADR-1057's R2R-5 amendment): past the count a refused socket is closed as soon as its refusal is
