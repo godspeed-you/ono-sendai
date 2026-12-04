@@ -94,6 +94,13 @@ forbidden thing is refused (v0.4.1 §6.2, §20). The words below mean exactly wh
 
 <!-- end generated -->
 
+A client added with `add client-key` observes the machine: it does not read the content of the
+agent account's files or the values of its environment unless it is granted `file.read` or
+`env.read` by name (`set client-key … --allow`, ADR-1416), and an environment variable whose name
+marks it secret is never served to any client. One source may hold at most four of a listener's
+pending handshakes, so a peer that never completes its handshake cannot keep authorized clients out
+(ADR-1415).
+
 A refusal at any of these says which one decided, in the ordinary error a user sees — see
 [`docs/contracts/hardening/refusals.yaml`](docs/contracts/hardening/refusals.yaml).
 

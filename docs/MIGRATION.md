@@ -62,8 +62,9 @@ anything that is not the network you are about to authorize it on. Then, on the 
 ono -c 'add client-key sha256:... --label my-laptop'
 ```
 
-Adding a client grants observation and nothing else (§9.4). To let it perform one action, name
-that action:
+Adding a client grants observation and nothing else (§9.4). Since v0.7.1, observation does not
+include file content or environment values: `--allow file.read` and `--allow env.read` grant those
+by name (ADR-1416). To let it perform one action, name that action:
 
 ```bash
 ono -c 'set client-key sha256:... --allow service.manage'
@@ -1149,6 +1150,93 @@ terminal sees.
     `TreeNode::new`, `with_key` and `relation` sanitise their text (ADR-1252);
   - `ono_process::note_terminal_shared` and `terminal_held_elsewhere`, and
     `ono_core::children::is_background_thread`, new (ADR-1250, ADR-1251).
+
+## 18. What changes with v0.7.1
+
+*(the milestone `v0.7.1 — Security Fixes`; ADR-1400, ADR-1401, ADR-1410 … ADR-1412, ADR-1415,
+ADR-1416, ADR-1420, ADR-1425 … ADR-1429, ADR-1435 … ADR-1437, ADR-1440 … ADR-1443;
+`docs/releases/v0.7.1.md`)*
+
+What v0.7.1 changes for someone upgrading from v0.7.0. It is a security release: every entry closes
+a defect. The first ones can make something that worked before refuse, and say what to do instead.
+
+- **An observing remote client no longer reads file content or environment values** (#318,
+  ADR-1416). A client added with `add client-key` is refused `read file`, `tail file` and `get env`
+  over a link with `Ono-Sendai-E1203 remote.capability_denied` (`denied_because=read_not_granted`),
+  and is not offered `env` at all. Grant them by name:
+  `set client-key <fingerprint> --allow file.read --allow env.read`. `--allow` sets the exact list,
+  so name the actions the client already holds in the same command. Upgrade the agent: an older
+  agent still serves them to observers. Every agent now serves an environment variable whose name
+  marks it secret (`PASSWORD`, `TOKEN`, `SECRET`, `API_KEY`, `CREDENTIAL`, in any case) as
+  `<redacted>`, under every grant.
+- **One source may hold at most four of a listener's pending handshakes, and a peer that sends
+  nothing for two seconds is closed** (#321, ADR-1415). The global ceiling
+  (`limits.remote_pending_handshakes`, 16) is unchanged; a source is an IPv4 address or an IPv6
+  /64. A client that opens many connections at once from one address before completing them has
+  the fifth and later closed at accept.
+- **A KUANG/11 package's `process.exec` program runs in the package's private directory**
+  (#317, ADR-1410): its working directory and `HOME` are `~/.local/state/ono/kuang/<id>/work`, no
+  longer `$TMPDIR/ono-kuang-exec/<id>`; whatever a helper kept in the old place is not carried
+  over, and the old directory can be removed. That directory, for the program and for the
+  package's own instance, is refused when it is a symbolic link, belongs to another user, or others
+  may write it — group write is allowed only for the user's own private group, which a umask-002
+  system gives every directory — with `plugin.confinement_failed` (`control=working_directory`) or
+  `io.permission_denied`; inspect it, then remove it or `chmod 700` it. `process.exec` needs a
+  state directory (`XDG_STATE_HOME` or `HOME`).
+- **A consent answer grants exactly the values it showed** (#323, ADR-1411). A path is stored as a
+  literal, never as a pattern; a request whose name (a host, a secret, a program name) carries one
+  of `*?[]{}` is refused with `permission.required` without a prompt. Grants an earlier release
+  stored with "always" keep their values as they were: review
+  `get capability --plugin <id>` for entries with pattern characters and revoke what is wider than
+  you meant.
+- **A package's waits and its records are bounded** (#327, #325, #326, #328; ADR-1412, ADR-1437,
+  ADR-1435, ADR-1436). `streams.next` waits at most the call deadline (5 s by default), and
+  `unload plugin` returns within two seconds, a busy instance ending after its current call. One
+  instance may add 1,000 records with `audit.log` and 1,000 with `audit.event`, each at most
+  16 KiB; the next is refused with `resource.item_limit` or `resource.byte_limit`. `audit.jsonl`
+  is moved aside as `audit.jsonl.1` at 16 MiB. A WASM plugin's memory ceiling bounds all its
+  memories together, and a component may create at most 256 core instances, 16 memories and 64
+  tables. A brokered `filesystem.read` refuses anything but a regular file — a FIFO included — with
+  `provider.unsupported`, and a `process.exec` output line longer than 64 KiB arrives in pieces.
+- **A client key's label, and a pinned host's name and algorithm, are one word** (#332,
+  ADR-1441). `add client-key` and `set client-key --label`, and pinning a host, refuse with
+  `Ono-Sendai-E0201 type.mismatch` a value that is empty, contains whitespace, a control character
+  or `=`, or begins with `#`; the store is not changed. Entries already in a store are left as
+  they are, and `set client-key --label` can replace one.
+- **`read file` reads at most 128 MiB into its one value and refuses devices** (#322, ADR-1425): a
+  larger file is refused with `Ono-Sendai-E1102 resource.byte_limit`, a character or block device
+  or a socket with `Ono-Sendai-E0402 provider.unsupported`, before it is opened. FIFOs are still
+  read. `tail file` and `get file` reach larger files.
+- **The recovery providers refuse a tree that changed under them** (#316, #319, #320, ADR-1400).
+  The file provider's restore and capture refuse with `change.target_changed` when the tree changed
+  between their check and their use, and the Btrfs selective restore with `provider.inconclusive`;
+  the Btrfs restore refuses a snapshot path that leads through a symbolic link. A directory the
+  restoring user can search but not read has its mode, owner and extended attributes reported as
+  gaps (Appendix C.7) rather than set; root is unaffected. Without `/proc`, a symbolic link's
+  extended attributes are not captured, and restore names each as a gap.
+- **`scripts/verify-release.sh` requires the provenance's signature** (#336): a release directory
+  without `build-provenance.json.sigstore.json`, or whose provenance does not verify against the
+  release workflow's identity, is red. `--without-signature` skips it with the manifest's.
+- **`explain` and completion run no program** (#324, ADR-1420). `explain` of an adapted command
+  whose version nobody has probed yet says "with limits: the version of … is checked when the
+  command runs"; once the command has run, the version is known and the line is as before.
+- **`tail file` delivers a line longer than 1 MiB as consecutive values of at most 1 MiB** (#329,
+  ADR-1426), whether it was in the file or appended while following, and reads its window from the
+  end of the file, at most 128 MiB.
+- **A listening agent's audit line quotes a value that is not a plain token** (#333, ADR-1440):
+  `requested_capability=get process` is now `requested_capability="get process"`; a script that
+  splits the line on spaces has to honour the quotes. Token values — `link.list`, fingerprints,
+  addresses — are unchanged.
+- **A process in a user's own systemd service is attributed to `user@<uid>.service`** (#334,
+  ADR-1443), not to the user unit's name, and a control group named with sixty-four hex digits is a
+  container only in an engine's own shape.
+- **`get process --tree` nests at most 256 levels** (#337, ADR-1429): a deeper chain continues as a
+  root of its own, marked `cut_at_depth`.
+- **A process whose name is not UTF-8 is listed**, with U+FFFD in its name (#330, ADR-1427), and **a
+  mount point that is not UTF-8 keeps its bytes** without making the mount table unreadable (#331,
+  ADR-1428).
+- **A linked client mounts only target words, and at most 1,024 distinct ones per process** (#335,
+  ADR-1442).
 
 ## What to read next
 
