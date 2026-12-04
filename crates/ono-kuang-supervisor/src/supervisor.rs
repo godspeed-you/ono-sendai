@@ -548,6 +548,8 @@ impl Supervisor {
             temporal: temporal_surface(&contract, &hello, &package_id, authoritative),
             change: change.clone(),
             declared_memory_max: manifest.runtime.as_ref().map(|runtime| runtime.memory_max),
+            package_logs: 0,
+            package_events: 0,
         };
         tokio::spawn(actor.run());
         Ok(LoadedPlugin {
@@ -1822,6 +1824,40 @@ struct Actor {
     /// `None` when the manifest declares no runtime at all (spec §31.15's "host policy has final
     /// authority", errors.v1.yaml K11203).
     declared_memory_max: Option<u64>,
+    /// How many records the package has added to its log with `audit.log` (#325, ADR-1437).
+    package_logs: usize,
+    /// How many records the package has added to the trail with `audit.event` (#325, ADR-1437).
+    package_events: usize,
+}
+
+/// How many records one instance may add with `audit.log`, and how many with `audit.event`
+/// (#325, ADR-1437). The trail and the log live in the shell's memory, and the trail on disk;
+/// what a package writes there is bounded by the host, not by the package.
+pub(crate) const MAX_PACKAGE_AUDIT_RECORDS: usize = 1_000;
+
+/// The largest record a package may add with `audit.log` or `audit.event`, as JSON.
+pub(crate) const MAX_PACKAGE_AUDIT_RECORD_BYTES: usize = 16 * 1024;
+
+/// Refuses a package's audit record past the instance's count or above the size bound.
+fn package_record_refusal(method: &str, added: usize, size: usize) -> Option<WireError> {
+    if size > MAX_PACKAGE_AUDIT_RECORD_BYTES {
+        return Some(WireError::from_core(
+            ono_core::ErrorCode::ResourceByteLimit,
+            format!(
+                "`{method}` takes records of at most {MAX_PACKAGE_AUDIT_RECORD_BYTES} bytes as \
+                 JSON; this one is {size}"
+            ),
+        ));
+    }
+    (added >= MAX_PACKAGE_AUDIT_RECORDS).then(|| {
+        WireError::from_core(
+            ono_core::ErrorCode::ResourceItemLimit,
+            format!(
+                "`{method}` takes at most {MAX_PACKAGE_AUDIT_RECORDS} records from one instance, \
+                 and this one has added them all"
+            ),
+        )
+    })
 }
 
 enum LoopStep {
@@ -3800,7 +3836,13 @@ impl Actor {
     }
 
     async fn host_audit_log(&mut self, seq: u64, params: Json) -> Result<(), KuangError> {
+        let size = serde_json::to_vec(&params).map_or(usize::MAX, |bytes| bytes.len());
+        if let Some(refusal) = package_record_refusal(method::AUDIT_LOG, self.package_logs, size) {
+            self.reply_err(seq, refusal).await;
+            return Ok(());
+        }
         let record: AuditLogParams = Self::parse_params(params)?;
+        self.package_logs += 1;
         lock(&self.shared).logs.push(record);
         self.reply_ok(seq, Json::Null).await;
         Ok(())
@@ -3827,6 +3869,14 @@ impl Actor {
     /// happened.
     async fn host_audit_event(&mut self, seq: u64, params: Json) -> Result<(), KuangError> {
         let event = params.get("event").cloned().unwrap_or(Json::Null);
+        let size = serde_json::to_vec(&event).map_or(usize::MAX, |bytes| bytes.len());
+        if let Some(refusal) =
+            package_record_refusal(method::AUDIT_EVENT, self.package_events, size)
+        {
+            self.reply_err(seq, refusal).await;
+            return Ok(());
+        }
+        self.package_events += 1;
         let action = event
             .get("action")
             .and_then(Json::as_str)

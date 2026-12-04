@@ -516,12 +516,14 @@ impl Host {
         std::fs::write(&path, text).map_err(|error| io_error(&path, &error))
     }
 
-    /// Reads the trail earlier sessions wrote (spec §31.37).
+    /// Reads the trail earlier sessions wrote (spec §31.37): the current file, and of it at most
+    /// its last [`AUDIT_FILE_MAX_BYTES`] — a file an earlier release let grow is not loaded whole
+    /// (#325, ADR-1437).
     fn read_audit(&mut self) {
         let Some(path) = self.audit_path() else {
             return;
         };
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Some(text) = read_tail(&path, AUDIT_FILE_MAX_BYTES) else {
             return;
         };
         self.persisted_audit = text
@@ -562,6 +564,14 @@ impl Host {
         }
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
+        }
+        // The trail on disk is bounded: once appending would take the file past its bound, it is
+        // moved aside as the one previous generation, replacing the one before (#325, ADR-1437).
+        let current = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
+        if current > 0 && current.saturating_add(text.len() as u64) > AUDIT_FILE_MAX_BYTES {
+            let _ = std::fs::rename(&path, path.with_extension("jsonl.1"));
+            // What `get audit` shows is what the current file holds.
+            self.persisted_audit.clear();
         }
         let appended = std::fs::OpenOptions::new()
             .create(true)
@@ -2936,4 +2946,28 @@ fn audit_record(schema: &Arc<Schema>, event: &AuditEvent) -> Result<RecordValue,
         )?
         .set("correlation", text_or_null(event.correlation.as_ref()))?
         .build())
+}
+
+/// The most bytes `audit.jsonl` holds before it is moved aside as `audit.jsonl.1`, and the most of
+/// it a session reads at start (#325, ADR-1437).
+const AUDIT_FILE_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The last `bound` bytes of the file at `path` as text, from the first whole line in them.
+fn read_tail(path: &std::path::Path, bound: u64) -> Option<String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    let start = length.saturating_sub(bound);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(bound).read_to_end(&mut bytes).ok()?;
+    if start > 0 {
+        // The first line was cut by the bound: it is not a record.
+        let first = bytes
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(bytes.len(), |end| end + 1);
+        bytes.drain(..first);
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }

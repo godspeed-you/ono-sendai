@@ -1628,3 +1628,47 @@ fn should_refuse_a_brokered_read_of_a_device_or_a_fifo_and_read_only_the_bytes_a
         run.output()
     );
 }
+
+#[test]
+fn should_refuse_a_packages_audit_records_past_the_instances_bound_and_keep_the_trail_on_disk_bounded()
+ {
+    // #325: what a package adds to the audit trail lives in the shell's memory and in
+    // `audit.jsonl`, so the host bounds it: an instance may add a thousand records, and the next
+    // is refused with `resource.item_limit`. The file on disk is moved aside as `audit.jsonl.1`
+    // once it would grow past its bound, rather than growing — and being read whole at every
+    // start — for ever.
+    let home = plugin_home();
+    let trail = home.path().join("state/ono/kuang/audit.jsonl");
+    std::fs::create_dir_all(trail.parent().expect("a directory")).expect("the state directory");
+    let line = format!("{{\"padding\":\"{}\"}}\n", "x".repeat(1000));
+    std::fs::write(&trail, line.repeat(17 * 1024)).expect("an audit file past the bound");
+
+    let mut script = format!("load plugin {ECHO}; ");
+    for _ in 0..1_000 {
+        script.push_str("echo:audit | count; ");
+    }
+    script.push_str("try { echo:audit } catch e { $e | select code | to json }");
+    let run = ono_with_plugins(&home, &script);
+    run.assert_success();
+    assert!(
+        run.stdout()
+            .trim()
+            .lines()
+            .last()
+            .is_some_and(|last| last.contains("Ono-Sendai-E1101")),
+        "the record past the instance's thousand is refused as an item limit, got {:?}",
+        run.output()
+    );
+
+    let current = std::fs::metadata(&trail)
+        .expect("the trail is written")
+        .len();
+    assert!(
+        current < 16 * 1024 * 1024,
+        "the trail that would have grown past its bound was moved aside, now {current} bytes"
+    );
+    assert!(
+        home.path().join("state/ono/kuang/audit.jsonl.1").exists(),
+        "the earlier trail is kept as the one previous generation"
+    );
+}
