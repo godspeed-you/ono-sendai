@@ -34,7 +34,7 @@ request.
 git push origin implementation && git push origin --tags
 ```
 
-**The workspace declares `0.7.0`.** `v0.7.0`, Presentation Consolidation & Rich TTY, is **tagged,
+**The workspace declares `0.7.1`** (the security release, verified locally on `implementation-v071`, not tagged; see *In progress*). Before it, it declared `0.7.0`. `v0.7.0`, Presentation Consolidation & Rich TTY, is **tagged,
 published (2026-12-04) and on `main`** (`b5c9180b`; release run 47303615265), promoted on the
 owner's instruction (AGENTS.md §12.1): `scripts/release-check.sh` printed `the shell is
 release-ready` on `44d21988`, and the milestone is closed with all 15 issues met. Its note is

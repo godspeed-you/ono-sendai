@@ -4755,9 +4755,21 @@ fn should_declare_the_version_the_tranche_releases() {
         .skip_while(|line| line.trim() != "[workspace.package]")
         .find_map(|line| line.trim().strip_prefix("version = "))
         .map(|version| version.trim_matches('"').to_owned());
-    assert_eq!(declared.as_deref(), Some("0.7.0"), "the workspace version");
+    // A patch release of the line (v0.7.1, the security fixes) declares its own version; the
+    // tranche is released in 0.7.0 and its note stays.
+    let declared = declared.expect("the workspace declares a version");
+    assert!(
+        declared.starts_with("0.7."),
+        "the workspace version is of the 0.7 line, got {declared}"
+    );
     assert!(
         repo().join("docs/releases/v0.7.0.md").is_file(),
+        "the release note of the version the tranche released"
+    );
+    assert!(
+        repo()
+            .join(format!("docs/releases/v{declared}.md"))
+            .is_file(),
         "the release note of the version the workspace declares"
     );
 }
