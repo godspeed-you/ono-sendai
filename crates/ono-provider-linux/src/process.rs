@@ -1196,12 +1196,24 @@ impl Provider for ProcessProvider {
     }
 }
 
+/// The deepest a process tree nests (#337, ADR-1429).
+///
+/// Dropping, serialising and rendering a nested value recurse once per level, so the depth of the
+/// value is the depth of those stacks. A real process tree is a few dozen levels deep; a user can
+/// build a chain of tens of thousands within their process limit.
+pub(crate) const MAX_TREE_DEPTH: usize = 256;
+
 /// The process tree of `records`: the roots, each carrying its descendants under the extension
 /// key `children` (spec §10.4, ADR-0091 §3).
 ///
 /// Built deepest-first rather than recursively, so a chain of parents as long as the table
-/// cannot overflow the stack. A parent that is not among the records — filtered out, or pid 0 —
-/// makes its children roots.
+/// cannot overflow the stack while it is built. A parent that is not among the records —
+/// filtered out, or pid 0 — makes its children roots.
+///
+/// The tree is also never deeper than [`MAX_TREE_DEPTH`] levels, so nothing that later walks it
+/// overflows the stack either: a process at every [`MAX_TREE_DEPTH`]th level of a longer chain
+/// starts a tree of its own, a root that carries the extension key `cut_at_depth` with its real
+/// depth. Every process is still in the answer, once (#337, ADR-1429).
 fn nest(records: Vec<RecordValue>) -> Vec<Value> {
     let pid_of = |record: &RecordValue| match record.get("pid") {
         Some(Value::Int(pid)) => Some(*pid),
@@ -1216,41 +1228,60 @@ fn nest(records: Vec<RecordValue>) -> Vec<Value> {
         .enumerate()
         .filter_map(|(index, record)| pid_of(record).map(|pid| (pid, index)))
         .collect();
-    let parent = |record: &RecordValue| parent_of(record).filter(|ppid| present.contains_key(ppid));
+    let parent_index =
+        |index: usize| parent_of(&records[index]).and_then(|ppid| present.get(&ppid).copied());
 
-    // The depth of each process is the length of its chain of present parents; a cycle —
-    // impossible in a kernel table, cheap to guard against in a fixture — ends the walk.
-    let depth_of = |record: &RecordValue| {
-        let mut depth = 0usize;
-        let mut current = parent(record);
-        while let Some(ppid) = current
-            && depth <= records.len()
-        {
-            depth += 1;
-            current = present
-                .get(&ppid)
-                .and_then(|index| parent(&records[*index]));
+    // The depth of each process is the length of its chain of present parents, each found once:
+    // a walk stops at the first process whose depth is already known, so the whole table costs
+    // time linear in its size however long the chains are. A cycle — impossible in a kernel
+    // table, cheap to guard against in a fixture — ends the walk where it closes.
+    let mut depths: Vec<Option<usize>> = vec![None; records.len()];
+    let mut on_walk = vec![false; records.len()];
+    for start in 0..records.len() {
+        let mut walk = Vec::new();
+        let mut current = Some(start);
+        let mut base = 0usize;
+        while let Some(index) = current {
+            if let Some(known) = depths[index] {
+                base = known + 1;
+                break;
+            }
+            if on_walk[index] {
+                break;
+            }
+            on_walk[index] = true;
+            walk.push(index);
+            current = parent_index(index);
         }
-        depth
-    };
-    let mut order: Vec<(usize, usize)> = records
-        .iter()
-        .enumerate()
-        .map(|(index, record)| (depth_of(record), index))
+        for (offset, index) in walk.iter().rev().enumerate() {
+            depths[*index] = Some(base + offset);
+            on_walk[*index] = false;
+        }
+    }
+    let depth_of = |index: usize| depths[index].unwrap_or(0);
+    // Where a chain is cut, the process starts a tree of its own.
+    let cut = |index: usize| depth_of(index) > 0 && depth_of(index) % MAX_TREE_DEPTH == 0;
+
+    let mut order: Vec<(usize, usize)> = (0..records.len())
+        .map(|index| (depth_of(index), index))
         .collect();
     ono_core::order::sort_stable_by(&mut order, &|left, right| right.cmp(left));
 
     let mut children: HashMap<i128, Vec<Value>> = HashMap::new();
     let mut roots = Vec::new();
-    for (_, index) in order {
+    for (depth, index) in order {
         let record = &records[index];
         let own = pid_of(record)
             .and_then(|pid| children.remove(&pid))
             .unwrap_or_default();
-        let value = with_children(record, own);
-        match parent(record) {
-            Some(ppid) => children.entry(ppid).or_default().push(value),
-            None => roots.push(value),
+        let parent = parent_of(record).filter(|ppid| present.contains_key(ppid));
+        match parent {
+            Some(ppid) if !cut(index) => {
+                let value = with_children(record, own, None);
+                children.entry(ppid).or_default().push(value);
+            }
+            Some(_) => roots.push(with_children(record, own, Some(depth))),
+            None => roots.push(with_children(record, own, None)),
         }
     }
     // Deepest-first building reversed the order within each level; the table's order is pid
@@ -1259,8 +1290,9 @@ fn nest(records: Vec<RecordValue>) -> Vec<Value> {
     roots
 }
 
-/// `record` with `children` nested beneath it.
-fn with_children(record: &RecordValue, mut children: Vec<Value>) -> Value {
+/// `record` with `children` nested beneath it, and — where its chain of parents was cut to bound
+/// the tree's depth — the depth it really has, as `cut_at_depth`.
+fn with_children(record: &RecordValue, mut children: Vec<Value>, cut_at: Option<usize>) -> Value {
     children.reverse();
     let mut builder =
         RecordValue::builder(Arc::clone(record.schema()), record.provenance().clone());
@@ -1271,10 +1303,14 @@ fn with_children(record: &RecordValue, mut children: Vec<Value>) -> Value {
             builder = with_field;
         }
     }
-    builder
-        .set_extra("children", Value::list(children))
-        .build()
-        .into_value()
+    builder = builder.set_extra("children", Value::list(children));
+    if let Some(depth) = cut_at {
+        builder = builder.set_extra(
+            "cut_at_depth",
+            Value::Int(i128::try_from(depth).unwrap_or(i128::MAX)),
+        );
+    }
+    builder.build().into_value()
 }
 
 /// Whether the selectors this provider understands accept `record`.
@@ -1335,5 +1371,86 @@ fn ownership_matches(query: &Query, option: &str, id_field: &str, record: &Recor
                     .is_ok_and(|id| reference.get(id_field) == Some(&Value::Int(id)))
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tree {
+    use super::*;
+
+    /// A chain of `length` processes, each the parent of the next, pid 1 at the top.
+    fn chain(length: i128) -> Vec<RecordValue> {
+        let schema = schemas::require(&schemas::process_id()).expect("the process schema");
+        (1..=length)
+            .map(|pid| {
+                RecordValue::builder(
+                    Arc::clone(&schema),
+                    provenance(PROVIDER_ID, schema.id(), "fixture"),
+                )
+                .set("pid", Value::Int(pid))
+                .and_then(|builder| builder.set("ppid", Value::Int(pid - 1)))
+                .expect("pid and ppid are fields of the process schema")
+                .build()
+            })
+            .collect()
+    }
+
+    /// How deeply `value` nests through `children`, measured without recursion.
+    fn depth(roots: &[Value]) -> usize {
+        let mut deepest = 0;
+        let mut pending: Vec<(&Value, usize)> = roots.iter().map(|root| (root, 1)).collect();
+        while let Some((value, level)) = pending.pop() {
+            deepest = deepest.max(level);
+            if let Value::Record(record) = value
+                && let Some(Value::List(children)) = record.get("children")
+            {
+                pending.extend(children.iter().map(|child| (child, level + 1)));
+            }
+        }
+        deepest
+    }
+
+    /// Every pid in the forest, counted without recursion.
+    fn pids(roots: &[Value]) -> usize {
+        let mut count = 0;
+        let mut pending: Vec<&Value> = roots.iter().collect();
+        while let Some(value) = pending.pop() {
+            if let Value::Record(record) = value {
+                count += 1;
+                if let Some(Value::List(children)) = record.get("children") {
+                    pending.extend(children.iter());
+                }
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn should_bound_the_depth_of_a_very_deep_process_chain_and_keep_every_process() {
+        // #337: a user can chain tens of thousands of processes, each the parent of the next.
+        // The tree built from them nests at most `MAX_TREE_DEPTH` levels, so serialising and
+        // dropping it recurse no deeper than that; every process is in it once; and a cut chain
+        // says where it was cut.
+        let roots = nest(chain(50_000));
+        assert!(
+            depth(&roots) <= MAX_TREE_DEPTH,
+            "the tree nests {} levels",
+            depth(&roots)
+        );
+        assert_eq!(pids(&roots), 50_000, "every process is in the tree once");
+        assert_eq!(roots.len(), 50_000_usize.div_ceil(MAX_TREE_DEPTH));
+        let Some(Value::Record(second)) = roots.get(1) else {
+            panic!("a second tree starts where the chain was cut");
+        };
+        assert_eq!(
+            second.get("cut_at_depth"),
+            Some(&Value::Int(i128::try_from(MAX_TREE_DEPTH).expect("small"))),
+            "the cut says how deep the process really is"
+        );
+
+        // Serialised, and then dropped — both recurse once per level.
+        let json = roots.iter().map(ono_value::to_json).count();
+        assert_eq!(json, roots.len());
+        drop(roots);
     }
 }
