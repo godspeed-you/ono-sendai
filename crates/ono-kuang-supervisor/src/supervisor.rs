@@ -3315,11 +3315,23 @@ impl Actor {
         let mut uses = Vec::new();
         for use_ in used {
             let (key, value) = (use_.key(), use_.display());
+            // The person is shown the value; the grant stores the entry that covers that value
+            // and nothing else. A name that cannot be written so is not asked about at all: an
+            // answer to it could only be stored as a pattern (issue #323, ADR-1411).
+            let Some(exact) = use_.exact_entry() else {
+                return Consent::Refused(crate::consent::unaskable(
+                    &self.package_id,
+                    capability,
+                    &permission,
+                    key,
+                    &value,
+                ));
+            };
             let entry = scope
                 .entry(key.to_owned())
                 .or_insert_with(|| Json::Array(Vec::new()));
             if let Json::Array(items) = entry {
-                items.push(Json::String(value.clone()));
+                items.push(Json::String(exact));
             }
             uses.push((key.to_owned(), value));
         }

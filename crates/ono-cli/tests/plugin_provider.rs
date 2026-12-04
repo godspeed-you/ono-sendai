@@ -25,7 +25,7 @@
     reason = "a test states its preconditions directly (AGENTS.md section 16)"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use ono_cli::plugin_provider::PluginProvider;
@@ -37,6 +37,7 @@ use ono_provider_api::{Action, ObjectId, Provider, ProviderRegistry, Query, Sele
 use ono_value::Value;
 
 mod support;
+use support::example_binary;
 use support::{echo_package_manifest, ono_with_plugins};
 
 const ECHO: &str = "dev.example.echo";
@@ -49,13 +50,6 @@ targets:
     summary: Items the example package provides.
     identity_doc: Two observations are the same item when their `seq` matches.
 "#;
-
-fn example_binary() -> PathBuf {
-    ono_testkit::ono_binary()
-        .parent()
-        .expect("the target directory")
-        .join("kuang-example-plugin")
-}
 
 fn lay_out_package(root: &Path, id: &str) {
     let package = root.join(id);

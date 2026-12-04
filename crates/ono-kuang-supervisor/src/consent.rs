@@ -34,7 +34,8 @@ pub struct ConsentRequest {
     /// command line (K11P §14.2). Secret-looking arguments are the prompt's to redact.
     pub arguments: Vec<String>,
     /// The scope a `session` or `always` answer carries: the narrowest enforceable one, built
-    /// by the broker from `uses` (K11P §14.3). A source may narrow it further, never widen it.
+    /// by the broker from `uses` (K11P §14.3), each value written as the entry that covers it
+    /// and nothing else (ADR-1411). A source may narrow it further, never widen it.
     pub scope: Option<JsonMap<String, Json>>,
 }
 
@@ -183,6 +184,49 @@ impl ConsentAnswer {
             .with_metadata("remedy", Json::String(remedy.to_owned())),
         )
     }
+}
+
+/// The refusal of a use nobody is asked about, because its value carries a pattern character
+/// that a `name-list` entry cannot say literally (issue #323, ADR-1411).
+///
+/// An answer is stored as a scope entry, and an entry is a pattern: a host `api.example.com*`
+/// or a secret `*` would be granted as every value it matches, which is not what the person was
+/// shown. So the question is not put; an operator who means the pattern grants it deliberately.
+pub(crate) fn unaskable(
+    package: &str,
+    capability: Capability,
+    permission: &PermissionDescriptor,
+    key: &str,
+    value: &str,
+) -> KuangError {
+    let remedy = format!(
+        "`grant capability {} --plugin {package} --scope {key}=<value> --duration always`, \
+         naming the values meant",
+        capability.id()
+    );
+    let mut requested = JsonMap::new();
+    requested.insert(key.to_owned(), Json::String(value.to_owned()));
+    KuangError::new(
+        KuangErrorCode::PermissionRequired,
+        format!(
+            "{} asked to use `{value}` as `{key}`, which contains a pattern character \
+             (`*?[]{{}}`); a consent answer grants exactly the value shown, so this one is not \
+             asked about",
+            package_display(package)
+        ),
+    )
+    .with_help(format!(
+        "decide it deliberately, knowing an entry with a pattern character is a pattern: {remedy}"
+    ))
+    .with_metadata("plugin", Json::String(package.to_owned()))
+    .with_metadata("permission", Json::String(permission.id.clone()))
+    .with_metadata("capability", Json::String(capability.id().to_owned()))
+    .with_metadata("requested_scope", Json::Object(requested))
+    .with_metadata(
+        "reason",
+        Json::String("the requested value contains a pattern character".to_owned()),
+    )
+    .with_metadata("remedy", Json::String(remedy))
 }
 
 /// Who answers a just-in-time request.

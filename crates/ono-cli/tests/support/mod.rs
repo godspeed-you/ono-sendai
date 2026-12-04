@@ -1224,3 +1224,11 @@ network:
     std::fs::create_dir_all(entry.parent().expect("a parent")).expect("the runtime directory");
     ono_testkit::executable_copy(&binary, &entry);
 }
+
+/// The example KUANG/11 package's runtime, built beside `ono` (`kuang-example-plugin`).
+pub fn example_binary() -> PathBuf {
+    ono_testkit::ono_binary()
+        .parent()
+        .expect("the target directory")
+        .join("kuang-example-plugin")
+}

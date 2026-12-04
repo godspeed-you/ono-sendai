@@ -139,6 +139,46 @@ impl ScopeUse {
             ScopeUse::Port { value, .. } => value.to_string(),
         }
     }
+
+    /// The scope entry that covers this use and nothing else — what a grant minted from the use
+    /// stores (K11P §14.3; issue #323, ADR-1411).
+    ///
+    /// The value is the plugin's, and a scope entry is a pattern, so the value is never stored as
+    /// written. A path becomes a `path-glob` entry that matches only itself: every glob
+    /// metacharacter, the escape character and a leading `~` are escaped. A port is its number. A
+    /// `name-list` entry has no way to say a pattern character literally — a trailing `*` is a
+    /// prefix — so a name that carries one has no exact entry, and the answer is `None`.
+    #[must_use]
+    pub(crate) fn exact_entry(&self) -> Option<String> {
+        match self {
+            ScopeUse::Path { value, .. } => Some(literal_path(value)),
+            ScopeUse::Name { value, .. } => {
+                (!value.contains(&PATTERN_CHARACTERS[..])).then(|| value.clone())
+            }
+            ScopeUse::Port { value, .. } => Some(value.to_string()),
+        }
+    }
+}
+
+/// The characters a scope entry may read as pattern syntax: `*` ends a prefix in a `name-list`
+/// entry, and all six are glob syntax in a `path-glob` entry (ADR-1411).
+const PATTERN_CHARACTERS: [char; 6] = ['*', '?', '[', ']', '{', '}'];
+
+/// `path` as a `path-glob` entry that matches exactly `path`: each pattern character and each
+/// backslash behind a backslash, which the glob reads as "this character, literally", and a
+/// leading `~` the same way, so it is not read as the operator's home (ADR-0593).
+fn literal_path(path: &str) -> String {
+    let mut literal = String::with_capacity(path.len());
+    for (at, character) in path.char_indices() {
+        if character == '\\'
+            || PATTERN_CHARACTERS.contains(&character)
+            || (at == 0 && character == '~')
+        {
+            literal.push('\\');
+        }
+        literal.push(character);
+    }
+    literal
 }
 
 impl Policy {
@@ -566,6 +606,92 @@ mod tests {
             }],
         );
         assert!(matches!(refused, Evaluation::ScopeViolation { .. }));
+    }
+
+    /// A grant whose `key` scope holds exactly `entries`, as a just-in-time answer mints one.
+    fn minted(capability: Capability, key: &str, entries: Vec<String>) -> Policy {
+        let mut scope = JsonMap::new();
+        scope.insert(
+            key.to_owned(),
+            Json::Array(entries.into_iter().map(Json::String).collect()),
+        );
+        Policy::deny_all()
+            .with_home("/home/u")
+            .grant(capability, Some(scope))
+    }
+
+    #[test]
+    fn should_cover_exactly_the_consented_path_and_no_path_its_characters_would_match_as_a_glob() {
+        // Each consented value beside a path its text would cover if it were read as a glob
+        // (issue #323): the minted entry covers the first and refuses the second.
+        let cases = [
+            ("/usr/bin/*", "/usr/bin/sh"),
+            ("/home/u/**", "/home/u/.ssh/id_ed25519"),
+            ("/opt/tool?", "/opt/tools"),
+            ("/opt/[ab]/tool", "/opt/a/tool"),
+            ("/opt/{a,b}/tool", "/opt/a/tool"),
+            ("/opt/a\\*", "/opt/a\\b"),
+            ("~/x", "/home/u/x"),
+        ];
+        for (consented, other) in cases {
+            let used = |value: &str| ScopeUse::Path {
+                key: "programs",
+                value: value.to_owned(),
+            };
+            let entry = used(consented)
+                .exact_entry()
+                .expect("every path has an exact entry");
+            let policy = minted(Capability::ProcessExec, "programs", vec![entry]);
+            assert!(
+                matches!(
+                    policy.evaluate(Capability::ProcessExec, &[used(consented)]),
+                    Evaluation::Allowed(_)
+                ),
+                "the value the person was shown is covered: {consented}"
+            );
+            assert!(
+                matches!(
+                    policy.evaluate(Capability::ProcessExec, &[used(other)]),
+                    Evaluation::ScopeViolation { .. }
+                ),
+                "`{other}` was never consented to, whatever `{consented}` reads like as a glob"
+            );
+        }
+    }
+
+    #[test]
+    fn should_have_no_exact_entry_for_a_name_that_carries_a_pattern_character() {
+        for name in ["*", "api.example.com*", "a?b", "a[b]", "{a,b}"] {
+            let used = ScopeUse::Name {
+                key: "hosts",
+                value: name.to_owned(),
+            };
+            assert_eq!(
+                used.exact_entry(),
+                None,
+                "a name-list entry cannot say `{name}` literally, so nothing is minted for it"
+            );
+        }
+        let plain = ScopeUse::Name {
+            key: "hosts",
+            value: "api.example.com".to_owned(),
+        };
+        let entry = plain.exact_entry().expect("a plain name is its own entry");
+        let policy = minted(Capability::NetworkConnect, "hosts", vec![entry]);
+        assert!(matches!(
+            policy.evaluate(Capability::NetworkConnect, &[plain]),
+            Evaluation::Allowed(_)
+        ));
+        assert!(matches!(
+            policy.evaluate(
+                Capability::NetworkConnect,
+                &[ScopeUse::Name {
+                    key: "hosts",
+                    value: "api.example.com.attacker.example".to_owned(),
+                }]
+            ),
+            Evaluation::ScopeViolation { .. }
+        ));
     }
 
     #[test]
