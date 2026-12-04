@@ -719,9 +719,13 @@ fn should_apply_a_plan_to_the_file_it_froze_when_the_foreground_moved_before_app
 fn should_open_a_jobs_redirection_locally_in_the_jobs_directory_inside_a_link_frame() {
     // Review S3: inside a link frame the remote answers what the line asks, but a redirection is
     // this machine's file and means the job's directory. The job here was started inside the
-    // foreground's link frame (review R3), and waits on a gate the remote reads by its absolute
-    // path — the local transport's agent is this machine.
+    // foreground's link frame (review R3), and waits on a gate the remote follows by its absolute
+    // path — the local transport's agent is this machine. The gate is a regular file the script
+    // appends to: an agent does not wait on a FIFO for a peer (#322, #329, ADR-1425 amendment).
     let rig = Rig::new();
+    rig.put("far-gate", "");
+    let far_gate = rig.root.join("far-gate");
+    let open_far_gate = format!("sh -c 'echo go >> {}'", far_gate.display());
 
     let run = run_bounded(
         &rig.scratch,
@@ -729,7 +733,7 @@ fn should_open_a_jobs_redirection_locally_in_the_jobs_directory_inside_a_link_fr
             "cd {start}\n\
              link host far --transport local\n\
              enter link far\n\
-             read file {gate} | to json > out.json &\n\
+             tail file {gate} --lines 1 --follow | take 1 | to json > out.json &\n\
              leave\n\
              cd {moved}\n\
              {open}\n\
@@ -737,8 +741,8 @@ fn should_open_a_jobs_redirection_locally_in_the_jobs_directory_inside_a_link_fr
              echo settled",
             start = rig.start().display(),
             moved = rig.moved().display(),
-            gate = rig.gate().display(),
-            open = rig.open_gate(),
+            gate = far_gate.display(),
+            open = open_far_gate,
             wait = wait_for_either(&[&rig.start().join("out.json"), &rig.moved().join("out.json")]),
         ),
         BUDGET,

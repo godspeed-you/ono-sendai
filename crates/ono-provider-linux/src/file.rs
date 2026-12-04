@@ -55,6 +55,16 @@ pub const PROVIDER_ID: &str = "linux.fs";
 #[derive(Debug)]
 pub struct FileProvider {
     accounts: Arc<dyn Accounts>,
+    /// Set when the provider answers remote peers through an agent rather than the local shell.
+    peers: Option<PeerBounds>,
+}
+
+/// What an agent serving remote peers holds and waits on, beside the local bounds (#322, #329,
+/// ADR-1425, ADR-1426).
+#[derive(Debug, Clone, Copy)]
+struct PeerBounds {
+    /// The most bytes of one file a read, or a tail's window, holds.
+    read_max_bytes: u64,
 }
 
 impl Default for FileProvider {
@@ -69,7 +79,23 @@ impl FileProvider {
     pub fn new() -> Self {
         Self {
             accounts: Arc::new(NssAccounts::new()),
+            peers: None,
         }
+    }
+
+    /// The provider an agent serves to remote peers: `read file` holds at most `read_max_bytes`
+    /// of a file and refuses a larger one, `tail file` reads back at most that much for its
+    /// window, and both refuse a FIFO instead of waiting on it — a peer's request never holds a
+    /// thread of the agent for as long as somebody else's writer decides (#322, #329).
+    ///
+    /// `read_max_bytes` is what one protocol frame carries: a value larger than that could never
+    /// reach the peer, so reading it would only hold memory.
+    #[must_use]
+    pub fn for_remote_peers(mut self, read_max_bytes: u64) -> Self {
+        self.peers = Some(PeerBounds {
+            read_max_bytes: read_max_bytes.min(READ_MAX_BYTES),
+        });
+        self
     }
 
     /// Resolves owner and group references through `accounts` instead of through the system's NSS.
@@ -602,12 +628,18 @@ async fn walk_root(
 /// is decoded, or refused with the reason. Only UTF-8 is decoded here: a transcoding table is
 /// a dependency this build does not carry, and a named encoding it cannot honour is refused
 /// rather than approximated.
-async fn read_content(roots: Vec<PathBuf>, encoding: Option<String>, sink: StreamSink) {
+async fn read_content(
+    roots: Vec<PathBuf>,
+    encoding: Option<String>,
+    peers: Option<PeerBounds>,
+    sink: StreamSink,
+) {
+    let limit = peers.map_or(READ_MAX_BYTES, |peers| peers.read_max_bytes);
+    let waits = peers.is_none();
     for path in roots {
         let reading = path.clone();
         let outcome =
-            match tokio::task::spawn_blocking(move || read_bounded(&reading, READ_MAX_BYTES)).await
-            {
+            match tokio::task::spawn_blocking(move || read_bounded(&reading, limit, waits)).await {
                 Ok(Ok(data)) => decode(data, encoding.as_deref(), &path),
                 Ok(Err(error)) => Err(error),
                 Err(_) => Err(ErrorValue::new(
@@ -635,31 +667,22 @@ pub(crate) const READ_MAX_BYTES: u64 = ono_value::MATERIALIZE_MAX_BYTES;
 ///
 /// A character or block device and a socket are refused before they are opened: their content
 /// has no end a size can promise, and opening some of them acts (a tape rewinds, a terminal is
-/// claimed). A FIFO is read, because a script waits on one deliberately, and its bytes are
-/// bounded like a file's. A regular file whose size is already past the bound is refused without
-/// reading it, and every read stops one byte past the bound, so a file that grows, or one whose
-/// size is not reported (`/proc`), is refused rather than held whole (#322, ADR-1425).
-fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, ErrorValue> {
+/// claimed). A FIFO is read when `waits` — the local shell, where a script waits on one
+/// deliberately — and its bytes are bounded like a file's; for a remote peer it is refused. A
+/// regular file whose size is already past the bound is refused without reading it, and every
+/// read stops one byte past the bound, so a file that grows, or one whose size is not reported
+/// (`/proc`), is refused rather than held whole (#322, ADR-1425).
+fn read_bounded(path: &Path, limit: u64, waits: bool) -> Result<Vec<u8>, ErrorValue> {
     use std::io::Read as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
 
-    let stated = std::fs::metadata(path).map_err(|error| crate::common::io_error(&error, path))?;
-    refuse_unbounded_kind(path, &stated)?;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(OFlag::O_NOCTTY.bits())
-        .open(path)
-        .map_err(|error| crate::common::io_error(&error, path))?;
-    // What opened is what is read: a name swapped for a device after the check above is refused
-    // here, before a byte of it is.
-    let opened = file
-        .metadata()
-        .map_err(|error| crate::common::io_error(&error, path))?;
-    refuse_unbounded_kind(path, &opened)?;
+    let (file, opened) = open_content(path, "read file", waits)?;
     if opened.is_file() && opened.len() > limit {
         return Err(read_too_large(path, limit));
     }
-    let mut data = Vec::new();
+    // The size a regular file reports is what it holds, so the buffer is allocated once rather
+    // than doubled towards it.
+    let expected = if opened.is_file() { opened.len() } else { 0 };
+    let mut data = Vec::with_capacity(usize::try_from(expected).unwrap_or(0));
     file.take(limit.saturating_add(1))
         .read_to_end(&mut data)
         .map_err(|error| crate::common::io_error(&error, path))?;
@@ -669,8 +692,77 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, ErrorValue> {
     Ok(data)
 }
 
-/// Refuses a device or a socket, whose content `read file` cannot bound.
-fn refuse_unbounded_kind(path: &Path, metadata: &std::fs::Metadata) -> Result<(), ErrorValue> {
+/// Opens `path` for `verb` (`read file`, `tail file`), refusing what cannot be read as a file,
+/// and returns the descriptor with what it is.
+///
+/// A device and a socket are refused on the name before the open and on the descriptor after,
+/// so a name swapped in between is refused before a byte is read. A FIFO is opened, and waited
+/// on, only when `waits` (the local shell); otherwise it is refused, on the name and on the
+/// descriptor. Everything that is not a FIFO the caller waits on is opened `O_NONBLOCK`, so a
+/// name swapped for a FIFO or a device between the check and the open cannot make the open wait;
+/// the flag is cleared again before anything is read. `O_NOCTTY` keeps a terminal from becoming
+/// the controlling one.
+fn open_content(
+    path: &Path,
+    verb: &str,
+    waits: bool,
+) -> Result<(std::fs::File, std::fs::Metadata), ErrorValue> {
+    use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _};
+
+    let stated = std::fs::metadata(path).map_err(|error| crate::common::io_error(&error, path))?;
+    refuse_unbounded_kind(path, &stated, verb)?;
+    let fifo = stated.file_type().is_fifo();
+    if fifo && !waits {
+        return Err(fifo_refused(path, verb));
+    }
+    let flags = if fifo {
+        OFlag::O_NOCTTY
+    } else {
+        OFlag::O_NOCTTY | OFlag::O_NONBLOCK
+    };
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits())
+        .open(path)
+        .map_err(|error| crate::common::io_error(&error, path))?;
+    // What opened is what is read.
+    let opened = file
+        .metadata()
+        .map_err(|error| crate::common::io_error(&error, path))?;
+    refuse_unbounded_kind(path, &opened, verb)?;
+    if opened.file_type().is_fifo() && !waits {
+        return Err(fifo_refused(path, verb));
+    }
+    if !fifo {
+        let status = nix::fcntl::fcntl(&file, nix::fcntl::FcntlArg::F_GETFL)
+            .map_err(|errno| errno_error(errno, path))?;
+        let status = OFlag::from_bits_truncate(status) - OFlag::O_NONBLOCK;
+        nix::fcntl::fcntl(&file, nix::fcntl::FcntlArg::F_SETFL(status))
+            .map_err(|errno| errno_error(errno, path))?;
+    }
+    Ok((file, opened))
+}
+
+/// Refuses a FIFO to a remote peer: its writer decides when, or whether, it ends.
+fn fifo_refused(path: &Path, verb: &str) -> ErrorValue {
+    ErrorValue::new(
+        ErrorCode::ProviderUnsupported,
+        format!(
+            "{} is a FIFO, and `{verb}` for a remote peer does not wait on one: its writer decides \
+             when, or whether, it ends",
+            path.display()
+        ),
+    )
+    .with_target(ono_value::ValueRef::path(path))
+    .with_help("read the FIFO in a shell on the host it is on")
+}
+
+/// Refuses a device or a socket, whose content `verb` cannot bound.
+fn refuse_unbounded_kind(
+    path: &Path,
+    metadata: &std::fs::Metadata,
+    verb: &str,
+) -> Result<(), ErrorValue> {
     use std::os::unix::fs::FileTypeExt as _;
     let kind = metadata.file_type();
     let what = if kind.is_char_device() {
@@ -685,7 +777,7 @@ fn refuse_unbounded_kind(path: &Path, metadata: &std::fs::Metadata) -> Result<()
     Err(ErrorValue::new(
         ErrorCode::ProviderUnsupported,
         format!(
-            "{} is {what}, and `read file` reads files: a device or a socket has no end its \
+            "{} is {what}, and `{verb}` reads files: a device or a socket has no end its \
              content can be bounded by",
             path.display()
         ),
@@ -744,14 +836,18 @@ pub(crate) const TAIL_LINE_MAX_BYTES: usize = 1 << 20;
 /// How much `tail file` reads at a time, backwards for its window and forwards while it follows.
 const TAIL_CHUNK_BYTES: usize = 64 * 1024;
 
-/// The last `lines` lines of `file`, read backwards from its end and bounded by
-/// [`READ_MAX_BYTES`]: the bytes from the start of the earliest line it keeps to the end, and the
-/// offset the end is at. A file that cannot seek (a FIFO) is read forwards, keeping no more than
-/// the same bound of its end.
-fn tail_window(file: &mut std::fs::File, lines: usize) -> std::io::Result<(Vec<u8>, u64)> {
+/// The last `lines` lines of `file`, read backwards from its end and bounded by `bound` bytes:
+/// the bytes from the start of the earliest line it keeps to the end, and the offset the end is
+/// at. A file that cannot seek (a FIFO) is read forwards, keeping no more than the same bound of
+/// its end.
+fn tail_window(
+    file: &mut std::fs::File,
+    lines: usize,
+    bound: u64,
+) -> std::io::Result<(Vec<u8>, u64)> {
     use std::io::{Read as _, Seek as _, SeekFrom};
 
-    let bound = usize::try_from(READ_MAX_BYTES).unwrap_or(usize::MAX);
+    let bound = usize::try_from(bound).unwrap_or(usize::MAX);
     let Ok(length) = file.seek(SeekFrom::End(0)) else {
         // Forwards, keeping only the end: the bytes before the last `bound` are dropped as they go.
         let mut kept: VecDeque<u8> = VecDeque::new();
@@ -809,23 +905,48 @@ fn tail_window(file: &mut std::fs::File, lines: usize) -> std::io::Result<(Vec<u
 /// from its start. Polling is explicit here because spec §18.2 asks that it be.
 ///
 /// Memory and work are bounded whatever is appended (#329, ADR-1426): the existing window is read
-/// backwards from the end within [`READ_MAX_BYTES`], each read is scanned once for line ends and
-/// the delivered lines removed in one step, and a line without its end is held only up to
-/// [`TAIL_LINE_MAX_BYTES`].
-async fn tail_lines(path: PathBuf, lines: usize, follow: bool, sink: StreamSink) {
+/// backwards from the end within [`READ_MAX_BYTES`] (one frame's payload for a remote peer), each
+/// read is scanned once for line ends and the delivered lines removed in one step, and a line
+/// without its end is held only up to [`TAIL_LINE_MAX_BYTES`].
+///
+/// A device or a socket is refused like `read file` refuses it, and so is a FIFO for a remote
+/// peer. The open and the window are read off the runtime: a FIFO the local shell tails waits
+/// for its writer there, not on a worker the rest of the shell needs.
+async fn tail_lines(
+    path: PathBuf,
+    lines: usize,
+    follow: bool,
+    peers: Option<PeerBounds>,
+    sink: StreamSink,
+) {
     use std::io::{Read as _, Seek as _, SeekFrom};
 
-    let mut file = match std::fs::File::open(&path) {
-        Ok(file) => file,
-        Err(error) => {
-            let _ = sink.fail(crate::common::io_error(&error, &path)).await;
+    let bound = peers.map_or(READ_MAX_BYTES, |peers| peers.read_max_bytes);
+    let waits = peers.is_none();
+    let opening = path.clone();
+    let opened = tokio::task::spawn_blocking(move || {
+        let (mut file, _) = open_content(&opening, "tail file", waits)?;
+        let window = tail_window(&mut file, lines, bound)
+            .map_err(|error| crate::common::io_error(&error, &opening))?;
+        Ok::<_, ErrorValue>((file, window))
+    })
+    .await;
+    let (mut file, (existing, mut offset)) = match opened {
+        Ok(Ok(opened)) => opened,
+        Ok(Err(error)) => {
+            let _ = sink.fail(error).await;
             return;
         }
-    };
-    let (existing, mut offset) = match tail_window(&mut file, lines) {
-        Ok(window) => window,
-        Err(error) => {
-            let _ = sink.fail(crate::common::io_error(&error, &path)).await;
+        Err(_) => {
+            let _ = sink
+                .fail(
+                    ErrorValue::new(
+                        ErrorCode::ProviderUnavailable,
+                        format!("{}: the tail ended before it began", path.display()),
+                    )
+                    .with_target(ono_value::ValueRef::path(&path)),
+                )
+                .await;
             return;
         }
     };
@@ -889,9 +1010,9 @@ async fn tail_lines(path: PathBuf, lines: usize, follow: bool, sink: StreamSink)
             Err(_) => continue,
         };
         if reopened || length < offset {
-            match std::fs::File::open(&path) {
-                Ok(fresh) => file = fresh,
-                Err(_) => continue,
+            match reopen_regular(&path) {
+                Some(fresh) => file = fresh,
+                None => continue,
             }
             offset = 0;
             pending.clear();
@@ -931,6 +1052,23 @@ async fn tail_lines(path: PathBuf, lines: usize, follow: bool, sink: StreamSink)
             }
         }
     }
+}
+
+/// The regular file now at `path`, opened without waiting: what a follow picks up after a
+/// rotation. Anything else that took the name — a FIFO, a device, a socket — is not adopted, and
+/// the follow keeps polling for a file.
+fn reopen_regular(path: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlag::O_NOCTTY | OFlag::O_NONBLOCK).bits())
+        .open(path)
+        .ok()?;
+    file.metadata()
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .map(|_| file)
 }
 
 /// Delivers `line`, cut into values of at most [`TAIL_LINE_MAX_BYTES`] each, so a long line is the
@@ -1039,6 +1177,7 @@ impl Provider for FileProvider {
                 .unwrap_or(10);
             let follow = !matches!(query.option_value("follow"), Some(Value::Bool(false)));
             let path = request.roots.into_iter().next().unwrap_or_default();
+            let peers = self.peers;
             return Ok(ValueStream::spawn(
                 PipelineConfig::new(),
                 if follow {
@@ -1046,7 +1185,7 @@ impl Provider for FileProvider {
                 } else {
                     Boundedness::Bounded
                 },
-                move |sink| async move { tail_lines(path, lines, follow, sink).await },
+                move |sink| async move { tail_lines(path, lines, follow, peers, sink).await },
             ));
         }
         if query.verb() == "read" {
@@ -1054,10 +1193,11 @@ impl Provider for FileProvider {
                 .option_value("encoding")
                 .and_then(|value| value.as_str().ok())
                 .map(str::to_owned);
+            let peers = self.peers;
             return Ok(ValueStream::spawn(
                 PipelineConfig::new(),
                 Boundedness::Bounded,
-                move |sink| async move { read_content(request.roots, encoding, sink).await },
+                move |sink| async move { read_content(request.roots, encoding, peers, sink).await },
             ));
         }
         Ok(ValueStream::spawn(

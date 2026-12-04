@@ -672,3 +672,85 @@ async fn should_hold_at_most_a_bounded_part_of_a_line_and_deliver_a_flood_of_lin
         "end"
     );
 }
+
+fn tail_query(path: &Path) -> Query {
+    Query::target("file")
+        .with(path_selector(path))
+        .for_verb("tail")
+        .option("lines", Value::Int(1))
+        .option("follow", Value::Bool(false))
+}
+
+#[tokio::test]
+async fn should_refuse_to_tail_a_device_or_a_socket() {
+    // #329 (Phase B review): `tail file` refuses what `read file` refuses, before opening it — a
+    // device has no end to read back from, and opening some of them acts.
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let socket = scratch.path().join("socket");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+    for path in [Path::new("/dev/null"), Path::new("/dev/zero"), &socket] {
+        let collected = drain(
+            provider()
+                .snapshot(&tail_query(path))
+                .expect("a tail stream"),
+        )
+        .await;
+        assert!(
+            collected.values().is_empty(),
+            "{}: nothing is tailed from it",
+            path.display()
+        );
+        assert_eq!(
+            collected
+                .errors()
+                .iter()
+                .map(|error| error.code())
+                .collect::<Vec<_>>(),
+            [ono_core::ErrorCode::ProviderUnsupported],
+            "{}: refused with a structured error",
+            path.display()
+        );
+    }
+}
+
+#[tokio::test]
+async fn should_keep_the_runtime_running_while_a_local_tail_waits_for_a_fifo_writer() {
+    // #329 (Phase B review): a local `tail file` of a FIFO waits for its writer, as a script
+    // expects, but it waits off the runtime. This test runs on a single-threaded runtime: a wait
+    // on the runtime's own thread would stop the test itself, which the watchdog thread notices
+    // before it lets the writer in.
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let fifo = scratch.path().join("gate");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).expect("a FIFO");
+    let stalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (progress, made) = std::sync::mpsc::channel::<()>();
+    let writer = {
+        let fifo = fifo.clone();
+        let stalled = Arc::clone(&stalled);
+        std::thread::spawn(move || {
+            if made.recv_timeout(Duration::from_secs(10)).is_err() {
+                stalled.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            fs::write(fifo, b"through-the-fifo\n").expect("the writer fills the FIFO");
+        })
+    };
+
+    let stream = provider()
+        .snapshot(&tail_query(&fifo))
+        .expect("a tail stream");
+    // The tail's task gets its turn here, and opens the FIFO.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let _ = progress.send(());
+    let collected = drain(stream).await;
+    writer.join().expect("the writer finished");
+
+    assert!(
+        !stalled.load(std::sync::atomic::Ordering::SeqCst),
+        "the runtime kept running while the tail waited for the FIFO's writer"
+    );
+    assert_eq!(
+        collected.values(),
+        [Value::string("through-the-fifo")],
+        "the tail delivers what the writer wrote"
+    );
+}

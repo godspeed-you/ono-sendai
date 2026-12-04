@@ -43,3 +43,29 @@ with a flood (#329).
 - Refusing an over-long line with `resource.byte_limit` — ends the follow, which lets whoever
   writes the log end the reader's tail.
 - Dropping the over-long part — loses data silently (spec §12.2).
+
+## Amendment (2026-12-04, Phase B review): what `tail file` opens, and where
+
+The review found that `tail file` opened any path — a device (`/dev/zero` read forward for ever
+when it cannot seek, a terminal claimed), a socket, a FIFO — by a blocking open on a runtime worker,
+so a FIFO without a writer froze that worker, and an agent's tail of one froze the agent.
+
+**Decision.**
+
+- `tail file` refuses a character device, a block device and a socket with `provider.unsupported`,
+  as `read file` does, on the name before the open and on the descriptor after.
+- It opens with `O_NOCTTY`, and with `O_NONBLOCK` for everything that is not a FIFO the local shell
+  waits on (cleared again before reading).
+- The open and the read of the existing window run on a blocking thread (`spawn_blocking`), never on
+  a runtime worker: a FIFO the local shell tails waits for its writer there.
+- For a remote peer (ADR-1425's amendment) a FIFO is refused, and the window holds at most one
+  frame's payload (1 MiB) instead of 128 MiB.
+- A follow that reopens the name after a rotation adopts only a regular file, opened without
+  waiting; anything else that took the name is ignored and polling continues.
+
+**Consequences.** A local follow of a FIFO delivers what the writer wrote until it closed and then
+waits without reading further (the name is not a regular file to reopen); before, it blocked a
+worker on the reopen. `tail file --lines N` over a link shows the lines that fit in 1 MiB. Tests:
+`crates/ono-provider-linux/tests/file.rs` — `should_refuse_to_tail_a_device_or_a_socket`,
+`should_keep_the_runtime_running_while_a_local_tail_waits_for_a_fifo_writer`;
+`crates/ono-cli/tests/remote.rs` — `should_refuse_a_fifo_at_once_when_an_agent_reads_or_tails_it_for_a_peer`.

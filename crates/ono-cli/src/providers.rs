@@ -51,6 +51,7 @@ pub fn registry(environment: impl IntoIterator<Item = (String, String)>) -> Prov
 }
 
 /// What an agent serves in place of the value of a variable whose name says it holds a secret.
+#[cfg(feature = "remote")]
 const WITHHELD: &str = "<redacted>";
 
 /// The registry `ono --agent` serves: [`registry`]'s providers except the shell's own
@@ -68,6 +69,7 @@ const WITHHELD: &str = "<redacted>";
 /// variable stays listed, with its value replaced, because leaving it out would tell the caller it
 /// is unset. No grant unlocks the value: a credential in the agent's environment is the agent's,
 /// and v0.4.1 §5.1 lists it among the assets to protect.
+#[cfg(feature = "remote")]
 pub fn agent_registry(environment: impl IntoIterator<Item = (String, String)>) -> ProviderRegistry {
     let environment: Vec<(String, String)> = environment.into_iter().collect();
     let secrets = ono_history::Policy::default();
@@ -80,12 +82,17 @@ pub fn agent_registry(environment: impl IntoIterator<Item = (String, String)>) -
             }
         }),
     ));
-    machine_registry(environment, env, None)
+    // A peer's `read file` holds no more than one frame can carry, and neither it nor `tail file`
+    // waits on a FIFO (#322, #329, ADR-1425, ADR-1426).
+    let files = ono_provider_linux::FileProvider::new()
+        .for_remote_peers(u64::try_from(ono_protocol::MAX_FRAME_PAYLOAD).unwrap_or(u64::MAX));
+    machine_registry(environment, env, files, None)
 }
 
 /// The credential spellings in common use that history's assignment rule does not name, matched
 /// anywhere in a variable's name in any case. `_PWD` is a password (`MYSQL_PWD`); `PWD` and
 /// `OLDPWD`, the working directories, do not contain it.
+#[cfg(feature = "remote")]
 const PEER_WITHHELD_NAMES: &[&str] = &[
     "PASSWD",
     "PASSPHRASE",
@@ -102,6 +109,7 @@ const PEER_WITHHELD_NAMES: &[&str] = &[
 ///
 /// Only the agent applies it. History keeps its own list, because a broader rule there would
 /// rewrite what a person typed; an agent over-withholding costs a reader one value.
+#[cfg(feature = "remote")]
 fn withheld_from_peers(name: &str, value: &str) -> bool {
     if value.is_empty() {
         return false;
@@ -115,6 +123,7 @@ fn withheld_from_peers(name: &str, value: &str) -> bool {
 
 /// Whether some URL in `value` has userinfo: something before an `@` in the authority that
 /// follows `://`, up to the path, query, fragment or the end of the word.
+#[cfg(feature = "remote")]
 fn carries_url_credentials(value: &str) -> bool {
     value.match_indices("://").any(|(at, scheme)| {
         let authority = value[at + scheme.len()..]
@@ -142,7 +151,12 @@ pub fn registry_with_tables(
             .map(|(name, value)| (name.as_str(), value.as_str())),
     );
     let session = crate::session_provider::SessionProvider::new(tables, sources);
-    machine_registry(environment, env, Some(session))
+    machine_registry(
+        environment,
+        env,
+        ono_provider_linux::FileProvider::new(),
+        Some(session),
+    )
 }
 
 /// The providers that observe this machine, and `session` — the shell's own tables — when the
@@ -151,10 +165,11 @@ pub fn registry_with_tables(
 fn machine_registry(
     environment: Vec<(String, String)>,
     env: Arc<ono_provider_linux::EnvProvider>,
+    files: ono_provider_linux::FileProvider,
     session: Option<crate::session_provider::SessionProvider>,
 ) -> ProviderRegistry {
     let mut registry = ProviderRegistry::new();
-    ono_provider_linux::register_with_env(&mut registry, env);
+    ono_provider_linux::register_with_env_and_files(&mut registry, env, files);
     // The container runtime is found the way `docker` and `podman` find it: through
     // DOCKER_HOST / CONTAINER_HOST, or the well-known sockets (ADR-0112).
     #[cfg(feature = "container")]

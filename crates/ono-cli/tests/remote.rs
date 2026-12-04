@@ -330,3 +330,76 @@ fn should_withhold_common_credential_names_and_urls_with_credentials_when_an_age
         "the working directory is served, got {text:?}"
     );
 }
+
+/// Runs `read`, a pipeline that reads or tails a file, inside a link to a `local` agent, and
+/// returns what it printed: the error's code when it is refused.
+fn inside_a_link(read: &str) -> ono_testkit::Run {
+    ono_testkit::Shell::new()
+        .args([
+            "-c",
+            &format!(
+                "link host testbox --transport local; enter link testbox; \
+                 try {{ {read} }} catch e {{ $e | select code | to json }}; leave"
+            ),
+        ])
+        .run()
+}
+
+/// Issues #322, #329 (Phase B review, ADR-1425/1426 amendments): an agent holds no more of a file
+/// for a peer than one protocol frame can carry, and refuses a larger one as a byte limit rather
+/// than reading what it can never send.
+#[test]
+fn should_refuse_a_file_larger_than_one_frame_when_an_agent_reads_it_for_a_peer() {
+    let scratch = ono_testkit::scratch();
+    let large = scratch.path().join("large.bin");
+    std::fs::File::create(&large)
+        .and_then(|file| file.set_len(2 * 1024 * 1024))
+        .expect("a two-frame file");
+    let small = scratch.path().join("small.txt");
+    std::fs::write(&small, "within-one-frame\n").expect("a small file");
+
+    let run = inside_a_link(&format!(
+        "read file \"{}\" | count | to json",
+        large.display()
+    ));
+    run.assert_success();
+    assert!(
+        run.stdout().contains("Ono-Sendai-E1102"),
+        "a file larger than one frame is refused as `resource.byte_limit`, got {:?}",
+        run.output()
+    );
+
+    let run = inside_a_link(&format!(
+        "read file \"{}\" --encoding utf-8 | to json",
+        small.display()
+    ));
+    run.assert_success();
+    assert!(
+        run.stdout().contains("within-one-frame"),
+        "a file within one frame is read as it always was, got {:?}",
+        run.output()
+    );
+}
+
+/// Issues #322, #329 (Phase B review): an agent never waits on a FIFO for a peer. `read file`
+/// and `tail file` of one refuse it at once as `provider.unsupported`, where they used to wait for
+/// a writer that may never come, holding a thread of the agent while they did.
+#[test]
+fn should_refuse_a_fifo_at_once_when_an_agent_reads_or_tails_it_for_a_peer() {
+    let scratch = ono_testkit::scratch();
+    let fifo = scratch.path().join("gate");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).expect("a FIFO");
+
+    for read in [
+        format!("read file \"{}\" | to json", fifo.display()),
+        format!("tail file \"{}\" --lines 1 | to json", fifo.display()),
+    ] {
+        let run = inside_a_link(&read);
+        run.assert_success();
+        assert!(
+            run.stdout().contains("Ono-Sendai-E0402"),
+            "`{read}` over a link refuses the FIFO as `provider.unsupported`, got {:?}",
+            run.output()
+        );
+    }
+}

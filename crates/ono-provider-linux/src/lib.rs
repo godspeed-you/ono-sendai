@@ -133,8 +133,18 @@ pub fn register(
 /// The same providers, with an `env` provider the caller keeps a handle on — so the session can
 /// [`EnvProvider::publish`] its bindings as they change.
 pub fn register_with_env(registry: &mut ProviderRegistry, env: Arc<EnvProvider>) {
+    register_with_env_and_files(registry, env, FileProvider::new());
+}
+
+/// The same providers, with `files` answering `file` and `dir` — the agent's
+/// [`FileProvider::for_remote_peers`] rather than the shell's.
+pub fn register_with_env_and_files(
+    registry: &mut ProviderRegistry,
+    env: Arc<EnvProvider>,
+    files: FileProvider,
+) {
     registry.register(Arc::new(ProcessProvider::new()));
-    registry.register(Arc::new(FileProvider::new()));
+    registry.register(Arc::new(files));
     registry.register(Arc::new(IdentityProvider::new()));
     registry.register(env);
     registry.register(Arc::new(StorageProvider::new()));
