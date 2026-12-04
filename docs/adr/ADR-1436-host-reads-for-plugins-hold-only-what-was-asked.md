@@ -34,3 +34,14 @@ writer. `process.exec` (`crates/ono-cli/src/kuang_services.rs`) read the program
 - A directory read is now `provider.unsupported` rather than the I/O error it used to surface as.
 - Tests: `crates/ono-cli/tests/plugin_commands.rs::should_refuse_a_brokered_read_of_a_device_or_a_fifo_and_read_only_the_bytes_asked_for`,
   `crates/ono-cli/tests/host_domains.rs::should_deliver_a_programs_endless_line_in_bounded_pieces`.
+
+## Amendment (2026-12-04, Phase B): a `streams.next` answer is bounded in bytes too
+
+The first run of `should_deliver_a_programs_endless_line_in_bounded_pieces` hung: the program's
+output was NUL bytes, which JSON writes as `\u0000`, six bytes each, so each 64 KiB piece became
+about 393 KB, and `streams.next` packed up to `max` of them into one answer — more than the 1 MiB
+frame, which the plugin then never received. The old code hung on the same output with one
+unbounded line. The answer is now bounded as well: values are taken while their encoding stays
+within half the negotiated frame (room for the envelope), always at least one, and the rest wait
+for the next call. A single value larger than a frame — impossible for `process.exec` output after
+this ADR — is still a pre-existing defect of every inbound stream, recorded in `docs/STATE.md`.

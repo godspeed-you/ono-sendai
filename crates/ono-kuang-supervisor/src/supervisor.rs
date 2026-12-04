@@ -4081,12 +4081,25 @@ impl Actor {
         let Some(stream) = self.inbound.get_mut(&next.handle) else {
             return Ok(());
         };
+        // One answer is one frame, so the batch is bounded in bytes as well as in count: values
+        // are taken while their encoding stays within half the negotiated frame, leaving room for
+        // the envelope, and always at least one; the rest wait for the next call (#328,
+        // ADR-1436). A line of output escaped into JSON can be six times its bytes.
+        let budget = usize::try_from(self.frame_limits.max_frame / 2).unwrap_or(usize::MAX);
         let mut values = Vec::with_capacity(max.min(stream.values.len()));
+        let mut bytes = 0usize;
         while values.len() < max {
-            let Some(value) = stream.values.pop_front() else {
+            let Some(front) = stream.values.front() else {
                 break;
             };
-            values.push(value);
+            let size = serde_json::to_vec(front).map_or(usize::MAX, |encoded| encoded.len());
+            if !values.is_empty() && bytes.saturating_add(size) > budget {
+                break;
+            }
+            bytes = bytes.saturating_add(size);
+            if let Some(value) = stream.values.pop_front() {
+                values.push(value);
+            }
         }
         let complete = stream.complete && stream.values.is_empty();
         let error = if complete { stream.error.take() } else { None };
