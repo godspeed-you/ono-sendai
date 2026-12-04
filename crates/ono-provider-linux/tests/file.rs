@@ -507,3 +507,79 @@ async fn should_walk_the_whole_tree_when_the_query_names_a_search_root() {
         "the walk reports every level, got {names:?}"
     );
 }
+
+fn read_query(path: &Path) -> Query {
+    Query::target("file")
+        .with(path_selector(path))
+        .for_verb("read")
+}
+
+#[tokio::test]
+async fn should_refuse_to_read_a_device_or_a_file_larger_than_one_value_may_hold() {
+    // #322: `read file` turns a whole file into one value, so it reads at most the byte budget one
+    // global operation may hold (v0.4.1 §22.2), and refuses a device, whose content has no end.
+    // `/dev/null` first: without the bound the old read of it succeeds and the test stops there,
+    // before it reaches `/dev/zero`, which an unbounded read would fill memory from.
+    for device in ["/dev/null", "/dev/zero"] {
+        let collected = drain(
+            provider()
+                .snapshot(&read_query(Path::new(device)))
+                .expect("a read stream"),
+        )
+        .await;
+        assert!(
+            collected.values().is_empty(),
+            "{device}: nothing is read from a device"
+        );
+        assert_eq!(
+            collected
+                .errors()
+                .iter()
+                .map(|error| error.code())
+                .collect::<Vec<_>>(),
+            [ono_core::ErrorCode::ProviderUnsupported],
+            "{device}: refused with a structured error"
+        );
+    }
+
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    // Sparse: past the bound without writing a byte of it.
+    let large = scratch.path().join("large.bin");
+    fs::File::create(&large)
+        .and_then(|file| file.set_len(ono_value::MATERIALIZE_MAX_BYTES + 1))
+        .expect("a sparse file one byte past the bound");
+    let collected = drain(provider().snapshot(&read_query(&large)).expect("a stream")).await;
+    assert!(
+        collected.values().is_empty(),
+        "nothing of a file past the bound is held"
+    );
+    assert_eq!(
+        collected
+            .errors()
+            .iter()
+            .map(|error| error.code())
+            .collect::<Vec<_>>(),
+        [ono_core::ErrorCode::ResourceByteLimit],
+        "a file past the bound is refused as a byte limit"
+    );
+
+    // A file within the bound reads as it always did, and so does a FIFO a writer fills: a
+    // script that waits on one is reading a file, not a device.
+    let small = scratch.path().join("small.txt");
+    fs::write(&small, b"hello\n").expect("a small file");
+    let collected = drain(provider().snapshot(&read_query(&small)).expect("a stream")).await;
+    assert_eq!(
+        collected.values(),
+        [Value::Bytes(b"hello\n".to_vec().into())]
+    );
+
+    let fifo = scratch.path().join("gate");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).expect("a FIFO");
+    let writer = {
+        let fifo = fifo.clone();
+        std::thread::spawn(move || fs::write(fifo, b"go\n").expect("the writer fills the FIFO"))
+    };
+    let collected = drain(provider().snapshot(&read_query(&fifo)).expect("a stream")).await;
+    writer.join().expect("the writer finished");
+    assert_eq!(collected.values(), [Value::Bytes(b"go\n".to_vec().into())]);
+}

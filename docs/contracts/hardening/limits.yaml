@@ -359,6 +359,25 @@ fixed_bounds:
       Hosts a process keeps learned only because a far agent reported them — at least what one
       `map links --depth 2` can report (32 peers × 64 links). The oldest is forgotten first; a
       host this session links to, stands on or holds a pin under is never forgotten.
+  - key: file.read_max_bytes
+    value: 134217728
+    unit: bytes
+    field: READ_MAX_BYTES
+    enforced_by: ono-provider-linux
+    spec: "v0.4.1 §22.2, Appendix A; ADR-1425"
+    doc: >-
+      The most bytes `read file` takes into the one value a file's content becomes — the default
+      byte budget of one global operation, `limits.materialize_bytes`. A larger file is refused
+      with `resource.byte_limit`, and a device or a socket is refused before it is opened.
+  - key: remote.max_interned_targets
+    value: 1024
+    unit: names
+    field: MAX_INTERNED_TARGETS
+    enforced_by: ono-remote
+    spec: "spec §21.2; ADR-1442"
+    doc: >-
+      Distinct target names one process keeps from what linked agents advertised, each a target
+      word of at most 64 bytes. A new name past it mounts no provider.
 
 # --- build budgets, issue #125 ------------------------------------------------------------------
 #

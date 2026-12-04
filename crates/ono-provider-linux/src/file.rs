@@ -604,10 +604,18 @@ async fn walk_root(
 /// rather than approximated.
 async fn read_content(roots: Vec<PathBuf>, encoding: Option<String>, sink: StreamSink) {
     for path in roots {
-        let outcome = match tokio::fs::read(&path).await {
-            Ok(data) => decode(data, encoding.as_deref(), &path),
-            Err(error) => Err(crate::common::io_error(&error, &path)),
-        };
+        let reading = path.clone();
+        let outcome =
+            match tokio::task::spawn_blocking(move || read_bounded(&reading, READ_MAX_BYTES)).await
+            {
+                Ok(Ok(data)) => decode(data, encoding.as_deref(), &path),
+                Ok(Err(error)) => Err(error),
+                Err(_) => Err(ErrorValue::new(
+                    ErrorCode::ProviderUnavailable,
+                    format!("{}: the read ended before it finished", path.display()),
+                )
+                .with_target(ono_value::ValueRef::path(&path))),
+            };
         let delivered = match outcome {
             Ok(value) => sink.send(value).await.is_ok(),
             Err(error) => sink.fail(error).await.is_ok(),
@@ -616,6 +624,91 @@ async fn read_content(roots: Vec<PathBuf>, encoding: Option<String>, sink: Strea
             return;
         }
     }
+}
+
+/// The most bytes `read file` holds for one file: the default byte budget one global operation
+/// may hold (v0.4.1 §22.2, Appendix A), because the whole content becomes one value (#322,
+/// ADR-1425).
+pub(crate) const READ_MAX_BYTES: u64 = ono_value::MATERIALIZE_MAX_BYTES;
+
+/// Reads at most `limit` bytes of the file at `path`, refusing what cannot be read as a file.
+///
+/// A character or block device and a socket are refused before they are opened: their content
+/// has no end a size can promise, and opening some of them acts (a tape rewinds, a terminal is
+/// claimed). A FIFO is read, because a script waits on one deliberately, and its bytes are
+/// bounded like a file's. A regular file whose size is already past the bound is refused without
+/// reading it, and every read stops one byte past the bound, so a file that grows, or one whose
+/// size is not reported (`/proc`), is refused rather than held whole (#322, ADR-1425).
+fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, ErrorValue> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let stated = std::fs::metadata(path).map_err(|error| crate::common::io_error(&error, path))?;
+    refuse_unbounded_kind(path, &stated)?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlag::O_NOCTTY.bits())
+        .open(path)
+        .map_err(|error| crate::common::io_error(&error, path))?;
+    // What opened is what is read: a name swapped for a device after the check above is refused
+    // here, before a byte of it is.
+    let opened = file
+        .metadata()
+        .map_err(|error| crate::common::io_error(&error, path))?;
+    refuse_unbounded_kind(path, &opened)?;
+    if opened.is_file() && opened.len() > limit {
+        return Err(read_too_large(path, limit));
+    }
+    let mut data = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut data)
+        .map_err(|error| crate::common::io_error(&error, path))?;
+    if data.len() as u64 > limit {
+        return Err(read_too_large(path, limit));
+    }
+    Ok(data)
+}
+
+/// Refuses a device or a socket, whose content `read file` cannot bound.
+fn refuse_unbounded_kind(path: &Path, metadata: &std::fs::Metadata) -> Result<(), ErrorValue> {
+    use std::os::unix::fs::FileTypeExt as _;
+    let kind = metadata.file_type();
+    let what = if kind.is_char_device() {
+        "a character device"
+    } else if kind.is_block_device() {
+        "a block device"
+    } else if kind.is_socket() {
+        "a socket"
+    } else {
+        return Ok(());
+    };
+    Err(ErrorValue::new(
+        ErrorCode::ProviderUnsupported,
+        format!(
+            "{} is {what}, and `read file` reads files: a device or a socket has no end its \
+             content can be bounded by",
+            path.display()
+        ),
+    )
+    .with_target(ono_value::ValueRef::path(path))
+    .with_help("read a device with a program made for it, and bound what it produces downstream"))
+}
+
+/// Refuses a file whose content is larger than one value may be.
+fn read_too_large(path: &Path, limit: u64) -> ErrorValue {
+    ErrorValue::new(
+        ErrorCode::ResourceByteLimit,
+        format!(
+            "{} holds more than {limit} bytes, the most `read file` takes into one value",
+            path.display()
+        ),
+    )
+    .with_target(ono_value::ValueRef::path(path))
+    .with_metadata("limit_bytes", Value::Int(i128::from(limit)))
+    .with_help(
+        "`tail file` reads the end of a large file line by line, and `get file` describes it \
+         without reading it",
+    )
 }
 
 fn decode(data: Vec<u8>, encoding: Option<&str>, path: &Path) -> Result<Value, ErrorValue> {
