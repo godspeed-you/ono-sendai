@@ -3887,17 +3887,14 @@ impl Actor {
             );
         let label = self.invocation_label();
         let at = self.now();
-        self.audit.record(
+        self.audit.record_package_event(
             &self.package_id,
             &label,
             method::AUDIT_EVENT,
-            None,
             Enforcement::Advisory,
             &action,
-            Some(event),
+            event,
             at,
-            AuditResult::Success,
-            None,
         );
         self.reply_ok(seq, Json::Null).await;
         Ok(())

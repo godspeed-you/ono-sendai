@@ -1672,3 +1672,37 @@ fn should_refuse_a_packages_audit_records_past_the_instances_bound_and_keep_the_
         "the earlier trail is kept as the one previous generation"
     );
 }
+
+#[test]
+fn should_keep_earlier_generations_of_the_trail_when_the_current_one_is_moved_aside() {
+    // #325, ADR-1437: moving the trail aside replaced the one previous generation, so whatever
+    // pushed the current file past its bound also pushed the earlier trail out. Three earlier
+    // generations are kept, each moved one step older.
+    let home = plugin_home();
+    let state = home.path().join("state/ono/kuang");
+    std::fs::create_dir_all(&state).expect("the state directory");
+    let line = format!("{{\"padding\":\"{}\"}}\n", "x".repeat(1000));
+    std::fs::write(state.join("audit.jsonl"), line.repeat(17 * 1024))
+        .expect("an audit file past the bound");
+    std::fs::write(state.join("audit.jsonl.1"), "{\"generation\":1}\n").expect("generation 1");
+    std::fs::write(state.join("audit.jsonl.2"), "{\"generation\":2}\n").expect("generation 2");
+
+    let run = ono_with_plugins(&home, &format!("load plugin {ECHO}; echo:audit | count"));
+    run.assert_success();
+
+    let read = |name: &str| std::fs::read_to_string(state.join(name)).unwrap_or_default();
+    assert!(
+        read("audit.jsonl.1").starts_with("{\"padding\""),
+        "the trail that was moved aside is the newest earlier generation"
+    );
+    assert_eq!(
+        read("audit.jsonl.2"),
+        "{\"generation\":1}\n",
+        "the generation before it moved one step older, not out"
+    );
+    assert_eq!(
+        read("audit.jsonl.3"),
+        "{\"generation\":2}\n",
+        "and so did the one before that"
+    );
+}

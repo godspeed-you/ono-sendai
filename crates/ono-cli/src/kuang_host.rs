@@ -546,45 +546,42 @@ impl Host {
         let Some(path) = self.audit_path() else {
             return;
         };
-        let fresh: Vec<AuditEvent> = self
-            .live_audit()
+        let live = self.live_audit();
+        // An id is remembered as written only while its event is still live: one the bounded
+        // trails let go cannot come back, so the set stays as bounded as they are (#325).
+        let live_ids: std::collections::HashSet<&str> =
+            live.iter().map(|event| event.id.as_str()).collect();
+        self.written_audit
+            .retain(|id| live_ids.contains(id.as_str()));
+        let (fresh, lines): (Vec<AuditEvent>, Vec<String>) = live
             .into_iter()
             .filter(|event| !self.written_audit.contains(&event.id))
-            .collect();
+            .filter_map(|event| serde_json::to_string(&event).ok().map(|line| (event, line)))
+            .unzip();
         if fresh.is_empty() {
             return;
-        }
-        let mut text = String::new();
-        for event in &fresh {
-            let Ok(line) = serde_json::to_string(event) else {
-                continue;
-            };
-            text.push_str(&line);
-            text.push('\n');
         }
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        // The trail on disk is bounded: once appending would take the file past its bound, it is
-        // moved aside as the one previous generation, replacing the one before (#325, ADR-1437).
-        let current = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
-        if current > 0 && current.saturating_add(text.len() as u64) > AUDIT_FILE_MAX_BYTES {
-            let _ = std::fs::rename(&path, path.with_extension("jsonl.1"));
+        let appended = append_audit_lines(&path, &lines, AUDIT_FILE_MAX_BYTES);
+        if appended.rotated {
             // What `get audit` shows is what the current file holds.
             self.persisted_audit.clear();
         }
-        let appended = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
-        if appended.is_ok() {
-            self.written_audit
-                .extend(fresh.iter().map(|event| event.id.clone()));
-            // What is on disk is what `get audit` reads, so an event moves from the live list to
-            // the persisted one in the same step — never into neither.
-            self.persisted_audit.extend(fresh);
-        }
+        let current = fresh
+            .get(appended.current_from..appended.written)
+            .unwrap_or_default()
+            .to_vec();
+        self.written_audit.extend(
+            fresh
+                .iter()
+                .take(appended.written)
+                .map(|event| event.id.clone()),
+        );
+        // What is on disk is what `get audit` reads, so an event moves from the live list to the
+        // persisted one in the same step — never into neither.
+        self.persisted_audit.extend(current);
     }
 
     /// The directories packages are installed under, in search order.
@@ -2952,6 +2949,85 @@ fn audit_record(schema: &Arc<Schema>, event: &AuditEvent) -> Result<RecordValue,
 /// it a session reads at start (#325, ADR-1437).
 const AUDIT_FILE_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
+/// How many earlier generations of `audit.jsonl` are kept beside it, as `audit.jsonl.1` (the
+/// newest) to `audit.jsonl.3` (#325, ADR-1437).
+const AUDIT_GENERATIONS: usize = 3;
+
+/// What one append to the trail on disk did.
+#[derive(Debug, PartialEq, Eq)]
+struct AuditAppend {
+    /// How many of the lines were written, from the first.
+    written: usize,
+    /// The first of them that is in the current file.
+    current_from: usize,
+    /// Whether the current file was moved aside on the way.
+    rotated: bool,
+}
+
+/// Appends `lines` to the trail at `path`, one generation at a time (#325, ADR-1437).
+///
+/// Before a line that would take the current file past `bound`, the file is moved aside as
+/// `audit.jsonl.1`, each earlier generation one step older and the oldest of
+/// [`AUDIT_GENERATIONS`] out. One append can carry more than `bound` — every instance's trail at
+/// once — and is spread over generations rather than written into one file past it. Writing stops
+/// at the first line the file refuses.
+fn append_audit_lines(path: &std::path::Path, lines: &[String], bound: u64) -> AuditAppend {
+    let mut size = std::fs::metadata(path).map_or(0, |metadata| metadata.len());
+    let mut outcome = AuditAppend {
+        written: 0,
+        current_from: 0,
+        rotated: false,
+    };
+    let mut chunk = String::new();
+    let mut chunk_start = 0;
+    for (index, line) in lines.iter().enumerate() {
+        let length = line.len() as u64 + 1;
+        if size > 0 && size.saturating_add(length) > bound {
+            if !append_chunk(path, &chunk) {
+                return outcome;
+            }
+            outcome.written = index;
+            rotate_audit(path);
+            outcome.rotated = true;
+            outcome.current_from = index;
+            chunk.clear();
+            chunk_start = index;
+            size = 0;
+        }
+        chunk.push_str(line);
+        chunk.push('\n');
+        size = size.saturating_add(length);
+    }
+    if append_chunk(path, &chunk) {
+        outcome.written = lines.len();
+    } else {
+        outcome.written = chunk_start;
+    }
+    outcome
+}
+
+/// Appends `text` to the file at `path`, creating it; an empty `text` writes nothing.
+fn append_chunk(path: &std::path::Path, text: &str) -> bool {
+    if text.is_empty() {
+        return true;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()))
+        .is_ok()
+}
+
+/// Moves the trail at `path` aside as `audit.jsonl.1`, every earlier generation one step older.
+fn rotate_audit(path: &std::path::Path) {
+    let generation = |n: usize| path.with_extension(format!("jsonl.{n}"));
+    for n in (1..AUDIT_GENERATIONS).rev() {
+        let _ = std::fs::rename(generation(n), generation(n + 1));
+    }
+    let _ = std::fs::rename(path, generation(1));
+}
+
 /// The last `bound` bytes of the file at `path` as text, from the first whole line in them.
 fn read_tail(path: &std::path::Path, bound: u64) -> Option<String> {
     use std::io::{Read as _, Seek as _, SeekFrom};
@@ -2970,4 +3046,50 @@ fn read_tail(path: &std::path::Path, bound: u64) -> Option<String> {
         bytes.drain(..first);
     }
     Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::expect_used,
+        reason = "AGENTS.md §16: a test states its preconditions directly"
+    )]
+
+    use super::append_audit_lines;
+
+    #[test]
+    fn should_never_write_more_than_the_bound_into_one_generation_of_the_trail() {
+        // #325, ADR-1437: one append can carry more than a file's bound — every instance's trail
+        // at once. It is spread over generations, each within the bound, rather than written
+        // into one file past it; the oldest generations beyond the kept ones go.
+        let home = ono_testkit::scratch();
+        let path = home.path().join("audit.jsonl");
+        std::fs::write(&path, "{\"seq\":0}\n").expect("an earlier trail");
+        let lines: Vec<String> = (1..=12)
+            .map(|seq| format!("{{\"seq\":{seq:02}}}"))
+            .collect();
+
+        let appended = append_audit_lines(&path, &lines, 40);
+
+        assert_eq!(appended.written, 12, "every line was written");
+        let mut generations = vec![path.clone()];
+        generations.extend((1..=3).map(|n| path.with_extension(format!("jsonl.{n}"))));
+        for generation in &generations {
+            let size = std::fs::metadata(generation).map_or(0, |metadata| metadata.len());
+            assert!(
+                size <= 40,
+                "{} holds {size} bytes, past the bound",
+                generation.display()
+            );
+        }
+        let current = std::fs::read_to_string(&path).expect("the current trail");
+        assert!(
+            current.ends_with("{\"seq\":12}\n"),
+            "the newest record is in the current file: {current:?}"
+        );
+        assert!(
+            !path.with_extension("jsonl.4").exists(),
+            "three earlier generations are kept, no more"
+        );
+    }
 }

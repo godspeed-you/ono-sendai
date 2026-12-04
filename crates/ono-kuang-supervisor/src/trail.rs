@@ -4,6 +4,7 @@
 //! Under the test host the clock is fixed, which is what makes plugin tests deterministic
 //! (spec §31.73's virtual time).
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use ono_kuang_protocol::{AuditEvent, AuditResult, Enforcement, WireError};
@@ -29,13 +30,31 @@ impl HostClock {
     }
 }
 
+/// The most records one instance's trail holds (#325, ADR-1437). Older ones make room for newer
+/// ones, and the trail says how many it let go.
+pub const MAX_TRAIL_EVENTS: usize = 10_000;
+
+/// The most bytes one part of a record a package chose — a scope, a target, an error's message or
+/// one of its details — keeps as JSON (#325, ADR-1437). A larger part is replaced by a marker that
+/// says how large it was and keeps its head.
+pub const MAX_RECORD_PART_BYTES: usize = 1024;
+
+/// How much of an oversized part its marker keeps.
+const KEPT_HEAD_BYTES: usize = 256;
+
+/// The `action` of the record the host writes when the trail let records go.
+pub const DROPPED_ACTION: &str = "audit.dropped";
+
 /// The append-only audit trail one plugin instance accumulates.
 ///
 /// Denials are recorded as loudly as successes: a package probing for capabilities it does not
-/// hold is exactly what the trail is for (spec §31.37).
+/// hold is exactly what the trail is for (spec §31.37). It is bounded all the same — a package
+/// can make as many refused calls as it likes — so it keeps the newest `MAX_TRAIL_EVENTS`
+/// (10,000) and a host-written record of how many it let go, never dropping one silently
+/// (ADR-1437).
 #[derive(Debug, Clone, Default)]
 pub struct AuditTrail {
-    events: Arc<Mutex<Vec<AuditEvent>>>,
+    events: Arc<Mutex<Ring>>,
     counter: Arc<Mutex<u64>>,
     /// Which trail this is, mixed into every identity it mints.
     ///
@@ -51,6 +70,16 @@ pub struct AuditTrail {
     /// would drop the second session's events on the floor. The nonce is minted when the trail
     /// is, from the process and the clock, so two runs of one package never share an id.
     session: u32,
+}
+
+/// The records one trail holds, and what it let go to stay within its bound.
+#[derive(Debug, Default)]
+struct Ring {
+    events: VecDeque<AuditEvent>,
+    dropped: u64,
+    /// The package whose records were let go, and when the last one was.
+    dropped_plugin: String,
+    dropped_at: String,
 }
 
 impl AuditTrail {
@@ -127,55 +156,186 @@ impl AuditTrail {
         error: Option<WireError>,
         correlation: Option<String>,
     ) {
-        let id = {
-            let mut counter = match self.counter.lock() {
-                Ok(counter) => counter,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            *counter += 1;
-            // A v4-shaped identity derived from the source, the run and the sequence: unique
-            // across sources, across the sessions one persisted trail gathers, and in order
-            // within one run.
-            format!(
-                "{:08x}-{:04x}-4{:03x}-8{:03x}-{:012x}",
-                self.source,
-                (self.session >> 16) & 0xffff,
-                (self.session >> 4) & 0xfff,
-                self.session & 0xfff,
-                *counter
-            )
-        };
+        // What the package chose is bounded here, for every record the broker writes (#325).
         let event = AuditEvent {
-            id,
+            id: self.mint(),
             plugin: plugin.to_owned(),
             invocation: invocation.to_owned(),
             capability: capability.to_owned(),
-            scope,
+            scope: scope.map(bounded),
             enforcement,
-            action: action.to_owned(),
-            target,
+            action: bounded_text(action),
+            target: target.map(bounded),
             at,
             result,
             user_confirmation: None,
             lease: None,
             link: None,
-            error,
+            error: error.map(bounded_error),
             correlation,
         };
-        match self.events.lock() {
-            Ok(mut events) => events.push(event),
-            Err(poisoned) => poisoned.into_inner().push(event),
-        }
+        self.push(event);
     }
 
-    /// A snapshot of every record so far, in order.
+    /// Appends a record a package wrote with `audit.event` (ADR-0589). Its event travels whole as
+    /// the record's `target`: the supervisor refuses one larger than its own bound before it gets
+    /// here (ADR-1437), so the trail neither truncates nor second-guesses what the package said.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the audit record simply has this many parts"
+    )]
+    pub fn record_package_event(
+        &self,
+        plugin: &str,
+        invocation: &str,
+        capability: &str,
+        enforcement: Enforcement,
+        action: &str,
+        event: Json,
+        at: String,
+    ) {
+        let event = AuditEvent {
+            id: self.mint(),
+            plugin: plugin.to_owned(),
+            invocation: invocation.to_owned(),
+            capability: capability.to_owned(),
+            scope: None,
+            enforcement,
+            action: bounded_text(action),
+            target: Some(event),
+            at,
+            result: AuditResult::Success,
+            user_confirmation: None,
+            lease: None,
+            link: None,
+            error: None,
+            correlation: None,
+        };
+        self.push(event);
+    }
+
+    /// The next identity this trail mints.
+    fn mint(&self) -> String {
+        let mut counter = match self.counter.lock() {
+            Ok(counter) => counter,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *counter += 1;
+        self.identity(*counter)
+    }
+
+    /// A v4-shaped identity derived from the source, the run and `sequence`: unique across
+    /// sources, across the sessions one persisted trail gathers, and in order within one run.
+    fn identity(&self, sequence: u64) -> String {
+        format!(
+            "{:08x}-{:04x}-4{:03x}-8{:03x}-{:012x}",
+            self.source,
+            (self.session >> 16) & 0xffff,
+            (self.session >> 4) & 0xfff,
+            self.session & 0xfff,
+            sequence & 0xffff_ffff_ffff
+        )
+    }
+
+    /// Keeps `event`, letting the oldest record go when the trail is full.
+    fn push(&self, event: AuditEvent) {
+        let mut ring = match self.events.lock() {
+            Ok(ring) => ring,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if ring.events.len() >= MAX_TRAIL_EVENTS
+            && let Some(oldest) = ring.events.pop_front()
+        {
+            ring.dropped += 1;
+            ring.dropped_plugin = oldest.plugin;
+            ring.dropped_at.clone_from(&event.at);
+        }
+        ring.events.push_back(event);
+    }
+
+    /// A snapshot of every record kept, in order, after the host's record of how many were let
+    /// go when any were.
+    ///
+    /// That record's identity carries the count, so a trail persisted at every pipeline (spec
+    /// §31.33) writes one more line each time the count grows rather than keeping the first.
     #[must_use]
     pub fn snapshot(&self) -> Vec<AuditEvent> {
-        match self.events.lock() {
-            Ok(events) => events.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
+        let ring = match self.events.lock() {
+            Ok(ring) => ring,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let mut events = Vec::with_capacity(ring.events.len() + 1);
+        if ring.dropped > 0 {
+            events.push(AuditEvent {
+                // The sequence space above every counter a run reaches: a count, not an order.
+                id: self.identity((1 << 47) | ring.dropped),
+                plugin: ring.dropped_plugin.clone(),
+                invocation: "host".to_owned(),
+                capability: "audit".to_owned(),
+                scope: None,
+                enforcement: Enforcement::Broker,
+                action: DROPPED_ACTION.to_owned(),
+                target: Some(serde_json::json!({
+                    "dropped": ring.dropped,
+                    "kept": MAX_TRAIL_EVENTS,
+                })),
+                at: ring.dropped_at.clone(),
+                result: AuditResult::Success,
+                user_confirmation: None,
+                lease: None,
+                link: None,
+                error: None,
+                correlation: None,
+            });
         }
+        events.extend(ring.events.iter().cloned());
+        events
     }
+}
+
+/// `value`, or a marker in its place when its JSON is larger than [`MAX_RECORD_PART_BYTES`]: how
+/// large it was, and its head.
+fn bounded(value: Json) -> Json {
+    let text = serde_json::to_string(&value).unwrap_or_default();
+    if text.len() <= MAX_RECORD_PART_BYTES {
+        return value;
+    }
+    serde_json::json!({
+        "truncated": true,
+        "bytes": text.len(),
+        "head": head_of(&text, KEPT_HEAD_BYTES),
+    })
+}
+
+/// `text`, or its head and its length when it is longer than [`MAX_RECORD_PART_BYTES`].
+fn bounded_text(text: &str) -> String {
+    if text.len() <= MAX_RECORD_PART_BYTES {
+        return text.to_owned();
+    }
+    format!(
+        "{}… ({} bytes)",
+        head_of(text, MAX_RECORD_PART_BYTES - 32),
+        text.len()
+    )
+}
+
+/// An error with its message, its help and each detail bounded. Code and name are the host's.
+fn bounded_error(mut error: WireError) -> WireError {
+    error.message = bounded_text(&error.message);
+    error.help = error.help.as_deref().map(bounded_text);
+    for value in error.metadata.values_mut() {
+        *value = bounded(std::mem::take(value));
+    }
+    error
+}
+
+/// The longest prefix of `text` of at most `bytes` bytes that ends on a character boundary.
+fn head_of(text: &str, bytes: usize) -> &str {
+    let mut end = bytes.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// A small stable hash of a trail's source name, for the identity namespace above.
@@ -238,5 +398,107 @@ mod tests {
             "the source is still the first group: {a}"
         );
         assert_eq!(a.len(), 36, "and the identity stays v4-shaped: {a}");
+    }
+
+    fn denied_check(trail: &AuditTrail, scope: Json, target: Option<Json>, error: WireError) {
+        trail.record(
+            "dev.example.echo",
+            "inv-1",
+            "filesystem.read",
+            Some(scope),
+            Enforcement::Broker,
+            "capabilities.check",
+            target,
+            "2026-12-04T00:00:00Z".to_owned(),
+            AuditResult::Denied,
+            Some(error),
+        );
+    }
+
+    fn wire_error(message: &str, attempted: &str) -> WireError {
+        let mut metadata = serde_json::Map::new();
+        metadata.insert("attempted".to_owned(), Json::String(attempted.to_owned()));
+        WireError {
+            code: "Ono-Sendai-K11302".to_owned(),
+            name: "capability.scope_violation".to_owned(),
+            message: message.to_owned(),
+            help: None,
+            metadata: Box::new(metadata),
+        }
+    }
+
+    #[test]
+    fn should_keep_no_record_larger_than_its_bound_whatever_the_package_sent() {
+        // #325: a broker record carries what the package asked about — a check's whole scope, a
+        // refused read's path. The package chooses its size, up to a frame; the record does not.
+        let trail = AuditTrail::for_source("dev.example.echo");
+        let huge = "x".repeat(256 * 1024);
+        denied_check(
+            &trail,
+            serde_json::json!({ "paths": [huge.clone()] }),
+            Some(Json::String(huge.clone())),
+            wire_error(&format!("`{huge}` is outside the granted scope"), &huge),
+        );
+        let events = trail.snapshot();
+        assert_eq!(events.len(), 1, "the record is kept, not dropped");
+        let size = serde_json::to_vec(&events[0]).map_or(usize::MAX, |bytes| bytes.len());
+        assert!(
+            size <= 8 * 1024,
+            "a record holds at most a bounded head of what the package sent, got {size} bytes"
+        );
+        let scope = events[0]
+            .scope
+            .as_ref()
+            .expect("the scope is marked, not removed");
+        assert_eq!(
+            scope.get("bytes").and_then(Json::as_u64),
+            serde_json::to_vec(&serde_json::json!({ "paths": [huge] }))
+                .ok()
+                .map(|bytes| bytes.len() as u64),
+            "the marker says how large the scope was: {scope}"
+        );
+    }
+
+    #[test]
+    fn should_bound_an_instances_trail_and_record_how_many_records_it_dropped() {
+        // #325: a package may make as many refused calls as it likes, and each is a record. The
+        // trail of one instance keeps the newest ten thousand, and says how many it let go.
+        let trail = AuditTrail::for_source("dev.example.echo");
+        for _ in 0..10_050 {
+            denied_check(
+                &trail,
+                serde_json::json!({ "paths": ["/etc/shadow"] }),
+                None,
+                wire_error("denied", "/etc/shadow"),
+            );
+        }
+        let events = trail.snapshot();
+        assert!(
+            events.len() <= 10_001,
+            "ten thousand records and one saying what was dropped, got {}",
+            events.len()
+        );
+        let dropped = events
+            .iter()
+            .find(|event| event.action == "audit.dropped")
+            .expect("the drop is a record in the trail, never silent");
+        assert_eq!(dropped.invocation, "host", "the host wrote it");
+        assert_eq!(
+            dropped
+                .target
+                .as_ref()
+                .and_then(|target| target.get("dropped"))
+                .and_then(Json::as_u64),
+            Some(50),
+            "it counts the records that were let go"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.action != "audit.dropped")
+                .count(),
+            10_000,
+            "the newest records are the ones kept"
+        );
     }
 }

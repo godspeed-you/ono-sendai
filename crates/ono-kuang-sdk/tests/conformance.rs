@@ -4825,3 +4825,99 @@ async fn should_deny_a_destructive_host_call_the_invoking_command_did_not_declar
         .shutdown(ono_kuang_protocol::ShutdownReason::Unload)
         .await;
 }
+
+/// The size of one audit record as JSON.
+fn record_size(event: &ono_kuang_protocol::AuditEvent) -> usize {
+    serde_json::to_vec(event).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+#[tokio::test]
+async fn should_keep_the_trail_and_its_records_bounded_when_a_package_floods_it_with_refused_checks()
+ {
+    // #325, ADR-1437: every refused scoped check is a record carrying the scope the package
+    // asked about. The package chooses how many and how large; the trail keeps the newest ten
+    // thousand records of an instance, each bounded, and says how many it let go.
+    let plugin = TestHost::new(PLUGIN, &manifest())
+        .load()
+        .await
+        .expect("loads");
+    let scope = json!({ "paths": ["x".repeat(8 * 1024)] });
+    let invocation = plugin
+        .invoke(
+            "dev.example.echo.command.check",
+            args(&[
+                ("capability", json!("filesystem.read")),
+                ("scope", scope),
+                ("count", json!(10_050)),
+            ]),
+        )
+        .await
+        .expect("starts");
+    let (events, result) = invocation.collect().await;
+    assert_eq!(result.status, InvokeStatus::Completed);
+    assert_eq!(
+        values_of(&events),
+        vec![Value::String("filesystem.read:denied".into())]
+    );
+
+    let audit = plugin.audit();
+    assert!(
+        audit.len() <= 10_001,
+        "an instance's trail holds at most ten thousand records and the one that says what was \
+         dropped, got {}",
+        audit.len()
+    );
+    let largest = audit.iter().map(record_size).max().unwrap_or_default();
+    assert!(
+        largest <= 8 * 1024,
+        "no record keeps more than a bounded head of what the package sent, largest {largest}"
+    );
+    let dropped = audit
+        .iter()
+        .find(|event| event.action == "audit.dropped")
+        .and_then(|event| event.target.as_ref())
+        .and_then(|target| target.get("dropped"))
+        .and_then(Json::as_u64)
+        .expect("dropping records is itself a record in the trail");
+    assert!(
+        dropped >= 50,
+        "at least the fifty refused checks past ten thousand were let go, and counted: {dropped}"
+    );
+}
+
+#[tokio::test]
+async fn should_keep_a_refused_reads_record_bounded_however_long_the_path_it_asked_for() {
+    // #325: a refused `filesystem.read` names what was asked for — in its target, its message and
+    // its metadata. The record keeps a bounded head of each.
+    let allowed = tempfile::tempdir().expect("tempdir");
+    let mut scope = JsonMap::new();
+    scope.insert(
+        "paths".to_owned(),
+        json!([format!("{}/**", allowed.path().display())]),
+    );
+    let plugin = TestHost::new(PLUGIN, &manifest())
+        .grant_scoped(Capability::FilesystemRead, scope)
+        .load()
+        .await
+        .expect("loads");
+    let path = format!("/{}", "y".repeat(64 * 1024));
+    let invocation = plugin
+        .invoke(
+            "dev.example.echo.command.read-file",
+            args(&[("path", json!(path))]),
+        )
+        .await
+        .expect("starts");
+    let (_, result) = invocation.collect().await;
+    assert_eq!(result.status, InvokeStatus::Failed);
+    let audit = plugin.audit();
+    let refused = audit
+        .iter()
+        .find(|event| event.result == AuditResult::Denied)
+        .expect("the refused read is in the trail");
+    assert!(
+        record_size(refused) <= 8 * 1024,
+        "the record of a refused read is bounded, got {} bytes",
+        record_size(refused)
+    );
+}

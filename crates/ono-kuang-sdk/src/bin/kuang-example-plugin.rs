@@ -2362,6 +2362,29 @@ fn honest_at_most(at_once: u32) -> Plugin {
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("filesystem.read")
                 .to_owned();
+            // With a `scope`, the check names the concrete values it asks about (ADR-0594), and
+            // `count` asks the same question that many times: a refused scoped check is a record
+            // in the host's trail each time, which is how the conformance suite holds the trail
+            // to its bounds (#325, ADR-1437).
+            if let Some(scope) = ctx.arguments().get("scope").cloned() {
+                let times = ctx
+                    .arguments()
+                    .get("count")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(1);
+                let mut answer = String::from("error");
+                for _ in 0..times {
+                    answer = match ctx.host_call(
+                        method::CAPABILITIES_CHECK,
+                        json!({"capability": capability, "scope": scope}),
+                    ) {
+                        Ok(reply) => reply.as_str().unwrap_or("error").to_owned(),
+                        Err(_) => "error".to_owned(),
+                    };
+                }
+                let _ = ctx.emit(&Value::String(format!("{capability}:{answer}").into()));
+                return Outcome::Completed;
+            }
             let answer = match ctx.check_capability(&capability) {
                 Ok(ono_kuang_protocol::CheckAnswer::Granted) => "granted",
                 Ok(ono_kuang_protocol::CheckAnswer::Denied) => "denied",
