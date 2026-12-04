@@ -76,3 +76,13 @@ pushed the earlier trail out; one append could also exceed the bound by itself.
   `crates/ono-cli/tests/plugin_commands.rs::should_keep_earlier_generations_of_the_trail_when_the_current_one_is_moved_aside`.
   The example package's `check` command takes an optional `scope` and `count` for the conformance
   case; without them it behaves as before.
+
+## Amendment (2026-12-04, Phase B): an unchanged trail is not read again
+
+The bound on what a session reads (16 MiB) left the cost of reading it: the host reads and parses
+the trail before every pipeline, so a package that fills the trail toward its bound — 1,000 records
+of up to 16 KiB per instance — made every later pipeline of every later session pay for it (about
+0.28 s per pipeline in a debug build at 16 MB). The host now remembers the file's identity, length
+and modification time when it reads or appends it, and reads it again only when another writer has
+changed it. Measured with the Phase B harness (a script that floods one package's trail, debug build,
+200 pipelines): 58.0 s with a 16 MB trail before, 1.09 s after, 0.84 s with an empty trail.

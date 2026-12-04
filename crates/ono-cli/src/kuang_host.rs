@@ -187,6 +187,11 @@ pub struct Host {
     persisted_audit: Vec<AuditEvent>,
     /// The ids already on disk, so a flush appends what is new and nothing twice.
     written_audit: std::collections::BTreeSet<String>,
+    /// What the trail file was when this session last read or wrote it — its path, identity,
+    /// length and modification time — so a pipeline does not read and parse an unchanged trail
+    /// again (#325, ADR-1437): a package can fill the trail to its bound, and the trail is consulted
+    /// before every pipeline.
+    audit_seen: Option<(PathBuf, u64, u64, u64, Option<std::time::SystemTime>)>,
     /// What tells this session's minted identities from every other session's (see `mint`).
     session_nonce: u32,
     /// Which policy store the grants in memory were read from, so it is read once per session.
@@ -523,9 +528,14 @@ impl Host {
         let Some(path) = self.audit_path() else {
             return;
         };
+        let seen = audit_file_state(&path);
+        if seen.is_some() && seen == self.audit_seen {
+            return;
+        }
         let Some(text) = read_tail(&path, AUDIT_FILE_MAX_BYTES) else {
             return;
         };
+        self.audit_seen = seen;
         self.persisted_audit = text
             .lines()
             .filter_map(|line| serde_json::from_str::<AuditEvent>(line).ok())
@@ -564,7 +574,16 @@ impl Host {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
+        // Whether the file is still what this session last saw: then what it holds after the
+        // append is known here without reading it again; otherwise somebody else wrote it, and the
+        // next pipeline reads it.
+        let unchanged = audit_file_state(&path) == self.audit_seen;
         let appended = append_audit_lines(&path, &lines, AUDIT_FILE_MAX_BYTES);
+        self.audit_seen = if unchanged {
+            audit_file_state(&path)
+        } else {
+            None
+        };
         if appended.rotated {
             // What `get audit` shows is what the current file holds.
             self.persisted_audit.clear();
@@ -3046,6 +3065,22 @@ fn read_tail(path: &std::path::Path, bound: u64) -> Option<String> {
         bytes.drain(..first);
     }
     Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The trail file as a session can tell it changed: its path, device, inode, length and
+/// modification time; `None` when it cannot be stated.
+fn audit_file_state(
+    path: &std::path::Path,
+) -> Option<(PathBuf, u64, u64, u64, Option<std::time::SystemTime>)> {
+    use std::os::unix::fs::MetadataExt as _;
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((
+        path.to_path_buf(),
+        metadata.dev(),
+        metadata.ino(),
+        metadata.len(),
+        metadata.modified().ok(),
+    ))
 }
 
 #[cfg(test)]
