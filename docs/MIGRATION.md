@@ -1160,6 +1160,12 @@ ADR-1416, ADR-1420, ADR-1425 … ADR-1429, ADR-1435 … ADR-1437, ADR-1440 … A
 What v0.7.1 changes for someone upgrading from v0.7.0. It is a security release: every entry closes
 a defect. The first ones can make something that worked before refuse, and say what to do instead.
 
+- **Recompile compiled KUANG/11 components once.** wasmtime moves from 48.0.10 to 48.0.11 for
+  fourteen advisories published while v0.7.1 was verified (RUSTSEC-2026-0633 … -0643, -0646 …
+  -0648). An artifact is keyed on the exact wasmtime release (§10, ADR-0916), so each compiled
+  component is refused once with `Ono-Sendai-K11105`, naming the `kuang-compile` command. Native
+  packages are unaffected.
+
 - **An observing remote client no longer reads file content or environment values** (#318,
   ADR-1416). A client added with `add client-key` is refused `read file`, `tail file` and `get env`
   over a link with `Ono-Sendai-E1203 remote.capability_denied` (`denied_because=read_not_granted`),
