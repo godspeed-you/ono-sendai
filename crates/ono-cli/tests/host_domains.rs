@@ -400,3 +400,30 @@ fn should_broker_a_listener_for_a_granted_package_and_answer_its_first_peer() {
     );
     assert_eq!(reply.trim(), "ack: hello", "and the peer heard the package");
 }
+
+#[test]
+fn should_deliver_a_programs_endless_line_in_bounded_pieces() {
+    // #328: a program run for a package that writes a line without ever ending it — 200,000
+    // bytes here — is not held whole by the shell: it arrives as pieces of at most 64 KiB, four
+    // of them, and then the exit status.
+    let home = scratch();
+    plugin_home(&home);
+    let head = std::fs::canonicalize("/usr/bin/head").expect("/usr/bin/head exists");
+    let bundle = head.parent().expect("a directory").display().to_string();
+    let run = ono(
+        &home,
+        &format!(
+            r#"grant capability process.exec --plugin dev.example.echo --scope "programs={bundle}/**" | count; load plugin dev.example.echo; echo:exec --program {head} --arguments "[\"-c\", \"200000\", \"/dev/zero\"]" | count"#,
+            head = head.display()
+        ),
+    );
+    run.assert_success();
+    assert_eq!(
+        run.stdout().trim().lines().last(),
+        Some("5"),
+        "200,000 bytes without a line end arrive as four bounded pieces and the exit status; \
+         stdout {:?} stderr {:?}",
+        run.stdout(),
+        run.stderr()
+    );
+}

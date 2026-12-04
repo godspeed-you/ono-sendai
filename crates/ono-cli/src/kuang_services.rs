@@ -947,12 +947,11 @@ impl HostServices for ShellHost {
         let recorded = ono_core::children::Recorded::of(child.id());
         tokio::spawn(async move {
             let recorded = recorded;
-            use tokio::io::AsyncBufReadExt;
             let out_tx = tx.clone();
             let out = tokio::spawn(async move {
                 if let Some(stdout) = stdout {
-                    let mut lines = tokio::io::BufReader::new(stdout).lines();
-                    while let Ok(Some(line)) = lines.next_line().await {
+                    let mut reader = tokio::io::BufReader::new(stdout);
+                    while let Some(line) = next_bounded_line(&mut reader).await {
                         if out_tx
                             .send(Ok(json!({"stream": "stdout", "line": line})))
                             .await
@@ -966,8 +965,8 @@ impl HostServices for ShellHost {
             let err_tx = tx.clone();
             let err = tokio::spawn(async move {
                 if let Some(stderr) = stderr {
-                    let mut lines = tokio::io::BufReader::new(stderr).lines();
-                    while let Ok(Some(line)) = lines.next_line().await {
+                    let mut reader = tokio::io::BufReader::new(stderr);
+                    while let Some(line) = next_bounded_line(&mut reader).await {
                         if err_tx
                             .send(Ok(json!({"stream": "stderr", "line": line})))
                             .await
@@ -1102,4 +1101,49 @@ fn brokered(stream: tokio::net::TcpStream) -> ono_kuang_supervisor::Connection {
         let _ = writer.shutdown().await;
     });
     ono_kuang_supervisor::Connection { incoming, outgoing }
+}
+
+/// The longest piece of one output line of a `process.exec` program the shell holds (#328,
+/// ADR-1436): a longer line is delivered in pieces of this size, so a program that never ends a
+/// line cannot fill the shell's memory.
+const EXEC_LINE_MAX_BYTES: usize = 64 * 1024;
+
+/// The next line `reader` holds, without its line end, holding at most [`EXEC_LINE_MAX_BYTES`] of
+/// it; `None` at the end of the output. Bytes that are not UTF-8 are replaced, so one such byte
+/// does not end the stream.
+async fn next_bounded_line<R>(reader: &mut R) -> Option<String>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    use tokio::io::AsyncBufReadExt as _;
+    let mut line: Vec<u8> = Vec::new();
+    while let Ok(available) = reader.fill_buf().await {
+        if available.is_empty() {
+            break;
+        }
+        let room = EXEC_LINE_MAX_BYTES - line.len();
+        let window = &available[..available.len().min(room)];
+        if let Some(end) = window.iter().position(|byte| *byte == b'\n') {
+            line.extend_from_slice(&window[..end]);
+            reader.consume(end + 1);
+            return Some(decoded(line));
+        }
+        let taken = window.len();
+        line.extend_from_slice(window);
+        reader.consume(taken);
+        if line.len() >= EXEC_LINE_MAX_BYTES {
+            return Some(decoded(line));
+        }
+    }
+    (!line.is_empty()).then(|| decoded(line))
+}
+
+/// A line's bytes as text, without a carriage return before its end, and with what is not UTF-8
+/// replaced.
+fn decoded(mut line: Vec<u8>) -> String {
+    if line.last() == Some(&b'\r') {
+        line.pop();
+    }
+    String::from_utf8(line)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }

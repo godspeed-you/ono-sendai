@@ -6079,21 +6079,19 @@ impl Actor {
                 return Ok(());
             }
         }
-        match tokio::fs::read(&resolved).await {
-            Ok(mut bytes) => {
-                let offset = usize::try_from(read.offset.unwrap_or(0)).unwrap_or(usize::MAX);
-                if offset < bytes.len() {
-                    bytes.drain(..offset);
-                } else if offset > 0 {
-                    bytes.clear();
-                }
-                let ceiling = 64 * 1024;
-                let length = read
-                    .length
-                    .and_then(|length| usize::try_from(length).ok())
-                    .unwrap_or(ceiling)
-                    .min(ceiling);
-                bytes.truncate(length);
+        let ceiling: u64 = 64 * 1024;
+        let length = read.length.unwrap_or(ceiling).min(ceiling);
+        let offset = read.offset.unwrap_or(0);
+        let reading = resolved.clone();
+        let window = tokio::task::spawn_blocking(move || read_window(&reading, offset, length))
+            .await
+            .unwrap_or_else(|_| {
+                Err(WindowError::Io(std::io::Error::other(
+                    "the read ended before it finished",
+                )))
+            });
+        match window {
+            Ok(bytes) => {
                 let content = to_json(&Value::Bytes(bytes.into()));
                 self.reply_ok(
                     seq,
@@ -6101,7 +6099,30 @@ impl Actor {
                 )
                 .await;
             }
-            Err(error) => {
+            Err(WindowError::NotAFile(what)) => {
+                let label = self.invocation_label();
+                let wire = WireError::from_core(
+                    ono_core::ErrorCode::ProviderUnsupported,
+                    format!(
+                        "`{resolved}` is {what}: `filesystem.read` reads regular files, whose \
+                         content a read can bound and which never wait for a writer"
+                    ),
+                );
+                self.audit.record(
+                    &self.package_id,
+                    &label,
+                    ono_kuang_protocol::Capability::FilesystemRead.id(),
+                    None,
+                    Enforcement::Broker,
+                    "filesystem.read",
+                    target,
+                    self.now(),
+                    AuditResult::Failed,
+                    Some(wire.clone()),
+                );
+                self.reply_err(seq, wire).await;
+            }
+            Err(WindowError::Io(error)) => {
                 let code = if error.kind() == std::io::ErrorKind::NotFound {
                     ono_core::ErrorCode::IoNotFound
                 } else {
@@ -6126,6 +6147,53 @@ impl Actor {
         }
         Ok(())
     }
+}
+
+/// Why a brokered read answered no bytes.
+#[derive(Debug)]
+enum WindowError {
+    /// The path is not a regular file; what it is instead.
+    NotAFile(&'static str),
+    /// Opening or reading it failed.
+    Io(std::io::Error),
+}
+
+/// At most `length` bytes of the regular file at `path`, from `offset` (#328, ADR-1436).
+///
+/// Only those bytes are read: the file is opened, positioned and read through a bounded reader,
+/// never loaded whole first. It is opened without blocking, so a FIFO cannot hold the instance's
+/// actor waiting for a writer, and anything but a regular file — a FIFO, a device, a socket, a
+/// directory — is refused before a byte is read, by what the open descriptor is.
+fn read_window(path: &str, offset: u64, length: u64) -> Result<Vec<u8>, WindowError> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _};
+
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .map_err(WindowError::Io)?;
+    let kind = file.metadata().map_err(WindowError::Io)?.file_type();
+    if !kind.is_file() {
+        return Err(WindowError::NotAFile(if kind.is_dir() {
+            "a directory"
+        } else if kind.is_fifo() {
+            "a FIFO"
+        } else if kind.is_char_device() || kind.is_block_device() {
+            "a device"
+        } else if kind.is_socket() {
+            "a socket"
+        } else {
+            "not a regular file"
+        }));
+    }
+    file.seek(SeekFrom::Start(offset))
+        .map_err(WindowError::Io)?;
+    let mut bytes = Vec::new();
+    file.take(length)
+        .read_to_end(&mut bytes)
+        .map_err(WindowError::Io)?;
+    Ok(bytes)
 }
 
 /// Sets the provenance provider of a `$record` value to the emitting package — a plugin cannot

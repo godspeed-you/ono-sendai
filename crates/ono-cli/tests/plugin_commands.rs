@@ -1575,3 +1575,56 @@ fn should_reject_an_unknown_field_on_the_finding_stream() {
         run.stderr()
     );
 }
+
+#[test]
+fn should_refuse_a_brokered_read_of_a_device_or_a_fifo_and_read_only_the_bytes_asked_for() {
+    // #328: the host reads for a package only what it asked for, from a regular file. A device
+    // has no end and a FIFO waits for a writer while the instance answers nothing else, so both
+    // are refused by what they are, before a byte is read. `/dev/null` first: without the check
+    // it reads as an empty file and the test stops there, before a FIFO could hold it or
+    // `/dev/zero` fill its memory.
+    let home = ono_testkit::scratch();
+    let fifo = home.path().join("gate");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).expect("a FIFO");
+    let large = home.path().join("large.bin");
+    std::fs::write(&large, vec![b'x'; 200 * 1024]).expect("a file larger than one read");
+    lay_out_package_reading(&home.path().join("plugins"), ECHO, "/**");
+
+    for path in [
+        Path::new("/dev/null"),
+        fifo.as_path(),
+        Path::new("/dev/zero"),
+    ] {
+        let run = ono_with_plugins(
+            &home,
+            &format!(
+                "load plugin {ECHO} --grant filesystem.read; echo:read-file --path {} | to json",
+                path.display()
+            ),
+        );
+        assert!(
+            !run.status().is_success()
+                && (run.stderr().contains("provider.unsupported")
+                    || run.stderr().contains("E0402")),
+            "{}: a brokered read of something that is not a regular file is refused, got {:?}",
+            path.display(),
+            run.output()
+        );
+    }
+
+    // A regular file larger than the host's per-call ceiling: the package gets the ceiling's
+    // worth, read as such.
+    let run = ono_with_plugins(
+        &home,
+        &format!(
+            "load plugin {ECHO} --grant filesystem.read; echo:read-file --path {} | to json",
+            large.display()
+        ),
+    );
+    run.assert_success();
+    assert!(
+        run.stdout().contains("65536"),
+        "a read returns at most the per-call ceiling of 64 KiB, got {:?}",
+        run.output()
+    );
+}
