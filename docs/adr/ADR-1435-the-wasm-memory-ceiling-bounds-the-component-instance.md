@@ -34,3 +34,23 @@ thousand each.
   component; the limiter only delegates to it. Tests:
   `wasm::tests::should_refuse_growth_past_the_ceiling_counted_across_every_memory`,
   `wasm::tests::should_count_a_memory_s_growth_once_not_its_whole_size_again`.
+
+## Amendment (2026-12-04, Phase B review)
+
+The Decision bounded linear memory and the number of tables, not their size: 64 tables of up to
+2^20 elements each held memory in the shell outside the ceiling.
+
+- Table growth is counted against the same ceiling as linear memory. A table growing from
+  `current` to `desired` elements is counted as 16 bytes per element (a `funcref` is a pointer to
+  a function record the runtime keeps beside it; twice a pointer is the conservative measure), and
+  is allowed only while memories and tables together stay within the ceiling. The cap of 2^20
+  elements per table stays. The peak gauge still records linear memory alone, as it did.
+- The claim in Consequences that a test cannot build a multi-memory component does not hold for a
+  core module: the `compiler` feature (enabled by the gate's `--all-features` test step) compiles
+  one, and `wasm-encoder` 0.254.2 — already in the lock through wasmtime — is a dev-dependency that
+  builds it. The store's limiter is exercised by the real runtime: a module with two memories and a
+  table grows each through its own instructions.
+- Tests: `wasm::tests::should_count_the_elements_of_every_table_against_the_same_ceiling`;
+  `wasm::limiter::should_refuse_a_second_memory_s_growth_past_the_ceiling_shared_with_the_first`
+  and `wasm::limiter::should_refuse_a_table_s_growth_past_the_ceiling_its_memories_share`
+  (`--all-features`).

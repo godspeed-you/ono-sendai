@@ -69,23 +69,34 @@ const MAX_INSTANCES: usize = 256;
 const MAX_MEMORIES: usize = 16;
 const MAX_TABLES: usize = 64;
 
-/// What one component instance has committed across all of its linear memories, against the
-/// plugin's memory ceiling (#326, ADR-1435).
+/// The most elements one table may hold, whatever the ceiling leaves room for.
+const MAX_TABLE_ELEMENTS: usize = 1 << 20;
+
+/// What one table element is counted as against the ceiling: a `funcref` is a pointer to a
+/// function record the runtime keeps beside it, so twice a pointer is the conservative measure
+/// (#326, ADR-1435).
+const TABLE_ELEMENT_BYTES: u64 = 16;
+
+/// What one component instance has committed across all of its linear memories and tables,
+/// against the plugin's memory ceiling (#326, ADR-1435).
 ///
-/// A component instantiates several core modules, each of which may own a memory, and each memory
-/// grows on its own. The ceiling is the plugin's, so it bounds their total: a component with four
-/// memories cannot commit four ceilings.
+/// A component instantiates several core modules, each of which may own memories and tables, and
+/// each grows on its own. The ceiling is the plugin's, so it bounds their total: a component with
+/// four memories cannot commit four ceilings, and one with many tables cannot hold their elements
+/// beside it.
 #[derive(Debug)]
 struct MemoryBudget {
     ceiling: u64,
-    committed: u64,
+    memories: u64,
+    tables: u64,
 }
 
 impl MemoryBudget {
     const fn new(ceiling: u64) -> Self {
         Self {
             ceiling,
-            committed: 0,
+            memories: 0,
+            tables: 0,
         }
     }
 
@@ -94,20 +105,42 @@ impl MemoryBudget {
     fn grow(&mut self, current: usize, desired: usize) -> bool {
         let current = u64::try_from(current).unwrap_or(u64::MAX);
         let desired = u64::try_from(desired).unwrap_or(u64::MAX);
-        let total = self
-            .committed
+        let memories = self
+            .memories
             .saturating_sub(current)
             .saturating_add(desired);
-        if total > self.ceiling {
+        if memories.saturating_add(self.tables) > self.ceiling {
             return false;
         }
-        self.committed = total;
+        self.memories = memories;
         true
     }
 
-    /// The bytes committed across every memory so far.
+    /// Whether one table may grow from `current` to `desired` elements — a new table starts at
+    /// zero — counting the growth when it may.
+    fn grow_table(&mut self, current: usize, desired: usize) -> bool {
+        if desired > MAX_TABLE_ELEMENTS {
+            return false;
+        }
+        let bytes = |elements: usize| {
+            u64::try_from(elements)
+                .unwrap_or(u64::MAX)
+                .saturating_mul(TABLE_ELEMENT_BYTES)
+        };
+        let tables = self
+            .tables
+            .saturating_sub(bytes(current))
+            .saturating_add(bytes(desired));
+        if tables.saturating_add(self.memories) > self.ceiling {
+            return false;
+        }
+        self.tables = tables;
+        true
+    }
+
+    /// The bytes committed across every linear memory so far.
     const fn committed(&self) -> u64 {
-        self.committed
+        self.memories
     }
 }
 
@@ -137,11 +170,11 @@ impl ResourceLimiter for State {
 
     fn table_growing(
         &mut self,
-        _current: usize,
+        current: usize,
         desired: usize,
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        Ok(desired <= 1 << 20 && maximum.is_none_or(|max| desired <= max))
+        Ok(maximum.is_none_or(|max| desired <= max) && self.memory.grow_table(current, desired))
     }
 
     fn instances(&self) -> usize {
@@ -372,5 +405,205 @@ mod tests {
         assert_eq!(budget.committed(), 32 * MIB as u64);
         assert!(!budget.grow(8 * MIB, 17 * MIB), "24 + 17 is past 40");
         assert_eq!(budget.committed(), 32 * MIB as u64);
+    }
+
+    #[test]
+    fn should_count_the_elements_of_every_table_against_the_same_ceiling() {
+        // #326: a table's elements are the shell's memory too. Sixty-four tables of 2^20
+        // elements each would hold far more than a 64 MiB ceiling, and memories plus tables
+        // together stay under it.
+        let mut budget = MemoryBudget::new(64 * MIB as u64);
+        assert!(budget.grow(0, 48 * MIB), "the memory fits");
+        let mut refused = None;
+        for table in 0..64 {
+            if !budget.grow_table(0, 1 << 20) {
+                refused = Some(table);
+                break;
+            }
+        }
+        assert_eq!(
+            refused,
+            Some(1),
+            "a table of 2^20 elements takes at least 16 MiB, so only one fits beside 48 MiB"
+        );
+        assert!(
+            !budget.grow(48 * MIB, 48 * MIB + 1),
+            "and the memory may not grow into what the table holds"
+        );
+    }
+}
+
+// These modules compile `kuang-compile`'s compiler in, so they exist only with the `compiler`
+// feature: `cargo test -p ono-kuang-supervisor` alone skips them, and the gate's test step, which
+// runs `--all-features` (scripts/gate.sh), is where they run.
+#[cfg(all(test, feature = "compiler"))]
+mod limiter {
+    //! The ceiling as the runtime applies it (#326, ADR-1435): a core module with two linear
+    //! memories and a table, instantiated in a store whose limiter is the one every component
+    //! runs under, grows each through its own instructions. `memory.grow` and `table.grow`
+    //! answer -1 for a growth the limiter refused, so the guest's own view is the outcome.
+    #![allow(
+        clippy::expect_used,
+        reason = "AGENTS.md §16: a test states its preconditions directly"
+    )]
+
+    use std::sync::Arc;
+
+    use wasm_encoder::{
+        CodeSection, ExportKind, ExportSection, Function, FunctionSection, HeapType, MemorySection,
+        MemoryType, Module, RefType, TableSection, TableType, TypeSection, ValType,
+    };
+    use wasmtime::component::ResourceTable;
+    use wasmtime::{Instance, Store, TypedFunc};
+    use wasmtime_wasi::WasiCtxBuilder;
+
+    use super::{Gauge, MemoryBudget, State};
+
+    /// One WebAssembly page.
+    const PAGE: u64 = 64 * 1024;
+
+    /// A module exporting `grow0` and `grow1`, which grow memory 0 and memory 1 by a number of
+    /// pages, and `grow_table`, which grows its one table by a number of null elements. Each
+    /// answers the previous size, or -1 when the growth was refused.
+    fn module() -> Vec<u8> {
+        let mut module = Module::new();
+        let mut types = TypeSection::new();
+        types.ty().function([ValType::I32], [ValType::I32]);
+        module.section(&types);
+        let mut functions = FunctionSection::new();
+        for _ in 0..3 {
+            functions.function(0);
+        }
+        module.section(&functions);
+        let mut tables = TableSection::new();
+        tables.table(TableType {
+            element_type: RefType::FUNCREF,
+            table64: false,
+            minimum: 0,
+            maximum: None,
+            shared: false,
+        });
+        module.section(&tables);
+        let mut memories = MemorySection::new();
+        for _ in 0..2 {
+            memories.memory(MemoryType {
+                minimum: 0,
+                maximum: None,
+                memory64: false,
+                shared: false,
+                page_size_log2: None,
+            });
+        }
+        module.section(&memories);
+        let mut exports = ExportSection::new();
+        exports.export("grow0", ExportKind::Func, 0);
+        exports.export("grow1", ExportKind::Func, 1);
+        exports.export("grow_table", ExportKind::Func, 2);
+        module.section(&exports);
+        let mut code = CodeSection::new();
+        for memory in 0..2 {
+            let mut function = Function::new([]);
+            function
+                .instructions()
+                .local_get(0)
+                .memory_grow(memory)
+                .end();
+            code.function(&function);
+        }
+        let mut function = Function::new([]);
+        function
+            .instructions()
+            .ref_null(HeapType::FUNC)
+            .local_get(0)
+            .table_grow(0)
+            .end();
+        code.function(&function);
+        module.section(&code);
+        module.finish()
+    }
+
+    /// The module's three growers, in a store limited to `ceiling` bytes as a component is.
+    fn instantiated(ceiling: u64) -> (Store<State>, [TypedFunc<i32, i32>; 3]) {
+        let engine = super::engine().expect("the engine");
+        let module = wasmtime::Module::new(engine, module()).expect("the test module compiles");
+        let mut store = Store::new(
+            engine,
+            State {
+                wasi: WasiCtxBuilder::new().build(),
+                table: ResourceTable::new(),
+                memory: MemoryBudget::new(ceiling),
+                gauge: Arc::new(Gauge::default()),
+            },
+        );
+        store.limiter(|state| state);
+        store.set_epoch_deadline(u64::MAX / 2);
+        let instance = Instance::new(&mut store, &module, &[]).expect("the module instantiates");
+        let grower = |store: &mut Store<State>, name: &str| {
+            instance
+                .get_typed_func::<i32, i32>(store, name)
+                .expect("the module exports it")
+        };
+        let growers = [
+            grower(&mut store, "grow0"),
+            grower(&mut store, "grow1"),
+            grower(&mut store, "grow_table"),
+        ];
+        (store, growers)
+    }
+
+    fn pages(bytes: u64) -> i32 {
+        i32::try_from(bytes / PAGE).expect("a test-sized page count")
+    }
+
+    #[test]
+    fn should_refuse_a_second_memory_s_growth_past_the_ceiling_shared_with_the_first() {
+        let ceiling = 2 * 1024 * 1024;
+        let (mut store, [grow0, grow1, _]) = instantiated(ceiling);
+        let first = pages(ceiling) * 5 / 8;
+        let second = pages(ceiling) * 5 / 8;
+        assert_eq!(
+            grow0.call(&mut store, first).expect("no trap"),
+            0,
+            "the first memory alone fits under the ceiling"
+        );
+        assert_eq!(
+            grow1.call(&mut store, second).expect("no trap"),
+            -1,
+            "#326: the second memory, under the ceiling on its own, may not take the instance \
+             past it"
+        );
+        assert_eq!(
+            grow1
+                .call(&mut store, pages(ceiling) - first)
+                .expect("no trap"),
+            0,
+            "what is left of the ceiling is still the second memory's to use"
+        );
+        assert_eq!(
+            grow0.call(&mut store, 1).expect("no trap"),
+            -1,
+            "not a page more, in either memory"
+        );
+    }
+
+    #[test]
+    fn should_refuse_a_table_s_growth_past_the_ceiling_its_memories_share() {
+        let ceiling = 2 * 1024 * 1024;
+        let (mut store, [grow0, _, grow_table]) = instantiated(ceiling);
+        assert_eq!(
+            grow_table.call(&mut store, 1 << 20).expect("no trap"),
+            -1,
+            "#326: 2^20 elements hold more than a 2 MiB ceiling, so the table may not grow to them"
+        );
+        assert_eq!(
+            grow_table.call(&mut store, 1024).expect("no trap"),
+            0,
+            "a table that fits grows"
+        );
+        assert_eq!(
+            grow0.call(&mut store, pages(ceiling)).expect("no trap"),
+            -1,
+            "and a memory may not take the part of the ceiling the table holds"
+        );
     }
 }

@@ -51,6 +51,9 @@ serde_yaml_ng.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 # `executable_script`: a fixture artifact the supervisor executes is never busy (ADR-0891).
 ono-testkit.workspace = true
+# A core module with several memories and a table, built in the test, so the store's limiter is
+# exercised by the real runtime (#326, ADR-1435). Already in the lock through wasmtime.
+wasm-encoder = "0.254.2"
 
 [lints]
 workspace = true

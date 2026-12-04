@@ -1950,6 +1950,7 @@ dependencies = [
  "target-lexicon",
  "thiserror 2.0.20",
  "tokio",
+ "wasm-encoder",
  "wasmtime",
  "wasmtime-wasi",
 ]
