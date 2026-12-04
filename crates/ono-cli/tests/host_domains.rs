@@ -211,6 +211,7 @@ fn should_run_a_program_for_a_granted_package_under_the_hosts_confinement() {
 /// prepare what another user could have prepared there without touching the real one.
 fn ono_with_temporary(home: &Scratch, script: &str) -> ono_testkit::Run {
     let at = |relative: &str| home.path().join(relative).display().to_string();
+    std::fs::create_dir_all(home.path().join("tmp")).expect("the scratch temporary directory");
     ono_testkit::Shell::new()
         .args(["-c", script])
         .env("HOME", home.path().display().to_string())
