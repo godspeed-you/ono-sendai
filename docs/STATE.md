@@ -556,7 +556,7 @@ at the end of Phase A.
 - **Environment redaction is by name** (ADR-1416): a secret under another name — a URL holding a
   password — reaches a client granted `env.read`. Severity low; inherent to redaction by name.
 - **The file provider reads content on the verb alone**, for `dir` as for `file`: `read dir --path
-  <file>` returns the file's bytes locally. The remote rule covers it (`03a29ed4`); the local
+  <file>` returns the file's bytes locally. The remote rule covers it (`eb032191`); the local
   surface accepting `read` and `tail` on `dir` is a contract oddity. Severity cosmetic.
 
 **Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
