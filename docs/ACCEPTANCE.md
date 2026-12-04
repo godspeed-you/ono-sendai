@@ -4763,12 +4763,14 @@ Conventions this subsection relies on:
       `xtask/src/reference.rs::check_committed` (#238, #239) — `cargo run -p xtask -- spec-check`.
 - [x] **The documentation examples run.** Every v0.7 example in the user documentation parses and
       runs (#239) — case `559-v07-documentation-examples`.
-- [ ] **The run is recorded.** A run report under `docs/runs/` and a dogfood record under
-      `docs/dogfood/` exist for the tranche, and the performance snapshot is frozen (#239) —
-      `cargo run -p xtask -- baseline`.
-- [ ] **Independent reviews found nothing release-blocking.** The reviews of §51's fourteen
+- [x] **The run is recorded.** A run report under `docs/runs/` and a dogfood record under
+      `docs/dogfood/` exist for the tranche, and the performance snapshot is frozen (ADR-1397,
+      #239) — `cargo run -p xtask -- baseline`,
+      `xtask/tests/presentation_evidence.rs::should_tick_the_run_recorded_only_on_its_report_dogfood_record_and_frozen_snapshot`.
+- [x] **Independent reviews found nothing release-blocking.** The reviews of §51's fourteen
       questions over the tranche's diff are recorded in the run report, each finding fixed or filed
-      (#239) — `scripts/release-check.sh`.
+      (ADR-1397, #239) — `scripts/release-check.sh`,
+      `xtask/tests/presentation_evidence.rs::should_tick_the_reviews_box_only_on_a_ledger_that_leaves_nothing_blocking_open`.
 - [ ] **`scripts/release-check.sh` is green.** The gate, the acceptance suite, the packages, the
       two builds, the checksum manifest, this checklist and the work board, on one commit (#239) —
       `scripts/release-check.sh`.

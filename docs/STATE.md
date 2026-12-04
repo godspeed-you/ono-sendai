@@ -188,28 +188,27 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [t4-proof-v070 | 2026-12-02] v0.7 issue #239 (the release proof: the verification of the tranche
-  against `docs/ACCEPTANCE.md` §4.13) — branch `implementation-v070-proof`. Everything else of the
-  tranche — #225–#238 and the review remediation of the interaction (#231–#233) and rich (#230,
-  #234–#237) work — is delivered and merged into `implementation`, and `implementation` is merged
-  into this branch with #239's verification half (ADR-1276 … ADR-1281: the §49/§50 scans,
-  tmux/screen/SSH, cases 557–558). Open for the rest of #239: §4.13.17's release-delivery boxes
-  (release note, run record, independent reviews, `scripts/release-check.sh`). The performance
-  boxes are closed on `implementation-v070-perf` (2026-12-03, ADR-1386 … ADR-1388): v0.7 measured
-  beside v0.6.6, sampled alternately on the run's host, recorded in
-  `docs/contracts/hardening/performance_relative_baseline.json`, re-measured by
-  `scripts/perf-gate.sh` in `scripts/release-check.sh`.
+- [release-check-v070 | 2026-12-04] the v0.7.0 release check — `RUST_TEST_THREADS=2
+  scripts/release-check.sh` on one clean commit of `implementation`, once
+  `implementation-v070-refix` (RE-REV S1, S2; ADR-1391 … ADR-1395) is merged — and the
+  qualification of `docs/runs/v0.7.0-2026-11-30.md` from its result. Files: `docs/runs/`,
+  `docs/releases/v0.7.0.md`, `docs/ACCEPTANCE.md` §4.13.17.
 
 ## What is left, and why
 
-**v0.7 — Presentation Consolidation & Rich TTY — is the active tranche** (above). Its tracker
-milestone `v0.7.0` holds #225–#239 and its checklist is `docs/ACCEPTANCE.md` §4.13. Phase A (#225:
-the crosswalk, the decisions, the checklist and its harvester) is on the sub-branch
-`implementation-v070-foundation`. After it the issues build in three steps: the foundations in
-order — #228 (terminal capabilities, controls, settings), #229 (the sanitisation boundary and the
-one display-width helper), #226 (the descriptor), #227 (the host view tree and the plain renderer)
-— then rendering (#230, #234, #235, #237) and interaction (#231, #232, #233, #236) side by side,
-then #238 and the release proof #239. `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
+**v0.7 — Presentation Consolidation & Rich TTY — is a release candidate, pending the owner's
+promotion.** Its milestone `v0.7.0` (#225–#239) is met: every issue's acceptance criteria have
+their proofs in the gate, and 196 of the 198 boxes of `docs/ACCEPTANCE.md` §4.13 are ticked on
+named automated proofs; every box ticked since the final test review is ticked only on a proof
+shown to fail on what it rules out (ADR-1316, ADR-1356, ADR-1388, ADR-1396, ADR-1397). The two
+open boxes are the release check's own: the release note final, and `scripts/release-check.sh`
+green. Every blocking finding of every review is fixed (the ledger in
+`docs/runs/v0.7.0-2026-11-30.md`); the release note is `docs/releases/v0.7.0.md`. What remains is
+*In progress*: the release check. Promoting `implementation` to `main`, the `v0.7.0` tag and the
+GitHub release are the owner's (AGENTS.md §12.1); the closing comments of #226, #228, #229 and #238
+are prepared for the owner to post, and #239's follows the release check.
+
+`v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
 met, and released. The known problems are in the tracker,
 and most of them by release milestone (`v0.7.0` … `v0.10.0`). What v0.6.6 found outside its issues
 is under *Found, not yet filed* → *Found during the v0.6.6 run*, and what it states as limits —
