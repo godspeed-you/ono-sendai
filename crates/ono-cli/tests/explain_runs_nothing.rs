@@ -188,3 +188,19 @@ fn should_run_nothing_a_local_program_named_like_an_adapted_tool_is_when_explain
         run.assert_success();
     }
 }
+
+#[test]
+fn should_run_nothing_a_local_program_named_like_an_adapted_tool_is_when_completing_after_it() {
+    // #324, without a terminal: `ono --complete` answers with the completer the prompt installs
+    // (ADR-0945), which plans the stages before the cursor to offer what an adapted program
+    // produces. Planning runs nothing, so the planted `./git` never runs.
+    let directory = scratch();
+    plant_program(&directory, "git", "git version 2.40.0");
+    let line = "./git log | where ";
+    let run = support::isolated(&directory)
+        .cwd(directory.path())
+        .args(["--no-config", "--complete", line])
+        .run();
+    run.assert_success();
+    assert_ran_nothing(&directory, line, &run);
+}
