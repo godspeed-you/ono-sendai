@@ -458,6 +458,82 @@ async fn should_refuse_to_signal_when_the_start_time_changed() {
 }
 
 #[tokio::test]
+async fn should_list_select_and_signal_a_process_whose_name_is_not_utf8() {
+    // #330: any process may name itself with bytes that are not UTF-8, and the kernel writes the
+    // name into `stat` and `status` as it is. The process is still listed, still selected by its
+    // pid and still signalled once its identity — pid and start time, never the name — is
+    // confirmed. The name is shown with the bytes it could not decode replaced.
+    let fixture = ProcFixture::new();
+    let signals = RecordingSignals::new();
+    let provider = ProcessProvider::rooted(fixture.root())
+        .with_accounts(accounts())
+        .with_signals(Arc::clone(&signals) as Arc<dyn ono_provider_linux::Signals>);
+    fixture
+        .process(4343)
+        .stat(
+            "placeholder",
+            StatFields {
+                starttime: 1_000 * USER_HZ,
+                ..StatFields::default()
+            },
+        )
+        .status(1000, 100)
+        .raw_name(b"\xffhidden\xfe");
+    fixture
+        .process(4344)
+        .stat("neighbour", StatFields::default());
+
+    let collected = drain(
+        provider
+            .snapshot(&Query::target("process"))
+            .expect("a snapshot"),
+    )
+    .await;
+    let listed = records(&collected);
+    let named = listed
+        .iter()
+        .find(|record| record.get("pid") == Some(&Value::Int(4343)))
+        .unwrap_or_else(|| panic!("the process with a non-UTF-8 name is listed: {listed:?}"));
+    assert_eq!(
+        named.get("name"),
+        Some(&Value::string("\u{fffd}hidden\u{fffd}")),
+        "the name is shown with what could not be decoded replaced"
+    );
+    assert!(
+        named
+            .get("user")
+            .is_some_and(|user| !matches!(user, Value::Error(_))),
+        "the owner is still read from `status`: {:?}",
+        named.get("user")
+    );
+
+    let selected = drain(
+        provider
+            .snapshot(&Query::target("process").with(Selector::field("pid", Value::Int(4343))))
+            .expect("a snapshot"),
+    )
+    .await;
+    assert_eq!(records(&selected).len(), 1, "selected by its pid");
+
+    let identity = ObjectId::new(
+        schemas::process_id(),
+        [
+            Value::Int(4343),
+            Value::Timestamp(expected_start(1_000 * USER_HZ)),
+        ],
+    );
+    let outcome = provider
+        .act(&Action::new("process", "kill", identity))
+        .await
+        .expect("an outcome");
+    assert!(
+        outcome.is_success(),
+        "the process is signalled: {outcome:?}"
+    );
+    assert_eq!(signals.sent(), [(4343, 9)]);
+}
+
+#[tokio::test]
 async fn should_deliver_the_signal_when_the_identity_still_matches() {
     let fixture = ProcFixture::new();
     let signals = RecordingSignals::new();

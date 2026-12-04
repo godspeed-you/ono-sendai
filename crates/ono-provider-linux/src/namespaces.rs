@@ -236,11 +236,11 @@ fn read_inode(link: &Path, kind: &str) -> io::Result<Option<u64>> {
 
 /// The parent, the owner and the command line of the process in `dir`, each where it is readable.
 fn describe(dir: &Path) -> (Option<i64>, Option<u32>, Option<String>) {
-    let parent_pid = fs::read_to_string(dir.join("stat"))
+    let parent_pid = procfs::read_lossy(&dir.join("stat"))
         .ok()
         .and_then(|text| procfs::parse_stat(&text))
         .map(|stat| stat.ppid);
-    let uid = fs::read_to_string(dir.join("status"))
+    let uid = procfs::read_lossy(&dir.join("status"))
         .ok()
         .and_then(|text| procfs::parse_status_ids(&text).0);
     let command = fs::read(dir.join("cmdline"))

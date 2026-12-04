@@ -66,6 +66,20 @@ pub fn parse_stat(text: &str) -> Option<ProcStat> {
     })
 }
 
+/// Reads `/proc/<pid>/stat` or `/proc/<pid>/status`, whose fields are ASCII but which carry the
+/// process's command name as the kernel stored it: raw bytes, which any process may set to
+/// something that is not UTF-8 (`PR_SET_NAME`). Read as UTF-8, one such name made the whole file
+/// unreadable, and the process vanished from listings and could not be confirmed for a signal.
+/// The name is decoded lossily instead; a process's identity is its pid and start time, never its
+/// name (#330, ADR-1427).
+///
+/// # Errors
+///
+/// Whatever reading the file returns.
+pub(crate) fn read_lossy(path: &Path) -> std::io::Result<String> {
+    fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// The scheduling state, mapped onto the enumeration of `docs/contracts/schemas/process.v1.yaml`.
 ///
 /// A letter this provider does not model becomes `unknown` rather than a guess, because spec

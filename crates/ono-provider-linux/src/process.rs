@@ -478,7 +478,7 @@ impl Reader {
         };
         for pid in pids {
             let path = self.proc_root.join(pid.to_string()).join("stat");
-            let Ok(text) = fs::read_to_string(&path) else {
+            let Ok(text) = procfs::read_lossy(&path) else {
                 continue;
             };
             let Some(stat) = procfs::parse_stat(&text) else {
@@ -498,7 +498,7 @@ impl Reader {
     async fn read(&self, pid: i64, schema: &Arc<Schema>) -> Result<RecordValue, ErrorValue> {
         let dir = self.proc_root.join(pid.to_string());
         let stat_path = dir.join("stat");
-        let stat_text = fs::read_to_string(&stat_path).map_err(|error| {
+        let stat_text = procfs::read_lossy(&stat_path).map_err(|error| {
             io_error(&error, &stat_path)
                 .with_target(ValueRef::name(&format!("process {pid}")))
                 .with_help("the process was listed and then read; it exited in between")
@@ -596,7 +596,7 @@ impl Reader {
     /// and the start time that completes its identity.
     fn parent_ref(&self, ppid: i128, process: &Arc<Schema>, sources: &mut Vec<String>) -> Value {
         let stat_path = self.proc_root.join(ppid.to_string()).join("stat");
-        let stat = fs::read_to_string(&stat_path)
+        let stat = procfs::read_lossy(&stat_path)
             .ok()
             .and_then(|text| procfs::parse_stat(&text));
         if stat.is_some() {
@@ -627,7 +627,7 @@ impl Reader {
     /// The `user` and `group` references, keeping a numeric id whichever way the read went.
     async fn identity_fields(&self, dir: &Path, sources: &mut Vec<String>) -> Identity {
         let status_path = dir.join("status");
-        let (uid, gid) = match fs::read_to_string(&status_path) {
+        let (uid, gid) = match procfs::read_lossy(&status_path) {
             Ok(text) => {
                 sources.push(status_path.display().to_string());
                 procfs::parse_status_ids(&text)
@@ -719,7 +719,7 @@ impl Reader {
     /// Re-reads a process's identity and refuses when it changed (ADR-0015 T13).
     fn confirm(&self, pid: i64, expected: Option<Timestamp>) -> Result<(), ErrorValue> {
         let stat_path = self.proc_root.join(pid.to_string()).join("stat");
-        let stat_text = fs::read_to_string(&stat_path).map_err(|error| {
+        let stat_text = procfs::read_lossy(&stat_path).map_err(|error| {
             io_error(&error, &stat_path)
                 .with_target(ValueRef::name(&format!("process {pid}")))
                 .with_help("nothing was signalled: the process is gone")

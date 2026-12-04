@@ -197,6 +197,37 @@ impl ProcessFixture {
         self
     }
 
+    /// Rewrites the command name in `stat`, and in `status` where it is written, as raw bytes —
+    /// as the kernel stores a name a process set for itself, which need not be UTF-8 (#330).
+    pub fn raw_name(self, name: &[u8]) -> Self {
+        let stat_path = self.dir.join("stat");
+        let stat = fs::read(&stat_path).expect("stat is written before its name is replaced");
+        let open = stat
+            .iter()
+            .position(|byte| *byte == b'(')
+            .expect("a stat line opens its name");
+        let close = stat
+            .iter()
+            .rposition(|byte| *byte == b')')
+            .expect("a stat line closes its name");
+        let mut raw = stat[..=open].to_vec();
+        raw.extend_from_slice(name);
+        raw.extend_from_slice(&stat[close..]);
+        fs::write(&stat_path, raw).expect("the stat file");
+        let status_path = self.dir.join("status");
+        if let Ok(status) = fs::read(&status_path) {
+            let rest = status
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(&status[..0], |end| &status[end..]);
+            let mut raw = b"Name:\t".to_vec();
+            raw.extend_from_slice(name);
+            raw.extend_from_slice(rest);
+            fs::write(&status_path, raw).expect("the status file");
+        }
+        self
+    }
+
     /// Writes `/proc/<pid>/status` with the four-id `Uid:`/`Gid:` lines.
     pub fn status(self, uid: u32, gid: u32) -> Self {
         fs::write(
