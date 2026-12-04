@@ -199,7 +199,7 @@ showcase: a live view of the machine should feel like instrumentation, not like 
   `crates/ono-remote/`, `crates/ono-protocol/`, `crates/ono-provider-linux/`, `crates/ono-change-protection/src/domain.rs`,
   `crates/ono-adapter/src/registry.rs`, `crates/ono-command/src/explain.rs`, `crates/ono-value/`,
   `scripts/verify-release.sh`, the contracts and documents these touch.
-  **Phase A complete (2026-12-04 ~15:45 UTC):** all 22 issues implemented with regression tests and
+  **Phase A complete (2026-12-04 15:37 UTC):** all 22 issues implemented with regression tests and
   ADRs (ADR-1400 … ADR-1443, gaps in the reserved ranges), reviewed by the orchestrator, committed
   locally and **not compiled, run or pushed**. Waiting for the owner's authorization of Phase B,
   whose plan is in the ledger. No issue is closed.
