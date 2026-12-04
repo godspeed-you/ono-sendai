@@ -92,7 +92,10 @@ fields:
   container:
     type: ref<ono.container/1>
     nullable: true
-    doc: The container the process runs in; null outside a container or without a provider.
+    doc: >-
+      The container the process runs in, as the engine names it in the control-group path; null
+      outside a container, without a provider, and for a container below a user's delegation
+      (rootless), where the user names the control groups (ADR-1443).
   pid_namespace:
     type: int
     nullable: true

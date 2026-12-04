@@ -418,6 +418,82 @@ fn should_treat_every_process_in_one_container_as_a_whole_role_too() {
     );
 }
 
+#[test]
+fn should_still_treat_a_whole_container_as_critical_when_a_user_process_claims_its_cgroup() {
+    // #334 (Phase B review, ADR-1443 amendment): the role a container is is counted from the
+    // topology's membership edges. A user who names a control group of their own after the
+    // container's id must not become a member of it — a member nobody targets would make a plan
+    // that stops every real member read as one that leaves the role serving, and the critical
+    // finding that requires acknowledgement would not be raised.
+    let id = ono_testkit::cgroup::CONTAINER_ID;
+    let process = |pid: i128, path: &str| {
+        common::record(
+            "ono.process-detail/1",
+            &[
+                ("pid", ono_value::Value::Int(pid)),
+                ("name", ono_value::Value::string("worker")),
+                ("state", ono_value::Value::string("sleeping")),
+                ("started", ono_value::Value::string("2026-08-10T06:12:00Z")),
+                (
+                    "cgroup",
+                    ono_value::Value::Path(std::sync::Arc::from(std::path::Path::new(path))),
+                ),
+            ],
+        )
+    };
+    // The container runs a service manager of its own, so its processes sit in control groups of
+    // their own below the engine's scope, and only the container groups them into one role.
+    let engine = format!("/system.slice/docker-{id}.scope");
+    let records = vec![
+        common::record(
+            "ono.container/1",
+            &[
+                ("id", ono_value::Value::string(id)),
+                ("state", ono_value::Value::string("running")),
+            ],
+        ),
+        process(4419, &format!("{engine}/init.scope")),
+        process(4420, &format!("{engine}/system.slice/app.service")),
+        process(
+            5000,
+            &format!("/user.slice/user-1000.slice/user@1000.service/app.slice/docker-{id}.scope"),
+        ),
+    ];
+    let mut index = SpatialIndex::new(ono_spatial_index::FreshnessPolicy::default());
+    let mut bridge = ono_spatial_index::ProviderBridge::new(common::projection());
+    let outcome = bridge.absorb(&mut index, &records, common::NOW);
+    assert!(outcome.refused().is_empty(), "{:?}", outcome.refused());
+
+    let members: Vec<String> = [4419, 4420]
+        .iter()
+        .map(|pid| {
+            bridge
+                .resolve(ono_spatial_core::SpatialType::Process, &pid.to_string())
+                .expect("the member is a place")
+                .as_str()
+                .to_owned()
+        })
+        .collect();
+    let targets: Vec<FrozenTarget> = members
+        .iter()
+        .map(|member| target_named("ono.process/1", member, member).at_place(member.as_str()))
+        .collect();
+    let actions: Vec<PlanAction> = members
+        .iter()
+        .enumerate()
+        .map(|(ordinal, member)| mutate(ordinal, "signal TERM", member))
+        .collect();
+    assert_eq!(
+        class_of(
+            &RiskRequest::new(&actions, &targets).over_topology(&index),
+            "risk.bulk.whole-role"
+        ),
+        Some(RiskClass::Critical),
+        "every process the engine put in the container is targeted; the user's look-alike \
+         control group is not a member that keeps the role serving"
+    );
+}
+
 // --- §43.3 privilege ----------------------------------------------------------------------------
 
 #[test]

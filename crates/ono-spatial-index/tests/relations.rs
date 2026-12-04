@@ -729,3 +729,55 @@ fn should_show_one_container_when_a_process_record_names_it_and_its_cgroup_carri
         .unwrap_or_default();
     assert_eq!(containers.len(), 1, "one container, got {containers:?}");
 }
+
+#[test]
+fn should_compose_no_container_membership_from_a_cgroup_a_user_named() {
+    // #334 (Phase B review, ADR-1443 amendment): a process record without a container leaves the
+    // bridge to compose one from the cgroup path. Below a user's delegation the user names the
+    // control groups, so neither a directory carrying an engine's id nor an engine's own shape
+    // there makes the process a member of that container: the membership would be the user's
+    // claim, and a role's members are counted from it.
+    let id = ono_testkit::cgroup::CONTAINER_ID;
+    let delegated = "/user.slice/user-1000.slice/user@1000.service";
+    let container = record(
+        "ono.container/1",
+        &[
+            ("id", Value::string(id)),
+            ("name", Value::string("payments-api")),
+            ("state", Value::string("running")),
+        ],
+    );
+    let claimed = [
+        format!("{delegated}/app.slice/{id}"),
+        format!("{delegated}/x-{id}.scope"),
+        format!("{delegated}/pod1/{id}"),
+        format!("{delegated}/app.slice/docker-{id}.scope"),
+    ];
+    let mut records = vec![container];
+    for (offset, path) in claimed.iter().enumerate() {
+        records.push(record(
+            "ono.process-detail/1",
+            &[
+                ("pid", Value::Int(5000 + offset as i128)),
+                ("name", Value::string("sleep")),
+                ("state", Value::string("sleeping")),
+                ("started", Value::string("2026-08-10T06:12:00Z")),
+                (
+                    "cgroup",
+                    Value::Path(std::sync::Arc::from(std::path::Path::new(path.as_str()))),
+                ),
+            ],
+        ));
+    }
+    let (index, bridge) = absorb(records);
+    for (offset, path) in claimed.iter().enumerate() {
+        let process = bridge
+            .resolve(SpatialType::Process, &(5000 + offset).to_string())
+            .expect("the process is a place")
+            .clone();
+        assert!(
+            along(&index, &process, "container.contains_process").is_empty(),
+            "{path}: a cgroup a user named makes no container membership"
+        );
+    }
+}

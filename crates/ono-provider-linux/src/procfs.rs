@@ -154,10 +154,19 @@ pub fn service_unit(text: &str) -> Option<String> {
 /// cgroupfs one (ADR-0983). Only those shapes name a container: a directory that merely carries
 /// sixty-four hex digits — which anybody with a delegated subtree can create — names none
 /// (#334, ADR-1443). The innermost component in such a shape wins.
+///
+/// Nothing below a user's delegation (`user@<uid>.service`) names a container, in an engine's
+/// shape or not: the user creates and names every control group there, so a container id in one
+/// is the user's claim, not the engine's. Rootless containers live exactly there and are not
+/// attributed; the shapes above the delegation still are (ADR-1443 amendment).
 #[must_use]
 pub fn container_id(text: &str) -> Option<String> {
     cgroup_paths(text).find_map(|path| {
-        let components: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+        let components: Vec<&str> = path
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .take_while(|part| !is_user_delegation(part))
+            .collect();
         components
             .iter()
             .enumerate()
@@ -171,6 +180,12 @@ pub fn container_id(text: &str) -> Option<String> {
             })
             .map(ToOwned::to_owned)
     })
+}
+
+/// Whether `component` is a user's service manager, below which systemd delegates the control
+/// groups to that user.
+fn is_user_delegation(component: &str) -> bool {
+    component.starts_with("user@") && component.ends_with(".service")
 }
 
 /// The engine's container id `component` carries, given the component above it and every
@@ -364,6 +379,20 @@ mod tests {
             format!("0::/system.slice/docker-{id}0.scope\n"),
         ] {
             assert_eq!(container_id(&unnamed), None, "{unnamed:?}");
+        }
+    }
+
+    #[test]
+    fn should_name_a_container_exactly_where_the_spatial_bridge_does() {
+        // #334 (Phase B review): the spatial bridge names a container from the same path when a
+        // record leaves `container` empty, and is held to the same table, so neither reader
+        // attributes a process the other would not — and neither one below a user's delegation.
+        for (path, expected) in ono_testkit::cgroup::container_attribution_cases() {
+            assert_eq!(
+                container_id(&format!("0::{path}\n")).as_deref(),
+                expected,
+                "{path}"
+            );
         }
     }
 }

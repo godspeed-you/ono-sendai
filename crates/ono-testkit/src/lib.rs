@@ -19,6 +19,7 @@
 )]
 
 mod bounded;
+pub mod cgroup;
 mod profile;
 mod reap;
 mod rng;

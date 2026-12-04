@@ -1117,17 +1117,68 @@ fn is_wildcard(address: &str) -> bool {
 
 /// The container runtime id a control-group path names, where it names one (§16.1).
 ///
-/// Docker writes `/docker/<id>` or `…/docker-<id>.scope`, Podman `…/libpod-<id>.scope`,
-/// Kubernetes `…/cri-containerd-<id>.scope` and `…/crio-<id>.scope`. All of them end in the
-/// runtime's own 64-character container id, which is the identity `ono.container/1` carries — so
-/// the join is to the engine's own id and never to a name a user can change.
+/// Only an engine's own shapes name a container: `docker-<id>.scope`, `libpod-<id>.scope`,
+/// `cri-containerd-<id>.scope` and `crio-<id>.scope` under the systemd driver, `/docker/<id>`,
+/// `/libpod_parent/libpod-<id>` and `/kubepods/…/pod<uid>/<id>` under the cgroupfs one, where
+/// `<id>` is the runtime's 64-character id that `ono.container/1` carries. The innermost such
+/// component wins. Nothing below a user's delegation (`user@<uid>.service`) names one: the user
+/// names every control group there, and a membership composed from it would be the user's claim
+/// (#334, ADR-1443).
+///
+/// This is the rule the Linux process provider applies when it fills a record's `container`
+/// (`ono_provider_linux`'s `procfs::container_id`). Neither crate depends on the other, so both
+/// carry it and both are tested against `ono_testkit::cgroup`'s one table.
 fn container_id_in(cgroup: &str) -> Option<String> {
-    cgroup.rsplit('/').find_map(|segment| {
-        let segment = segment.strip_suffix(".scope").unwrap_or(segment);
-        let candidate = segment.rsplit('-').next().unwrap_or(segment);
-        (candidate.len() == 64 && candidate.chars().all(|c| c.is_ascii_hexdigit()))
-            .then(|| candidate.to_owned())
-    })
+    let components: Vec<&str> = cgroup
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .take_while(|part| !(part.starts_with("user@") && part.ends_with(".service")))
+        .collect();
+    components
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, component)| {
+            let parent = index
+                .checked_sub(1)
+                .and_then(|before| components.get(before))
+                .copied();
+            engine_container_id(component, parent, components.first().copied())
+        })
+        .map(ToOwned::to_owned)
+}
+
+/// The engine's container id `component` carries, given the component above it and the outermost
+/// one, when it is in one of the shapes [`container_id_in`] names.
+fn engine_container_id<'a>(
+    component: &'a str,
+    parent: Option<&str>,
+    outermost: Option<&str>,
+) -> Option<&'a str> {
+    const SCOPES: [&str; 4] = ["docker-", "libpod-", "cri-containerd-", "crio-"];
+    let id = |candidate: &'a str| {
+        (candidate.len() == 64
+            && candidate
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+        .then_some(candidate)
+    };
+    if let Some(inner) = component.strip_suffix(".scope") {
+        return SCOPES
+            .iter()
+            .find_map(|prefix| inner.strip_prefix(*prefix))
+            .and_then(id);
+    }
+    if let Some(inner) = component.strip_prefix("libpod-") {
+        return (parent == Some("libpod_parent"))
+            .then_some(inner)
+            .and_then(id);
+    }
+    let bare = id(component)?;
+    let under_docker = parent == Some("docker");
+    let under_kubepods =
+        parent.is_some_and(|parent| parent.starts_with("pod")) && outermost == Some("kubepods");
+    (under_docker || under_kubepods).then_some(bare)
 }
 
 /// The path of the directory the Unix path tree puts a path object inside (§15.1).
@@ -1141,4 +1192,19 @@ fn enclosing_directory(object_type: SpatialType, record: &RecordValue) -> Option
     let parent = std::path::Path::new(&path).parent()?;
     let parent = parent.to_str()?;
     (parent != path && !parent.is_empty()).then(|| parent.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::container_id_in;
+
+    #[test]
+    fn should_name_a_container_exactly_where_the_process_provider_does() {
+        // #334 (Phase B review): the Linux process provider names a record's container from the
+        // same path and is held to the same table, so the bridge composes no membership the
+        // provider would have refused — and none below a user's delegation.
+        for (path, expected) in ono_testkit::cgroup::container_attribution_cases() {
+            assert_eq!(container_id_in(&path).as_deref(), expected, "{path}");
+        }
+    }
 }
