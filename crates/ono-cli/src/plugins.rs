@@ -359,7 +359,12 @@ pub fn load_plugin_with(
     let history =
         crate::config::state_dir(session).map(|directory| directory.join("history.jsonl"));
     let registry = session.providers().clone();
-    config.host = std::sync::Arc::new(crate::kuang_services::ShellHost::new(registry, history));
+    // A program the package runs gets the package's private directory, as the instance does
+    // (ADR-1410).
+    config.host = std::sync::Arc::new(
+        crate::kuang_services::ShellHost::new(registry, history)
+            .with_private_dir(config.private_dir.clone()),
+    );
     // What `context.get` answers with: the session's published context (ADR-0567).
     config.context = std::sync::Arc::new(crate::kuang_host::SharedContext(std::sync::Arc::clone(
         session.tables(),

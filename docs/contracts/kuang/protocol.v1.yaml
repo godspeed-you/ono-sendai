@@ -905,7 +905,11 @@ host_calls:
     doc: >-
       For external adapters (spec §31.57, §31.58). The declared parser and schema still apply:
       structuring a tool's machine-readable output is an adapter, and scraping its human output
-      is a labelled, fixture-covered fallback, never the default (spec §50, §31.58).
+      is a labelled, fixture-covered fallback, never the default (spec §50, §31.58). The program
+      starts in, and is given as `HOME`, the package's private directory under the state root —
+      the instance's own `work` directory — made with mode `0700`; an existing one that is a
+      symbolic link, belongs to another user or is writable by anyone but its owner is refused
+      with `io.permission_denied`, and the program is not started (ADR-1410).
 
   # --- secrets, spec §31.20 -------------------------------------------------------------------
   - id: secrets.request

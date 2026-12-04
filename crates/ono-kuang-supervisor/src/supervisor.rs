@@ -305,6 +305,14 @@ impl Supervisor {
                 sandbox,
             )
         } else {
+            // The host's own directory under the state root is the instance's working directory
+            // and its `HOME`: created private, and refused when it exists and someone else owns
+            // it, could write it, or it is a link (issue #317, ADR-1410).
+            if private_dir.is_some() {
+                crate::sandbox::private_directory(&sandbox.working_directory).map_err(|error| {
+                    crate::sandbox::working_directory_refusal(&manifest.package.id, &error)
+                })?;
+            }
             let mut command = Command::new(&program);
             command.args(&args);
             // v0.4.1 §2.3, §16.3, §18.1: a mandatory control that could not be installed

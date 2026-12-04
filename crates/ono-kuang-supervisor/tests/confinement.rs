@@ -831,3 +831,157 @@ async fn should_name_the_spawn_failure_when_the_child_dies_before_its_first_cont
     );
     assert!(!fixture.plugin_ran(), "§2.3: nothing was executed");
 }
+
+// ------------------------------------------------------------------------------------------
+// The private directory a confined program starts in and is given as `HOME` (issue #317,
+// ADR-1410).
+// ------------------------------------------------------------------------------------------
+
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+use ono_kuang_supervisor::private_directory;
+
+/// A directory that exists, with exactly `mode`, whatever the umask of the run.
+fn directory_with_mode(path: &std::path::Path, mode: u32) {
+    std::fs::create_dir(path).expect("the fixture directory");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        .expect("the fixture directory's mode");
+}
+
+#[test]
+fn should_create_a_missing_private_directory_that_only_its_owner_can_enter() {
+    let scratch = ono_testkit::scratch();
+    let directory = scratch
+        .path()
+        .join("kuang")
+        .join("dev.example.echo")
+        .join("work");
+
+    private_directory(&directory).expect("a directory that does not exist yet is made");
+
+    let made = std::fs::symlink_metadata(&directory).expect("the directory exists now");
+    assert!(made.is_dir(), "a directory, not a link to one");
+    assert_eq!(
+        made.mode() & 0o777,
+        0o700,
+        "the directory a program starts in and calls home is the user's alone, whatever the \
+         umask says"
+    );
+}
+
+#[test]
+fn should_refuse_an_existing_directory_that_anyone_but_its_owner_can_write() {
+    for mode in [0o777, 0o775, 0o770, 0o702] {
+        let scratch = ono_testkit::scratch();
+        let directory = scratch.path().join("work");
+        directory_with_mode(&directory, mode);
+
+        let error = private_directory(&directory).expect_err(
+            "a directory someone else could have filled is never a program's working directory",
+        );
+
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied,
+            "mode {mode:o}: {error}"
+        );
+        assert!(
+            error.to_string().contains(&directory.display().to_string()),
+            "the refusal names the directory the operator has to look at: {error}"
+        );
+        let after = std::fs::symlink_metadata(&directory).expect("still there");
+        assert_eq!(
+            after.mode() & 0o777,
+            mode,
+            "a refused directory is left as it was found: tightening it would keep whatever \
+             someone else put in it"
+        );
+    }
+}
+
+#[test]
+fn should_refuse_a_symbolic_link_even_to_a_private_directory() {
+    let scratch = ono_testkit::scratch();
+    let target = scratch.path().join("elsewhere");
+    directory_with_mode(&target, 0o700);
+    let directory = scratch.path().join("work");
+    std::os::unix::fs::symlink(&target, &directory).expect("the link");
+
+    let error = private_directory(&directory)
+        .expect_err("whoever controls a link decides where the program starts");
+
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied,
+        "{error}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&directory)
+            .expect("the link is still there")
+            .file_type()
+            .is_symlink(),
+        "a refused link is left as it was found"
+    );
+}
+
+#[test]
+fn should_refuse_a_directory_that_belongs_to_another_user() {
+    let user = nix::unistd::geteuid().as_raw();
+    let scratch = ono_testkit::scratch();
+    // An unprivileged run cannot give a directory away, so it uses the root directory, which
+    // belongs to root and is writable by nobody else; a run as root makes one and gives it to
+    // `nobody`. Either way only the owner is wrong.
+    let directory = if user == 0 {
+        let directory = scratch.path().join("work");
+        directory_with_mode(&directory, 0o700);
+        std::os::unix::fs::chown(&directory, Some(65_534), Some(65_534))
+            .expect("root can give a directory away");
+        directory
+    } else {
+        PathBuf::from("/")
+    };
+    let found = std::fs::symlink_metadata(&directory).expect("the directory exists");
+    assert_ne!(found.uid(), user, "precondition: another user owns it");
+    assert_eq!(
+        found.mode() & 0o022,
+        0,
+        "precondition: nobody but its owner can write it, so ownership is the only reason left"
+    );
+
+    let error = private_directory(&directory)
+        .expect_err("a directory another user owns is theirs to fill, not the program's home");
+
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied,
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn should_not_start_a_package_whose_private_directory_others_can_write() {
+    let package = Package::new("shared-work");
+    directory_with_mode(&package.root.join("work"), 0o777);
+
+    let error = Supervisor::load(package.config(NativePlatform::shared()))
+        .await
+        .expect_err("an instance is never started in a directory others could have prepared");
+
+    assert_eq!(
+        error.code(),
+        KuangErrorCode::PluginConfinementFailed,
+        "{error:?}"
+    );
+    assert_eq!(
+        error
+            .metadata()
+            .get("control")
+            .and_then(serde_json::Value::as_str),
+        Some(Control::WorkingDirectory.id()),
+        "the refusal names the control it is about, as every confinement refusal does: {error:?}"
+    );
+    assert!(
+        !package.plugin_ran(),
+        "§2.3: the artifact never ran in the directory that was refused"
+    );
+}

@@ -207,6 +207,126 @@ fn should_run_a_program_for_a_granted_package_under_the_hosts_confinement() {
     );
 }
 
+/// [`ono`], with the system temporary directory inside the scratch as well, so a test can
+/// prepare what another user could have prepared there without touching the real one.
+fn ono_with_temporary(home: &Scratch, script: &str) -> ono_testkit::Run {
+    let at = |relative: &str| home.path().join(relative).display().to_string();
+    ono_testkit::Shell::new()
+        .args(["-c", script])
+        .env("HOME", home.path().display().to_string())
+        .env("XDG_CONFIG_HOME", at("config"))
+        .env("XDG_STATE_HOME", at("state"))
+        .env("ONO_PLUGIN_PATH", at("plugins"))
+        .env("TMPDIR", at("tmp"))
+        .cwd(home.path())
+        .run()
+}
+
+/// The package's own directory under the state root, where its instance and the programs it
+/// runs start (spec §31.31, ADR-1410).
+fn private_work(home: &Scratch) -> std::path::PathBuf {
+    home.path().join("state/ono/kuang/dev.example.echo/work")
+}
+
+/// `/usr/bin/env` as the broker resolves it, and the grant that covers it.
+fn env_program() -> (std::path::PathBuf, String) {
+    let env = std::fs::canonicalize("/usr/bin/env").expect("/usr/bin/env exists");
+    let bundle = env.parent().expect("a directory").display().to_string();
+    (env, format!("programs={bundle}/**"))
+}
+
+#[test]
+fn should_run_a_program_in_the_packages_private_directory_rather_than_a_shared_temporary_one() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    let home = scratch();
+    plugin_home(&home);
+    // Where the host used to run every package's programs: a name anyone can predict, under the
+    // shared temporary directory, prepared here in advance the way another user could have.
+    let shared = home.path().join("tmp/ono-kuang-exec/dev.example.echo");
+    std::fs::create_dir_all(&shared).expect("the prepared directory");
+    for directory in [shared.as_path(), shared.parent().expect("its parent")] {
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o777))
+            .expect("open to everyone");
+    }
+    std::fs::write(shared.join(".gitconfig"), "[core]\n").expect("a planted file");
+    let (env, scope) = env_program();
+    let env = env.display();
+
+    let run = ono_with_temporary(
+        &home,
+        &format!(
+            r#"grant capability process.exec --plugin dev.example.echo --scope "{scope}" | count; load plugin dev.example.echo; echo:exec --program {env} | to json; echo:exec --program {env} --arguments "[\"pwd\"]" | to json"#
+        ),
+    );
+
+    run.assert_success();
+    let shown = run.stdout();
+    let private = private_work(&home);
+    assert!(
+        shown.contains(&format!("\"stdout: HOME={}\"", private.display())),
+        "the program's HOME is the package's private directory (ADR-1410); stdout {shown:?} \
+         stderr {:?}",
+        run.stderr()
+    );
+    let started_in = std::fs::canonicalize(&private).expect("the private directory exists");
+    assert!(
+        shown.contains(&format!("\"stdout: {}\"", started_in.display())),
+        "the program starts in the package's private directory; stdout {shown:?}"
+    );
+    assert!(
+        !shown.contains("ono-kuang-exec"),
+        "nothing of the shared temporary directory is used; stdout {shown:?}"
+    );
+    assert!(
+        shown.contains("\"exited: 0\""),
+        "process.exec still runs its program; stdout {shown:?}"
+    );
+    assert_eq!(
+        std::fs::symlink_metadata(&private)
+            .expect("the private directory")
+            .mode()
+            & 0o777,
+        0o700,
+        "only the user can enter the directory a program calls home"
+    );
+}
+
+#[test]
+fn should_refuse_to_run_a_program_when_the_private_directory_has_become_writable_by_others() {
+    let home = scratch();
+    plugin_home(&home);
+    let (env, scope) = env_program();
+    let env = env.display();
+    let private = private_work(&home);
+
+    // Loading makes the directory private; it is opened to everyone afterwards, between the
+    // instance starting and the program being asked for.
+    let run = ono_with_temporary(
+        &home,
+        &format!(
+            r#"grant capability process.exec --plugin dev.example.echo --scope "{scope}" | count; load plugin dev.example.echo; /bin/chmod 777 {}; echo:exec --program {env} | to json"#,
+            private.display()
+        ),
+    );
+
+    assert!(
+        !run.status().is_success(),
+        "the program is not run; stdout {:?}",
+        run.stdout()
+    );
+    assert!(
+        !run.stdout().contains("HOME="),
+        "nothing ran in the directory others can write; stdout {:?}",
+        run.stdout()
+    );
+    assert!(
+        run.stderr().contains("can be written by others"),
+        "the refusal says why (ADR-1410); stderr {:?}",
+        run.stderr()
+    );
+}
+
 #[test]
 fn should_broker_a_tcp_connection_for_a_granted_package() {
     use std::io::{Read, Write};

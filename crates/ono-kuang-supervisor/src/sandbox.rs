@@ -392,6 +392,98 @@ pub fn working_directory(private_root: Option<&Path>, artifact: &Path) -> PathBu
     }
 }
 
+/// Makes `directory` the private place a confined program starts in and is given as its `HOME`,
+/// or refuses it (issue #317, ADR-1410).
+///
+/// A directory that does not exist is created with mode `0700` in the call that creates it,
+/// together with any parent that is missing. One that already exists is used only if it is a
+/// directory itself — not a symbolic link to one — owned by the user the host runs as, and
+/// writable by nobody else. A directory another user could write may hold files they put there,
+/// and a program reads its own configuration from `HOME` and its working directory, so such a
+/// directory is refused before anything runs in it. It is never tightened or emptied: what is in
+/// it is the operator's to look at.
+///
+/// This is for the host's own private directory under the state root
+/// ([`working_directory`] with a root). The artifact's directory, which serves when there is no
+/// state root, is not the host's to vouch for and is not checked here.
+///
+/// # Errors
+///
+/// The operating system's error when the directory cannot be created or read, and a
+/// `PermissionDenied` error naming the directory and the reason when it is refused.
+pub fn private_directory(directory: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+
+    let refused = |why: String| {
+        std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "`{}` {why}; remove it, or make it the user's own with mode 0700 after checking \
+                 what it holds",
+                directory.display()
+            ),
+        )
+    };
+    let metadata = match std::fs::symlink_metadata(directory) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(directory)?;
+            std::fs::symlink_metadata(directory)?
+        }
+        Err(error) => return Err(error),
+    };
+    if metadata.file_type().is_symlink() {
+        return Err(refused(
+            "is a symbolic link, and a program's private directory is never reached through one"
+                .to_owned(),
+        ));
+    }
+    if !metadata.is_dir() {
+        return Err(refused("is not a directory".to_owned()));
+    }
+    let user = nix::unistd::geteuid().as_raw();
+    if metadata.uid() != user {
+        return Err(refused(format!(
+            "belongs to uid {}, not to uid {user} the shell runs as",
+            metadata.uid()
+        )));
+    }
+    if metadata.mode() & 0o022 != 0 {
+        return Err(refused(format!(
+            "can be written by others than its owner (mode {:o})",
+            metadata.mode() & 0o7777
+        )));
+    }
+    Ok(())
+}
+
+/// The refusal of a spawn whose private directory [`private_directory`] refused, in the shape
+/// every other refused control has (§16.3, §67.3).
+pub(crate) fn working_directory_refusal(package: &str, error: &std::io::Error) -> KuangError {
+    let detail = error.to_string();
+    report::parent_only(
+        ExecutionTier::NativeConfined,
+        &[(
+            Control::WorkingDirectory,
+            ControlResult::Failed,
+            Some(detail.clone()),
+        )],
+    )
+    .refusal(package)
+    .unwrap_or_else(|| {
+        KuangError::new(
+            Control::WorkingDirectory.failure_code(),
+            format!(
+                "{package} was not started because {} could not be installed: {detail}",
+                Control::WorkingDirectory.id()
+            ),
+        )
+    })
+}
+
 /// The CPU time a live instance has used, in nanoseconds, from the kernel's own accounting
 /// (spec §31.33's `cpu time`).
 ///

@@ -3,7 +3,7 @@
 //! history from the history file, signals through the providers' `act`. The supervisor
 //! checks the grant and audits; this module answers with the shell's own data, as JSON.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ono_kuang_supervisor::{HostError, HostServices, LiveStream, ready_stream};
@@ -34,6 +34,9 @@ pub struct ShellHost {
     history: Option<PathBuf>,
     /// The package's own history, opened at its first `history.append` (ADR-1015).
     appended: Arc<std::sync::Mutex<Option<ono_history::History>>>,
+    /// The package's own directory under the state root, where a program it runs through
+    /// `process.exec` is given its working directory and `HOME` (spec §31.31, ADR-1410).
+    private_dir: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for ShellHost {
@@ -52,7 +55,16 @@ impl ShellHost {
             registry,
             history,
             appended: Arc::default(),
+            private_dir: None,
         }
+    }
+
+    /// The same services, running a package's programs in its own directory under the state
+    /// root (spec §31.31, ADR-1410). Without one, `process.exec` runs nothing.
+    #[must_use]
+    pub fn with_private_dir(mut self, private_dir: Option<PathBuf>) -> Self {
+        self.private_dir = private_dir;
+        self
     }
 
     /// The target a schema's objects are asked for: the provider that advertises the schema
@@ -894,10 +906,23 @@ impl HostServices for ShellHost {
         // The program runs under the confinement a native plugin runs under (v0.4.1 §16.1),
         // in a directory of its own, with the environment the package gave it and nothing
         // inherited (spec §31.20). Its output is lines; a byte stream is later work.
-        let working_directory = std::env::temp_dir().join("ono-kuang-exec").join(package);
-        std::fs::create_dir_all(&working_directory).map_err(|error| HostError {
-            code: ono_core::ErrorCode::ProviderUnavailable,
-            message: format!("no working directory for the program: {error}"),
+        //
+        // That directory is also its `HOME`, so it is the package's private one under the state
+        // root, as the instance's is — never a shared place someone else could have prepared
+        // (issue #317, ADR-1410).
+        let Some(private_dir) = self.private_dir.as_deref() else {
+            return Err(HostError {
+                code: ono_core::ErrorCode::ProviderUnavailable,
+                message: "no private directory for the program: the session has no state \
+                          directory (`XDG_STATE_HOME` or `HOME`)"
+                    .to_owned(),
+            });
+        };
+        let working_directory =
+            ono_kuang_supervisor::working_directory(Some(private_dir), Path::new(&program));
+        ono_kuang_supervisor::private_directory(&working_directory).map_err(|error| HostError {
+            code: ono_core::ErrorCode::IoPermissionDenied,
+            message: format!("the program was not started: {error}"),
         })?;
         let sandbox = ono_kuang_supervisor::native_process(
             256 * 1024 * 1024,
