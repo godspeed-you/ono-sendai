@@ -5,7 +5,9 @@
 #
 #   1. do the files I downloaded hash to what SHA256SUMS says?
 #   2. was SHA256SUMS signed by this project's release workflow?
-#   3. does the provenance bind every one of those digests to that build?
+#   3. does the provenance bind every one of those digests to that build, and was the provenance
+#      signed by the same workflow? Unsigned, it is a document anybody could have written with the
+#      right digests in it, naming whatever commit and builder they liked (#336).
 #
 # Nothing here needs a proprietary service and nothing here needs this repository: coreutils and
 # cosign, against files a reader already has. It is the same script the release workflow runs on
@@ -28,6 +30,7 @@ ISSUER='https://token.actions.githubusercontent.com'
 MANIFEST="SHA256SUMS"
 BUNDLE="SHA256SUMS.sigstore.json"
 PROVENANCE="build-provenance.json"
+PROVENANCE_BUNDLE="build-provenance.json.sigstore.json"
 
 dir="dist"
 signature=1
@@ -63,6 +66,17 @@ step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 ok()   { printf '  \033[32mok\033[0m   %s\n' "$*"; }
 fail() { printf '  \033[31mFAIL\033[0m %s\n' "$*" >&2; failed=1; }
 
+# A keyless verification of <blob> against <bundle>, constrained to this project's signing
+# identity. Both signed files go through here, so neither can be checked more loosely than the
+# other.
+signed_by_release_workflow() {
+  cosign verify-blob \
+    --bundle "$1" \
+    --certificate-identity-regexp "$IDENTITY" \
+    --certificate-oidc-issuer "$ISSUER" \
+    "$2" 2>&1
+}
+
 # --- 1. the digests ------------------------------------------------------------------------
 
 step "$MANIFEST"
@@ -89,11 +103,7 @@ carries a verifiable signature over its checksum manifest (spec §47.1, §2.3)"
   elif ! command -v cosign >/dev/null 2>&1; then
     fail "cosign is not installed — see https://docs.sigstore.dev/cosign/installation/ — and \
 without it the signature over $MANIFEST cannot be checked (spec §47.3)"
-  elif output="$(cosign verify-blob \
-        --bundle "$BUNDLE" \
-        --certificate-identity-regexp "$IDENTITY" \
-        --certificate-oidc-issuer "$ISSUER" \
-        "$MANIFEST" 2>&1)"; then
+  elif output="$(signed_by_release_workflow "$BUNDLE" "$MANIFEST")"; then
     ok "$MANIFEST was signed by this project's release workflow on a version tag"
   else
     printf '%s\n' "$output" >&2
@@ -118,6 +128,26 @@ if [[ $provenance -eq 1 ]]; then
   else
     printf '%s\n' "$output" >&2
     fail "the provenance does not account for every published artifact"
+  fi
+
+  # The cross-check above proves the provenance quotes the right digests, which anybody can copy
+  # out of the manifest. Only the signature says the release workflow wrote the rest of it — the
+  # commit, the run, the builder — so a provenance is not verified until its own bundle is.
+  step "$PROVENANCE_BUNDLE"
+  if [[ $signature -eq 0 ]]; then
+    printf '  skipped — asked for with --without-signature. A published release is not verified\n'
+    printf '  until this step passes (spec §47.1, §47.4).\n'
+  elif [[ ! -f "$PROVENANCE_BUNDLE" ]]; then
+    fail "$PROVENANCE_BUNDLE is not here, so nothing says who wrote $PROVENANCE. A published \
+release carries a verifiable signature over its provenance (spec §47.1, §47.4)"
+  elif ! command -v cosign >/dev/null 2>&1; then
+    fail "cosign is not installed — see https://docs.sigstore.dev/cosign/installation/ — and \
+without it the signature over $PROVENANCE cannot be checked (spec §47.3)"
+  elif output="$(signed_by_release_workflow "$PROVENANCE_BUNDLE" "$PROVENANCE")"; then
+    ok "$PROVENANCE was signed by this project's release workflow on a version tag"
+  else
+    printf '%s\n' "$output" >&2
+    fail "the signature over $PROVENANCE does not verify against the published identity"
   fi
 else
   step "$PROVENANCE"

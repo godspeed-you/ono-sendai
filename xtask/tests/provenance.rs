@@ -541,6 +541,9 @@ fn verify_release(scratch: &Scratch, arguments: &[&str]) -> (bool, String, Strin
         .current_dir(this_repository())
         .env("PATH", path)
         .env("ONO_COSIGN_LOG", &log)
+        // The release tooling this test binary was built beside, rather than a nested `cargo
+        // run`; only a run that checks the provenance asks for it.
+        .env("ONO_XTASK", env!("CARGO_BIN_EXE_xtask"))
         .output()
         .unwrap_or_else(|error| panic!("bash must be runnable in the gate: {error}"));
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -894,6 +897,84 @@ fn should_verify_every_artifact_digest_against_the_checksum_manifest_and_the_pro
     );
 }
 
+/// A bundle the cosign stand-in accepts for exactly the bytes `file` holds now: what
+/// `scripts/sign-release.sh` writes beside it as `<file>.sigstore.json`.
+fn sign_with_stand_in(directory: &Path, file: &str) {
+    let bytes = std::fs::read(directory.join(file)).unwrap_or_else(|_| panic!("`{file}`"));
+    std::fs::write(
+        directory.join(format!("{file}.sigstore.json")),
+        format!("{}\n", xtask::reproducibility::digest(&bytes)),
+    )
+    .unwrap_or_else(|_| panic!("the signature bundle over `{file}`"));
+}
+
+#[test]
+fn should_fail_verification_when_the_provenance_is_not_the_one_that_was_signed() {
+    // #336: the release signs `build-provenance.json`, and the digest cross-check alone cannot
+    // tell a provenance the release workflow wrote from one somebody else wrote with the same
+    // digests in it. Only the signature over it can (spec §47.1, §47.3, §47.4).
+    let scratch = scratch();
+    let directory = attested_release(&scratch, "signed");
+    sign_with_stand_in(&directory, "SHA256SUMS");
+    sign_with_stand_in(&directory, "build-provenance.json");
+    let path = directory.to_str().expect("a UTF-8 path").to_owned();
+
+    let (verified, report, calls) = verify_release(&scratch, &["--dir", &path]);
+    assert!(
+        verified,
+        "a release whose manifest and provenance both carry a signature did not verify:\n\
+         {report}\n{calls}"
+    );
+    let provenance_check = calls
+        .lines()
+        .find(|call| call.contains("build-provenance.json.sigstore.json"))
+        .unwrap_or_else(|| panic!("the signature over the provenance was never checked:\n{calls}"));
+    assert!(
+        provenance_check.contains("verify-blob")
+            && provenance_check.contains(r"workflows/release\.yml@refs/tags/v")
+            && provenance_check.contains("token.actions.githubusercontent.com"),
+        "the provenance's signature is not checked against this repository's release workflow \
+         and GitHub's OIDC issuer (spec §47.3):\n{provenance_check}"
+    );
+
+    // A provenance rewritten to name another source commit. It still quotes every artifact's
+    // digest, so the cross-check against the manifest passes; the signature is what fails.
+    let original =
+        std::fs::read_to_string(directory.join("build-provenance.json")).expect("the provenance");
+    let rewritten = original.replace(&"0".repeat(40), &"1".repeat(40));
+    assert_ne!(
+        original, rewritten,
+        "the fixture's source commit was not found, so the test proves nothing"
+    );
+    std::fs::write(directory.join("build-provenance.json"), rewritten).expect("the rewrite");
+    let (cross_checked, report) = provenance(&["--dir", &path, "--verify"]);
+    assert!(
+        cross_checked,
+        "the rewritten provenance already fails the digest cross-check, so this test no longer \
+         isolates the signature:\n{report}"
+    );
+    let (verified, report, calls) = verify_release(&scratch, &["--dir", &path]);
+    assert!(
+        !verified,
+        "a provenance that is not the one that was signed verified anyway:\n{report}\n{calls}"
+    );
+    assert!(
+        report.contains("build-provenance.json"),
+        "the refusal does not say the provenance's signature is what failed:\n{report}"
+    );
+
+    // And a release with no signature over its provenance is refused, not reported as verified.
+    let directory = attested_release(&scratch, "unsigned-provenance");
+    sign_with_stand_in(&directory, "SHA256SUMS");
+    let path = directory.to_str().expect("a UTF-8 path").to_owned();
+    let (verified, report, _) = verify_release(&scratch, &["--dir", &path]);
+    assert!(
+        !verified && report.contains("build-provenance.json.sigstore.json"),
+        "a release with no signature over its provenance was accepted, so verification fails \
+         open (spec §2.3, §47.1):\n{report}"
+    );
+}
+
 /// A stand-in for `gh` on `PATH`, recording the repository each call knew about.
 ///
 /// The gate has no GitHub token and no release to write to. What this owns is the one property
@@ -929,12 +1010,8 @@ fn gh_stub(scratch: &Scratch) -> PathBuf {
 /// `PATH` — everything `scripts/publish-release.sh` verifies before it drafts anything.
 fn publishable(scratch: &Scratch, name: &str) -> (PathBuf, String) {
     let directory = attested_release(scratch, name);
-    let manifest = std::fs::read(directory.join("SHA256SUMS")).expect("the manifest");
-    std::fs::write(
-        directory.join("SHA256SUMS.sigstore.json"),
-        format!("{}\n", xtask::reproducibility::digest(&manifest)),
-    )
-    .expect("the signature bundle");
+    sign_with_stand_in(&directory, "SHA256SUMS");
+    sign_with_stand_in(&directory, "build-provenance.json");
     let _ = cosign_stub(scratch);
     let bin = gh_stub(scratch);
     let path = format!(
