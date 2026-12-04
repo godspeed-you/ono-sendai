@@ -189,8 +189,7 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 ## In progress
 
 - [release-check-v070 | 2026-12-04] the v0.7.0 release check — `RUST_TEST_THREADS=2
-  scripts/release-check.sh` on one clean commit of `implementation`, once
-  `implementation-v070-refix` (RE-REV S1, S2; ADR-1391 … ADR-1395) is merged — and the
+  scripts/release-check.sh` on one clean commit of `implementation` — and the
   qualification of `docs/runs/v0.7.0-2026-11-30.md` from its result. Files: `docs/runs/`,
   `docs/releases/v0.7.0.md`, `docs/ACCEPTANCE.md` §4.13.17.
 
