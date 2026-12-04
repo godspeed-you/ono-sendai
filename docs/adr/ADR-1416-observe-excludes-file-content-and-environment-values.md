@@ -122,3 +122,38 @@ The same decision departs from §9.7's description of `--allow`:
   `env.read`); observe state is preserved as before.
 - Why: one list of exact capability ids, in the store format §9.3 already fixes, keeps the grant
   readable with `get client-key` and keeps the store parseable by earlier releases.
+
+## Amendment (2026-12-04, Phase B review): an agent serves no session state
+
+The Phase B review found a second way past "may observe this machine, and nothing else": the
+registry `ono --agent` serves included the shell's own provider `ono.shell`, whose targets answer
+about the shell session of the account the agent runs as, not about the machine. An observe-only
+peer could list the hosts that account's ssh configuration names (with their users), the whole
+authorization store with every client's grants, the account's pinned host keys and peer keys, its
+KUANG/11 tables, and search a directory of the agent's host for package manifests through
+`find plugin --source path:<dir>`. Each is a `read` capability, so §9.4's risk rule admitted them.
+
+**Decision.** The agent's registry carries no `ono.shell` provider at all. It neither offers nor
+answers `job`, `link`, `host`, `host-key`, `client-key`, `peer-key`, `plugin`, `capability`,
+`permission`, `audit`, `assistant`, `model` or `finding`, to any peer under any grant, and the
+mutations `ono.shell` declares (`host.trust`, `plugin.remove`, `plugin.set`, `plugin.unload`,
+`capability.revoke`) cannot be bound to a remote request either. None of them was made an explicit
+read like `file.read`: no test, acceptance case or contract uses one of them across a link, and
+each is a fact about a person's shell session, which the account's owner reads in a shell of their
+own. The agent's link table still reaches a peer that may observe, through the protocol's own
+link-table request (ADR-1097), which never went through `ono.shell`.
+
+**Consequences.**
+
+- Inside a link frame, `get plugin`, `get capability`, `get permission`, `get audit`,
+  `get assistant`, `get model` and `get finding` are answered by no provider
+  (`resolve.target_not_found`, "no provider answers `plugin`"). ADR-0269's sentence "Everything else
+  `ono.shell` serves stays remote" no longer holds: the far side's packages are not observable over
+  a link. `job`, `link`, `host`, `host-key`, `client-key` and `peer-key` keep answering for this
+  session inside a frame, as the session facts they already were (ADR-0269); the shell never asked
+  an agent for them, so only a peer that is not this shell could reach them.
+- An agent of an earlier release still serves all of it to every observer; only upgrading the agent
+  closes it.
+- Test: `crates/ono-cli/tests/authenticated_link.rs` —
+  `should_neither_offer_nor_answer_the_agent_accounts_session_state_to_an_observer` (a real
+  listening agent, a real TLS link, an observe-only client).

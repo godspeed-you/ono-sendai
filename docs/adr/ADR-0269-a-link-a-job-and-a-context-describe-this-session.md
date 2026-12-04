@@ -66,3 +66,9 @@ that executed them, and inside a link frame that machine is the far side.
   far side has never heard of them.
 - **Leaving it as ADR-0103 had it and documenting the workaround** — the workaround is `leave`,
   which is exactly the "operation not expressible in context" §14.5 rules out.
+
+## Amendment (2026-12-04)
+
+"Everything else `ono.shell` serves stays remote" is superseded by ADR-1416's amendment of the same
+date: an agent serves no `ono.shell` target, so inside a link frame the KUANG/11 tables are
+answered by no provider rather than by the far side's.

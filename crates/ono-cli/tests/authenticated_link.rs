@@ -933,3 +933,102 @@ fn should_refuse_every_command_that_reads_file_content_or_environment_values_to_
         Some("file.read")
     );
 }
+
+/// Issue #318, ADR-1416 amendment: the agent serves observations of its machine, and the shell
+/// session state of the account it runs as is none of them. The hosts its ssh configuration
+/// names, its authorization store and the grants in it, its pinned host keys, its own peer keys,
+/// its KUANG/11 tables, its jobs and its links are neither offered to a peer nor answered when a
+/// peer asks for them. (A peer that may observe the agent's link table reads it through the
+/// protocol's own request, ADR-1097.)
+#[test]
+fn should_neither_offer_nor_answer_the_agent_accounts_session_state_to_an_observer() {
+    use ono_protocol::{ClientConfig, Identity, RemoteMessage, RemoteQuery, TrustPolicy};
+
+    const SESSION_TARGETS: [&str; 13] = [
+        "job",
+        "link",
+        "host",
+        "client-key",
+        "host-key",
+        "peer-key",
+        "plugin",
+        "capability",
+        "permission",
+        "audit",
+        "assistant",
+        "model",
+        "finding",
+    ];
+    let home = scratch();
+    // Something for each of the account's own tables to hold: a host its ssh configuration
+    // names, a pinned key, and the authorized client itself.
+    std::fs::create_dir_all(home.path().join(".ssh")).expect("an ssh directory");
+    std::fs::write(
+        home.path().join(".ssh/config"),
+        "Host held-by-the-agent-account\n  User agent-account-user\n",
+    )
+    .expect("an ssh configuration");
+    let agent = agent(&home, "first.pem");
+    ono_at_home(
+        &home,
+        &format!("add host-key 127.0.0.1 --fingerprint {}", agent.fingerprint),
+    )
+    .assert_success();
+    let client = ono_remote::PeerIdentity::open_or_create(&home.path().join("client.pem"))
+        .expect("a client identity");
+    ono_at_home(
+        &home,
+        &format!("add client-key {} --label suite", client.fingerprint()),
+    )
+    .assert_success();
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime for the client");
+    runtime.block_on(async {
+        let transport = ono_remote::tls_connect(&agent.address, &client)
+            .await
+            .expect("the agent answers");
+        let config = ClientConfig::new("127.0.0.1")
+            .with_schemas(std::sync::Arc::new(ono_value::builtin_schemas().clone()))
+            .with_trust_policy(TrustPolicy::Required)
+            .with_identity(Identity::new("observer"));
+        let link = ono_remote::RemoteLink::connect(transport, config)
+            .await
+            .expect("an authorized observer links");
+        let offered: Vec<&str> = link
+            .negotiated()
+            .providers()
+            .iter()
+            .flat_map(|provider| provider.targets().iter().map(String::as_str))
+            .collect();
+        assert!(
+            offered.contains(&"process"),
+            "the observer is offered the machine, got {offered:?}"
+        );
+        for target in SESSION_TARGETS {
+            assert!(
+                !offered.contains(&target),
+                "`{target}` is the agent account's session state, not an observation of the \
+                 machine, and is not offered; offered {offered:?}"
+            );
+            let mut answered = Vec::new();
+            if let Ok(mut answers) = link.protocol().query(&RemoteQuery::target(target)) {
+                while let Some(message) =
+                    tokio::time::timeout(std::time::Duration::from_secs(20), answers.recv())
+                        .await
+                        .expect("the agent answers or refuses within the bound")
+                {
+                    if let RemoteMessage::Value(value) = message {
+                        answered.push(format!("{value:?}"));
+                    }
+                }
+            }
+            assert!(
+                answered.is_empty(),
+                "a peer asking for `{target}` is refused, and got {answered:?}"
+            );
+        }
+    });
+}

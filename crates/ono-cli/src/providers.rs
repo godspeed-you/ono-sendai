@@ -53,8 +53,15 @@ pub fn registry(environment: impl IntoIterator<Item = (String, String)>) -> Prov
 /// What an agent serves in place of the value of a variable whose name says it holds a secret.
 const WITHHELD: &str = "<redacted>";
 
-/// The registry `ono --agent` serves: [`registry`]'s providers, with the value of every variable
-/// whose name says it holds a secret withheld from `get env` (#318, ADR-1416).
+/// The registry `ono --agent` serves: [`registry`]'s providers except the shell's own
+/// (`ono.shell`), with the value of every variable whose name says it holds a secret withheld from
+/// `get env` (#318, ADR-1416).
+///
+/// `ono.shell` answers about the shell session of the account it runs as — the hosts its ssh
+/// configuration names, its pinned keys, its authorization store and the grants in it, its
+/// KUANG/11 tables, its jobs and links — and none of that is an observation of the machine a peer
+/// was authorized to observe. An agent offers none of it and answers none of it; its link table
+/// reaches a peer through the protocol's own request (ADR-1097).
 ///
 /// The names are the ones history already redacts in an assignment (`API_TOKEN=…`,
 /// `AWS_SECRET_ACCESS_KEY=…`), so one list decides what the shell treats as a secret's name. The
@@ -73,7 +80,7 @@ pub fn agent_registry(environment: impl IntoIterator<Item = (String, String)>) -
             }
         }),
     ));
-    registry_with_tables(environment, Arc::default(), env)
+    machine_registry(environment, env, None)
 }
 
 /// The same registry, with the shell's own tables (`ono.shell`) answering from `tables` — the
@@ -85,7 +92,6 @@ pub fn registry_with_tables(
     tables: Arc<std::sync::Mutex<crate::session_provider::SessionTables>>,
     env: Arc<ono_provider_linux::EnvProvider>,
 ) -> ProviderRegistry {
-    let mut registry = ProviderRegistry::new();
     let environment: Vec<(String, String)> = environment.into_iter().collect();
     // The host sources of spec §9.1 are where the environment says they are (ADR-0103).
     let sources = crate::hosts::HostSources::from_environment(
@@ -93,7 +99,19 @@ pub fn registry_with_tables(
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str())),
     );
+    let session = crate::session_provider::SessionProvider::new(tables, sources);
+    machine_registry(environment, env, Some(session))
+}
 
+/// The providers that observe this machine, and `session` — the shell's own tables — when the
+/// registry is a shell's rather than an agent's.
+#[cfg_attr(not(feature = "container"), allow(unused_variables))]
+fn machine_registry(
+    environment: Vec<(String, String)>,
+    env: Arc<ono_provider_linux::EnvProvider>,
+    session: Option<crate::session_provider::SessionProvider>,
+) -> ProviderRegistry {
+    let mut registry = ProviderRegistry::new();
     ono_provider_linux::register_with_env(&mut registry, env);
     // The container runtime is found the way `docker` and `podman` find it: through
     // DOCKER_HOST / CONTAINER_HOST, or the well-known sockets (ADR-0112).
@@ -114,9 +132,9 @@ pub fn registry_with_tables(
     #[cfg(feature = "systemd")]
     registry.register(Arc::new(ono_provider_systemd::JournalProvider::new()));
 
-    registry.register(Arc::new(crate::session_provider::SessionProvider::new(
-        tables, sources,
-    )));
+    if let Some(session) = session {
+        registry.register(Arc::new(session));
+    }
     registry.register(Arc::new(ono_provider_net::DnsProvider::new()));
     registry.register(Arc::new(ono_provider_net::PortProvider::new()));
     // A tier this build leaves out still has its targets answered: by a provider that is not
