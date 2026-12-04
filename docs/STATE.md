@@ -34,8 +34,11 @@ request.
 git push origin implementation && git push origin --tags
 ```
 
-**The workspace declares `0.7.0`** while the v0.7 tranche is being built (ADR-1138, after
-ADR-0612): nothing of it is tagged or published. `v0.6.6`, Remote and Change Stabilization over `v0.6.5`, is
+**The workspace declares `0.7.0`.** `v0.7.0`, Presentation Consolidation & Rich TTY, is **tagged,
+published (2026-12-04) and on `main`** (`b5c9180b`; release run 47303615265), promoted on the
+owner's instruction (AGENTS.md §12.1): `scripts/release-check.sh` printed `the shell is
+release-ready` on `44d21988`, and the milestone is closed with all 15 issues met. Its note is
+`docs/releases/v0.7.0.md`, its run record `docs/runs/v0.7.0-2026-11-30.md`. `v0.6.6`, Remote and Change Stabilization over `v0.6.5`, is
 **tagged, published (2026-11-30) and on `main`**, every one of its 22 milestone issues met. Four are met in a
 form an ADR records: #181 with the handshake deadline ADR-1057 states as a spec deviation (a peer
 that has not completed TLS is closed without an Ono code), #291 as `set package <name> --latest`
@@ -119,7 +122,7 @@ stay valuable even if that workspace is never built. Merged into `implementation
 done. Its definition of done is `docs/ACCEPTANCE.md` §4.13 (198 boxes, acceptance cases 500–559),
 held to the tree by `xtask/tests/presentation_evidence.rs`; ADR-1127 is its canonical-owner
 crosswalk and inventory, and ADR-1128 … ADR-1138 are the Phase A decisions the later issues build
-on. The workspace declares `0.7.0` while it is built (ADR-1138); nothing of it is released.
+on. It is released as `v0.7.0` (2026-12-04).
 
 **A process deviation in the tranche (review R-REV item 13, recorded 2026-12-01).** Commit
 `ea8c0342` (#236) changed what Ctrl-C does in `view` — from ignored to leaving with nothing picked
@@ -190,17 +193,11 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## What is left, and why
 
-**v0.7 — Presentation Consolidation & Rich TTY — is a release candidate, pending the owner's
-promotion.** Its milestone `v0.7.0` (#225–#239) is met: every issue's acceptance criteria have
-their proofs in the gate, and 196 of the 198 boxes of `docs/ACCEPTANCE.md` §4.13 are ticked on
-named automated proofs; every box ticked since the final test review is ticked only on a proof
-shown to fail on what it rules out (ADR-1316, ADR-1356, ADR-1388, ADR-1396, ADR-1397). The two
-open boxes are the release check's own: the release note final, and `scripts/release-check.sh`
-green. Every blocking finding of every review is fixed (the ledger in
-`docs/runs/v0.7.0-2026-11-30.md`); the release note is `docs/releases/v0.7.0.md`. What remains is
-*In progress*: the release check. Promoting `implementation` to `main`, the `v0.7.0` tag and the
-GitHub release are the owner's (AGENTS.md §12.1); the closing comments of #226, #228, #229 and #238
-are prepared for the owner to post, and #239's follows the release check.
+**v0.7 — Presentation Consolidation & Rich TTY — is released** as `v0.7.0` (2026-12-04, tag
+`v0.7.0` = `main` = `b5c9180b`). Its milestone `v0.7.0` (#225–#239) is closed with every issue met,
+all 198 boxes of `docs/ACCEPTANCE.md` §4.13 are ticked on named automated proofs, and every blocking
+finding of every review is fixed (the ledger in `docs/runs/v0.7.0-2026-11-30.md`). The next tranche
+is v0.8, Deck Workspace Composition, behind which v0.9 and v0.10 follow.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
 met, and released. The known problems are in the tracker,

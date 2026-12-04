@@ -539,7 +539,7 @@ in this shell is a side effect of telling the truth about the system.
 
 ## Project status
 
-**Current release: v0.6.6.** All ten phases of the specification are implemented, with the External
+**Current release: v0.7.0.** All ten phases of the specification are implemented, with the External
 Command Adaptation Layer (v0.3), the Spatial Systems Interface (v0.4), the hardening layer (v0.4.1),
 the Temporal & Causal Systems Interface (v0.5) and Prospective Change, Protection & Recovery (v0.6)
 on top of them. v0.6.1 polished v0.6.0; v0.6.2 is the verification foundation under both; v0.6.3
@@ -552,8 +552,7 @@ what happened and bounds its work, and a plan observes the machine once and hold
 one package (`docs/releases/v0.6.6.md`). Every ticked box of `docs/ACCEPTANCE.md` names an
 automated proof, and no box of a released tranche is open. Primary platform is Linux (x86_64 and aarch64). The three
 stabilization milestones are done. **v0.7.0,
-Presentation Consolidation & Rich TTY, is built on the `implementation` branch and not yet
-released**: a rich terminal profile with tables fitted to the width, a prompt that shows the
+Presentation Consolidation & Rich TTY, is released (2026-12-04)**: a rich terminal profile with tables fitted to the width, a prompt that shows the
 context in words, a guidance region on the second Tab, reusable results that expire explicitly,
 and one diagnostic format (`docs/guides/output.md`, `docs/MIGRATION.md` §17,
 `docs/releases/v0.7.0.md`). Three further enhancement specifications follow it — Deck Workspace
