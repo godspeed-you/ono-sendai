@@ -67,6 +67,7 @@ boundaries:
       - crates/ono-remote/tests/client_authentication.rs::should_refuse_a_tls_client_that_cannot_prove_it_holds_the_key_it_presents
       - crates/ono-remote/tests/client_authentication.rs::should_refuse_a_tls_client_that_asks_for_another_application_protocol
       - crates/ono-remote/tests/trust.rs::should_refuse_a_changed_host_key_with_the_stable_safety_code
+      - crates/ono-remote/tests/limits.rs::should_let_an_authorized_client_in_while_another_source_holds_connections_open
     front_door:
       title: Direct TCP transport
       crosses: bytes from the network

@@ -14,9 +14,12 @@
 //! reasons:
 //!
 //! - **At accept**, before any cryptography is spent: is there a pending-handshake slot? Sixteen
-//!   by default. A peer refused here is dropped without an answer, because a peer that has not
-//!   completed TLS has no authenticated channel to be told anything over (§13.1). This is the
-//!   gate that stops a flood.
+//!   by default, and at most [`MAX_PENDING_HANDSHAKES_PER_SOURCE`] of them for one source, so
+//!   one host that holds its connections open cannot take all of them (#321, ADR-1415). A peer
+//!   refused here is dropped without an answer, because a peer that has not completed TLS has no
+//!   authenticated channel to be told anything over (§13.1). This is the gate that stops a
+//!   flood. A peer admitted to it that sends nothing for [`FIRST_BYTE_TIMEOUT`] is let go then,
+//!   long before the handshake timeout would.
 //! - **After TLS**, when the peer's fingerprint is a fact this process verified: is the agent
 //!   under its global ceiling, and is this fingerprint under its own? A peer refused here gets a
 //!   stable `remote.connection_limit`, because §54.1 wants a refusal that says which boundary
@@ -37,7 +40,9 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ono_core::ErrorCode;
 use ono_protocol::{
@@ -59,6 +64,8 @@ pub(crate) enum Ceiling {
     Client,
     /// As many peers are negotiating as may negotiate at once (§12.2).
     PendingHandshakes,
+    /// As many peers from one source are negotiating as one source may (#321, ADR-1415).
+    PendingHandshakesFromSource,
 }
 
 impl Ceiling {
@@ -68,6 +75,7 @@ impl Ceiling {
             Self::Agent => "agent",
             Self::Client => "client",
             Self::PendingHandshakes => "pending_handshakes",
+            Self::PendingHandshakesFromSource => "pending_handshakes_per_source",
         }
     }
 }
@@ -87,6 +95,39 @@ struct State {
     next_id: u64,
     live: HashMap<u64, Live>,
     pending: u32,
+    /// The pending handshakes each source holds, by [`source_of`]; a source holding none has no
+    /// entry, so the map is bounded by the pending ceiling.
+    pending_by_source: HashMap<IpAddr, u32>,
+}
+
+/// Pending handshakes one source may hold at once, and never more than the agent's own
+/// pending-handshake ceiling (#321, ADR-1415).
+///
+/// §12.2's ceiling is global, so without this one host holding sixteen idle connections keeps every
+/// other peer out until they time out. A source is one IPv4 address or one IPv6 /64, because one
+/// host owns a /64. Four is room for a client's honest retries and for several clients behind one
+/// address, whose handshakes each complete in milliseconds.
+pub const MAX_PENDING_HANDSHAKES_PER_SOURCE: u32 = 4;
+
+/// How long a peer may take after TCP accept to send the first byte of its TLS handshake, and
+/// never longer than the handshake timeout (#321, ADR-1415).
+///
+/// A client sends its ClientHello the moment it connects, so a peer that has said nothing for two
+/// seconds is not negotiating: it is holding a pending-handshake slot, and it gives the slot back
+/// here rather than at the end of the ten-second handshake timeout.
+pub const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The source a pending handshake is counted against (ADR-1415): an IPv4 address, the address
+/// inside an IPv4-mapped IPv6 one (a dual-stack listener sees IPv4 peers that way), and the /64
+/// prefix of any other IPv6 address.
+fn source_of(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V4(_) => address,
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !u128::from(u64::MAX))),
+        },
+    }
 }
 
 /// The connections one listening agent is holding, and the ceilings it holds them under.
@@ -136,11 +177,18 @@ impl ConnectionRegistry {
             .count()
     }
 
-    /// Takes a pending-handshake slot, or reports that there is none (§12.2).
+    /// Takes a pending-handshake slot for a peer connecting from `from`, or reports that there is
+    /// none — the agent's own (§12.2), or its source's (#321, ADR-1415).
     ///
     /// The slot is released when the returned guard is dropped, whatever ended the handshake —
     /// success, refusal, timeout or a panic on the task holding it (§12.6).
-    pub(crate) fn begin_handshake(self: &Arc<Self>) -> Result<HandshakeSlot, ErrorValue> {
+    pub(crate) fn begin_handshake(
+        self: &Arc<Self>,
+        from: IpAddr,
+    ) -> Result<HandshakeSlot, ErrorValue> {
+        let source = source_of(from);
+        let per_source =
+            MAX_PENDING_HANDSHAKES_PER_SOURCE.min(self.limits.max_pending_handshakes());
         let mut state = self.locked();
         if state.pending >= self.limits.max_pending_handshakes() {
             return Err(at_ceiling(
@@ -148,10 +196,16 @@ impl ConnectionRegistry {
                 self.limits.max_pending_handshakes(),
             ));
         }
+        let held = state.pending_by_source.get(&source).copied().unwrap_or(0);
+        if held >= per_source {
+            return Err(at_ceiling(Ceiling::PendingHandshakesFromSource, per_source));
+        }
         state.pending += 1;
+        *state.pending_by_source.entry(source).or_insert(0) += 1;
         drop(state);
         Ok(HandshakeSlot {
             registry: Arc::clone(self),
+            source,
         })
     }
 
@@ -233,9 +287,19 @@ impl ConnectionRegistry {
         closed
     }
 
-    fn release_handshake(&self) {
+    fn release_handshake(&self, source: IpAddr) {
         let mut state = self.locked();
         state.pending = state.pending.saturating_sub(1);
+        let emptied = match state.pending_by_source.get_mut(&source) {
+            Some(held) => {
+                *held = held.saturating_sub(1);
+                *held == 0
+            }
+            None => false,
+        };
+        if emptied {
+            state.pending_by_source.remove(&source);
+        }
     }
 
     /// The state, recovering from a task that panicked while holding it.
@@ -255,11 +319,13 @@ impl ConnectionRegistry {
 #[derive(Debug)]
 pub(crate) struct HandshakeSlot {
     registry: Arc<ConnectionRegistry>,
+    /// The source the slot is counted against (ADR-1415).
+    source: IpAddr,
 }
 
 impl Drop for HandshakeSlot {
     fn drop(&mut self) {
-        self.registry.release_handshake();
+        self.registry.release_handshake(self.source);
     }
 }
 
@@ -304,6 +370,9 @@ fn at_ceiling(ceiling: Ceiling, limit: u32) -> ErrorValue {
         }
         Ceiling::PendingHandshakes => {
             format!("{limit} peers are already negotiating with this agent")
+        }
+        Ceiling::PendingHandshakesFromSource => {
+            format!("{limit} peers from this source are already negotiating with this agent")
         }
     };
     ErrorValue::new(ErrorCode::RemoteConnectionLimit, message)
@@ -491,7 +560,7 @@ impl ListeningAgent {
                 }
             };
             let source = from.to_string();
-            let slot = match self.registry.begin_handshake() {
+            let slot = match self.registry.begin_handshake(from.ip()) {
                 Ok(slot) => slot,
                 Err(refusal) => {
                     // Nothing has been spent on this peer and there is no authenticated channel
@@ -579,6 +648,29 @@ async fn serve_one(
     // here at accept and handed to whatever reads the peer's `Hello`, so a peer that spends most
     // of it in TLS has only the rest for the `Hello` (ADR-1057, amended).
     let deadline = tokio::time::Instant::now() + limits.handshake_timeout();
+    // A client's ClientHello follows its connect at once. A peer that has sent nothing by the
+    // first-byte deadline is holding a pending slot, not negotiating, and gives it back now rather
+    // than at the handshake deadline (#321, ADR-1415). A byte, an end of stream or an error all go
+    // on to TLS, which decides them as it always did.
+    let first_byte = deadline.min(tokio::time::Instant::now() + FIRST_BYTE_TIMEOUT);
+    let mut opening = [0u8; 1];
+    if tokio::time::timeout_at(first_byte, stream.peek(&mut opening))
+        .await
+        .is_err()
+    {
+        let waited = FIRST_BYTE_TIMEOUT.min(limits.handshake_timeout());
+        let refusal = ono_protocol::handshake_timeout_refusal(waited);
+        record(
+            AuditEvent::new(AuditKind::ConnectionLimitDenied, "unaccepted", "denied")
+                .with_error_code(refusal.code()),
+        );
+        ono_core::diagnostic!(
+            "{}: a peer sent nothing within {} ms of connecting, so its connection was closed",
+            ono_core::SHORT_NAME,
+            ono_render::sanitise(&waited.as_millis().to_string())
+        );
+        return;
+    }
     let handshake = tokio::time::timeout_at(deadline, listener.handshake(stream, &source));
     let transport = match handshake.await {
         Ok(Ok(transport)) => transport,
@@ -772,4 +864,31 @@ fn listening_socket_is_gone(error: &io::Error) -> bool {
         error.kind(),
         io::ErrorKind::InvalidInput | io::ErrorKind::NotConnected | io::ErrorKind::BrokenPipe
     ) || error.raw_os_error() == Some(9)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use super::source_of;
+
+    #[test]
+    fn should_count_an_ipv6_host_by_its_64_bit_prefix_and_an_ipv4_peer_by_its_address() {
+        // One host owns a /64, so two addresses inside it are one source and a neighbouring /64
+        // is another (ADR-1415).
+        let first = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 1, 0, 0, 0, 1));
+        let same_host = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 1, 0xffff, 1, 2, 3));
+        let next_prefix = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 2, 0, 0, 0, 1));
+        assert_eq!(source_of(first), source_of(same_host));
+        assert_ne!(source_of(first), source_of(next_prefix));
+
+        // An IPv4 peer of a dual-stack listener arrives IPv4-mapped, and is the same source as the
+        // same peer reaching an IPv4 listener; two IPv4 addresses are two sources.
+        let v4 = Ipv4Addr::new(192, 0, 2, 7);
+        assert_eq!(source_of(IpAddr::V6(v4.to_ipv6_mapped())), IpAddr::V4(v4));
+        assert_ne!(
+            source_of(IpAddr::V4(v4)),
+            source_of(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 8)))
+        );
+    }
 }

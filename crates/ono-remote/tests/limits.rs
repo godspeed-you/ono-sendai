@@ -150,7 +150,7 @@ fn should_register_every_fixed_protocol_bound_with_the_figure_the_code_enforces(
     let registry = limits_registry();
     let limits = Limits::default();
     let millis = |duration: Duration| u64::try_from(duration.as_millis()).expect("fits");
-    let expected: [(&str, u64); 11] = [
+    let expected: [(&str, u64); 13] = [
         (
             "protocol.max_frame_payload",
             limits.max_frame_payload() as u64,
@@ -173,6 +173,14 @@ fn should_register_every_fixed_protocol_bound_with_the_figure_the_code_enforces(
         (
             "remote.max_lingering_refusals",
             ono_remote::MAX_LINGERING_REFUSALS as u64,
+        ),
+        (
+            "remote.max_pending_handshakes_per_source",
+            u64::from(ono_remote::MAX_PENDING_HANDSHAKES_PER_SOURCE),
+        ),
+        (
+            "remote.first_byte_timeout_ms",
+            millis(ono_remote::FIRST_BYTE_TIMEOUT),
         ),
         (
             "remote.store_lock_wait_ms",
@@ -281,7 +289,7 @@ use ono_protocol::{
 };
 use ono_remote::{
     AgentConfig, ConnectionRegistry, ListeningAgent, PeerIdentity, RemoteLink, TlsListener,
-    tls_connect,
+    tls_connect, tls_connect_over,
 };
 use tokio::io::AsyncReadExt as _;
 
@@ -448,6 +456,37 @@ async fn until(what: &str, mut condition: impl FnMut() -> bool) {
     panic!("the agent never reached the state this test is about: {what}");
 }
 
+/// The loopback address `127.0.0.{host}`, as a source a test connects from.
+///
+/// Linux routes the whole of 127.0.0.0/8 to the loopback interface, so each is a source of its own
+/// without any configuration — which is what the per-source pending bound (ADR-1415) counts by.
+fn loopback(host: usize) -> std::net::SocketAddr {
+    let host = u8::try_from(host).expect("a loopback host number fits in one octet");
+    std::net::SocketAddr::from(([127, 0, 0, host], 0))
+}
+
+/// A TCP connection to the agent at `address`, made from `127.0.0.{host}`.
+async fn connect_from(address: &str, host: usize) -> tokio::net::TcpStream {
+    let socket = tokio::net::TcpSocket::new_v4().expect("a TCP socket");
+    socket
+        .bind(loopback(host))
+        .expect("a loopback source address binds");
+    socket
+        .connect(address.parse().expect("the agent's address"))
+        .await
+        .expect("TCP is accepted by the kernel before Ono sees it")
+}
+
+/// As [`connect_from`], having sent the first byte of a TLS record and nothing more: a peer that
+/// began its handshake and stalls inside it, past the first-byte deadline and up to the handshake
+/// timeout.
+async fn stalled_from(address: &str, host: usize) -> tokio::net::TcpStream {
+    let mut stream = connect_from(address, host).await;
+    // A peer the agent closed at accept may refuse the byte; that peer is not pending either way.
+    let _ = tokio::io::AsyncWriteExt::write_all(&mut stream, &[0x16]).await;
+    stream
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn should_refuse_the_connection_past_the_global_ceiling_and_keep_serving_the_rest() {
     // Appendix A's own figure, unchanged: thirty-two. Two client keys share it, because the
@@ -557,25 +596,23 @@ async fn should_refuse_a_seventeenth_pending_handshake() {
     // Appendix A's figure, and the cheapest attack there is: sixteen peers that complete TCP and
     // say nothing. Nothing here spends a byte of cryptography, which is exactly why the ceiling
     // is applied before any is spent (§12.2).
+    //
+    // Sixteen distinct sources, each inside a TLS handshake it began and never finishes: the
+    // per-source bound and the first-byte deadline are other rules with tests of their own, and
+    // either would otherwise be the one that let a peer go first (ADR-1415).
     let pending = ono_protocol::MAX_PENDING_HANDSHAKES as usize;
     let agent = listening(ono_protocol::Limits::default(), &[]).await;
 
     let mut silent = Vec::new();
-    for _ in 0..pending {
-        silent.push(
-            tokio::net::TcpStream::connect(&agent.address)
-                .await
-                .expect("the agent accepts the connection"),
-        );
+    for peer in 0..pending {
+        silent.push(stalled_from(&agent.address, 2 + peer).await);
     }
     until("sixteen peers are negotiating", || {
         agent.connections.pending() == pending
     })
     .await;
 
-    let mut seventeenth = tokio::net::TcpStream::connect(&agent.address)
-        .await
-        .expect("TCP is accepted by the kernel before Ono sees it");
+    let mut seventeenth = connect_from(&agent.address, 2 + pending).await;
     let mut nothing = [0u8; 1];
     let read = within(seventeenth.read(&mut nothing))
         .await
@@ -612,9 +649,9 @@ async fn should_drop_a_handshake_that_has_not_completed_within_the_timeout() {
     )
     .await;
 
-    let mut silent = tokio::net::TcpStream::connect(&agent.address)
-        .await
-        .expect("the agent accepts the connection");
+    // From a source of its own, and inside the TLS handshake it began: what lets it go is the
+    // handshake timeout, not the first-byte deadline (ADR-1415).
+    let mut silent = stalled_from(&agent.address, 2).await;
     until("the silent peer is counted as negotiating", || {
         agent.connections.pending() == 1
     })
@@ -638,6 +675,90 @@ async fn should_drop_a_handshake_that_has_not_completed_within_the_timeout() {
     let served = within(link(&agent, &client))
         .await
         .expect("a legitimate client is not starved by a peer that said nothing");
+    assert!(still_serves(&served).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn should_let_an_authorized_client_in_while_another_source_holds_connections_open() {
+    // Issue #321, ADR-1415. §12.2's pending-handshake ceiling is the agent's, and it is reached
+    // before anybody has proved who they are — so one source that opens as many connections as the
+    // agent may negotiate at once, and holds them, must not be able to fill it. Each of this
+    // source's connections begins a TLS handshake and stalls inside it, which the first-byte
+    // deadline does not end; the handshake timeout is long, so nothing but the per-source bound can
+    // be what keeps room for the client.
+    let authorized = PeerIdentity::generate().expect("a client identity is generated");
+    let agent = listening(
+        ono_protocol::Limits::default().with_handshake_timeout(Duration::from_secs(120)),
+        &[&authorized],
+    )
+    .await;
+    let ceiling = ono_protocol::MAX_PENDING_HANDSHAKES as usize;
+    let per_source = ono_remote::MAX_PENDING_HANDSHAKES_PER_SOURCE as usize;
+
+    let mut held = Vec::new();
+    for _ in 0..ceiling {
+        held.push(stalled_from(&agent.address, 2).await);
+    }
+    until("the holding source's connections are negotiating", || {
+        agent.connections.pending() >= per_source
+    })
+    .await;
+
+    // The authorized client dials from 127.0.0.1, another source.
+    let link = within(link(&agent, &authorized)).await.expect(
+        "#321: peers holding connections open from one source do not keep an authorized client \
+         from another source from completing its handshake",
+    );
+    assert!(still_serves(&link).await);
+    assert_eq!(
+        agent.connections.pending(),
+        per_source,
+        "the holding source was still holding the connections the agent let it keep, and no more"
+    );
+    drop(held);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn should_close_a_peer_that_sends_nothing_long_before_the_handshake_timeout() {
+    // Issue #321, ADR-1415: a client's ClientHello follows its connect at once, so a peer that has
+    // sent nothing by the first-byte deadline is closed then. The handshake timeout here is two
+    // minutes and every wait in this suite gives up after twenty seconds, so a peer let go at all
+    // was let go by the first-byte deadline.
+    let client = PeerIdentity::generate().expect("a client identity is generated");
+    let agent = listening(
+        ono_protocol::Limits::default()
+            .with_max_pending_handshakes(1)
+            .with_handshake_timeout(Duration::from_secs(120)),
+        &[&client],
+    )
+    .await;
+
+    let mut silent = connect_from(&agent.address, 2).await;
+    until("the silent peer is counted as negotiating", || {
+        agent.connections.pending() == 1
+    })
+    .await;
+    let mut nothing = [0u8; 1];
+    let read = within(silent.read(&mut nothing))
+        .await
+        .expect("a peer that sends nothing is closed, not held for the handshake timeout");
+    assert_eq!(read, 0, "the agent closed the silent peer's connection");
+    until("the silent peer's slot is given back", || {
+        agent.connections.pending() == 0
+    })
+    .await;
+    assert!(
+        agent.audit.lines().iter().any(|line| {
+            line.contains("event=connection.limit_denied")
+                && line.contains("error_code=remote.handshake_timeout")
+        }),
+        "§14.1: the agent records why it let the peer go, got {:?}",
+        agent.audit.lines()
+    );
+
+    let served = within(link(&agent, &client))
+        .await
+        .expect("the one pending slot is the client's again");
     assert!(still_serves(&served).await);
 }
 
@@ -718,10 +839,9 @@ async fn should_keep_accepting_after_one_connection_fails() {
     let stranger = PeerIdentity::generate().expect("an unauthorized client identity");
     let agent = listening(ono_protocol::Limits::default(), &[&client]).await;
 
-    // A peer that completes TCP and then stalls for its whole handshake budget.
-    let staller = tokio::net::TcpStream::connect(&agent.address)
-        .await
-        .expect("the agent accepts the connection");
+    // A peer that completes TCP, begins TLS and then stalls for its whole handshake budget, from a
+    // source of its own (ADR-1415).
+    let staller = stalled_from(&agent.address, 2).await;
     until("the stalling peer is counted as negotiating", || {
         agent.connections.pending() == 1
     })
@@ -1007,20 +1127,26 @@ async fn should_not_let_unknown_keys_that_never_say_hello_lock_an_authorized_cli
     let agent = listening(ono_protocol::Limits::default(), &[&authorized]).await;
     let pending = usize::try_from(ono_protocol::MAX_PENDING_HANDSHAKES).expect("fits");
 
+    // Every stranger dials from a loopback address of its own, so what is proved is the global
+    // ceiling's, not the per-source bound's (ADR-1415).
     let mut silent = Vec::new();
-    for _ in 0..pending * 3 {
+    for host in 0..pending * 3 {
         let stranger = PeerIdentity::generate().expect("an unknown identity is generated");
+        let stream = connect_from(&agent.address, 2 + host).await;
         silent.push(
-            within(tls_connect(&agent.address, &stranger))
+            within(tls_connect_over(stream, &agent.address, &stranger))
                 .await
                 .expect("mutual TLS completes for any key, however many strangers came before"),
         );
     }
     let at_once: Vec<_> = (0..pending)
-        .map(|_| {
+        .map(|host| {
             let address = agent.address.clone();
             let stranger = PeerIdentity::generate().expect("an unknown identity is generated");
-            tokio::spawn(async move { within(tls_connect(&address, &stranger)).await })
+            tokio::spawn(async move {
+                let stream = connect_from(&address, 2 + pending * 3 + host).await;
+                within(tls_connect_over(stream, &address, &stranger)).await
+            })
         })
         .collect();
     for stranger in at_once {

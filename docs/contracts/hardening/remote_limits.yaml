@@ -67,7 +67,12 @@ ceilings:
       cost the agent anything, which is what makes it a defence against handshake exhaustion: a
       flood of peers that complete TCP and then say nothing cannot make the agent start a
       seventeenth handshake. There is no refusal frame, because a peer that has not completed TLS
-      has no authenticated channel to be told anything over (§13.1).
+      has no authenticated channel to be told anything over (§13.1). Two fixed bounds keep one
+      source from filling it (ADR-1415): a source — an IPv4 address, an IPv6 /64 — holds at most
+      `remote.max_pending_handshakes_per_source` of the slots, and a peer that sends no byte within
+      `remote.first_byte_timeout_ms` of accept is closed then rather than at the handshake timeout.
+      Both are rows of `limits.yaml`'s `fixed_bounds`; neither is a trust decision (§11.3), since
+      every peer still proves its key and is authorized by it.
 
   - id: remote.connections_per_client
     limit_key: limits.remote_connections_per_client

@@ -331,6 +331,27 @@ fixed_bounds:
       Refused strangers' sockets read out at once after their refusal was written, each for at
       most the handshake timeout, outside the pending-handshake ceiling. Past it a refused socket
       is closed as soon as its refusal is written.
+  - key: remote.max_pending_handshakes_per_source
+    value: 4
+    unit: connections
+    field: MAX_PENDING_HANDSHAKES_PER_SOURCE
+    enforced_by: ono-remote
+    spec: "v0.4.1 §12.2; ADR-1415"
+    doc: >-
+      Pending handshakes one source may hold at once — one IPv4 address, or one IPv6 /64 — and
+      never more than `limits.remote_pending_handshakes`. A peer over it is closed at TCP accept,
+      before any cryptography, so one source holding connections open cannot fill the agent's
+      pending-handshake ceiling (#321).
+  - key: remote.first_byte_timeout_ms
+    value: 2000
+    unit: milliseconds
+    field: FIRST_BYTE_TIMEOUT
+    enforced_by: ono-remote
+    spec: "v0.4.1 §12.2; ADR-1415"
+    doc: >-
+      How long a peer may take after TCP accept to send the first byte of its TLS handshake, and
+      never longer than the handshake timeout. A peer that sends nothing is closed then, and its
+      pending-handshake slot is free again long before the handshake timeout would free it (#321).
   - key: remote.store_lock_wait_ms
     value: 3000
     unit: milliseconds

@@ -49,11 +49,14 @@ pub use agentless::{
 pub use audit::StderrAudit;
 pub use client::{RemoteLink, RemoteProvider};
 pub use identity::PeerIdentity;
-pub use listener::{ConnectionRegistry, ListeningAgent, MAX_LINGERING_REFUSALS};
+pub use listener::{
+    ConnectionRegistry, FIRST_BYTE_TIMEOUT, ListeningAgent, MAX_LINGERING_REFUSALS,
+    MAX_PENDING_HANDSHAKES_PER_SOURCE,
+};
 pub use retag::retag_value;
 pub use temporal::{RemoteIngest, clock_identity};
 pub use tls::{
     DEFAULT_LISTEN_ADDRESS, DEFAULT_PORT, TlsListener, TlsTransport, connect as tls_connect,
-    split_address,
+    connect_over as tls_connect_over, split_address,
 };
 pub use transport::{ChildProcess, SshTarget, StdioTransport, SubprocessTransport, ssh_command};

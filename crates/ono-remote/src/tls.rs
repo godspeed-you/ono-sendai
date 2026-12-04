@@ -359,6 +359,34 @@ pub async fn connect(
     identity: &PeerIdentity,
 ) -> Result<TlsTransport<tokio_rustls::client::TlsStream<TcpStream>>, ErrorValue> {
     let (host, port) = split_address(address);
+    let (config, asked) = client_config(address, identity)?;
+    let stream = TcpStream::connect((host.as_str(), port))
+        .await
+        .map_err(|error| unreachable_error(address, &error.to_string()))?;
+    complete(config, &asked, stream, address).await
+}
+
+/// As [`connect`], over a TCP connection to `address` the caller already made — from a source
+/// address of its choosing, or through something that relays the bytes.
+///
+/// # Errors
+///
+/// `remote.unreachable` (E0601) when the TLS handshake is not completed.
+pub async fn connect_over(
+    stream: TcpStream,
+    address: &str,
+    identity: &PeerIdentity,
+) -> Result<TlsTransport<tokio_rustls::client::TlsStream<TcpStream>>, ErrorValue> {
+    let (config, asked) = client_config(address, identity)?;
+    complete(config, &asked, stream, address).await
+}
+
+/// The client half of the mutual TLS configuration, presenting `identity`, and the flag that
+/// records whether the far side asked for it.
+fn client_config(
+    address: &str,
+    identity: &PeerIdentity,
+) -> Result<(rustls::ClientConfig, Arc<AtomicBool>), ErrorValue> {
     let (certificate, key) = identity.material();
     let certified = rustls::sign::CertifiedKey::from_der(vec![certificate], key, &provider())
         .map_err(|error| {
@@ -380,10 +408,16 @@ pub async fn connect(
             asked: Arc::clone(&asked),
         }));
     config.alpn_protocols = vec![ALPN.to_vec()];
+    Ok((config, asked))
+}
 
-    let stream = TcpStream::connect((host.as_str(), port))
-        .await
-        .map_err(|error| unreachable_error(address, &error.to_string()))?;
+/// Completes the client half of the mutual TLS handshake over `stream`.
+async fn complete(
+    config: rustls::ClientConfig,
+    asked: &AtomicBool,
+    stream: TcpStream,
+    address: &str,
+) -> Result<TlsTransport<tokio_rustls::client::TlsStream<TcpStream>>, ErrorValue> {
     // The name is not what identifies the peer here (see `PinIsTheAnchor`), so it is the fixed
     // name every Ono host identity carries rather than something that pretends to be checked.
     let name = ServerName::try_from("ono.invalid")
