@@ -69,6 +69,7 @@ pub mod restore;
 pub mod store;
 pub mod xattr;
 
+mod beneath;
 mod provider;
 
 pub use capture::{Capture, ScanMode, scan};

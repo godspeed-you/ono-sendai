@@ -9,6 +9,7 @@
 //! Every call is the `l` variant. A symlink's own attributes are the symlink's, and following it
 //! to read the target's would be exactly the substitution §43.5 forbids.
 
+use std::fs::File;
 use std::path::Path;
 
 use ono_change_core::error::asset_create_failed;
@@ -71,6 +72,20 @@ pub fn write_all(path: &Path, attributes: &[(String, Vec<u8>)]) -> Vec<String> {
         .iter()
         .filter(|(name, value)| {
             rustix::fs::lsetxattr(path, name, value, rustix::fs::XattrFlags::empty()).is_err()
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// Writes `attributes` onto the open `file`, reporting the ones that were refused (§43.5).
+///
+/// The descriptor is the object the restore created, so no name is resolved on the way: an
+/// attribute set here cannot land on whatever a path names by the time it is used.
+pub(crate) fn write_all_open(file: &File, attributes: &[(String, Vec<u8>)]) -> Vec<String> {
+    attributes
+        .iter()
+        .filter(|(name, value)| {
+            rustix::fs::fsetxattr(file, name, value, rustix::fs::XattrFlags::empty()).is_err()
         })
         .map(|(name, _)| name.clone())
         .collect()

@@ -12,7 +12,7 @@
 //! file-copy provider needs is narrower and answerable from the path itself: whether the bytes
 //! survive a reboot (Appendix B.7), and whether the tree it is about to walk stays on one mount.
 
-use std::fs::Metadata;
+use std::fs::{File, Metadata};
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::Path;
 
@@ -152,6 +152,23 @@ impl ObjectIdentity {
         }
     }
 
+    /// The identity of an object this process holds open, read from the descriptor (§43.5).
+    ///
+    /// Nothing is resolved by name, so the identity is the held object's and not that of whatever
+    /// a path names by the time it is asked.
+    pub(crate) fn of_open(handle: &File, metadata: &Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            generation: generation_of(rustix::fs::statx(
+                handle,
+                "",
+                rustix::fs::AtFlags::EMPTY_PATH,
+                rustix::fs::StatxFlags::BTIME,
+            )),
+        }
+    }
+
     /// Reads the identity of `path` without following a symlink in its last component (§43.5).
     ///
     /// # Errors
@@ -218,13 +235,17 @@ pub(crate) fn identity_changed(path: &Path, detail: &str) -> ErrorValue {
 
 /// The birth time `statx` reports for `path`, in nanoseconds, where the filesystem stores one.
 fn birth_time(path: &Path) -> Option<i128> {
-    let statx = rustix::fs::statx(
+    generation_of(rustix::fs::statx(
         rustix::fs::CWD,
         path,
         rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
         rustix::fs::StatxFlags::BTIME,
-    )
-    .ok()?;
+    ))
+}
+
+/// The birth time a `statx` answer carries, in nanoseconds, where the filesystem stores one.
+fn generation_of(answer: rustix::io::Result<rustix::fs::Statx>) -> Option<i128> {
+    let statx = answer.ok()?;
     if statx.stx_mask & rustix::fs::StatxFlags::BTIME.bits() == 0 {
         return None;
     }

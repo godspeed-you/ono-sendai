@@ -9,8 +9,9 @@
 
 mod support;
 
+use std::io::Write as _;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ono_change_core::{DirectoryRestorePolicy, RecoveryAssetType, RecoveryProvider, RecoveryScope};
 use ono_recovery_files::{FileRecoveryProvider, FileRecoveryStore};
@@ -40,6 +41,97 @@ fn protect_with(provider: &FileRecoveryProvider, path: &Path) -> ono_change_core
         .plan_protection(&candidates, ono_change_core::ProtectionMode::Prefer)
         .expect("planning answers");
     provider.create(&actions[0]).expect("the copy is made")
+}
+
+/// What a directory outside the restored tree holds: its own mode, and every entry's name, mode
+/// and bytes. Two equal answers mean nothing in it was created, removed, rewritten or re-moded.
+fn state_of(directory: &Path) -> Vec<(String, u32, Vec<u8>)> {
+    let mode = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .expect("the path can be stated")
+            .mode()
+            & 0o7777
+    };
+    let mut names: Vec<_> = std::fs::read_dir(directory)
+        .expect("the directory can be listed")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    names.sort();
+    let mut state = vec![(".".to_owned(), mode(directory), Vec::new())];
+    for name in names {
+        let path = directory.join(&name);
+        let bytes = if path.is_symlink() || path.is_dir() {
+            Vec::new()
+        } else {
+            std::fs::read(&path).expect("the file can be read")
+        };
+        state.push((name.to_string_lossy().into_owned(), mode(&path), bytes));
+    }
+    state
+}
+
+/// Replaces the one stored copy an asset holds with a named pipe, and answers its path.
+///
+/// The restore reads the copy with an ordinary blocking open, so a pipe in its place is where the
+/// restore waits — after it has walked to the destination and before it writes anything — until
+/// the test hands it the bytes. That is the moment ADR-1401 needs, reached without a timer.
+fn pipe_in_place_of_the_stored_copy(asset: &ono_change_core::RecoveryAsset) -> PathBuf {
+    let objects = Path::new(asset.reference()).join("objects");
+    let blobs: Vec<PathBuf> = std::fs::read_dir(&objects)
+        .expect("the store holds the copies")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    assert_eq!(blobs.len(), 1, "the fixture archives exactly one file");
+    let blob = blobs[0].clone();
+    std::fs::remove_file(&blob).expect("the stored copy can be removed");
+    rustix::fs::mkfifoat(
+        rustix::fs::CWD,
+        &blob,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+    )
+    .expect("a pipe can take its place");
+    blob
+}
+
+/// Runs `restore` on its own thread, waits until it has opened the stored copy at `pipe`, runs
+/// `meanwhile`, and only then hands the restore `bytes` — the copy it expects (ADR-1401).
+///
+/// The write end of a pipe opens without blocking only once a reader holds the read end, so the
+/// loop ends exactly when the restore is inside its read. Nothing here waits for a time to pass.
+fn while_the_copy_is_read<T: Send>(
+    pipe: &Path,
+    bytes: &[u8],
+    restore: impl FnOnce() -> T + Send,
+    meanwhile: impl FnOnce(),
+) -> T {
+    std::thread::scope(|scope| {
+        let restoring = scope.spawn(restore);
+        let mut writer = loop {
+            match rustix::fs::open(
+                pipe,
+                rustix::fs::OFlags::WRONLY
+                    | rustix::fs::OFlags::NONBLOCK
+                    | rustix::fs::OFlags::CLOEXEC,
+                rustix::fs::Mode::empty(),
+            ) {
+                Ok(descriptor) => break std::fs::File::from(descriptor),
+                Err(rustix::io::Errno::NXIO) => {
+                    assert!(
+                        !restoring.is_finished(),
+                        "the restore ended before it read the stored copy, so nothing was arranged"
+                    );
+                    std::thread::yield_now();
+                }
+                Err(error) => panic!("the pipe cannot be opened for writing: {error}"),
+            }
+        };
+        meanwhile();
+        writer
+            .write_all(bytes)
+            .expect("the stored bytes fit into the pipe");
+        drop(writer);
+        restoring.join().expect("the restore does not panic")
+    })
 }
 
 #[test]
@@ -503,4 +595,105 @@ fn should_report_no_metadata_gap_when_it_restored_everything_it_holds() {
         "Appendix C.7: a restore of this process's own file puts back everything it captured"
     );
     assert_eq!(report.restored(), &[configuration]);
+}
+
+#[test]
+fn should_refuse_and_change_nothing_outside_the_tree_when_a_directory_becomes_a_symlink_mid_restore()
+ {
+    let fixture = Fixture::new();
+    let configuration = fixture.write("etc/conf.d/gzip.conf", "gzip on;\n");
+    let asset = fixture.protect(&fixture.path("etc"));
+    fixture.write("etc/conf.d/gzip.conf", "gzip off;\n");
+    let outside = fixture.path("outside");
+    let sentinel = fixture.write("outside/gzip.conf", "outside the restored tree\n");
+    std::fs::set_permissions(&sentinel, std::fs::Permissions::from_mode(0o640))
+        .expect("the mode can be set");
+    let before = state_of(&outside);
+    let pipe = pipe_in_place_of_the_stored_copy(&asset);
+
+    let outcome = while_the_copy_is_read(
+        &pipe,
+        b"gzip on;\n",
+        || {
+            fixture
+                .provider
+                .restore(&recovery_action(Some(&configuration)), &asset)
+                .map_err(|error| error.code().name().to_owned())
+        },
+        || {
+            std::fs::rename(fixture.path("etc/conf.d"), fixture.path("etc/conf.d.moved"))
+                .expect("the directory can be moved aside");
+            std::os::unix::fs::symlink(&outside, fixture.path("etc/conf.d"))
+                .expect("a symlink can take its place");
+        },
+    );
+
+    assert_eq!(
+        outcome,
+        Err("change.target_changed".to_owned()),
+        "§43.5: a directory on the way that is no longer the one the restore walked through is \
+         refused with a structured error, not written through"
+    );
+    assert_eq!(
+        state_of(&outside),
+        before,
+        "§43.5: nothing outside the restored tree changes — no entry created or removed, no \
+         content rewritten, no mode changed"
+    );
+    assert_eq!(
+        state_of(&fixture.path("etc/conf.d.moved"))
+            .into_iter()
+            .map(|(name, _, bytes)| (name, bytes))
+            .collect::<Vec<_>>(),
+        vec![
+            (".".to_owned(), Vec::new()),
+            ("gzip.conf".to_owned(), b"gzip off;\n".to_vec()),
+        ],
+        "Appendix F.1: the refused replacement leaves no copy behind where it was written"
+    );
+}
+
+#[test]
+fn should_refuse_and_remove_nothing_outside_the_tree_when_an_exact_tree_restore_meets_a_swapped_directory()
+ {
+    let fixture = Fixture::new();
+    let provider = exact_tree_provider(&fixture);
+    std::fs::create_dir_all(fixture.path("etc/conf.d")).expect("the directory can be made");
+    fixture.write("etc/zz.conf", "worker_processes 1;\n");
+    let asset = protect_with(&provider, &fixture.path("etc"));
+    let outside = fixture.path("outside");
+    let sentinel = fixture.write("outside/keep.conf", "outside the restored tree\n");
+    std::fs::set_permissions(&sentinel, std::fs::Permissions::from_mode(0o640))
+        .expect("the mode can be set");
+    let before = state_of(&outside);
+    let pipe = pipe_in_place_of_the_stored_copy(&asset);
+
+    // `zz.conf` is the last object the archive holds, so the swap happens after `conf.d` itself
+    // was restored and before the exact-tree reconciliation lists it.
+    let outcome = while_the_copy_is_read(
+        &pipe,
+        b"worker_processes 1;\n",
+        || {
+            provider
+                .restore(&recovery_action(None), &asset)
+                .map_err(|error| error.code().name().to_owned())
+        },
+        || {
+            std::fs::remove_dir(fixture.path("etc/conf.d")).expect("the directory can be removed");
+            std::os::unix::fs::symlink(&outside, fixture.path("etc/conf.d"))
+                .expect("a symlink can take its place");
+        },
+    );
+
+    assert_eq!(
+        outcome,
+        Err("change.target_changed".to_owned()),
+        "§43.5 and Appendix C.6: an exact-tree restore lists the directories it restored, and one \
+         that is a symlink now is refused rather than listed"
+    );
+    assert_eq!(
+        state_of(&outside),
+        before,
+        "§43.5: an exact-tree restore removes nothing outside the restored tree"
+    );
 }
