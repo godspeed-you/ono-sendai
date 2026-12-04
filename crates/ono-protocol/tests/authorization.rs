@@ -549,6 +549,9 @@ async fn should_refuse_an_observer_file_content_and_environment_values_at_dispat
     for (target, verb, needed) in [
         ("file", "read", "file.read"),
         ("file", "tail", "file.read"),
+        // The file provider reads content on the verb, for `dir` as for `file`.
+        ("dir", "read", "file.read"),
+        ("dir", "tail", "file.read"),
         ("env", "get", "env.read"),
         ("env", "", "env.read"),
     ] {

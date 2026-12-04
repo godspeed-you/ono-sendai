@@ -589,7 +589,8 @@ pub const EXPLICIT_READ_CAPABILITIES: [&str; 2] = ["env.read", "file.read"];
 /// The capability a request for `target` asked in `verb` needs beyond observe, where it needs one.
 ///
 /// Decided from the request's target and verb, never from a capability the peer names (§65.2).
-/// `read file` and `tail file` return what a file holds, and both need `file.read` — `tail`'s
+/// `read file` and `tail file` return what a file holds, and both need `file.read` — so do
+/// `read dir` and `tail dir`, which the same provider answers with content too — `tail`'s
 /// command contract names `file.watch` for its follow, but what it delivers is content. Every
 /// request about `env` needs `env.read`, whatever its verb: the provider answers every verb with
 /// the values.
@@ -598,13 +599,16 @@ pub const EXPLICIT_READ_CAPABILITIES: [&str; 2] = ["env.read", "file.read"];
 /// use ono_protocol::explicit_read_capability;
 ///
 /// assert_eq!(explicit_read_capability("file", "read"), Some("file.read"));
+/// assert_eq!(explicit_read_capability("dir", "read"), Some("file.read"));
 /// assert_eq!(explicit_read_capability("file", "get"), None);
 /// assert_eq!(explicit_read_capability("env", ""), Some("env.read"));
 /// ```
 #[must_use]
 pub fn explicit_read_capability(target: &str, verb: &str) -> Option<&'static str> {
     match (target, verb) {
-        ("file", "read" | "tail") => Some("file.read"),
+        // The Linux file provider answers `file` and `dir`, and reads content on the verb alone,
+        // so a `read` or `tail` of either is a read of content.
+        ("file" | "dir", "read" | "tail") => Some("file.read"),
         ("env", _) => Some("env.read"),
         _ => None,
     }
