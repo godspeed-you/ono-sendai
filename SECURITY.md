@@ -133,7 +133,9 @@ Two further things are deliberately out of scope, and are not vulnerabilities:
   mutation would do before it does it, and that is the protection offered — not a refusal to obey
   its user. `explain` itself runs nothing: it evaluates only what reads the session — literals and
   variables — states any other prefix-assignment value as written, and refuses a quoted subject
-  that would have to run code to be explained (`Ono-Sendai-E0702`, ADR-0939).
+  that would have to run code to be explained (`Ono-Sendai-E0702`, ADR-0939). Neither `explain`
+  nor completion runs a program the line names, not even to learn its version for an adapter;
+  that is checked when the command runs (ADR-1420).
 
 ## Cryptographic material on disk
 
