@@ -553,16 +553,6 @@ that this run added evidence to are extended where they stand.
 
 *Security, pre-existing:*
 
-- Audit-trail injection (review SEC-6): a peer-chosen target or operation reaches
-  `AuditEvent::render` (`crates/ono-protocol/src/audit.rs`, around line 222) unescaped through
-  `with_requested_capability(format!("get {}", …))` in `service.rs`'s query, subscribe and act
-  denials. Needs an authorized key. Severity medium. The listening agent's own sink
-  (`ono_remote::StderrAudit`) now writes the line through `ono_render::sanitise`, so on its
-  standard error a denied query for target `x\nono-audit event=…` is exactly one line with
-  nothing a terminal acts on
-  (`crates/ono-remote/tests/audit.rs::should_write_one_inert_audit_line_for_a_hostile_target_a_peer_asked_for`).
-  Left: target and operation validated at decode, and `render` itself escaping its free-text
-  fields for any other sink.
 - The authorization and trust stores are read without checking their mode or owner (SEC-8):
   `AuthorizedClients::open` (`authorization.rs`) and the trust store's reader honour a group- or
   world-writable file, so any local account that can write `authorized_clients` authorizes itself;

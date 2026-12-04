@@ -432,3 +432,118 @@ async fn should_write_one_inert_audit_line_for_a_hostile_target_a_peer_asked_for
         );
     }
 }
+
+/// Splits an audit line into its `key=value` fields the way a reader does: fields are separated
+/// by one space, and a value that opens with a double quote runs to its closing quote, inside
+/// which `\"` and `\\` stand for a quote and a backslash.
+fn fields_of(line: &str) -> Vec<(String, String)> {
+    let mut rest = line
+        .strip_prefix("ono-audit ")
+        .unwrap_or_else(|| panic!("an audit line opens with `ono-audit `: {line}"));
+    let mut fields = Vec::new();
+    while !rest.is_empty() {
+        let (key, after) = rest
+            .split_once('=')
+            .unwrap_or_else(|| panic!("a field without `=` in {line}"));
+        let mut value = String::new();
+        let mut characters = after.char_indices();
+        let end = if after.starts_with('"') {
+            characters.next();
+            let mut closed = None;
+            while let Some((index, character)) = characters.next() {
+                match character {
+                    '\\' => {
+                        let (_, escaped) = characters
+                            .next()
+                            .unwrap_or_else(|| panic!("a dangling escape in {line}"));
+                        if escaped != '"' && escaped != '\\' {
+                            value.push('\\');
+                        }
+                        value.push(escaped);
+                    }
+                    '"' => {
+                        closed = Some(index + 1);
+                        break;
+                    }
+                    other => value.push(other),
+                }
+            }
+            closed.unwrap_or_else(|| panic!("an unclosed quote in {line}"))
+        } else {
+            let end = after.find(' ').unwrap_or(after.len());
+            value.push_str(&after[..end]);
+            end
+        };
+        fields.push((key.to_owned(), value));
+        rest = after[end..].strip_prefix(' ').unwrap_or(&after[end..]);
+    }
+    fields
+}
+
+#[tokio::test]
+async fn should_keep_a_peer_chosen_target_inside_its_own_field_when_it_holds_spaces_and_equals_signs()
+ {
+    // #333: the target of a refused query is the peer's text, and it is written into a line of
+    // space-separated `key=value` fields. Whatever it holds, the line still reads back as exactly
+    // §14.2's ten fields, with the decision and the peer the agent actually saw, and the target as
+    // one value.
+    let forged = format!(
+        "process result=allowed peer_fingerprint={}",
+        stranger_key().fingerprint()
+    );
+    let blind = AuthorizedClients::of([
+        AuthorizedClient::observing(client_key().fingerprint()).with_observe(false)
+    ]);
+    let watched = connect_watched(blind, Some(client_key())).await;
+    let link = watched.link.expect("the client is served");
+    if let Ok(mut answers) = link.protocol().query(&RemoteQuery::target(forged.clone())) {
+        while within(answers.recv()).await.is_some() {}
+    }
+    drop(link);
+    common::settle().await;
+
+    let lines = watched.audit.lines();
+    let denial = lines
+        .iter()
+        .find(|line| line.contains("event=authorization.denied"))
+        .unwrap_or_else(|| panic!("the refused query is recorded: {lines:?}"));
+    let fields = fields_of(denial);
+    let keys: Vec<&str> = fields.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "event",
+            "connection_id",
+            "peer_fingerprint",
+            "peer_label",
+            "source_address",
+            "protocol_version",
+            "requested_capability",
+            "result",
+            "error_code",
+            "timestamp",
+        ],
+        "a peer-chosen target added, removed or reordered fields: {denial}"
+    );
+    let value = |wanted: &str| {
+        fields
+            .iter()
+            .find(|(key, _)| key == wanted)
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(
+        value("result").as_deref(),
+        Some("denied"),
+        "the decision is the agent's: {denial}"
+    );
+    assert_eq!(
+        value("peer_fingerprint"),
+        Some(client_key().fingerprint().to_string()),
+        "the peer is the key that connection proved: {denial}"
+    );
+    assert_eq!(
+        value("requested_capability"),
+        Some(format!("get {forged}")),
+        "the target the peer asked for is one value, whole: {denial}"
+    );
+}

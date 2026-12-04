@@ -218,15 +218,20 @@ impl AuditEvent {
     ///
     /// Every field is one of §14.2's, and a field with nothing in it is written as `-` rather
     /// than omitted, so the shape of a line does not depend on what happened.
+    ///
+    /// Several values are text somebody else chose — the target or operation a peer asked for,
+    /// the label an operator gave a key — so a value is written bare only when it is a plain
+    /// token, and quoted otherwise. A line therefore splits into exactly its ten fields whatever
+    /// a peer put into one of them (#333).
     #[must_use]
     pub fn render(&self) -> String {
-        let or_dash = |value: Option<&str>| value.unwrap_or("-").to_owned();
+        let or_dash = |value: Option<&str>| value.map_or_else(|| "-".to_owned(), field_value);
         format!(
             "ono-audit event={} connection_id={} peer_fingerprint={} peer_label={} \
              source_address={} protocol_version={} requested_capability={} result={} \
              error_code={} timestamp={}",
             self.kind,
-            self.connection_id,
+            field_value(&self.connection_id),
             self.peer_fingerprint
                 .map_or_else(|| "-".to_owned(), |fingerprint| fingerprint.to_string()),
             or_dash(self.peer_label.as_deref()),
@@ -239,6 +244,38 @@ impl AuditEvent {
             self.timestamp,
         )
     }
+}
+
+/// One field value of an audit line, written so that it cannot be read as more than one field.
+///
+/// A value made only of ASCII letters, digits and `-._:/@+,[]` — every name, fingerprint,
+/// address, version and timestamp this module writes — is written as it is, so the lines an
+/// operator greps for (`requested_capability=link.list`) keep their shape. Anything else is put
+/// in double quotes, with `"` and `\` escaped by a backslash and every character that is not
+/// printable ASCII written as `\u{<hex>}`: a space, an `=`, a newline or a terminal control a
+/// peer sent stays inside the one value it belongs to. A value that is exactly `-` is quoted too,
+/// because a bare `-` means the field is empty.
+fn field_value(value: &str) -> String {
+    let token =
+        |character: char| character.is_ascii_alphanumeric() || "-._:/@+,[]".contains(character);
+    if !value.is_empty() && value != "-" && value.chars().all(token) {
+        return value.to_owned();
+    }
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            ' '..='~' => quoted.push(character),
+            other => {
+                use fmt::Write as _;
+                let _ = write!(quoted, "\\u{{{:x}}}", u32::from(other));
+            }
+        }
+    }
+    quoted.push('"');
+    quoted
 }
 
 /// Where a listening agent's audit events go.
