@@ -102,45 +102,94 @@ pub fn parse_status_ids(text: &str) -> (Option<u32>, Option<u32>) {
     (effective("Uid:"), effective("Gid:"))
 }
 
+/// The path of each line of `/proc/<pid>/cgroup`, whose format is `hierarchy:controllers:path`.
+///
+/// Split on the first two colons only: a control group a user created may have a `:` in its name,
+/// and the path is everything after the controllers.
+fn cgroup_paths(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter_map(|line| line.splitn(3, ':').nth(2))
+}
+
 /// The systemd unit named by `/proc/<pid>/cgroup`, when a service claims the process.
 ///
-/// The line format is `hierarchy:controllers:path`; a service's path ends in `<unit>.service`.
-/// Reading the unit name here costs one file and saves the service provider a reverse lookup;
-/// resolving it to a whole `Service` object is that provider's job, not this one's.
+/// A service's control group is `<unit>.service` under its slice. Reading the unit name here
+/// costs one file and saves the service provider a reverse lookup; resolving it to a whole
+/// `Service` object is that provider's job, not this one's.
+///
+/// The unit is the *outermost* `.service` on the path. systemd delegates the subtree below a
+/// unit with `Delegate=` — `user@<uid>.service` is one — to whoever runs in it, who may create
+/// control groups of any name there, `…/user@1000.service/app.slice/sshd.service` included. The
+/// system manager only knows the unit it delegated, so that is the one a process below it belongs
+/// to; nothing below a delegation can name a system unit (#334, ADR-1443).
 #[must_use]
 pub fn service_unit(text: &str) -> Option<String> {
-    text.lines()
-        .filter_map(|line| line.rsplit(':').next())
-        .flat_map(|path| path.rsplit('/'))
-        .find(|component| component.ends_with(".service"))
+    cgroup_paths(text)
+        .find_map(|path| {
+            path.split('/')
+                .find(|component| component.ends_with(".service"))
+        })
         .map(ToOwned::to_owned)
 }
 
 /// The container named by `/proc/<pid>/cgroup`, when an engine put the process in one.
 ///
-/// Docker, Podman, containerd and CRI-O all name the control group of a container after its full
-/// id — `docker-<id>.scope`, `libpod-<id>.scope`, `/docker/<id>`, `cri-containerd-<id>.scope` —
-/// and the id is sixty-four lowercase hex digits, which no slice, unit or session name is. The
-/// innermost path component that carries such a run names the container (ADR-0983).
+/// Docker, Podman, containerd and CRI-O name the control group of a container after its full id,
+/// sixty-four lowercase hex digits, in a shape of their own: `docker-<id>.scope`,
+/// `libpod-<id>.scope`, `cri-containerd-<id>.scope` and `crio-<id>.scope` under the systemd
+/// driver, `/docker/<id>`, `/libpod_parent/libpod-<id>` and `/kubepods/…/pod<uid>/<id>` under the
+/// cgroupfs one (ADR-0983). Only those shapes name a container: a directory that merely carries
+/// sixty-four hex digits — which anybody with a delegated subtree can create — names none
+/// (#334, ADR-1443). The innermost component in such a shape wins.
 #[must_use]
 pub fn container_id(text: &str) -> Option<String> {
-    text.lines()
-        .filter_map(|line| line.splitn(3, ':').nth(2))
-        .flat_map(|path| path.rsplit('/'))
-        .find_map(|component| {
-            let bytes = component.as_bytes();
-            bytes
-                .windows(64)
-                .enumerate()
-                .find(|(start, run)| {
-                    let hex = |byte: &u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte);
-                    run.iter().all(hex)
-                        // Exactly sixty-four: a longer hex run is something else's name.
-                        && !bytes.get(start + 64).is_some_and(hex)
-                        && !start.checked_sub(1).and_then(|before| bytes.get(before)).is_some_and(hex)
-                })
-                .map(|(start, _)| component[start..start + 64].to_owned())
-        })
+    cgroup_paths(text).find_map(|path| {
+        let components: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+        components
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, component)| {
+                let parent = index
+                    .checked_sub(1)
+                    .and_then(|before| components.get(before))
+                    .copied();
+                engine_container_id(component, parent, &components[..index])
+            })
+            .map(ToOwned::to_owned)
+    })
+}
+
+/// The engine's container id `component` carries, given the component above it and every
+/// ancestor, when it is in one of the shapes [`container_id`] names.
+fn engine_container_id<'a>(
+    component: &'a str,
+    parent: Option<&str>,
+    ancestors: &[&str],
+) -> Option<&'a str> {
+    const SCOPES: [&str; 4] = ["docker-", "libpod-", "cri-containerd-", "crio-"];
+    let id = |candidate: &'a str| {
+        (candidate.len() == 64
+            && candidate
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+        .then_some(candidate)
+    };
+    if let Some(inner) = component.strip_suffix(".scope") {
+        return SCOPES
+            .iter()
+            .find_map(|prefix| inner.strip_prefix(*prefix))
+            .and_then(id);
+    }
+    if let Some(inner) = component.strip_prefix("libpod-") {
+        return (parent == Some("libpod_parent"))
+            .then_some(inner)
+            .and_then(id);
+    }
+    let bare = id(component)?;
+    let under_docker = parent == Some("docker");
+    let under_kubepods = parent.is_some_and(|parent| parent.starts_with("pod"))
+        && ancestors.first() == Some(&"kubepods");
+    (under_docker || under_kubepods).then_some(bare)
 }
 
 /// The moment the system booted, in seconds since the epoch, from `/proc/stat`'s `btime` line.
@@ -252,6 +301,56 @@ mod tests {
         let cgroup = "0::/system.slice/nginx.service\n";
         assert_eq!(service_unit(cgroup).as_deref(), Some("nginx.service"));
         assert_eq!(service_unit("0::/user.slice/user-1000.slice\n"), None);
+    }
+
+    #[test]
+    fn should_name_the_delegating_unit_when_a_service_is_nested_below_a_delegation() {
+        // #334: below `user@1000.service` the user creates control groups of any name. The
+        // process belongs to the unit the system manager delegated, never to a system unit the
+        // user's directory is named after.
+        for cgroup in [
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/sshd.service\n",
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/x:/system.slice/sshd.service\n",
+            "1:name=systemd:/user.slice/user-1000.slice/user@1000.service/sshd.service\n",
+        ] {
+            assert_eq!(
+                service_unit(cgroup).as_deref(),
+                Some("user@1000.service"),
+                "{cgroup:?}"
+            );
+        }
+        assert_eq!(
+            service_unit("0::/system.slice/docker.service/payload\n").as_deref(),
+            Some("docker.service"),
+            "a service's own delegated subtree still belongs to the service"
+        );
+    }
+
+    #[test]
+    fn should_name_a_container_only_in_an_engines_own_shape() {
+        // #334: sixty-four hex digits are an engine's id only where the engine put them.
+        let id = "4f9c0a2b7e1d4f9c0a2b7e1d4f9c0a2b7e1d4f9c0a2b7e1d4f9c0a2b7e1d4f9c";
+        for named in [
+            format!("0::/system.slice/docker-{id}.scope\n"),
+            format!("0::/machine.slice/libpod-{id}.scope/container\n"),
+            format!("0::/system.slice/crio-{id}.scope\n"),
+            format!("0::/docker/{id}\n"),
+            format!("0::/libpod_parent/libpod-{id}\n"),
+            format!("0::/kubepods/burstable/pod1a2b-3c4d/{id}\n"),
+            format!(
+                "0::/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod1a2b.slice/cri-containerd-{id}.scope\n"
+            ),
+        ] {
+            assert_eq!(container_id(&named).as_deref(), Some(id), "{named:?}");
+        }
+        for unnamed in [
+            format!("0::/user.slice/user-1000.slice/user@1000.service/app.slice/{id}\n"),
+            format!("0::/user.slice/user-1000.slice/user@1000.service/x-{id}.scope\n"),
+            format!("0::/user.slice/user-1000.slice/user@1000.service/pod1/{id}\n"),
+            format!("0::/system.slice/docker-{id}0.scope\n"),
+        ] {
+            assert_eq!(container_id(&unnamed), None, "{unnamed:?}");
+        }
     }
 }
 

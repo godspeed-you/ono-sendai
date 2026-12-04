@@ -1056,6 +1056,50 @@ async fn should_carry_the_kernels_start_ticks_beside_the_instant() {
 }
 
 #[tokio::test]
+async fn should_not_attribute_a_process_to_a_system_unit_or_a_container_a_delegated_cgroup_is_named_after()
+ {
+    // #334: below `user@1000.service` systemd lets the user create control groups of any name.
+    // One named `sshd.service` is still the user's, and one named with sixty-four hex digits is
+    // still no engine's: the process belongs to the unit the system manager delegated, and to no
+    // container.
+    let id = "4f9c0a2b7e1d4f9c0a2b7e1d4f9c0a2b7e1d4f9c0a2b7e1d4f9c0a2b7e1d4f9c";
+    let fixture = ProcFixture::new();
+    fixture
+        .process(51)
+        .stat("posing-as-sshd", StatFields::default())
+        .cgroup("0::/user.slice/user-1000.slice/user@1000.service/app.slice/sshd.service");
+    fixture
+        .process(52)
+        .stat("posing-as-a-container", StatFields::default())
+        .cgroup(&format!(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/{id}"
+        ));
+
+    let collected = drain(
+        provider(&fixture)
+            .snapshot(&Query::target("process"))
+            .expect("a snapshot"),
+    )
+    .await;
+
+    let records = records(&collected);
+    assert_eq!(records.len(), 2, "both fixture processes are listed");
+    for record in records {
+        let pid = record.get("pid").and_then(|value| value.as_int().ok());
+        assert_eq!(
+            record.get("service"),
+            Some(&Value::String("user@1000.service".into())),
+            "pid {pid:?}: the process is the user manager's, not a system unit's"
+        );
+        assert_eq!(
+            record.get("container"),
+            Some(&Value::Null),
+            "pid {pid:?}: a delegated directory names no container"
+        );
+    }
+}
+
+#[tokio::test]
 async fn should_name_the_container_a_process_runs_in_when_its_cgroup_carries_the_engines_id() {
     // An engine puts every process of a container in a control group named after the
     // container's full id — `docker-<id>.scope`, `libpod-<id>.scope`, `/docker/<id>`, a
