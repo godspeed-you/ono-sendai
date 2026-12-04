@@ -204,3 +204,24 @@ fn should_run_nothing_a_local_program_named_like_an_adapted_tool_is_when_complet
     run.assert_success();
     assert_ran_nothing(&directory, line, &run);
 }
+
+#[test]
+#[cfg(feature = "remote")]
+fn should_run_nothing_a_program_named_like_an_adapted_tool_is_on_the_far_side_when_explaining_it_inside_a_link_frame()
+ {
+    // #324 across a link: inside a link frame the remote host negotiates the adapter (spec v0.3
+    // §1.54), so `explain` asks the agent to plan. Planning on the agent's host runs nothing
+    // either, so a program there named like `git` is never run. The local transport's agent runs
+    // on this host, which is what lets the test plant the program and look for its marker.
+    let directory = scratch();
+    plant_program(&directory, "bin/git", "git version 2.40.0");
+    let planted = directory.path().join("bin/git");
+    let script = format!(
+        "link host testbox --transport local; enter link testbox; \
+         explain {} log | where author == x; leave",
+        planted.display()
+    );
+    let run = explain_in(&directory, &script);
+    assert_ran_nothing(&directory, &script, &run);
+    run.assert_success();
+}

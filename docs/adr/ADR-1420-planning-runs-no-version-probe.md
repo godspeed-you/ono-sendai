@@ -53,3 +53,17 @@ environment, when they pressed Tab or asked `explain` (#324). ADR-0056 item 8 as
   runs nothing at all.
 - Assuming compatibility while planning — would show an adapted plan the run may refuse, without
   saying so.
+
+## Amendment (2026-12-04, Phase B review)
+
+The Decision above names the remote agent among the places that negotiate "as before", because
+they execute. One of its requests does not: inside a link frame `explain` sends the agent an
+explain-only adapt request (spec v0.3 §1.54: the remote negotiates its own adapters), and the agent
+answered it with `negotiate`, so the version probe ran on the agent's host for a line nobody ran.
+
+- The agent answers an explain-only adapt request with `negotiate_without_running`; only a request
+  that runs the command negotiates with probing. `explain` inside a link frame runs nothing on
+  either host, and its answer carries the same "checked when the command runs" limit as a local one
+  when no earlier run probed the executable.
+- Test: `crates/ono-cli/tests/explain_runs_nothing.rs::should_run_nothing_a_program_named_like_an_adapted_tool_is_on_the_far_side_when_explaining_it_inside_a_link_frame`
+  (local transport, whose agent runs on the test's host).

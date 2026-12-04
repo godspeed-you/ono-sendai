@@ -413,7 +413,13 @@ impl RemoteService for RegistryService {
             "interactive" => OutputDemand::Interactive,
             _ => OutputDemand::RawBytes,
         };
-        let negotiation = adapters.negotiate(&path, request.argv(), &demand);
+        // An explain-only request plans; it runs nothing on this host, not even the version
+        // probe an adapter would run before the command itself (#324, ADR-1420).
+        let negotiation = if request.is_explain_only() {
+            adapters.negotiate_without_running(&path, request.argv(), &demand)
+        } else {
+            adapters.negotiate(&path, request.argv(), &demand)
+        };
         if request.is_explain_only() {
             let mut map = ono_value::MapValue::new();
             map.insert("adapted".into(), Value::Bool(negotiation.plan().is_some()));
