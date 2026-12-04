@@ -33,7 +33,7 @@ use ono_change_core::error::{recovery_apply_failed, store_corrupt, target_unreso
 use ono_change_core::{DirectoryRestorePolicy, RecoveryAssetId};
 use ono_value::ErrorValue;
 
-use crate::beneath::{self, Failure, Reached, Tree};
+use crate::beneath::{self, Failure, Holder, Reached, Tree};
 use crate::identity::{ObjectIdentity, ObjectKind, identity_changed};
 use crate::manifest::{ArchiveEntry, Manifest, digest_of};
 use crate::store::FileRecoveryStore;
@@ -133,7 +133,7 @@ fn hold_root_parent(root: &Path, manifest: &Manifest) -> Result<Tree, ErrorValue
             "the directory that held the protected object is not the one that was protected",
         )
     };
-    let tree = Tree::open(root).map_err(|failure| match failure {
+    let tree = Tree::open(root, Holder::Unfollowed).map_err(|failure| match failure {
         Failure::Replaced { .. } => changed(),
         other => refusal(other),
     })?;

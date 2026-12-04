@@ -1,9 +1,16 @@
 //! Walking what is about to change, and refusing what §15.2 excludes (spec v0.6 §15.1, §15.2).
 //!
-//! The walk is `lstat`-only. A symlink is recorded as a symlink and never opened, which is §15.1's
-//! *"symlinks as symlinks"* and §43.5's TOCTOU rule in the same decision: a provider that followed
-//! a link would archive whatever the link pointed at when it looked, and a link swapped a moment
-//! later would leave an asset holding the wrong object entirely.
+//! The walk never follows a symlink. A symlink is recorded as a symlink and never opened, which is
+//! §15.1's *"symlinks as symlinks"* and §43.5's TOCTOU rule in the same decision: a provider that
+//! followed a link would archive whatever the link pointed at when it looked, and a link swapped a
+//! moment later would leave an asset holding the wrong object entirely.
+//!
+//! Nor does it resolve a path twice (ADR-1400). Every object is reached from the directory that
+//! holds the root, one name at a time relative to a held descriptor and never through a symlink,
+//! and is stated from a handle that does not open it. What is read — a file's bytes, a directory's
+//! names, the extended attributes — is read from a descriptor opened relative to the same held
+//! directory and compared with that statement first: device, inode and type. An object that
+//! changed between the two is refused, and nothing is archived.
 //!
 //! The walk also stops at a mount boundary. A directory whose device number differs from the
 //! root's is a separate filesystem, and copying across it would put objects into an archive whose
@@ -11,13 +18,15 @@
 //! against, in the form a file copy meets it.
 
 use std::collections::VecDeque;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use ono_change_core::error::asset_create_failed;
+use ono_change_core::error::{asset_create_failed, target_changed};
 use ono_change_core::{RecoveryExclusion, error::target_unresolved};
 use ono_value::ErrorValue;
 
 use crate::PROVIDER_ID;
+use crate::beneath::{self, Failure, Holder, Reached, Tree};
 use crate::identity::{FilesystemFacts, ObjectIdentity, ObjectKind, filesystem_of, lstat};
 use crate::limits::{FileProtectionLimits, limit_exceeded};
 use crate::manifest::{ArchiveEntry, Manifest, digest_of};
@@ -93,6 +102,8 @@ impl Capture {
 /// # Errors
 ///
 /// - `change.target_unresolved` when the path cannot be stated.
+/// - `change.target_changed` when an object, or a directory on the way to it, is not the one the
+///   walk stated by the time it is read or listed (§43.5). Nothing is archived.
 /// - `recovery.asset_create_failed` when the tree holds a socket, a FIFO or a device node, when it
 ///   crosses a mount boundary, or when it is larger than `limits` allows. Every one of those names
 ///   what it refused and archives nothing (§15.2, §62.1).
@@ -112,6 +123,7 @@ pub fn scan(
     } else {
         filesystem_of(root)?
     };
+    let tree = Tree::open(root, Holder::AsNamed).map_err(|failure| refusal(&scope, failure))?;
     let mut manifest = Manifest::new(root.to_path_buf(), root_parent, created_at_nanos);
     let mut contents = Vec::new();
     let mut exclusions = Vec::new();
@@ -127,7 +139,18 @@ pub fn scan(
         } else {
             root.join(&relative)
         };
-        let metadata = lstat(&path)?;
+        let object = tree
+            .reach(&relative)
+            .map_err(|failure| refusal(&scope, failure))?;
+        let handle = object
+            .handle()
+            .map_err(|failure| refusal(&scope, failure))?;
+        let metadata = handle.metadata().map_err(|error| {
+            target_unresolved(
+                &path.display().to_string(),
+                &format!("v0.6 §43.5: the path was stated without following it, and: {error}"),
+            )
+        })?;
         let kind = ObjectKind::of(&metadata);
         if let Some(reason) = kind.exclusion() {
             return Err(excluded_object(&scope, &path, kind, reason));
@@ -166,18 +189,29 @@ pub fn scan(
                  rather than the hard-link relationship it took part in",
             ));
         }
-        let entry = read_entry(
-            &path,
-            &relative,
-            &metadata,
-            kind,
-            count,
-            mode,
-            &mut contents,
-        )?;
+        #[cfg(test)]
+        crate::rendezvous::reached(&path);
+        // A directory is opened to be listed and a regular file to be copied; both are refused
+        // when what opens is not what was just stated. Nothing else is ever opened.
+        let opened = match (kind, mode) {
+            (ObjectKind::Directory, _) | (ObjectKind::RegularFile, ScanMode::Capture) => Some(
+                object
+                    .open_as(&metadata)
+                    .map_err(|failure| refusal(&scope, failure))?,
+            ),
+            _ => None,
+        };
+        let read = Stated {
+            path: &path,
+            object: &object,
+            handle: &handle,
+            opened: opened.as_ref(),
+            metadata: &metadata,
+        };
+        let entry = read_entry(&read, &relative, kind, count, mode, &mut contents)?;
         manifest = manifest.with_entry(entry);
-        if kind == ObjectKind::Directory {
-            for child in children_of(&path)? {
+        if let (ObjectKind::Directory, Some(directory)) = (kind, &opened) {
+            for child in children_of(&path, directory)? {
                 queue.push_back(relative.join(child));
             }
         }
@@ -192,29 +226,52 @@ pub fn scan(
     })
 }
 
+/// One object as the walk holds it: where it is, the handle it was stated from, and the
+/// descriptor it was opened to be read through, where it was.
+struct Stated<'a> {
+    path: &'a Path,
+    object: &'a Reached,
+    handle: &'a File,
+    opened: Option<&'a File>,
+    metadata: &'a std::fs::Metadata,
+}
+
 /// Reads everything about one object the manifest records.
 fn read_entry(
-    path: &Path,
+    read: &Stated<'_>,
     relative: &Path,
-    metadata: &std::fs::Metadata,
     kind: ObjectKind,
     ordinal: usize,
     mode: ScanMode,
     contents: &mut Vec<(String, Vec<u8>)>,
 ) -> Result<ArchiveEntry, ErrorValue> {
+    let path = read.path;
+    let metadata = read.metadata;
+    // Discovery measures; it reads no attribute values (ADR-1400). A capture reads them from the
+    // descriptor it opened, or, for a symlink, which no descriptor carries them for, through the
+    // held directory without following the link.
+    let xattrs = match (mode, kind, read.opened) {
+        (ScanMode::Measure, _, _) => Vec::new(),
+        (ScanMode::Capture, ObjectKind::Symlink, _) => crate::xattr::read_all_through(
+            &read.object.through_descriptor(read.object.name()),
+            path,
+        )?,
+        (ScanMode::Capture, _, Some(opened)) => crate::xattr::read_all_open(opened, path)?,
+        (ScanMode::Capture, _, None) => Vec::new(),
+    };
     let entry = ArchiveEntry::new(
         relative.to_path_buf(),
         kind,
         metadata_mode(metadata),
         metadata_uid(metadata),
         metadata_gid(metadata),
-        ObjectIdentity::of(path, metadata),
+        ObjectIdentity::of_open(read.handle, metadata),
     )
-    .with_xattrs(crate::xattr::read_all(path)?);
+    .with_xattrs(xattrs);
     match kind {
         ObjectKind::Directory => Ok(entry),
         ObjectKind::Symlink => {
-            let target = std::fs::read_link(path).map_err(|error| {
+            let target = beneath::link_target(read.handle).map_err(|error| {
                 target_unresolved(
                     &path.display().to_string(),
                     &format!("v0.6 §15.1: the symlink is protected as a symlink, and its target could not be read: {error}"),
@@ -230,15 +287,20 @@ fn read_entry(
         }
         _ => {
             let blob = format!("{ordinal:08}");
-            let bytes = match mode {
-                ScanMode::Measure => Vec::new(),
-                ScanMode::Capture => std::fs::read(path).map_err(|error| {
-                    asset_create_failed(
-                        PROVIDER_ID,
-                        &path.display().to_string(),
-                        &format!("the file could not be read into the recovery store: {error}"),
-                    )
-                })?,
+            let bytes = match (mode, read.opened) {
+                (ScanMode::Capture, Some(mut file)) => {
+                    use std::io::Read as _;
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes).map_err(|error| {
+                        asset_create_failed(
+                            PROVIDER_ID,
+                            &path.display().to_string(),
+                            &format!("the file could not be read into the recovery store: {error}"),
+                        )
+                    })?;
+                    bytes
+                }
+                _ => Vec::new(),
             };
             let digest = match mode {
                 ScanMode::Measure => String::new(),
@@ -259,20 +321,42 @@ fn read_entry(
     }
 }
 
-/// The names inside `directory`, sorted, so two walks of one tree produce one manifest.
-fn children_of(directory: &Path) -> Result<Vec<PathBuf>, ErrorValue> {
-    let entries = std::fs::read_dir(directory).map_err(|error| {
+/// The names inside `directory`, sorted, so two walks of one tree produce one manifest. They are
+/// read from the descriptor the walk opened, never from the path.
+fn children_of(path: &Path, directory: &File) -> Result<Vec<PathBuf>, ErrorValue> {
+    let names = beneath::names_in(directory).map_err(|error| {
         target_unresolved(
-            &directory.display().to_string(),
+            &path.display().to_string(),
             &format!("the directory could not be listed: {error}"),
         )
     })?;
-    let mut names: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| PathBuf::from(entry.file_name()))
-        .collect();
-    names.sort();
-    Ok(names)
+    Ok(names.into_iter().map(PathBuf::from).collect())
+}
+
+/// The refusal a walk that stopped, or an object that changed under it, produces (§43.5).
+fn refusal(scope: &str, failure: Failure) -> ErrorValue {
+    match failure {
+        Failure::Missing { path, error } | Failure::Unreadable { path, error } => {
+            target_unresolved(
+                &path.display().to_string(),
+                &format!("v0.6 §43.5: the path was stated without following it, and: {error}"),
+            )
+        }
+        Failure::Replaced { path } => target_changed(
+            &path.display().to_string(),
+            &format!(
+                "v0.6 §43.5: `{}` changed between the moment the walk stated it and the moment it \
+                 was read: a directory on the way became a symlink or something else, or the \
+                 object itself was replaced. A copy holds only the objects that were protected, \
+                 so nothing of {scope} was archived",
+                path.display()
+            ),
+        ),
+        Failure::Malformed { path } => target_unresolved(
+            &path.display().to_string(),
+            "the path names no object inside a directory, so there is nothing to walk to",
+        ),
+    }
 }
 
 /// The refusal §15.2 gives a socket, a FIFO or a device node.
@@ -334,4 +418,104 @@ fn metadata_nlink(metadata: &std::fs::Metadata) -> u64 {
 fn metadata_device(metadata: &std::fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt as _;
     metadata.dev()
+}
+
+#[cfg(test)]
+mod tests {
+    //! A capture that meets an object changed between its check and its read (#319, ADR-1401).
+    //!
+    //! Each test arranges the change at the rendezvous the walk passes after stating an object
+    //! and before reading or listing it, which is exactly where a path re-resolved by name would
+    //! find something else.
+    #![allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        clippy::panic,
+        reason = "a test states its preconditions directly (AGENTS.md section 16)"
+    )]
+
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    use super::{ScanMode, scan};
+    use crate::limits::FileProtectionLimits;
+    use crate::rendezvous;
+
+    fn captured(root: &Path) -> Result<super::Capture, ono_value::ErrorValue> {
+        scan(root, &FileProtectionLimits::default(), ScanMode::Capture, 0)
+    }
+
+    #[test]
+    fn should_refuse_and_archive_nothing_when_the_object_becomes_a_symlink_between_its_check_and_its_read()
+     {
+        let scratch = ono_testkit::scratch();
+        let object = scratch.write("etc/secret.conf", "the protected object's own bytes\n");
+        let outside = scratch.write(
+            "outside/shadow",
+            "BYTES FROM OUTSIDE THE PROTECTED OBJECT\n",
+        );
+        let aside = scratch.path().join("etc/secret.conf.orig");
+        let swapped = object.clone();
+        rendezvous::arrange(&object, move || {
+            std::fs::rename(&swapped, &aside).expect("the object can be moved aside");
+            symlink(&outside, &swapped).expect("a symlink can take its place");
+        });
+
+        let error = captured(&scratch.path().join("etc"))
+            .expect_err("§43.5: an object that is not the one stated is not read");
+        assert_eq!(
+            error.code().name(),
+            "change.target_changed",
+            "a capture refuses with a structured error, and the refusal archives nothing — no \
+             bytes from outside the protected object"
+        );
+    }
+
+    #[test]
+    fn should_refuse_and_archive_nothing_when_a_directory_becomes_a_symlink_between_its_check_and_its_listing()
+     {
+        let scratch = ono_testkit::scratch();
+        scratch.write("etc/sub/own.conf", "the protected object's own bytes\n");
+        let outside = scratch.path().join("outside");
+        scratch.write(
+            "outside/shadow",
+            "BYTES FROM OUTSIDE THE PROTECTED OBJECT\n",
+        );
+        let directory = scratch.path().join("etc/sub");
+        let aside = scratch.path().join("etc/sub.orig");
+        let swapped = directory.clone();
+        rendezvous::arrange(&directory, move || {
+            std::fs::rename(&swapped, &aside).expect("the directory can be moved aside");
+            symlink(&outside, &swapped).expect("a symlink can take its place");
+        });
+
+        let error = captured(&scratch.path().join("etc"))
+            .expect_err("§43.5: a directory that is not the one stated is not listed");
+        assert_eq!(error.code().name(), "change.target_changed");
+    }
+
+    #[test]
+    fn should_refuse_and_archive_nothing_when_a_listed_directory_becomes_a_symlink_before_its_objects_are_read()
+     {
+        let scratch = ono_testkit::scratch();
+        scratch.write("etc/sub/own.conf", "the protected object's own bytes\n");
+        // `zz.conf` is walked after `sub` is listed and before `sub/own.conf` is read.
+        let later = scratch.write("etc/zz.conf", "worker_processes 1;\n");
+        let outside = scratch.path().join("outside");
+        scratch.write(
+            "outside/own.conf",
+            "BYTES FROM OUTSIDE THE PROTECTED OBJECT\n",
+        );
+        let directory = scratch.path().join("etc/sub");
+        let aside = scratch.path().join("etc/sub.orig");
+        rendezvous::arrange(&later, move || {
+            std::fs::rename(&directory, &aside).expect("the directory can be moved aside");
+            symlink(&outside, &directory).expect("a symlink can take its place");
+        });
+
+        let error = captured(&scratch.path().join("etc")).expect_err(
+            "§43.5: the walk to an object passes through no symlink, whenever it was put there",
+        );
+        assert_eq!(error.code().name(), "change.target_changed");
+    }
 }

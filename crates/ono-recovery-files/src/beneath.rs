@@ -25,7 +25,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
 use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd};
-use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
@@ -48,6 +48,14 @@ const LIST: OFlags = OFlags::RDONLY
 /// FIFO does not block and a device's driver is not called.
 const HANDLE: OFlags = OFlags::PATH.union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 
+/// How a regular file is opened to be read. `O_NONBLOCK` keeps an object swapped for a FIFO from
+/// holding the walk, and the identity check after the open refuses it.
+const READ: OFlags = OFlags::RDONLY
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::NONBLOCK)
+    .union(OFlags::NOCTTY)
+    .union(OFlags::CLOEXEC);
+
 /// Why a walk stopped, with the path it stopped at.
 #[derive(Debug)]
 pub(crate) enum Failure {
@@ -68,6 +76,19 @@ pub(crate) enum Failure {
     Malformed { path: PathBuf },
 }
 
+/// Whether the directory that holds the archive root is resolved as named or has its own last
+/// component left unfollowed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Holder {
+    /// Resolved as named, as `lstat` on the root resolved it. Capture: the root's parent is where
+    /// the operator pointed, and what the walk guarantees starts at the root (ADR-1400).
+    AsNamed,
+    /// Its last component is not followed, so the descriptor is the directory an `lstat` of the
+    /// path describes, and the identity recorded when the object was protected can be compared
+    /// with it. Restore.
+    Unfollowed,
+}
+
 /// The directory that holds the archive root, held open, and the root's name in it.
 #[derive(Debug)]
 pub(crate) struct Tree {
@@ -77,20 +98,22 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
-    /// Opens the directory that holds `root`. Its own last component is not followed, so the
-    /// descriptor is the directory an `lstat` of the path describes, and the identity recorded
-    /// when the object was protected can be compared with it.
-    pub(crate) fn open(root: &Path) -> Result<Self, Failure> {
+    /// Opens the directory that holds `root`.
+    pub(crate) fn open(root: &Path, holder: Holder) -> Result<Self, Failure> {
         let holder_path = root.parent().unwrap_or(Path::new("/")).to_path_buf();
         let Some(name) = root.file_name() else {
             return Err(Failure::Malformed {
                 path: root.to_path_buf(),
             });
         };
+        let flags = match holder {
+            Holder::AsNamed => OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Holder::Unfollowed => SEARCH,
+        };
         let opened = open(
             rustix::fs::CWD,
             holder_path.as_os_str(),
-            SEARCH,
+            flags,
             &holder_path,
         )?;
         Ok(Self {
@@ -167,6 +190,11 @@ pub(crate) struct Reached {
 }
 
 impl Reached {
+    /// The object's name in the held directory.
+    pub(crate) fn name(&self) -> &OsStr {
+        &self.name
+    }
+
     /// A descriptor of the object itself, opened without following it or opening it.
     pub(crate) fn handle(&self) -> Result<File, Failure> {
         open(self.directory.as_fd(), &self.name, HANDLE, &self.path)
@@ -184,6 +212,31 @@ impl Reached {
                 }),
             Err(Failure::Missing { .. }) => Ok(None),
             Err(other) => Err(other),
+        }
+    }
+
+    /// Opens the object to read it — a directory to list, a regular file for its bytes — and
+    /// refuses when what opened is not the object `stated` describes: device, inode and file type
+    /// (§43.5). A name that is gone by now is the same refusal: what was stated is not there.
+    pub(crate) fn open_as(&self, stated: &Metadata) -> Result<File, Failure> {
+        let flags = if stated.is_dir() { LIST } else { READ };
+        let file =
+            open(self.directory.as_fd(), &self.name, flags, &self.path).map_err(|failure| {
+                match failure {
+                    Failure::Missing { path, .. } => Failure::Replaced { path },
+                    other => other,
+                }
+            })?;
+        let opened = file.metadata().map_err(|error| Failure::Unreadable {
+            path: self.path.clone(),
+            error,
+        })?;
+        if same_object(stated, &opened) {
+            Ok(file)
+        } else {
+            Err(Failure::Replaced {
+                path: self.path.clone(),
+            })
         }
     }
 
@@ -294,6 +347,19 @@ pub(crate) fn remove(directory: &File, name: &OsStr) -> std::io::Result<()> {
         }
         Err(error) => Err(error.into()),
     }
+}
+
+/// What a symlink, open as a handle, points at.
+pub(crate) fn link_target(handle: &File) -> std::io::Result<PathBuf> {
+    let target = rustix::fs::readlinkat(handle, "", Vec::new())?;
+    Ok(PathBuf::from(OsString::from_vec(target.into_bytes())))
+}
+
+/// Whether two statements describe one object: device, inode and file type (§43.5).
+fn same_object(stated: &Metadata, opened: &Metadata) -> bool {
+    stated.dev() == opened.dev()
+        && stated.ino() == opened.ino()
+        && stated.file_type() == opened.file_type()
 }
 
 fn open(

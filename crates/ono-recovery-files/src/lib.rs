@@ -71,6 +71,8 @@ pub mod xattr;
 
 mod beneath;
 mod provider;
+#[cfg(test)]
+mod rendezvous;
 
 pub use capture::{Capture, ScanMode, scan};
 pub use identity::{FilesystemFacts, ObjectIdentity, ObjectKind, filesystem_of};

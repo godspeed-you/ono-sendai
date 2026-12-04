@@ -31,10 +31,62 @@ const XATTR_LIMIT: usize = 64 * 1024;
 /// can hold. §15.2's rule applies to metadata too — a copy that silently dropped an attribute
 /// would be a copy that does not restore the file.
 pub fn read_all(path: &Path) -> Result<Vec<(String, Vec<u8>)>, ErrorValue> {
+    collect(
+        path,
+        |names| rustix::fs::llistxattr(path, names),
+        |name, value| rustix::fs::lgetxattr(path, name, value),
+    )
+}
+
+/// Every extended attribute of the open `file`, read from the descriptor (§43.5).
+///
+/// The descriptor is the object a capture stated and opened, so the attributes are that object's
+/// and not those of whatever a path names by the time they are read. `shown` is named in a
+/// refusal; nothing is resolved through it.
+///
+/// # Errors
+///
+/// As [`read_all`].
+pub(crate) fn read_all_open(
+    file: &File,
+    shown: &Path,
+) -> Result<Vec<(String, Vec<u8>)>, ErrorValue> {
+    collect(
+        shown,
+        |names| rustix::fs::flistxattr(file, names),
+        |name, value| rustix::fs::fgetxattr(file, name, value),
+    )
+}
+
+/// Every extended attribute of the symlink `through` reaches, reported as `shown` (ADR-1400).
+///
+/// No descriptor of a symlink carries its attributes, so a symlink's are read through the path
+/// `Reached::through_descriptor` builds, whose last component is not followed.
+///
+/// # Errors
+///
+/// As [`read_all`].
+pub(crate) fn read_all_through(
+    through: &Path,
+    shown: &Path,
+) -> Result<Vec<(String, Vec<u8>)>, ErrorValue> {
+    collect(
+        shown,
+        |names| rustix::fs::llistxattr(through, names),
+        |name, value| rustix::fs::lgetxattr(through, name, value),
+    )
+}
+
+/// Lists the attribute names with `list` and reads each value with `get`.
+fn collect(
+    shown: &Path,
+    list: impl FnOnce(&mut [u8]) -> rustix::io::Result<usize>,
+    mut get: impl FnMut(&str, &mut [u8]) -> rustix::io::Result<usize>,
+) -> Result<Vec<(String, Vec<u8>)>, ErrorValue> {
     let mut names = vec![0_u8; XATTR_LIMIT];
-    let length = match rustix::fs::llistxattr(path, &mut names[..]) {
+    let length = match list(&mut names[..]) {
         Ok(length) => length,
-        Err(rustix::io::Errno::RANGE) => return Err(too_large(path, "the attribute list")),
+        Err(rustix::io::Errno::RANGE) => return Err(too_large(shown, "the attribute list")),
         Err(_) => return Ok(Vec::new()),
     };
     let mut attributes = Vec::new();
@@ -50,12 +102,12 @@ pub fn read_all(path: &Path) -> Result<Vec<(String, Vec<u8>)>, ErrorValue> {
             continue;
         }
         let mut value = vec![0_u8; XATTR_LIMIT];
-        match rustix::fs::lgetxattr(path, name, &mut value[..]) {
+        match get(name, &mut value[..]) {
             Ok(read) => {
                 value.truncate(read);
                 attributes.push((name.to_owned(), value));
             }
-            Err(rustix::io::Errno::RANGE) => return Err(too_large(path, name)),
+            Err(rustix::io::Errno::RANGE) => return Err(too_large(shown, name)),
             Err(_) => {}
         }
     }
