@@ -187,3 +187,36 @@ fn should_say_whether_anything_is_at_a_path_without_following_a_symlink() {
     );
     assert!(!SystemFiles.exists(&root.join("nothing")).unwrap());
 }
+
+#[test]
+fn should_refuse_to_read_the_snapshot_through_a_symlink_on_the_way_to_the_source() {
+    let scratch = scratch();
+    let root = scratch.path().to_path_buf();
+    let outside = root.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(
+        outside.join("secret.conf"),
+        "BYTES FROM OUTSIDE THE SNAPSHOT\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("snapshot")).unwrap();
+    symlink(&outside, root.join("snapshot").join("etc")).unwrap();
+    let live_dir = root.join("live").join("etc");
+    std::fs::create_dir_all(&live_dir).unwrap();
+
+    let error = SystemFiles
+        .copy(
+            &root.join("snapshot").join("etc").join("secret.conf"),
+            &live_dir.join("secret.conf"),
+        )
+        .expect_err("§43.5: a restore reads the snapshot's own objects, never through a symlink");
+
+    assert!(
+        error.message().contains("symlink"),
+        "the refusal says why: {error:?}"
+    );
+    assert!(
+        entries(&live_dir).is_empty(),
+        "nothing from outside the snapshot was written into the live tree"
+    );
+}

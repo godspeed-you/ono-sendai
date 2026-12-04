@@ -13,6 +13,10 @@ ono-core.workspace = true
 ono-value.workspace = true
 ono-change-core.workspace = true
 jiff.workspace = true
+# `openat`, `mkdirat`, `renameat` and `readlinkat` relative to a held directory descriptor: a
+# selective restore reaches the snapshot and the live tree one component at a time and never
+# through a symlink (§43.5, ADR-1400).
+rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 ono-testkit.workspace = true
