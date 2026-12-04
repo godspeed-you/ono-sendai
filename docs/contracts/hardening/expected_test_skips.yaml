@@ -428,6 +428,9 @@ declared:
   - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_hold_what_follows_a_forged_paste_end_inside_tmux_whatever_its_line_ends"
     category: external_tool_unavailable
     prerequisite: "`tmux`, whose `paste-buffer -p` passes a forged paste end through with raw line feeds or carriage returns (v0.7 §20.5, ADR-1344); CI installs it"
+  - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_hold_what_follows_a_forged_paste_end_and_an_editing_key_inside_tmux"
+    category: external_tool_unavailable
+    prerequisite: "`tmux`, whose `paste-buffer -p -r` passes a forged paste end, an editing key and a carriage return through in one write (v0.7 §20.5, ADR-1391); CI installs it"
   - id: "crates/ono-cli/tests/multiplexer_pty.rs::should_hold_a_multiline_paste_inside_tmux_until_enter_runs_it"
     category: external_tool_unavailable
     prerequisite: "`tmux`, so a multi-line paste is made the way a person's paste key and an editor plugin make one (v0.7 §20.5, ADR-1344); CI installs it"
