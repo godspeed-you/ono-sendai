@@ -1228,3 +1228,63 @@ async fn should_name_the_container_a_process_runs_in_when_its_cgroup_carries_the
         }
     }
 }
+
+/// How many processes the very deep chain below holds, each the parent of the next.
+const DEEP_CHAIN: i64 = 20_000;
+
+#[tokio::test]
+async fn should_answer_a_tree_that_can_be_serialised_and_dropped_when_a_chain_of_parents_is_very_deep()
+ {
+    // #337: a user can chain tens of thousands of processes, each the parent of the next, within
+    // their process limit. `get process --tree` over such a table answers every process once, and
+    // what it answers can be serialised and then released on a thread with an ordinary 2 MiB
+    // stack — both walk the value once per level of nesting, so an answer that nested as deep as
+    // the chain would abort the shell on a stack overflow (ADR-1429).
+    let fixture = ProcFixture::new_in(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")));
+    for pid in 1..=DEEP_CHAIN {
+        fixture.process(pid).stat(
+            "chained",
+            StatFields {
+                ppid: pid - 1,
+                ..StatFields::default()
+            },
+        );
+    }
+
+    let stream = provider(&fixture)
+        .snapshot(&Query::target("process").option("tree", Value::Bool(true)))
+        .expect("the fixture proc tree can be enumerated");
+    let collected = tokio::time::timeout(Duration::from_secs(120), stream.collect())
+        .await
+        .expect("the provider answered the deep chain within two minutes");
+    let roots = collected.into_values();
+
+    // Counted without recursion, so the count itself cannot overflow.
+    let mut processes = 0_i64;
+    let mut pending: Vec<&Value> = roots.iter().collect();
+    while let Some(value) = pending.pop() {
+        if let Value::Record(record) = value {
+            processes += 1;
+            if let Some(Value::List(children)) = record.get("children") {
+                pending.extend(children.iter());
+            }
+        }
+    }
+    assert_eq!(
+        processes, DEEP_CHAIN,
+        "every process of the chain is in the tree once"
+    );
+
+    let serialised = std::thread::Builder::new()
+        .name("deep-tree".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let serialised = roots.iter().map(ono_value::to_json).count();
+            drop(roots);
+            serialised
+        })
+        .expect("a thread for the serialisation")
+        .join()
+        .expect("serialising and dropping the tree finished");
+    assert!(serialised >= 1, "the tree was serialised");
+}

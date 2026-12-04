@@ -94,7 +94,20 @@ impl ProcFixture {
     /// A fixture on the boot `boot_id` names — the same machine after a reboot, when the boot id
     /// differs and the pids start again from the beginning.
     pub fn booted_as(boot_id: Option<&str>) -> Self {
-        let root = tempfile::tempdir().expect("a temporary directory");
+        Self::booted_in(tempfile::tempdir().expect("a temporary directory"), boot_id)
+    }
+
+    /// A fixture like [`ProcFixture::new`], kept under `parent` rather than the system's
+    /// temporary directory — for a table too large for a small `/tmp`.
+    pub fn new_in(parent: &Path) -> Self {
+        fs::create_dir_all(parent).expect("the fixture's parent directory");
+        Self::booted_in(
+            tempfile::tempdir_in(parent).expect("a temporary directory"),
+            Some(FIXTURE_BOOT_ID),
+        )
+    }
+
+    fn booted_in(root: tempfile::TempDir, boot_id: Option<&str>) -> Self {
         let proc = root.path().join("proc");
         fs::create_dir_all(&proc).expect("the proc directory");
         if let Some(boot_id) = boot_id {
