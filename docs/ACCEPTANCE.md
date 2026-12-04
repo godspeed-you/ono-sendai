@@ -4751,7 +4751,7 @@ Conventions this subsection relies on:
       (AGENTS.md §12.1, ADR-1138, ADR-1280, #239) —
       `xtask/tests/presentation_evidence.rs::should_declare_the_version_the_tranche_releases`,
       `cargo run -p xtask -- spec-check`.
-- [ ] **The release note is final.** `docs/releases/v0.7.0.md` says what shipped, with the
+- [x] **The release note is final.** `docs/releases/v0.7.0.md` says what shipped, with the
       traceability of #225–#239, and no longer calls the tranche in progress (#239) —
       `cargo run -p xtask -- spec-check`.
 - [x] **The migration is written.** `docs/MIGRATION.md` has a v0.7 section: `NO_COLOR` keeps the
@@ -4771,7 +4771,7 @@ Conventions this subsection relies on:
       questions over the tranche's diff are recorded in the run report, each finding fixed or filed
       (ADR-1397, #239) — `scripts/release-check.sh`,
       `xtask/tests/presentation_evidence.rs::should_tick_the_reviews_box_only_on_a_ledger_that_leaves_nothing_blocking_open`.
-- [ ] **`scripts/release-check.sh` is green.** The gate, the acceptance suite, the packages, the
+- [x] **`scripts/release-check.sh` is green.** The gate, the acceptance suite, the packages, the
       two builds, the checksum manifest, this checklist and the work board, on one commit (#239) —
       `scripts/release-check.sh`.
 
