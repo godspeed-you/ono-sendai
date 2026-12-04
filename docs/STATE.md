@@ -196,8 +196,11 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 **v0.7 — Presentation Consolidation & Rich TTY — is released** as `v0.7.0` (2026-12-04, tag
 `v0.7.0` = `main` = `b5c9180b`). Its milestone `v0.7.0` (#225–#239) is closed with every issue met,
 all 198 boxes of `docs/ACCEPTANCE.md` §4.13 are ticked on named automated proofs, and every blocking
-finding of every review is fixed (the ledger in `docs/runs/v0.7.0-2026-11-30.md`). The next tranche
-is v0.8, Deck Workspace Composition, behind which v0.9 and v0.10 follow.
+finding of every review is fixed (the ledger in `docs/runs/v0.7.0-2026-11-30.md`). The next milestone
+is `v0.7.1 — Security Fixes` (#316–#337, the findings of the security audit of 2026-12-04 against
+ono 0.7.0; fixes only, no new capability; #316–#324 carry their details in private draft security
+advisories until the fix is released), and it comes **before** `v0.8.0` in the build order. Then
+v0.8, Deck Workspace Composition, behind which v0.9 and v0.10 follow.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
 met, and released. The known problems are in the tracker,
