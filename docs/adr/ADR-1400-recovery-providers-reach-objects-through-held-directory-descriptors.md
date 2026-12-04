@@ -117,3 +117,34 @@ what the walk holds.
 - Reopening through `/proc/self/fd/<handle>` instead of comparing identities. Exact, but makes
   every capture depend on `/proc`; the identity comparison does not.
 - A shared crate for the walk. Rejected in Decision 6.
+
+## Amendment (2026-12-04, Phase B review)
+
+The "staging name inside a held directory is already harmless" above holds for a regular file,
+whose mode, owner and attributes are set on the descriptor the restore created. It does not hold
+for a symlink: a symlink has no descriptor that carries an owner or an attribute, so the restore set
+both through the staging name, which anybody who may write the directory that holds the object can
+replace. What a privileged restore set could then land on a file outside the tree (#316). The read
+side had the same shape: capture read a symlink's attributes through its name, and a name replaced
+after the walk stated the link archived another file's attributes as the link's.
+
+- A symlink is restored inside a private directory. The restore makes a directory beside the
+  object (`mkdirat`, mode 0700, a name with the provider's `.ono-recovery.` prefix and a random
+  part), opens it `O_DIRECTORY | O_NOFOLLOW`, and refuses it unless what opened is a directory owned
+  by the effective user that grants nothing to group or others. The link is created in it, its
+  owner set with `fchownat(AT_SYMLINK_NOFOLLOW)` and its attributes through
+  `/proc/self/fd/<private>/link` there, where nobody but that user can replace the name. After the
+  same `still_reaches` re-walk every other commit makes, `renameat` moves it from the private
+  directory over the object in the held directory. The private directory is then removed relative
+  to the held directory, only while its name there still is the directory the restore holds; one
+  that is gone or was replaced is left alone. An exact-tree restore never counts the prefix as an
+  extra (unchanged).
+- Capture compares the name with the stated symlink (device, inode, file type, stated through an
+  `O_PATH | O_NOFOLLOW` handle) immediately before and after reading its attributes, and refuses
+  with `change.target_changed`, archiving nothing, when either comparison fails. A name swapped away
+  and back while the attributes are read is not detected; it discloses at most another file's
+  attributes to the archive of a process that could already read them by path, and changes nothing.
+- A metadata gap for a symlink now names the object rather than its staging name.
+- Tests: `restore::tests::should_change_nothing_about_a_file_outside_the_tree_when_the_new_link_is_swapped_before_its_owner_and_attributes_are_set`
+  and `capture::tests::should_refuse_and_archive_nothing_when_a_symlink_is_swapped_for_another_file_before_its_attributes_are_read`
+  (`crates/ono-recovery-files`, at the ADR-1401 rendezvous).

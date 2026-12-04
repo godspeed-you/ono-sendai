@@ -240,6 +240,19 @@ impl Reached {
         }
     }
 
+    /// Whether the name in the held directory still names the object `stated` describes: device,
+    /// inode and file type, stated without following it (§43.5).
+    pub(crate) fn still_names(&self, stated: &Metadata) -> bool {
+        self.handle()
+            .and_then(|handle| {
+                handle.metadata().map_err(|error| Failure::Unreadable {
+                    path: self.path.clone(),
+                    error,
+                })
+            })
+            .is_ok_and(|now| same_object(stated, &now))
+    }
+
     /// Opens the object as a directory, refusing a symlink or anything else in its place.
     pub(crate) fn open_directory(&self) -> Result<File, Failure> {
         open(self.directory.as_fd(), &self.name, LIST, &self.path)
@@ -258,23 +271,6 @@ impl Reached {
     /// Creates the object as a directory only this user can enter, until its mode is restored.
     pub(crate) fn make_directory(&self) -> std::io::Result<()> {
         rustix::fs::mkdirat(&self.directory, &self.name, Mode::RWXU).map_err(std::io::Error::from)
-    }
-
-    /// Creates `name` beside the object as a symlink to `target`.
-    pub(crate) fn symlink_beside(&self, target: &Path, name: &OsStr) -> std::io::Result<()> {
-        rustix::fs::symlinkat(target, &self.directory, name).map_err(std::io::Error::from)
-    }
-
-    /// Gives `name` beside the object an owner and group, without following it.
-    pub(crate) fn chown_beside(&self, name: &OsStr, uid: u32, gid: u32) -> std::io::Result<()> {
-        rustix::fs::chownat(
-            &self.directory,
-            name,
-            Some(rustix::fs::Uid::from_raw(uid)),
-            Some(rustix::fs::Gid::from_raw(gid)),
-            AtFlags::SYMLINK_NOFOLLOW,
-        )
-        .map_err(std::io::Error::from)
     }
 
     /// Removes `name` beside the object, if it is anything but a directory.
@@ -300,6 +296,64 @@ impl Reached {
         }
     }
 
+    /// Makes a directory beside the object that only this process's user may enter, holds it
+    /// open, and refuses it unless what opened is a directory this user owns that nobody else may
+    /// search or write: the one it just made (ADR-1400).
+    pub(crate) fn private_beside(&self) -> std::io::Result<Private> {
+        let user = rustix::process::geteuid().as_raw();
+        for _ in 0..8 {
+            let name = private_name();
+            match rustix::fs::mkdirat(&self.directory, &name, Mode::RWXU) {
+                Ok(()) => {}
+                Err(Errno::EXIST) => continue,
+                Err(error) => return Err(error.into()),
+            }
+            let directory = rustix::fs::openat(&self.directory, &name, LIST, Mode::empty())
+                .map(File::from)
+                .map_err(std::io::Error::from)?;
+            let metadata = directory.metadata()?;
+            // The set-group-ID bit a parent hands down grants nothing; every access bit does.
+            if !metadata.is_dir() || metadata.uid() != user || metadata.mode() & 0o077 != 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "the directory made to prepare the replacement in was replaced before it \
+                     was opened",
+                ));
+            }
+            return Ok(Private { directory, name });
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "no unused name for a private directory was found",
+        ))
+    }
+
+    /// Renames `name` out of `private` over the object, into the held directory.
+    pub(crate) fn rename_from(&self, private: &Private, name: &OsStr) -> std::io::Result<()> {
+        rustix::fs::renameat(&private.directory, name, &self.directory, &self.name)
+            .map_err(std::io::Error::from)
+    }
+
+    /// Removes `private`, and `name` inside it when it is still there. The directory is removed
+    /// from the held one only while its name there is still the directory this process holds;
+    /// one that is gone, or that somebody put in its place, is left alone.
+    pub(crate) fn remove_private(&self, private: &Private, name: &OsStr) {
+        let _ = rustix::fs::unlinkat(&private.directory, name, AtFlags::empty());
+        let named =
+            open(self.directory.as_fd(), &private.name, HANDLE, &self.path).and_then(|handle| {
+                handle.metadata().map_err(|error| Failure::Unreadable {
+                    path: self.path.clone(),
+                    error,
+                })
+            });
+        let (Ok(held), Ok(named)) = (private.directory.metadata(), named) else {
+            return;
+        };
+        if same_object(&held, &named) {
+            let _ = rustix::fs::unlinkat(&self.directory, &private.name, AtFlags::REMOVEDIR);
+        }
+    }
+
     /// The path through which `name` in the held directory is reached without resolving the
     /// directory's own path again: the kernel's link to the descriptor, then one name, whose last
     /// component the `l*xattr` calls do not follow. It exists for the extended attributes of a
@@ -309,6 +363,59 @@ impl Reached {
         path.push(name);
         path
     }
+}
+
+/// A directory this process made beside an object to prepare its replacement in, held open.
+///
+/// A symlink has no descriptor of its own, so its owner and its extended attributes can only be
+/// set through its name. Beside the object, that name is one anybody who may write the directory
+/// can replace, and what the restore set would land on whatever the name answers by then
+/// (ADR-1400). Inside a directory only its owner may write, nobody else can add, replace or remove
+/// a name, so everything done to the link by name is done there.
+#[derive(Debug)]
+pub(crate) struct Private {
+    directory: File,
+    name: OsString,
+}
+
+impl Private {
+    /// Creates `name` in the private directory as a symlink to `target`.
+    pub(crate) fn symlink(&self, target: &Path, name: &OsStr) -> std::io::Result<()> {
+        rustix::fs::symlinkat(target, &self.directory, name).map_err(std::io::Error::from)
+    }
+
+    /// Gives `name` in the private directory an owner and group, without following it.
+    pub(crate) fn chown(&self, name: &OsStr, uid: u32, gid: u32) -> std::io::Result<()> {
+        rustix::fs::chownat(
+            &self.directory,
+            name,
+            Some(rustix::fs::Uid::from_raw(uid)),
+            Some(rustix::fs::Gid::from_raw(gid)),
+            AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .map_err(std::io::Error::from)
+    }
+
+    /// The path through which `name` in the private directory is reached without resolving the
+    /// directory's own path: the kernel's link to the descriptor, then one name, whose last
+    /// component the `l*xattr` calls do not follow.
+    pub(crate) fn through_descriptor(&self, name: &OsStr) -> PathBuf {
+        let mut path = PathBuf::from(format!("/proc/self/fd/{}", self.directory.as_raw_fd()));
+        path.push(name);
+        path
+    }
+}
+
+/// The name of a private directory: the provider's own prefix, which an exact-tree restore never
+/// counts as an extra, and a part nobody can predict, so nobody can occupy it first.
+fn private_name() -> OsString {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u32(std::process::id());
+    if let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        hasher.write_u128(now.as_nanos());
+    }
+    OsString::from(format!(".ono-recovery.{:016x}.private", hasher.finish()))
 }
 
 /// The names in an open directory, without `.` and `..`, sorted so two walks agree.

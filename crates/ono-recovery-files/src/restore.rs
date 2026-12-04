@@ -33,7 +33,7 @@ use ono_change_core::error::{recovery_apply_failed, store_corrupt, target_unreso
 use ono_change_core::{DirectoryRestorePolicy, RecoveryAssetId};
 use ono_value::ErrorValue;
 
-use crate::beneath::{self, Failure, Holder, Reached, Tree};
+use crate::beneath::{self, Failure, Holder, Private, Reached, Tree};
 use crate::identity::{ObjectIdentity, ObjectKind, identity_changed};
 use crate::manifest::{ArchiveEntry, Manifest, digest_of};
 use crate::store::FileRecoveryStore;
@@ -263,7 +263,12 @@ fn restore_directory(
     Ok(())
 }
 
-/// Replaces a symlink by creating the new one beside it and renaming it over (§15.4).
+/// Replaces a symlink by creating the new one in a private directory beside it and renaming it
+/// over (§15.4).
+///
+/// A symlink has no descriptor that carries an owner or an attribute, so both are set through its
+/// name — and only inside a directory nobody but this process's user may write, where nobody else
+/// can replace the name (ADR-1400). The link leaves it only by the rename that puts it in place.
 fn restore_symlink(
     tree: &Tree,
     place: &Reached,
@@ -271,25 +276,60 @@ fn restore_symlink(
     entry: &ArchiveEntry,
     report: &mut RestoreReport,
 ) -> Result<(), ErrorValue> {
-    let target = entry.link_target().unwrap_or(Path::new(""));
-    let staging = staging_name(destination);
-    let _ = place.unlink_beside(&staging);
-    place.symlink_beside(target, &staging).map_err(|error| {
+    let private = place.private_beside().map_err(|error| {
         recovery_apply_failed(
             &destination.display().to_string(),
             &format!("the symlink could not be recreated: {error}"),
         )
     })?;
-    // A symlink has no descriptor that carries a mode, an owner or an attribute, so these two are
-    // the only calls that name it: relative to the held directory, and never followed.
-    let shown = destination.with_file_name(&staging);
-    let owner_held = place
-        .chown_beside(&staging, entry.uid(), entry.gid())
-        .is_ok();
-    let refused = crate::xattr::write_all(&place.through_descriptor(&staging), entry.xattrs());
-    report_gaps(&shown, owner_held, &refused, report);
-    commit(tree, place, &staging, destination, entry)?;
+    let link = OsStr::new(STAGED_LINK);
+    let outcome = stage_symlink(tree, place, &private, link, destination, entry, report);
+    place.remove_private(&private, link);
+    outcome?;
     report.restored.push(destination.to_path_buf());
+    Ok(())
+}
+
+/// The name a symlink is prepared under inside its private directory.
+const STAGED_LINK: &str = "link";
+
+/// Creates the link in `private`, gives it its owner and attributes there, and renames it over the
+/// object once the walk still arrives in the directory it holds.
+fn stage_symlink(
+    tree: &Tree,
+    place: &Reached,
+    private: &Private,
+    link: &OsStr,
+    destination: &Path,
+    entry: &ArchiveEntry,
+    report: &mut RestoreReport,
+) -> Result<(), ErrorValue> {
+    let target = entry.link_target().unwrap_or(Path::new(""));
+    private.symlink(target, link).map_err(|error| {
+        recovery_apply_failed(
+            &destination.display().to_string(),
+            &format!("the symlink could not be recreated: {error}"),
+        )
+    })?;
+    #[cfg(test)]
+    crate::rendezvous::reached(destination);
+    let owner_held = private.chown(link, entry.uid(), entry.gid()).is_ok();
+    let refused = crate::xattr::write_all(&private.through_descriptor(link), entry.xattrs());
+    report_gaps(destination, owner_held, &refused, report);
+    if !tree.still_reaches(entry.relative(), place) {
+        return Err(identity_changed(
+            destination,
+            "a directory on the way to the object was replaced while the restore ran, so the \
+             replacement was not moved into place",
+        ));
+    }
+    place.rename_from(private, link).map_err(|error| {
+        recovery_apply_failed(
+            &destination.display().to_string(),
+            &format!("the replacement could not be moved into place, and the original is untouched: {error}"),
+        )
+    })?;
+    place.sync_directory();
     Ok(())
 }
 
@@ -491,4 +531,151 @@ fn is_staging(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.starts_with(".ono-recovery."))
+}
+
+#[cfg(test)]
+mod tests {
+    //! A restored symlink whose staged copy is swapped before its owner and attributes are set
+    //! (#316, ADR-1400, ADR-1401).
+    //!
+    //! The change is arranged at the rendezvous the restore passes after it created the new link
+    //! and before it gives the link its owner and extended attributes, which is where a name that
+    //! somebody else may replace would be answered by another file.
+    #![allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        clippy::panic,
+        reason = "a test states its preconditions directly (AGENTS.md section 16)"
+    )]
+
+    use std::os::unix::fs::{MetadataExt as _, symlink};
+    use std::path::{Path, PathBuf};
+
+    use ono_change_core::{DirectoryRestorePolicy, RecoveryAssetId};
+
+    use super::restore_objects;
+    use crate::capture::{ScanMode, scan};
+    use crate::limits::FileProtectionLimits;
+    use crate::manifest::{ArchiveEntry, Manifest};
+    use crate::rendezvous;
+    use crate::store::FileRecoveryStore;
+
+    /// Owner, group, mode, link count and every extended attribute of `path`: two equal answers
+    /// mean nobody changed the file's metadata or gave it another name.
+    fn metadata_of(path: &Path) -> (u32, u32, u32, u64, Vec<(String, Vec<u8>)>) {
+        let metadata = std::fs::symlink_metadata(path).expect("the sentinel can be stated");
+        let xattrs = crate::xattr::read_all(path).expect("the sentinel's attributes can be read");
+        (
+            metadata.uid(),
+            metadata.gid(),
+            metadata.mode(),
+            metadata.nlink(),
+            xattrs,
+        )
+    }
+
+    /// The archive of `root` with every symlink in it carrying `xattrs` and an owner one above
+    /// this process's — what a privileged capture of somebody else's link records.
+    fn archive_with_link_metadata(root: &Path, xattrs: &[(String, Vec<u8>)]) -> Manifest {
+        let captured = scan(root, &FileProtectionLimits::default(), ScanMode::Capture, 0)
+            .expect("the tree is captured");
+        let manifest = captured.manifest();
+        manifest.entries().iter().fold(
+            Manifest::new(
+                manifest.root().to_path_buf(),
+                *manifest.root_parent(),
+                manifest.created_at_nanos(),
+            ),
+            |archive, entry| {
+                let entry = if entry.kind() == crate::identity::ObjectKind::Symlink {
+                    let restamped = ArchiveEntry::new(
+                        entry.relative().to_path_buf(),
+                        entry.kind(),
+                        entry.mode(),
+                        entry.uid() + 1,
+                        entry.gid() + 1,
+                        *entry.identity(),
+                    )
+                    .with_content(entry.size(), entry.digest().to_owned(), None)
+                    .with_xattrs(xattrs.to_vec());
+                    match entry.link_target() {
+                        Some(target) => restamped.with_link_target(target.to_path_buf()),
+                        None => restamped,
+                    }
+                } else {
+                    entry.clone()
+                };
+                archive.with_entry(entry)
+            },
+        )
+    }
+
+    /// Replaces every symlink in `directory` other than `keep` with a second name of `sentinel`:
+    /// what somebody who may write the directory, and nothing more, can do to a link the restore
+    /// left there under a name of its own.
+    fn swap_new_links_for(directory: &Path, keep: &str, sentinel: &Path) {
+        for entry in std::fs::read_dir(directory).expect("the directory can be listed") {
+            let path: PathBuf = entry.expect("an entry").path();
+            if path.file_name().is_some_and(|name| name == keep) || !path.is_symlink() {
+                continue;
+            }
+            std::fs::remove_file(&path).expect("the new link can be removed");
+            std::fs::hard_link(sentinel, &path).expect("a second name of the sentinel fits");
+        }
+    }
+
+    #[test]
+    fn should_change_nothing_about_a_file_outside_the_tree_when_the_new_link_is_swapped_before_its_owner_and_attributes_are_set()
+     {
+        let scratch = ono_testkit::scratch();
+        scratch.write("etc/nginx.conf", "worker_processes 1;\n");
+        let link = scratch.path().join("etc/current");
+        symlink("nginx.conf", &link).expect("the protected link can be made");
+        let root = scratch.path().join("etc");
+        let xattrs = vec![("user.ono.restored".to_owned(), b"from the archive".to_vec())];
+        let archive = archive_with_link_metadata(&root, &xattrs);
+        std::fs::remove_file(&link).expect("the link can be removed");
+        symlink("elsewhere.conf", &link).expect("a newer link takes its place");
+        let sentinel = scratch.write("outside/shadow", "a file outside the restored tree\n");
+        let before = metadata_of(&sentinel);
+        let store = FileRecoveryStore::open(scratch.path().join("store")).expect("a store opens");
+        let directory = root.clone();
+        let swapped = sentinel.clone();
+        rendezvous::arrange(&link, move || {
+            swap_new_links_for(&directory, "current", &swapped);
+        });
+
+        let outcome = restore_objects(
+            &store,
+            &RecoveryAssetId::of("files", None, "etc", "0"),
+            &scratch.path().join("store"),
+            &archive,
+            Some(&link),
+            DirectoryRestorePolicy::KeepExtraFiles,
+        );
+
+        assert_eq!(
+            metadata_of(&sentinel),
+            before,
+            "§43.5: a restore gives no file outside the restored tree an owner, an extended \
+             attribute or another name, whatever was put where the new link was made"
+        );
+        match outcome {
+            Ok(_) => assert_eq!(
+                std::fs::read_link(&link).expect("the restored object is a symlink"),
+                Path::new("nginx.conf"),
+                "§15.1: a restore that completes puts back the link that was protected"
+            ),
+            Err(error) => assert_eq!(error.code().name(), "change.target_changed"),
+        }
+        let left: Vec<_> = std::fs::read_dir(&root)
+            .expect("the directory can be listed")
+            .map(|entry| entry.expect("an entry").file_name())
+            .filter(|name| name.to_string_lossy().starts_with(".ono-recovery."))
+            .collect();
+        assert!(
+            left.is_empty(),
+            "Appendix F.1: the restore leaves nothing of its own behind: {left:?}"
+        );
+    }
 }

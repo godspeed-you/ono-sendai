@@ -252,10 +252,7 @@ fn read_entry(
     // held directory without following the link.
     let xattrs = match (mode, kind, read.opened) {
         (ScanMode::Measure, _, _) => Vec::new(),
-        (ScanMode::Capture, ObjectKind::Symlink, _) => crate::xattr::read_all_through(
-            &read.object.through_descriptor(read.object.name()),
-            path,
-        )?,
+        (ScanMode::Capture, ObjectKind::Symlink, _) => symlink_xattrs(read)?,
         (ScanMode::Capture, _, Some(opened)) => crate::xattr::read_all_open(opened, path)?,
         (ScanMode::Capture, _, None) => Vec::new(),
     };
@@ -319,6 +316,36 @@ fn read_entry(
             Ok(entry.with_content(size, digest, Some(blob)))
         }
     }
+}
+
+/// The extended attributes of the symlink the walk stated (§43.5, ADR-1400).
+///
+/// No descriptor of a symlink carries its attributes, so they are read through its name in the
+/// held directory — a name somebody who may write that directory can point at another file. The
+/// name is compared with the stated link before and after the read, and an answer read while it
+/// named anything else is refused rather than archived as the link's.
+fn symlink_xattrs(read: &Stated<'_>) -> Result<Vec<(String, Vec<u8>)>, ErrorValue> {
+    let replaced = || {
+        target_changed(
+            &read.path.display().to_string(),
+            &format!(
+                "v0.6 §43.5: `{}` is not the symlink the walk stated any more, so the extended \
+                 attributes at its name are not the link's own and nothing was archived",
+                read.path.display()
+            ),
+        )
+    };
+    if !read.object.still_names(read.metadata) {
+        return Err(replaced());
+    }
+    let xattrs = crate::xattr::read_all_through(
+        &read.object.through_descriptor(read.object.name()),
+        read.path,
+    )?;
+    if !read.object.still_names(read.metadata) {
+        return Err(replaced());
+    }
+    Ok(xattrs)
 }
 
 /// The names inside `directory`, sorted, so two walks of one tree produce one manifest. They are
@@ -517,5 +544,46 @@ mod tests {
             "§43.5: the walk to an object passes through no symlink, whenever it was put there",
         );
         assert_eq!(error.code().name(), "change.target_changed");
+    }
+
+    #[test]
+    fn should_refuse_and_archive_nothing_when_a_symlink_is_swapped_for_another_file_before_its_attributes_are_read()
+     {
+        let scratch = ono_testkit::scratch();
+        scratch.write("etc/nginx.conf", "worker_processes 1;\n");
+        let link = scratch.path().join("etc/current");
+        symlink("nginx.conf", &link).expect("the protected link can be made");
+        let sentinel = scratch.write("outside/shadow", "a file outside the protected tree\n");
+        // Best effort: where the scratch filesystem carries no user attributes, the refusal is
+        // still what the test asserts.
+        let _ = rustix::fs::lsetxattr(
+            &sentinel,
+            "user.ono.outside",
+            b"ATTRIBUTE OF A FILE OUTSIDE THE PROTECTED TREE",
+            rustix::fs::XattrFlags::empty(),
+        );
+        let aside = scratch.path().join("etc/current.orig");
+        let swapped = link.clone();
+        rendezvous::arrange(&link, move || {
+            std::fs::rename(&swapped, &aside).expect("the link can be moved aside");
+            std::fs::hard_link(&sentinel, &swapped).expect("a second name of the file fits");
+        });
+
+        let outcome = captured(&scratch.path().join("etc"))
+            .map(|capture| {
+                capture
+                    .manifest()
+                    .entries()
+                    .iter()
+                    .map(|entry| (entry.relative().to_path_buf(), entry.xattrs().to_vec()))
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|error| error.code().name().to_owned());
+        assert_eq!(
+            outcome,
+            Err("change.target_changed".to_owned()),
+            "§43.5: the attributes archived for a symlink are the symlink's own; one that is not \
+             at its name any more while they are read is refused, and nothing is archived"
+        );
     }
 }
