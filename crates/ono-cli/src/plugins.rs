@@ -427,11 +427,11 @@ pub fn load_plugin_with(
     if let Some(previous) = session.add_plugin(id.to_owned(), loaded)
         && let Some(runtime) = session.runtime_handle()
     {
-        runtime.block_on(
-            previous
-                .plugin
-                .shutdown(ono_kuang_protocol::ShutdownReason::Upgrade),
-        );
+        // Within the shell's grace period, as `unload plugin` waits (issue #327, ADR-1412).
+        runtime.block_on(previous.plugin.shutdown_within(
+            ono_kuang_protocol::ShutdownReason::Upgrade,
+            crate::shutdown::GRACE,
+        ));
     }
     // Mounting the package puts its targets into the provider registry and registers the kinds
     // of place they answer with (ADR-0583, ADR-0584) — and a shape naming one of those kinds can

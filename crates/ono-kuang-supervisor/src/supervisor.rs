@@ -1366,6 +1366,31 @@ impl LoadedPlugin {
         }
     }
 
+    /// Shuts the instance down as [`Self::shutdown`] does, waiting at most `bound` for it to
+    /// finish; answers whether it finished within it.
+    ///
+    /// The instance's actor answers one thing at a time, and a call it is serving — a stream
+    /// read waiting out its deadline, a question waiting for a person — holds the shutdown behind
+    /// it. A caller that must not wait that long, such as `unload plugin` in the shell, stops
+    /// waiting at `bound`; the shutdown is not withdrawn but delivered and carried out as soon as
+    /// the actor is free, so the instance still ends (issue #327, ADR-1412).
+    pub async fn shutdown_within(&self, reason: ShutdownReason, bound: Duration) -> bool {
+        let to_actor = self.to_actor.clone();
+        // Sent from a task of its own, so that a caller that stops waiting does not take an
+        // undelivered request with it.
+        let delivered = tokio::spawn(async move {
+            let (respond, receive) = oneshot::channel();
+            if to_actor
+                .send(ActorMsg::Shutdown { reason, respond })
+                .await
+                .is_ok()
+            {
+                let _ = receive.await;
+            }
+        });
+        tokio::time::timeout(bound, delivered).await.is_ok()
+    }
+
     fn gone(&self) -> WireError {
         self.last_failure().map_or_else(
             || {
@@ -3959,11 +3984,10 @@ impl Actor {
     /// pulled rather than pushed, so the plugin decides how much it is ready for.
     async fn host_streams_next(&mut self, seq: u64, params: Json) -> Result<(), KuangError> {
         let next: NextParams = Self::parse_params(params)?;
-        let deadline = next
-            .deadline
-            .as_ref()
-            .and_then(duration_of)
-            .unwrap_or(Duration::from_millis(self.contract.limits.call_deadline_ms));
+        let deadline = next_deadline(
+            next.deadline.as_ref(),
+            Duration::from_millis(self.contract.limits.call_deadline_ms),
+        );
         let Some(mut stream) = self.inbound.remove(&next.handle) else {
             return Err(protocol_violation(format!(
                 "`streams.next` on handle {}, which the host never opened",
@@ -6217,7 +6241,55 @@ fn coalescing_identity(value: &Json) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::at_memory_ceiling;
+    use super::{at_memory_ceiling, next_deadline};
+
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    #[test]
+    fn should_bound_every_streams_next_deadline_by_the_call_deadline_without_panicking() {
+        // A plugin's deadline is the plugin's: an overflowing number, an hour, a century written
+        // as an ISO span, wrapped or bare — the actor waits at most the call deadline for any of
+        // them, and converting one never panics (issue #327).
+        let ceiling = Duration::from_secs(5);
+        for asked in [
+            json!(1e300),
+            json!(f64::MAX),
+            json!(3600),
+            json!("PT876000H"),
+            json!({"$duration": 1e300}),
+            json!({"$duration": "PT876000H"}),
+        ] {
+            assert_eq!(
+                next_deadline(Some(&asked), ceiling),
+                ceiling,
+                "a deadline of {asked} is held to the call deadline"
+            );
+        }
+    }
+
+    #[test]
+    fn should_keep_a_shorter_streams_next_deadline_and_use_the_call_deadline_for_none() {
+        let ceiling = Duration::from_secs(5);
+        assert_eq!(
+            next_deadline(Some(&json!(0.25)), ceiling),
+            Duration::from_millis(250),
+            "a plugin may always ask to wait less"
+        );
+        assert_eq!(
+            next_deadline(Some(&json!("PT2S")), ceiling),
+            Duration::from_secs(2)
+        );
+        for unusable in [json!(0), json!(-3), json!("soon"), json!(null)] {
+            assert_eq!(
+                next_deadline(Some(&unusable), ceiling),
+                ceiling,
+                "{unusable} is not a duration, so the call deadline serves"
+            );
+        }
+        assert_eq!(next_deadline(None, ceiling), ceiling);
+    }
 
     #[test]
     fn should_read_an_instance_just_under_its_ceiling_as_having_reached_it() {
@@ -6241,12 +6313,15 @@ mod tests {
 }
 
 /// A duration as the wire spells it: seconds, a span like `30s`, or `{"$duration": …}`.
+///
+/// `None` for anything that is not a positive duration a `Duration` can hold — a number too large
+/// for one is the plugin's, and converting it must not be able to panic the actor (issue #327).
 fn duration_of(value: &Json) -> Option<Duration> {
     match value {
         Json::Number(seconds) => seconds
             .as_f64()
             .filter(|seconds| *seconds > 0.0)
-            .map(Duration::from_secs_f64),
+            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()),
         Json::String(text) => text
             .parse::<jiff::SignedDuration>()
             .ok()
@@ -6254,6 +6329,18 @@ fn duration_of(value: &Json) -> Option<Duration> {
         Json::Object(object) => object.get("$duration").and_then(duration_of),
         _ => None,
     }
+}
+
+/// How long a `streams.next` waits for its first value: the deadline the plugin asked for, but
+/// never longer than `ceiling`, the call deadline of the negotiated contract, which is also what
+/// serves when the plugin names none or one that is not a duration.
+///
+/// The wait happens in the instance's actor, which answers nothing else meanwhile — not even a
+/// shutdown — so a plugin-chosen wait is bounded by the host's own (issue #327, ADR-1412).
+fn next_deadline(requested: Option<&Json>, ceiling: Duration) -> Duration {
+    requested
+        .and_then(duration_of)
+        .map_or(ceiling, |asked| asked.min(ceiling))
 }
 
 /// The parameters of `models.infer`: the request, as `assistants.v1.yaml` shapes it.

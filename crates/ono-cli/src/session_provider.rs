@@ -373,9 +373,15 @@ impl SessionProvider {
                 // An unloaded package contributes no relation (lifecycle.v1 `unload`).
                 #[cfg(feature = "spatial")]
                 crate::spatial::contributions::forget(id);
+                // Within the shell's grace period: an instance whose actor is still serving a
+                // call ends when that call does, and `unload plugin` does not wait for it
+                // (issue #327, ADR-1412).
                 instance
                     .plugin
-                    .shutdown(ono_kuang_protocol::ShutdownReason::Unload)
+                    .shutdown_within(
+                        ono_kuang_protocol::ShutdownReason::Unload,
+                        crate::shutdown::GRACE,
+                    )
                     .await;
                 true
             }

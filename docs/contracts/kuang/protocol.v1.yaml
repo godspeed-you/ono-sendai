@@ -248,7 +248,7 @@ host_calls:
     params:
       handle: {type: handle<stream>, required: true, doc: "The stream to read."}
       max: {type: int, required: true, doc: "How many values the plugin is ready for. This is the credit; the host sends no more than this."}
-      deadline: {type: duration, nullable: true, doc: "How long to wait for the first value. Null uses the invocation's deadline."}
+      deadline: {type: duration, nullable: true, doc: "How long to wait for the first value, at most the contract's call deadline (`call_deadline_ms`): a longer one, or one no duration can hold, is held to it (ADR-1412). Null uses the call deadline."}
     returns: {type: record, doc: "`{values: list<value>, complete: bool, error: ono.error/1?}`. `complete` with no error is a normal end."}
     errors: [stream.cancelled, runtime.timeout]
     doc: >-
