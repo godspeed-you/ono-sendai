@@ -74,6 +74,11 @@ impl RemoteLink {
         let mut providers = Vec::new();
         for descriptor in link.negotiated().providers() {
             for target in descriptor.targets() {
+                // A name the peer advertised that is not a target word, or that would take the
+                // process past its bound of interned names, mounts nothing (#335, ADR-1442).
+                let Some(target) = intern_target(target) else {
+                    continue;
+                };
                 providers.push(Arc::new(RemoteProvider::new(
                     Arc::clone(&link),
                     Arc::clone(&host),
@@ -207,7 +212,7 @@ impl RemoteProvider {
         link: Arc<Link>,
         host: Arc<str>,
         descriptor: &ProviderDescriptor,
-        target: &str,
+        target: &'static str,
         schemas: Vec<Arc<Schema>>,
         clock: Option<ono_protocol::PeerClock>,
     ) -> Self {
@@ -219,7 +224,7 @@ impl RemoteProvider {
             link,
             host,
             id: descriptor.id().to_owned(),
-            targets: [intern_target(target)],
+            targets: [target],
             schemas,
             capabilities: descriptor
                 .capabilities()
@@ -416,23 +421,54 @@ impl Provider for RemoteProvider {
     }
 }
 
+/// The most distinct target names one process interns (#335, ADR-1442).
+///
+/// The core vocabulary (`docs/contracts/targets.yaml`) is about a hundred words and a machine's
+/// plugins add tens; the bound is far above both and keeps what a hostile peer can make a client
+/// hold forever to `MAX_INTERNED_TARGETS * MAX_TARGET_NAME` bytes.
+pub(crate) const MAX_INTERNED_TARGETS: usize = 1024;
+
+/// The longest target name a peer may advertise, in bytes.
+pub(crate) const MAX_TARGET_NAME: usize = 64;
+
+/// Whether `name` is a target word: a lowercase ASCII letter, then lowercase letters, digits,
+/// `-`, `_` or `.`, at most [`MAX_TARGET_NAME`] bytes (`pod`, `zfs-dataset`).
+fn target_word(name: &str) -> bool {
+    name.len() <= MAX_TARGET_NAME
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|first| first.is_ascii_lowercase())
+        && name.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
+        })
+}
+
 /// Interns a target name, so a provider whose targets are only known at negotiation time can
 /// still answer [`Provider::targets`], which returns borrowed names.
 ///
-/// The table leaks one copy of each *distinct* name for the life of the process. Target names
-/// come from a small, closed vocabulary (`docs/contracts/targets.yaml`, plus what plugins add), so
-/// the leak is bounded by the vocabulary, not by how often links are opened.
-pub(crate) fn intern_target(name: &str) -> &'static str {
+/// The table keeps one copy of each *distinct* name for the life of the process. The names come
+/// from whatever a peer advertised, so the table holds only target words, and at most
+/// [`MAX_INTERNED_TARGETS`] of them: a name that is not a target word, or a new name once the table
+/// is full, is answered with `None`, and its provider is not mounted (#335, ADR-1442). A name
+/// already in the table is always answered, so the targets a session has used keep working.
+pub(crate) fn intern_target(name: &str) -> Option<&'static str> {
     static NAMES: OnceLock<Mutex<Vec<&'static str>>> = OnceLock::new();
+    if !target_word(name) {
+        return None;
+    }
     let names = NAMES.get_or_init(|| Mutex::new(Vec::new()));
     let mut guard = match names.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     };
     if let Some(existing) = guard.iter().find(|candidate| **candidate == name) {
-        return existing;
+        return Some(existing);
+    }
+    if guard.len() >= MAX_INTERNED_TARGETS {
+        return None;
     }
     let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
     guard.push(leaked);
-    leaked
+    Some(leaked)
 }

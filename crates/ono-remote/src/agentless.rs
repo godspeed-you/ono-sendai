@@ -343,6 +343,11 @@ impl AgentlessLink {
 
         let mut providers = Vec::new();
         for target in agent_targets {
+            // The caller's own target words; one the bounded table cannot hold mounts nothing,
+            // as on an agent link (ADR-1442).
+            let Some(target) = crate::client::intern_target(target) else {
+                continue;
+            };
             providers.push(Arc::new(AgentlessProvider::new(
                 Arc::clone(&host),
                 target,
@@ -403,12 +408,11 @@ pub struct AgentlessProvider {
 }
 
 impl AgentlessProvider {
-    fn new(host: Arc<str>, target: &str, far_side: Arc<dyn FarSide>) -> Self {
+    fn new(host: Arc<str>, target: &'static str, far_side: Arc<dyn FarSide>) -> Self {
         let strategy = STRATEGIES
             .iter()
             .find(|strategy| strategy.target == target)
             .filter(|strategy| planned(strategy).is_some());
-        let target = crate::client::intern_target(target);
         Self {
             host,
             target,
