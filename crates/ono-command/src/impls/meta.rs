@@ -112,6 +112,7 @@ impl MetaCommand {
                     context: ctx.context(),
                     limits: MaterializationLimits::default(),
                     functions: None,
+                    may_run_version_probes: false,
                 },
             );
             let last = plan

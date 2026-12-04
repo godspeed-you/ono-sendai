@@ -182,6 +182,7 @@ impl ShellCompleter {
                 context: &[],
                 limits: ono_pipeline::MaterializationLimits::default(),
                 functions: None,
+                may_run_version_probes: false,
             },
         );
         let stages = plan.stages();

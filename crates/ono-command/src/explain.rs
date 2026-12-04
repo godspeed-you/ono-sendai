@@ -134,6 +134,13 @@ pub struct PlanContext<'a> {
     /// The user functions a head word names, when the shell knows any: step 2 of the resolution
     /// order outranks the registry, so the plan asks before it consults it (ADR-0011, ADR-0951).
     pub functions: Option<&'a dyn Fn(&str) -> Option<FunctionPlan>>,
+    /// Whether planning may run an executable to learn its version for an adapter.
+    ///
+    /// Only the evaluator sets it, for a line it is about to run, where probing is part of
+    /// running it. `explain`, completion and every other caller that only plans leave it false:
+    /// the executable a line names may be any file in the current directory, and planning runs
+    /// nothing (#324, ADR-1420).
+    pub may_run_version_probes: bool,
 }
 
 impl std::fmt::Debug for PlanContext<'_> {
@@ -142,6 +149,7 @@ impl std::fmt::Debug for PlanContext<'_> {
             .field("stdout", &self.stdout)
             .field("adapters", &self.adapters.is_some())
             .field("limits", &self.limits)
+            .field("may_run_version_probes", &self.may_run_version_probes)
             .finish_non_exhaustive()
     }
 }
@@ -985,6 +993,7 @@ pub fn plan_for(
             context: &[],
             limits: MaterializationLimits::default(),
             functions: None,
+            may_run_version_probes: false,
         },
     )
 }
@@ -1205,7 +1214,13 @@ fn plan_adaptations(
         } else {
             literal
         });
-        let negotiation = adapters.negotiate(&path, &argv, demand);
+        // Planning runs nothing, the version probe included, unless the line is about to run
+        // (#324, ADR-1420).
+        let negotiation = if context.may_run_version_probes {
+            adapters.negotiate(&path, &argv, demand)
+        } else {
+            adapters.negotiate_without_running(&path, &argv, demand)
+        };
         let (argv, candidates) = match &negotiation {
             Negotiation::StructuredSupported {
                 plan,

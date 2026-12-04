@@ -284,6 +284,7 @@ fn plan(
             // user who narrowed `limits.materialize_bytes` sees their own figure.
             limits,
             functions: Some(&function_plans),
+            may_run_version_probes: false,
         },
     );
     plan.set_subject(subject.trim());

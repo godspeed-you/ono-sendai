@@ -606,12 +606,42 @@ impl Registry {
 
     /// What the registry answers for running `executable` with `argv` (program first, as the
     /// user typed it) when its stdout must satisfy `demand`.
+    ///
+    /// An adapter that supports only some versions has the executable's version probed — the
+    /// executable is run, once per identity. That is right where the command is about to run
+    /// anyway; anything that only plans uses [`negotiate_without_running`](Self::negotiate_without_running).
     #[must_use]
     pub fn negotiate(
         &self,
         executable: &Path,
         argv: &[String],
         demand: &OutputDemand,
+    ) -> Negotiation {
+        self.negotiate_as(executable, argv, demand, Probing::Run)
+    }
+
+    /// What [`negotiate`](Self::negotiate) would answer, found without running anything.
+    ///
+    /// `explain` and completion plan a command line the user has not run, and the executable it
+    /// names may be any file in the current directory: probing its version would run it (#324,
+    /// ADR-1420). A version an earlier run already probed is used; one nobody probed is not
+    /// checked, and the answer says so as a limit rather than guessing either way.
+    #[must_use]
+    pub fn negotiate_without_running(
+        &self,
+        executable: &Path,
+        argv: &[String],
+        demand: &OutputDemand,
+    ) -> Negotiation {
+        self.negotiate_as(executable, argv, demand, Probing::Never)
+    }
+
+    fn negotiate_as(
+        &self,
+        executable: &Path,
+        argv: &[String],
+        demand: &OutputDemand,
+        probing: Probing,
     ) -> Negotiation {
         let name = executable
             .file_name()
@@ -652,7 +682,9 @@ impl Registry {
                         adapter: adapter.full_id(),
                         reason: reason.clone(),
                     },
-                    None => self.answer(pack, index, position, adapter, declared, executable, argv),
+                    None => self.answer(
+                        pack, index, position, adapter, declared, executable, argv, probing,
+                    ),
                 };
                 let rank = Ranked {
                     exact_path: declared.contains('/'),
@@ -738,6 +770,7 @@ impl Registry {
         declared: &str,
         executable: &Path,
         argv: &[String],
+        probing: Probing,
     ) -> Negotiation {
         let _ = pack_index;
         let full_id = adapter.full_id();
@@ -753,10 +786,10 @@ impl Registry {
         // Version (spec v0.3 §1.46).
         let range =
             VersionRange::parse(adapter.executable().versions()).unwrap_or(VersionRange::ANY);
+        let mut unchecked_version = false;
         let version = if range.is_any() {
             None
-        } else {
-            let found = self.version_of(executable, adapter);
+        } else if let Some(found) = self.version_of(executable, adapter, probing) {
             if !found.as_ref().is_some_and(|found| range.contains(found)) {
                 return Negotiation::IncompatibleVersion {
                     adapter: full_id,
@@ -766,6 +799,9 @@ impl Registry {
                 };
             }
             found
+        } else {
+            unchecked_version = true;
+            None
         };
 
         // Invocation (spec v0.3 §1.14–§1.16).
@@ -798,7 +834,15 @@ impl Registry {
                         argv: shown,
                         user_invocation: argv.to_vec(),
                     };
-                    let limits = unreported_fields(adapter);
+                    let mut limits = unreported_fields(adapter);
+                    if unchecked_version {
+                        limits.push(format!(
+                            "the version of {} is checked when the command runs, against {}: \
+                             planning runs nothing",
+                            executable.display(),
+                            adapter.executable().versions()
+                        ));
+                    }
                     return if limits.is_empty() {
                         Negotiation::StructuredSupported {
                             plan,
@@ -826,14 +870,28 @@ impl Registry {
         }
     }
 
-    /// The executable's version, probed once per identity (spec v0.3 §1.46).
-    fn version_of(&self, executable: &Path, adapter: &Adapter) -> Option<Version> {
-        let probe = adapter.executable().version_probe()?;
-        let identity = Identity::of(executable)?;
+    /// The executable's version, probed once per identity (spec v0.3 §1.46): `Some(None)` when
+    /// it could not be found, and `None` — under [`Probing::Never`] — when finding it would have
+    /// meant running the executable.
+    fn version_of(
+        &self,
+        executable: &Path,
+        adapter: &Adapter,
+        probing: Probing,
+    ) -> Option<Option<Version>> {
+        let Some(probe) = adapter.executable().version_probe() else {
+            return Some(None);
+        };
+        let Some(identity) = Identity::of(executable) else {
+            return Some(None);
+        };
         if let Ok(cache) = self.versions.lock()
             && let Some(known) = cache.get(&identity)
         {
-            return known.clone();
+            return Some(known.clone());
+        }
+        if probing == Probing::Never {
+            return None;
         }
         let output = (self.prober)(executable, probe.argv());
         let version = output.as_deref().and_then(|text| {
@@ -844,8 +902,17 @@ impl Registry {
         if let Ok(mut cache) = self.versions.lock() {
             cache.insert(identity, version.clone());
         }
-        version
+        Some(version)
     }
+}
+
+/// Whether a negotiation may run the executable to learn its version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Probing {
+    /// The command is about to run: probing it is part of running it.
+    Run,
+    /// Only planning: nothing is run (#324, ADR-1420).
+    Never,
 }
 
 /// Conflict resolution (spec v0.3 §1.25): exact path match, then invocation specificity, then

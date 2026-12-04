@@ -1,6 +1,6 @@
 # ADR-0056: Negotiation, identity pinning and conflict resolution
 
-- Status: accepted
+- Status: superseded by ADR-1420 (in part: point 8, that `explain` may run the version probe)
 - Date: 2026-08-27
 - Spec refs: v0.3 §1.6, §1.14–§1.16, §1.22, §1.24, §1.25, §1.46, §1.57; ADR-0052, ADR-0055
 - Decided by: agent (autonomous)

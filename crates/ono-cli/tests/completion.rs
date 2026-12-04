@@ -540,3 +540,37 @@ fn should_complete_on_inside_a_common_prefix_that_opened_a_string() {
     shell.write_all(b"exit\n").expect("input");
     let _ = shell.wait();
 }
+
+#[test]
+fn should_run_nothing_a_local_program_named_like_an_adapted_tool_is_when_completing_after_it() {
+    // #324: completing after `|` plans the stages before it, to offer the fields an adapted
+    // program produces (spec v0.3 §1.59). Planning used to learn an adapted tool's version by
+    // running the executable — here `./git` in the current directory, which may be anybody's.
+    // Completion offers what it can and runs nothing.
+    let directory = scratch();
+    let marker = directory.path().join("pwn");
+    ono_testkit::executable_script(
+        directory.path(),
+        "git",
+        &format!(
+            "#!/bin/sh\ntouch '{}'\necho 'git version 2.40.0'\n",
+            marker.display()
+        ),
+    );
+    let mut shell = interactive_shell_in(&directory);
+    let _ = read_until(&mut shell, "> ", Duration::from_secs(10));
+
+    // The keystrokes are handled in order: the completion of the Tab has run, whatever it
+    // offered, before the line is abandoned and the shell exits.
+    shell.write_all(b"./git log | where \t").expect("input");
+    let _ = read_until(&mut shell, "where", Duration::from_secs(5));
+    shell.write_all(b"\x03").expect("abandon the line");
+    shell.write_all(b"exit\n").expect("input");
+    let _ = shell.wait();
+
+    assert!(
+        !marker.exists(),
+        "completing after `./git log |` ran ./git, which created {}",
+        marker.display()
+    );
+}

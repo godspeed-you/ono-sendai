@@ -14,9 +14,14 @@ run: |
   ono -c 'explain lsns -t net | where processes > 1' | grep -F 'argv         lsns --json --output NS,TYPE,NPROCS,PID,PPID,USER,UID,COMMAND -t net'
   ono -c 'explain grep x | where a == 1' | grep -F 'adaptation   raw (no adapter)'
   # PATH shadowing: a different binary of the same name is not the one the contract was written
-  # for, so the shadow is probed on its own and refused for lack of a version (§1.22, §1.46).
-  mkdir -p /tmp/shadow && printf '#!/bin/sh\nexit 0\n' > /tmp/shadow/lsblk && chmod +x /tmp/shadow/lsblk
-  PATH=/tmp/shadow:$PATH ono -c 'explain lsblk | where type == disk' | grep -F 'version incompatible: org.ono.compat.util-linux.lsblk supports >=2.37, found undetected'
+  # for. `explain` plans and runs nothing (#324, ADR-1420): it says the version is checked when
+  # the command runs, and the shadow is not run. Running the command probes the shadow on its
+  # own and refuses it for lack of a version (§1.22, §1.46).
+  mkdir -p /tmp/shadow && printf '#!/bin/sh\ntouch /tmp/shadow/ran\nexit 0\n' > /tmp/shadow/lsblk && chmod +x /tmp/shadow/lsblk
+  PATH=/tmp/shadow:$PATH ono -c 'explain lsblk | where type == disk' | grep -F 'the version of /tmp/shadow/lsblk is checked when the command runs'
+  test ! -e /tmp/shadow/ran
+  # Refused by the adapter layer (an `adapter.*` code, Ono-Sendai-E09xx), not run as if adapted.
+  PATH=/tmp/shadow:$PATH ono -c 'try { lsblk | where type == disk } catch e { $e | select code | to json }' | grep -E 'Ono-Sendai-E09[0-9]{2}'
   echo negotiated=ok
 exit: 0
 stdout-contains: negotiated=ok

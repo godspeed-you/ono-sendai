@@ -237,6 +237,7 @@ pub fn check(
                 context: &[],
                 limits: materialization,
                 functions: None,
+                may_run_version_probes: true,
             },
         )
         .adapted_schemas()

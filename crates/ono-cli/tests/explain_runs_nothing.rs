@@ -4,6 +4,11 @@
 //! part of it ran, and asserts the marker is absent afterwards — the filesystem is the outcome a
 //! user would see.
 
+#![allow(
+    clippy::expect_used,
+    reason = "a helper states its preconditions directly (AGENTS.md section 16)"
+)]
+
 use ono_testkit::{Scratch, scratch};
 
 mod support;
@@ -134,4 +139,52 @@ fn should_still_interpolate_a_variable_into_a_quoted_subject() {
          got {:?}",
         run.stdout()
     );
+}
+
+/// Plants `relative` in `directory` as a program that would create the marker if it ran, and
+/// answers a version probe the way the adapted tool it is named after does.
+fn plant_program(directory: &Scratch, relative: &str, version_line: &str) {
+    let path = directory.path().join(relative);
+    let parent = path
+        .parent()
+        .expect("a planted program lives in a directory");
+    std::fs::create_dir_all(parent).expect("the planted program's directory");
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("a UTF-8 program name");
+    ono_testkit::executable_script(
+        parent,
+        name,
+        &format!(
+            "#!/bin/sh\ntouch '{}'\necho '{version_line}'\n",
+            directory.path().join(MARKER).display()
+        ),
+    );
+}
+
+#[test]
+fn should_run_nothing_a_local_program_named_like_an_adapted_tool_is_when_explaining_it() {
+    // #324: planning negotiates an output adapter for the first stage, and an adapter that
+    // supports some versions only used to learn the version by running the executable — here a
+    // file in the current directory named like `git` or `ps`. `explain` plans; it runs nothing.
+    for (relative, version_line, script) in [
+        (
+            "git",
+            "git version 2.40.0",
+            "explain ./git log | where author == x",
+        ),
+        ("git", "git version 2.40.0", "explain ./git log | count"),
+        (
+            "vendor/bin/ps",
+            "ps from procps-ng 4.0.2",
+            "explain vendor/bin/ps aux | where cpu > 1",
+        ),
+    ] {
+        let directory = scratch();
+        plant_program(&directory, relative, version_line);
+        let run = explain_in(&directory, script);
+        assert_ran_nothing(&directory, script, &run);
+        run.assert_success();
+    }
 }
