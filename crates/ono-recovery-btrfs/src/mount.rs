@@ -172,7 +172,10 @@ impl BtrfsMounts {
     /// mount table a refusal: without it no path has a subvolume, and inventing one is how a plan
     /// comes to claim protection it does not have.
     pub fn from_proc() -> Result<Self, ErrorValue> {
-        let text = std::fs::read_to_string(MOUNTINFO).map_err(|error| {
+        // Bytes: a mount point anybody created need not be UTF-8, and one that is not must not
+        // make the whole table unreadable (#331, ADR-1428). Only Btrfs lines are kept, and no
+        // unprivileged user mounts Btrfs, so a name decoded lossily here names nothing real.
+        let table = std::fs::read(MOUNTINFO).map_err(|error| {
             ErrorValue::new(
                 match error.kind() {
                     std::io::ErrorKind::NotFound => ErrorCode::IoNotFound,
@@ -187,7 +190,7 @@ impl BtrfsMounts {
             )
             .with_metadata("path", Value::string(MOUNTINFO))
         })?;
-        Ok(Self::from_mountinfo(&text))
+        Ok(Self::from_mountinfo(&String::from_utf8_lossy(&table)))
     }
 
     /// Builds a table from mounts already decoded.

@@ -904,3 +904,68 @@ fn should_offer_the_mount_table_as_a_checkpoint_and_not_as_history() {
     assert!(!claims.causal_tokens);
     assert_eq!(claims.retained_history, None);
 }
+
+#[tokio::test]
+async fn should_keep_reading_the_mount_table_when_one_mount_point_is_not_utf8() {
+    // #331: the kernel escapes only space, tab, newline and backslash in `mountinfo`, so a mount
+    // point whose name is not UTF-8 is written as raw bytes — and any user who can mount through
+    // FUSE can create one. The table still reads, that mount point keeps its bytes exactly, an
+    // escaped byte is that byte rather than a character of its own, and every other mount is as
+    // it was.
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let fixture = StorageFixture::new("");
+    let ordinary = fixture.mount_point("ordinary");
+    let raw_name: &[u8] = b"fuse-\xff\xfe";
+    let raw = fixture.path().join(OsStr::from_bytes(raw_name));
+    fs::create_dir_all(&raw).expect("a directory whose name is not UTF-8");
+    let escaped_name: &[u8] = b"caf\xe9";
+    let escaped = fixture.path().join(OsStr::from_bytes(escaped_name));
+    fs::create_dir_all(&escaped).expect("a directory whose name the table escapes");
+
+    let mut table = Vec::new();
+    table.extend_from_slice(b"41 35 0:52 / ");
+    table.extend_from_slice(raw.as_os_str().as_bytes());
+    table.extend_from_slice(b" rw,nosuid - fuse.sshfs remote:/ rw\n");
+    table.extend_from_slice(b"42 35 0:53 / ");
+    table.extend_from_slice(fixture.path().join("caf\\351").as_os_str().as_bytes());
+    table.extend_from_slice(b" rw - tmpfs tmpfs rw\n");
+    table.extend_from_slice(
+        format!(
+            "43 35 8:3 / {} rw - ext4 /dev/sdc1 rw\n",
+            ordinary.display()
+        )
+        .as_bytes(),
+    );
+    fs::write(fixture.path().join("proc/self/mountinfo"), table).expect("the mount table");
+
+    let collected = drain(
+        provider(&fixture)
+            .snapshot(&Query::target("mount"))
+            .expect("a snapshot"),
+    )
+    .await;
+    let targets: Vec<Option<Value>> = records(&collected)
+        .iter()
+        .map(|record| record.get("target").cloned())
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            Some(Value::Path(Arc::from(raw.as_path()))),
+            Some(Value::Path(Arc::from(escaped.as_path()))),
+            Some(Value::Path(Arc::from(ordinary.as_path()))),
+        ],
+        "every mount is read, each mount point with its own bytes"
+    );
+
+    // The decoder itself, as the change-protection domain and anybody else reads it.
+    let parsed = ono_provider_linux::decoders::parse_mountinfo_bytes(
+        &fs::read(fixture.path().join("proc/self/mountinfo")).expect("the mount table"),
+    );
+    assert_eq!(parsed.len(), 3, "no line is lost to another's bytes");
+    assert_eq!(parsed[0].target, raw);
+    assert_eq!(parsed[1].target, escaped);
+    assert_eq!(parsed[2].target, ordinary);
+}

@@ -72,18 +72,43 @@ impl MountInfo {
 /// avoid.
 #[must_use]
 pub fn parse_mountinfo(text: &str) -> Vec<MountInfo> {
-    text.lines().filter_map(parse_mountinfo_line).collect()
+    parse_mountinfo_bytes(text.as_bytes())
 }
 
-fn parse_mountinfo_line(line: &str) -> Option<MountInfo> {
-    let fields: Vec<&str> = line.split(' ').filter(|field| !field.is_empty()).collect();
-    let separator = fields.iter().position(|field| *field == "-")?;
-    let device = fields.get(2)?;
-    let target = unescape(fields.get(4)?);
-    let mount_options = fields.get(5)?;
-    let filesystem = fields.get(separator + 1)?;
-    let source = unescape(fields.get(separator + 2)?);
-    let super_options = fields.get(separator + 3).copied().unwrap_or_default();
+/// Decodes `mountinfo(5)` as the kernel writes it: bytes. The kernel escapes only space, tab,
+/// newline and backslash, so a mount point holds whatever bytes its directory's name does, UTF-8
+/// or not. Each mount point keeps its bytes exactly, and one that is not UTF-8 leaves every other
+/// line as readable as before (#331, ADR-1428).
+#[must_use]
+pub fn parse_mountinfo_bytes(table: &[u8]) -> Vec<MountInfo> {
+    table
+        .split(|byte| *byte == b'\n')
+        .filter_map(parse_mountinfo_line)
+        .collect()
+}
+
+fn parse_mountinfo_line(line: &[u8]) -> Option<MountInfo> {
+    let fields: Vec<&[u8]> = line
+        .split(|byte| *byte == b' ')
+        .filter(|field| !field.is_empty())
+        .collect();
+    let separator = fields.iter().position(|field| *field == b"-")?;
+    let text = |field: &[u8]| String::from_utf8_lossy(field).into_owned();
+    let device = text(fields.get(2)?);
+    let device = device.as_str();
+    let target = {
+        use std::os::unix::ffi::OsStringExt as _;
+        std::ffi::OsString::from_vec(unescape_bytes(fields.get(4)?))
+    };
+    let mount_options = text(fields.get(5)?);
+    let mount_options = mount_options.as_str();
+    let filesystem = text(fields.get(separator + 1)?);
+    let source = text(&unescape_bytes(fields.get(separator + 2)?));
+    let super_options = fields
+        .get(separator + 3)
+        .map(|field| text(field))
+        .unwrap_or_default();
+    let super_options = super_options.as_str();
     // The optional fields sit between the options and the `-`, and there may be none: a private
     // mount says nothing there, which is why the separator has to be found rather than counted
     // to. `shared:N` is the peer group; a mount that is only a slave (`master:N`) propagates to
@@ -92,7 +117,8 @@ fn parse_mountinfo_line(line: &str) -> Option<MountInfo> {
         .get(6..separator)
         .unwrap_or_default()
         .iter()
-        .find_map(|field| field.strip_prefix("shared:"))
+        .find_map(|field| field.strip_prefix(b"shared:"))
+        .and_then(|id| std::str::from_utf8(id).ok())
         .and_then(|id| id.parse().ok());
 
     // The kernel reports per-mount and per-superblock options separately. A user asking "how is
@@ -110,43 +136,48 @@ fn parse_mountinfo_line(line: &str) -> Option<MountInfo> {
 
     Some(MountInfo {
         source,
-        device_number: (*device).to_owned(),
+        device_number: device.to_owned(),
         target: PathBuf::from(target),
-        filesystem: (*filesystem).to_owned(),
+        filesystem,
         options,
         peer_group,
         // Major 0 is an anonymous device: tmpfs, procfs, an overlay. There is no block device
         // behind it, and saying `0:42` would suggest there is.
         device: match device.split_once(':') {
             Some(("0", _)) | None => None,
-            Some(_) => Some((*device).to_owned()),
+            Some(_) => Some(device.to_owned()),
         },
     })
 }
 
-/// Decodes the octal escapes `mountinfo(5)` uses for space, tab, newline and backslash.
+/// Decodes the octal escapes `mountinfo(5)` and `fstab(5)` use for space, tab, newline and
+/// backslash, as text. An escaped byte is a byte of the name, not a character of its own, so the
+/// bytes are decoded together (#331).
 fn unescape(field: &str) -> String {
-    let bytes = field.as_bytes();
-    let mut out = String::with_capacity(field.len());
+    String::from_utf8_lossy(&unescape_bytes(field.as_bytes())).into_owned()
+}
+
+/// Decodes the octal escapes of a `mountinfo(5)` field into the bytes they stand for; every other
+/// byte is kept as it is.
+fn unescape_bytes(field: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(field.len());
     let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'\\'
-            && let Some(escape) = field.get(index + 1..index + 4)
-            && let Ok(byte) = u8::from_str_radix(escape, 8)
+    while index < field.len() {
+        if field[index] == b'\\'
+            && let Some(&[high, middle, low]) = field.get(index + 1..index + 4)
+            && [high, middle, low]
+                .iter()
+                .all(|digit| (b'0'..=b'7').contains(digit))
+            && let Ok(byte) = u8::try_from(
+                u16::from(high - b'0') * 64 + u16::from(middle - b'0') * 8 + u16::from(low - b'0'),
+            )
         {
-            out.push(char::from(byte));
+            out.push(byte);
             index += 4;
             continue;
         }
-        // Indices come from `as_bytes` on a `&str`, so this slice always starts on a boundary.
-        if let Some(rest) = field.get(index..)
-            && let Some(character) = rest.chars().next()
-        {
-            out.push(character);
-            index += character.len_utf8();
-        } else {
-            break;
-        }
+        out.push(field[index]);
+        index += 1;
     }
     out
 }
@@ -288,13 +319,13 @@ impl StorageProvider {
     }
 
     fn mounts(&self) -> Result<Vec<MountInfo>, ErrorValue> {
-        let text = fs::read_to_string(&self.mountinfo).map_err(|error| {
+        let table = fs::read(&self.mountinfo).map_err(|error| {
             io_error(&error, &self.mountinfo).with_help(
                 "`mount` reads the kernel's own mount table; without a mounted procfs there is \
                  nothing to read, which is not the same as nothing being mounted",
             )
         })?;
-        Ok(parse_mountinfo(&text))
+        Ok(parse_mountinfo_bytes(&table))
     }
 
     /// Maps a device path to the UUID or label udev recorded for it.

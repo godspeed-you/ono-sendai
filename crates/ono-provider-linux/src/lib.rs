@@ -93,7 +93,9 @@ pub mod decoders {
     pub use crate::procfs::{
         ProcStat, parse_cmdline, parse_stat, parse_status_ids, service_unit, state_name,
     };
-    pub use crate::storage::{MountDefinition, MountInfo, parse_fstab, parse_mountinfo};
+    pub use crate::storage::{
+        MountDefinition, MountInfo, parse_fstab, parse_mountinfo, parse_mountinfo_bytes,
+    };
 }
 
 pub use account_tools::AccountCommand;

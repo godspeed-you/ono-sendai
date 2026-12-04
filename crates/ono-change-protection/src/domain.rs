@@ -46,7 +46,7 @@ use ono_change_core::{FilesystemKind, NonPersistentReason, PersistenceDomain, Re
 use ono_core::ErrorCode;
 use ono_value::{ByteSize, ErrorValue, Value};
 
-pub use ono_provider_linux::decoders::{MountInfo, parse_mountinfo};
+pub use ono_provider_linux::decoders::{MountInfo, parse_mountinfo, parse_mountinfo_bytes};
 
 /// The kernel mount table Appendix B.1 resolves against (§23.5).
 pub const MOUNTINFO: &str = "/proc/self/mountinfo";
@@ -80,7 +80,9 @@ impl MountTable {
     /// mount table a refusal: without it no path has a persistence domain, and inventing one is
     /// how a plan comes to claim protection it does not have.
     pub fn from_proc() -> Result<Self, ErrorValue> {
-        let text = std::fs::read_to_string(MOUNTINFO).map_err(|error| {
+        // Bytes: a mount point need not be UTF-8, and one that is not must not make the whole
+        // table unreadable (#331, ADR-1428).
+        let table = std::fs::read(MOUNTINFO).map_err(|error| {
             ErrorValue::new(
                 match error.kind() {
                     std::io::ErrorKind::NotFound => ErrorCode::IoNotFound,
@@ -96,7 +98,7 @@ impl MountTable {
             )
             .with_metadata("path", Value::string(MOUNTINFO))
         })?;
-        let table = Self::from_text(&text);
+        let table = Self::from_bytes(&table);
         Ok(match std::fs::read_link(MOUNT_NAMESPACE) {
             Ok(link) => table.in_namespace(link.to_string_lossy().into_owned()),
             Err(_) => table,
@@ -106,8 +108,15 @@ impl MountTable {
     /// Parses recorded `mountinfo(5)` text (Appendix B.1).
     #[must_use]
     pub fn from_text(text: &str) -> Self {
+        Self::from_bytes(text.as_bytes())
+    }
+
+    /// Parses `mountinfo(5)` as the kernel writes it, bytes, so each mount point keeps its bytes
+    /// whether or not they are UTF-8 (Appendix B.1, #331).
+    #[must_use]
+    pub fn from_bytes(table: &[u8]) -> Self {
         Self {
-            mounts: parse_mountinfo(text),
+            mounts: parse_mountinfo_bytes(table),
             namespace: None,
         }
     }
