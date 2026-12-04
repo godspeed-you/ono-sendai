@@ -191,6 +191,15 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
+- [v071-orchestrator | 2026-12-04 14:10 UTC] `v0.7.1 — Security Fixes` (#316–#337) on the sub-branch
+  `implementation-v071`, ledger `docs/runs/v0.7.1-2026-12-04.md`. Phase A (resource-constrained, no
+  compilation or tests until the owner authorizes Phase B): workstreams run one at a time, ADRs from
+  ADR-1400, acceptance cases from 560. Files: `crates/ono-recovery-files/`, `crates/ono-recovery-btrfs/`,
+  `crates/ono-kuang-supervisor/`, `crates/ono-cli/src/{kuang_services,kuang_host,kuang_permissions,remote,trust,repl,session}.rs`,
+  `crates/ono-remote/`, `crates/ono-protocol/`, `crates/ono-provider-linux/`, `crates/ono-change-protection/src/domain.rs`,
+  `crates/ono-adapter/src/registry.rs`, `crates/ono-command/src/explain.rs`, `crates/ono-value/`,
+  `scripts/verify-release.sh`, the contracts and documents these touch.
+
 ## What is left, and why
 
 **v0.7 — Presentation Consolidation & Rich TTY — is released** as `v0.7.0` (2026-12-04, tag
