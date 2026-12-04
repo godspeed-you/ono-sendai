@@ -157,3 +157,20 @@ link-table request (ADR-1097), which never went through `ono.shell`.
 - Test: `crates/ono-cli/tests/authenticated_link.rs` —
   `should_neither_offer_nor_answer_the_agent_accounts_session_state_to_an_observer` (a real
   listening agent, a real TLS link, an observe-only client).
+
+## Amendment (2026-12-04, Phase B review): the names an agent withholds
+
+Decision 5's name list is history's assignment rule, which was written for command lines and leaves
+out credential spellings in common use. The agent (and only the agent; history's redaction is
+unchanged, because a broader rule there would rewrite what a person typed) also withholds the value
+of every variable whose name contains, in any case, `PASSWD`, `PASSPHRASE`, `PRIVATE_KEY`, `_PWD`
+(`MYSQL_PWD`; `PWD` and `OLDPWD` themselves do not contain it and stay served), `AUTH`, `DSN` or
+`COOKIE`, and of every variable whose value holds a URL with userinfo in its authority
+(`postgres://app:secret@db/app`, `https://token@host`), whatever the variable is called. A `@`
+in a URL's path or in a plain address is not userinfo and is served.
+
+Consequences: the consequence above about `DATABASE_URL` no longer holds for a URL that carries its
+credentials; a secret under a name and in a shape neither rule recognises still reaches a client
+granted `env.read`. Over-withholding grows (`SSH_AUTH_SOCK`, `XAUTHORITY`, `ssh://git@host`) and
+costs a reader those values. Test: `crates/ono-cli/tests/remote.rs` —
+`should_withhold_common_credential_names_and_urls_with_credentials_when_an_agent_answers_get_env`.

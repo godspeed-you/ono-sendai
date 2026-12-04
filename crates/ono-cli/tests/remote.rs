@@ -260,3 +260,73 @@ fn should_serve_a_secret_named_variable_only_redacted_when_an_agent_answers_get_
         run.output()
     );
 }
+
+/// Issue #318 (Phase B review, ADR-1416 amendment): the names an agent withholds a value under
+/// cover the credential spellings in common use beside history's list, and a value that is a URL
+/// carrying credentials is withheld whatever its variable is called. What only resembles one —
+/// the working directories, an address, a URL whose `@` is in its path — is served as it is.
+#[test]
+fn should_withhold_common_credential_names_and_urls_with_credentials_when_an_agent_answers_get_env()
+{
+    const WITHHELD: [(&str, &str); 8] = [
+        ("ONO_TEST_DB_PASSWD", "withheld-passwd"),
+        ("ONO_TEST_GPG_PASSPHRASE", "withheld-passphrase"),
+        ("ONO_TEST_SSH_PRIVATE_KEY", "withheld-private-key"),
+        ("ONO_TEST_MYSQL_PWD", "withheld-pwd"),
+        ("ONO_TEST_BASIC_AUTH", "withheld-auth"),
+        ("ONO_TEST_SENTRY_DSN", "withheld-dsn"),
+        ("ONO_TEST_SESSION_COOKIE", "withheld-cookie"),
+        (
+            "ONO_TEST_DATABASE_URL",
+            "postgres://app:withheld-url-password@db.internal/app",
+        ),
+    ];
+    const SERVED: [(&str, &str); 3] = [
+        ("OLDPWD", "/served-old-working-directory"),
+        ("ONO_TEST_CONTACT", "served-someone@example.com"),
+        ("ONO_TEST_HOME_PAGE", "https://example.com/served/a@b"),
+    ];
+    let mut shell = ono_testkit::Shell::new();
+    for (name, value) in WITHHELD.into_iter().chain(SERVED) {
+        shell = shell.env(name, value);
+    }
+    let names: Vec<String> = WITHHELD
+        .iter()
+        .chain(SERVED.iter())
+        .map(|(name, _)| format!("\"{name}\""))
+        .chain(["\"PWD\"".to_owned()])
+        .collect();
+    let run = shell
+        .args([
+            "-c",
+            &format!(
+                "link host testbox --transport local; enter link testbox; \
+                 get env | where name in [{}] | select name value | to json; leave",
+                names.join(", ")
+            ),
+        ])
+        .run();
+    run.assert_success();
+    let text = run.stdout();
+    for (name, value) in WITHHELD {
+        let secret = value.rsplit(':').next().unwrap_or(value);
+        assert!(
+            !text.contains(secret),
+            "{name}'s value never leaves the agent, got {text:?}"
+        );
+        assert!(
+            text.contains(name),
+            "{name} stays listed, so it does not read as unset, got {text:?}"
+        );
+    }
+    for (name, value) in SERVED {
+        assert!(
+            text.contains(value),
+            "{name} is not a credential and is served as it is, got {text:?}"
+        );
+    }
+    assert!(
+        text.contains("\"PWD\"") && !text.contains("{\"name\":\"PWD\",\"value\":\"<redacted>\"}"),
+        "the working directory is served, got {text:?}"
+    );
+}

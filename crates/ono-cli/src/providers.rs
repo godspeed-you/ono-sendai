@@ -73,7 +73,7 @@ pub fn agent_registry(environment: impl IntoIterator<Item = (String, String)>) -
     let secrets = ono_history::Policy::default();
     let env = Arc::new(ono_provider_linux::EnvProvider::new(
         environment.iter().map(|(name, value)| {
-            if secrets.names_a_secret(name, value) {
+            if secrets.names_a_secret(name, value) || withheld_from_peers(name, value) {
                 ono_provider_linux::EnvBinding::inherited(name, WITHHELD)
             } else {
                 ono_provider_linux::EnvBinding::inherited(name, value)
@@ -81,6 +81,48 @@ pub fn agent_registry(environment: impl IntoIterator<Item = (String, String)>) -
         }),
     ));
     machine_registry(environment, env, None)
+}
+
+/// The credential spellings in common use that history's assignment rule does not name, matched
+/// anywhere in a variable's name in any case. `_PWD` is a password (`MYSQL_PWD`); `PWD` and
+/// `OLDPWD`, the working directories, do not contain it.
+const PEER_WITHHELD_NAMES: &[&str] = &[
+    "PASSWD",
+    "PASSPHRASE",
+    "PRIVATE_KEY",
+    "_PWD",
+    "AUTH",
+    "DSN",
+    "COOKIE",
+];
+
+/// Whether an agent withholds the value of `name` from its peers beyond history's rule: a name
+/// that spells a credential the common way, or a value that is a URL carrying credentials in its
+/// authority (`scheme://user:secret@host`), whatever the variable is called (#318, ADR-1416).
+///
+/// Only the agent applies it. History keeps its own list, because a broader rule there would
+/// rewrite what a person typed; an agent over-withholding costs a reader one value.
+fn withheld_from_peers(name: &str, value: &str) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    let name = name.to_ascii_uppercase();
+    PEER_WITHHELD_NAMES
+        .iter()
+        .any(|spelling| name.contains(spelling))
+        || carries_url_credentials(value)
+}
+
+/// Whether some URL in `value` has userinfo: something before an `@` in the authority that
+/// follows `://`, up to the path, query, fragment or the end of the word.
+fn carries_url_credentials(value: &str) -> bool {
+    value.match_indices("://").any(|(at, scheme)| {
+        let authority = value[at + scheme.len()..]
+            .split(|c: char| matches!(c, '/' | '?' | '#') || c.is_whitespace())
+            .next()
+            .unwrap_or_default();
+        authority.find('@').is_some_and(|end| end > 0)
+    })
 }
 
 /// The same registry, with the shell's own tables (`ono.shell`) answering from `tables` — the
