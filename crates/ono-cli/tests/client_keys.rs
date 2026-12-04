@@ -656,3 +656,62 @@ fn should_accept_the_migration_sequence_the_documentation_prints() {
         "§9.5: the one action the guide grants is granted by name: {shown}"
     );
 }
+
+#[test]
+fn should_grant_an_entry_whose_label_an_earlier_release_wrote_and_still_refuse_a_new_bad_label() {
+    // #332 (Phase B review, ADR-1441 amendment): a store 0.7.0 wrote may hold a label the one-word
+    // rule refuses — `env=prod`, or an empty one. `set client-key --allow`, the command ADR-1416
+    // tells an operator to run after upgrading, copies the entry with its label, and must not be
+    // refused for a label it did not change.
+    let home = scratch();
+    let tagged = fingerprint('6');
+    let blank = fingerprint('7');
+    let store = home.path().join("ono").join("authorized_clients");
+    std::fs::create_dir_all(store.parent().expect("a parent")).expect("the config directory");
+    std::fs::write(
+        &store,
+        format!("{tagged} observe=true label=env=prod\n{blank} observe=true label=\n"),
+    )
+    .expect("a store an earlier release wrote");
+
+    for (client, capability) in [(&tagged, "file.read"), (&blank, "env.read")] {
+        let granted = ono_at_home(
+            &home,
+            &format!(
+                "try {{ set client-key {client} --allow {capability} | select changed | to json }} \
+                 catch e {{ $e | select code message | to json }}"
+            ),
+        );
+        granted.assert_success();
+        assert_eq!(
+            last_line(&granted),
+            "[{\"changed\":true}]",
+            "a grant to an entry whose label it leaves alone succeeds, got {:?}",
+            granted.stdout()
+        );
+    }
+    let written = std::fs::read_to_string(&store).expect("the store is there");
+    assert!(
+        written.contains("actions=file.read") && written.contains("label=env=prod"),
+        "the grant was written and the label kept as it was, got {written:?}"
+    );
+
+    let before = std::fs::read(&store).expect("the store is there");
+    let refused = ono_at_home(
+        &home,
+        &format!(
+            "try {{ set client-key {tagged} --label \"env prod\" }} catch e {{ $e | select code | to json }}"
+        ),
+    );
+    refused.assert_success();
+    assert!(
+        last_line(&refused).contains("Ono-Sendai-E0201"),
+        "a label the update changes is still held to one word, got {:?}",
+        refused.stdout()
+    );
+    assert_eq!(
+        std::fs::read(&store).expect("the store is there"),
+        before,
+        "the refused label left the store as it was"
+    );
+}

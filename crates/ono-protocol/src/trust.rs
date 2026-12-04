@@ -459,13 +459,22 @@ fn recorded(entries: &[TrustEntry], host: &str) -> Option<Fingerprint> {
         .map(TrustEntry::fingerprint)
 }
 
-/// Refuses an update whose new or altered entries name a host or an algorithm that would not read
-/// back as one field of its line (#332, ADR-1441). Entries already in the store are left to it,
-/// so a store an earlier release wrote can still be updated.
+/// Refuses an update that writes a host or an algorithm that would not read back as one field of
+/// its line (#332, ADR-1441). Only a value the update changed is checked: a host already in the
+/// store, and an algorithm it was already recorded under, are left to it, so a store an earlier
+/// release wrote can still be re-pinned.
 fn storable(before: &[TrustEntry], after: &[TrustEntry]) -> Result<(), ErrorValue> {
     for entry in after.iter().filter(|entry| !before.contains(entry)) {
-        crate::store_file::one_field("host name", &entry.host)?;
-        crate::store_file::one_field("key algorithm", &entry.algorithm)?;
+        let mut same_host = before
+            .iter()
+            .filter(|earlier| earlier.host == entry.host)
+            .peekable();
+        if same_host.peek().is_none() {
+            crate::store_file::one_field("host name", &entry.host)?;
+        }
+        if !same_host.any(|earlier| earlier.algorithm == entry.algorithm) {
+            crate::store_file::one_field("key algorithm", &entry.algorithm)?;
+        }
     }
     Ok(())
 }

@@ -49,3 +49,23 @@ can still be updated, and `set client-key --label` can replace the value.
 - Validating only in the CLI. Leaves the library writers open to the next caller.
 - A new error code. `type.mismatch` already means "a value did not have the type the operation
   requires", and a one-word label is that type.
+
+## Amendment (2026-12-04, Phase B review): a value is checked when the update changes it
+
+"Entries already in a store are not re-checked" held only for entries an update did not touch. An
+entry the update altered in any field was checked whole, so a store 0.7.0 wrote with a label such
+as `env=prod` (or an empty `label=`) refused `set client-key <fingerprint> --allow …` — the command
+ADR-1416 tells an operator to run after upgrading — because the grant copied the entry with its
+label.
+
+**Decision.** A value is held to the one-field rule when the update changed it, compared with the
+store as it was before the update under the same key:
+
+- `authorized_clients`: a label is checked unless the entry with the same fingerprint already
+  carried exactly that label.
+- `trusted_hosts`: a host name is checked unless the store already held a pin for that host; an
+  algorithm is checked unless that host was already recorded under it.
+
+A new entry, a new label, a new host and a new algorithm are checked as before. Tests:
+`crates/ono-cli/tests/client_keys.rs::should_grant_an_entry_whose_label_an_earlier_release_wrote_and_still_refuse_a_new_bad_label`,
+`crates/ono-protocol/tests/store_writers.rs::should_repin_a_host_an_earlier_release_stored_and_still_refuse_a_new_one_of_that_shape`.

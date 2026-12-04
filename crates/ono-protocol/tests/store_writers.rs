@@ -442,3 +442,36 @@ fn should_refuse_a_host_or_algorithm_that_would_not_read_back_as_one_field_of_it
         "the client of the refused label was not added"
     );
 }
+
+#[test]
+fn should_repin_a_host_an_earlier_release_stored_and_still_refuse_a_new_one_of_that_shape() {
+    // #332 (Phase B review, ADR-1441 amendment): only the values an update changes are held to
+    // the one-field rule. A host name an earlier release wrote with `=` in it can have its key
+    // replaced — the deliberate re-trust — while a new host spelled that way is still refused.
+    let scratch = scratch();
+    let path = scratch.path().join("trusted_hosts");
+    TrustStore::open(&path)
+        .expect("an absent store opens empty")
+        .pin("db.example.com", &server_key())
+        .expect("pinned");
+    let written = std::fs::read_to_string(&path).expect("the store exists");
+    std::fs::write(&path, written.replace("db.example.com", "db=example"))
+        .expect("a store an earlier release wrote");
+
+    let store = TrustStore::open(&path).expect("the earlier store parses");
+    store
+        .repin("db=example", &impostor_key())
+        .expect("a host whose name the update leaves alone can be re-pinned");
+    assert_eq!(
+        store.fingerprint("db=example"),
+        Some(impostor_key().fingerprint()),
+        "the new key is what is recorded"
+    );
+
+    let before = std::fs::read(&path).expect("the store exists");
+    let refused = store
+        .pin("web=example", &server_key())
+        .expect_err("a new host that is not one field is refused");
+    assert_eq!(refused.code(), ono_core::ErrorCode::TypeMismatch);
+    assert_eq!(std::fs::read(&path).expect("the store"), before);
+}

@@ -862,10 +862,17 @@ pub fn update_store<T>(
     let before = entries.clone();
     let (answer, changed) = change(&mut entries)?;
     if changed {
-        // Only what this update wrote is held to the one-field rule (ADR-1441), so a store an
-        // earlier release wrote can still be repaired through the commands that update it.
+        // Only a label this update wrote is held to the one-field rule (ADR-1441): an entry an
+        // earlier release stored keeps its label through a grant (`set client-key --allow`),
+        // so the store can still be updated and repaired through the commands that update it.
         for entry in entries.iter().filter(|entry| !before.contains(entry)) {
-            if let Some(label) = entry.label() {
+            let Some(label) = entry.label() else {
+                continue;
+            };
+            let kept = before.iter().any(|earlier| {
+                earlier.fingerprint() == entry.fingerprint() && earlier.label() == Some(label)
+            });
+            if !kept {
                 crate::store_file::one_field("label", label)?;
             }
         }
