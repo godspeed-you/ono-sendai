@@ -1166,9 +1166,19 @@ a defect. The first ones can make something that worked before refuse, and say w
   and is not offered `env` at all. Grant them by name:
   `set client-key <fingerprint> --allow file.read --allow env.read`. `--allow` sets the exact list,
   so name the actions the client already holds in the same command. Upgrade the agent: an older
-  agent still serves them to observers. Every agent now serves an environment variable whose name
-  marks it secret (`PASSWORD`, `TOKEN`, `SECRET`, `API_KEY`, `CREDENTIAL`, in any case) as
-  `<redacted>`, under every grant.
+  agent still serves them to observers. Every agent now serves an environment value as
+  `<redacted>`, under every grant, when its name contains `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY`,
+  `CREDENTIAL`, `PASSWD`, `PASSPHRASE`, `PRIVATE_KEY`, `_PWD`, `AUTH`, `DSN` or `COOKIE` (in any
+  case; `PWD` and `OLDPWD` are still served, `SSH_AUTH_SOCK` and `XAUTHORITY` no longer are), or
+  when it holds a URL with credentials (`scheme://user:pass@host`). An agent serves none of its
+  account's shell-session state to any peer: inside a link frame `get host`, `get host-key`,
+  `get client-key`, `get peer-key`, `get job`, `get link`, `get plugin`, `get capability`,
+  `get permission`, `get audit`, `get assistant`, `get model` and `get finding` find no provider
+  (`Ono-Sendai-E0102 resolve.target_not_found`) — ask them in a shell on that host; `map links`
+  still reaches a peer's link table. **A narrower grant applies to a client's next connection**:
+  one already open keeps what it was admitted with until it disconnects, so to cut a client off
+  at once, `remove client-key` it (the agent ends its connections) and `add` it again with the
+  narrower grant, or restart the agent.
 - **One source may hold at most four of a listener's pending handshakes, and a peer that sends
   nothing for two seconds is closed** (#321, ADR-1415). The global ceiling
   (`limits.remote_pending_handshakes`, 16) is unchanged; a source is an IPv4 address or an IPv6
@@ -1193,33 +1203,45 @@ a defect. The first ones can make something that worked before refuse, and say w
   ADR-1435, ADR-1436). `streams.next` waits at most the call deadline (5 s by default), and
   `unload plugin` returns within two seconds, a busy instance ending after its current call. One
   instance may add 1,000 records with `audit.log` and 1,000 with `audit.event`, each at most
-  16 KiB; the next is refused with `resource.item_limit` or `resource.byte_limit`. `audit.jsonl`
-  is moved aside as `audit.jsonl.1` at 16 MiB. A WASM plugin's memory ceiling bounds all its
-  memories together, and a component may create at most 256 core instances, 16 memories and 64
-  tables. A brokered `filesystem.read` refuses anything but a regular file — a FIFO included — with
+  16 KiB; the next is refused with `resource.item_limit` or `resource.byte_limit`. In a broker
+  record, a part the package chose (a scope, a target, error metadata) larger than 1 KiB is stored
+  as `{"truncated":true,"bytes":N,"head":…}`; one instance's trail keeps its newest 10,000 records
+  in memory, and an `audit.dropped` record says how many it let go. `audit.jsonl` is moved aside at
+  16 MiB, and three earlier generations are kept (`audit.jsonl.1` … `.3`). A WASM plugin's memory
+  ceiling bounds all its memories and its tables together (16 bytes per table element), and a
+  component may create at most 256 core instances, 16 memories and 64 tables. A brokered `filesystem.read` refuses anything but a regular file — a FIFO included — with
   `provider.unsupported`, and a `process.exec` output line longer than 64 KiB arrives in pieces.
 - **A client key's label, and a pinned host's name and algorithm, are one word** (#332,
   ADR-1441). `add client-key` and `set client-key --label`, and pinning a host, refuse with
   `Ono-Sendai-E0201 type.mismatch` a value that is empty, contains whitespace, a control character
-  or `=`, or begins with `#`; the store is not changed. Entries already in a store are left as
-  they are, and `set client-key --label` can replace one.
+  or `=`, or begins with `#`; the store is not changed. A value is checked only when an update
+  writes it anew: entries already in a store are left as they are, `set client-key --allow …`
+  still works on an entry an earlier release stored with such a label, and
+  `set client-key --label` can replace one.
 - **`read file` reads at most 128 MiB into its one value and refuses devices** (#322, ADR-1425): a
   larger file is refused with `Ono-Sendai-E1102 resource.byte_limit`, a character or block device
   or a socket with `Ono-Sendai-E0402 provider.unsupported`, before it is opened. FIFOs are still
-  read. `tail file` and `get file` reach larger files.
+  read locally. `tail file` and `get file` reach larger files, and `tail file` now refuses a device
+  or a socket as `read file` does. **Over a link** an agent reads at most one frame (1 MiB) into
+  `read file`'s value, refusing a larger file with `resource.byte_limit`, keeps `tail file`'s
+  window to 1 MiB, and refuses to `read` or `tail` a FIFO (`provider.unsupported`): a script that
+  gated on a FIFO through a link gates on a regular file instead (`tail file … --follow | take 1`).
 - **The recovery providers refuse a tree that changed under them** (#316, #319, #320, ADR-1400).
   The file provider's restore and capture refuse with `change.target_changed` when the tree changed
   between their check and their use, and the Btrfs selective restore with `provider.inconclusive`;
   the Btrfs restore refuses a snapshot path that leads through a symbolic link. A directory the
   restoring user can search but not read has its mode, owner and extended attributes reported as
   gaps (Appendix C.7) rather than set; root is unaffected. Without `/proc`, a symbolic link's
-  extended attributes are not captured, and restore names each as a gap.
+  extended attributes are not captured, and restore names each as a gap. A restored symbolic link
+  is made in a short-lived private directory `.ono-recovery.<random>.private` beside it and moved
+  into place.
 - **`scripts/verify-release.sh` requires the provenance's signature** (#336): a release directory
   without `build-provenance.json.sigstore.json`, or whose provenance does not verify against the
   release workflow's identity, is red. `--without-signature` skips it with the manifest's.
 - **`explain` and completion run no program** (#324, ADR-1420). `explain` of an adapted command
   whose version nobody has probed yet says "with limits: the version of … is checked when the
-  command runs"; once the command has run, the version is known and the line is as before.
+  command runs"; once the command has run, the version is known and the line is as before. Inside
+  a link frame, `explain` runs nothing on the far host either.
 - **`tail file` delivers a line longer than 1 MiB as consecutive values of at most 1 MiB** (#329,
   ADR-1426), whether it was in the file or appended while following, and reads its window from the
   end of the file, at most 128 MiB.
@@ -1228,8 +1250,10 @@ a defect. The first ones can make something that worked before refuse, and say w
   splits the line on spaces has to honour the quotes. Token values — `link.list`, fingerprints,
   addresses — are unchanged.
 - **A process in a user's own systemd service is attributed to `user@<uid>.service`** (#334,
-  ADR-1443), not to the user unit's name, and a control group named with sixty-four hex digits is a
-  container only in an engine's own shape.
+  ADR-1443), not to the user unit's name, and a control group is a container only in an engine's
+  own shape and never below a user's delegation: **a rootless container's processes have
+  `container = null`**, and the map composes no membership for them. `get container` still lists
+  the containers, and `cgroup` and `uid` say where a process runs.
 - **`get process --tree` nests at most 256 levels** (#337, ADR-1429): a deeper chain continues as a
   root of its own, marked `cut_at_depth`.
 - **A process whose name is not UTF-8 is listed**, with U+FFFD in its name (#330, ADR-1427), and **a

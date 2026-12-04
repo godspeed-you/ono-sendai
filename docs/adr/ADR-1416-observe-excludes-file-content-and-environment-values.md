@@ -174,3 +174,25 @@ credentials; a secret under a name and in a shape neither rule recognises still 
 granted `env.read`. Over-withholding grows (`SSH_AUTH_SOCK`, `XAUTHORITY`, `ssh://git@host`) and
 costs a reader those values. Test: `crates/ono-cli/tests/remote.rs` —
 `should_withhold_common_credential_names_and_urls_with_credentials_when_an_agent_answers_get_env`.
+
+## Amendment (2026-12-04, Phase B review): what observe still shows, and when a narrower grant applies
+
+**What observe still shows.** The review traced every provider an agent serves for an observer. It
+found no other path to file content or environment values — the rule is decided at both dispatch
+boundaries from the request's own target and verb, target names resolve exactly (no aliases, no
+provider-qualified forms), windowed and temporal reads pass the same check, `adapt` is refused to a
+policy-governed peer, and no action returns content. Three kinds of host data remain observable,
+as v0.4.1 §9.4 specifies and this ADR did not change: the command line of every visible process
+(`get process`, `command`), the messages of the journal (`get journal`, `get log`, `tail journal`),
+and the target of a symbolic link (`get file`). Each can carry a secret a program or a log chose to
+hold. They are a limit of the observe model rather than a bypass of this ADR's boundary, and whether
+observe should withhold them — by redaction, or as further explicit reads — is the owner's decision
+for a later release. `docs/STATE.md` records it.
+
+**When a narrower grant applies.** A connection's authorization is decided when it is admitted
+(ADR-0470, ADR-0505) and the revocation sweep ends only the connections of a fingerprint that left
+the store. `set client-key <fingerprint> --allow …` without `file.read`, or `--observe false`,
+therefore applies to the client's *next* connection; one already open keeps what it was admitted
+with until it disconnects. To cut a client off at once, `remove client-key` it — the agent ends its
+connections — and `add` it again with the narrower grant, or restart the agent. `docs/MIGRATION.md`
+§18 and `SECURITY.md` say so; ending a narrowed connection automatically is follow-up work.
