@@ -577,11 +577,11 @@ built.
 ```text
 crates=48
 workspace_members=50
-tests=8653
-tests_that_can_skip=135
+tests=8660
+tests_that_can_skip=136
 expected_ci_skips=16
 acceptance_cases=396
-adrs=944
+adrs=947
 command_contract_files=16
 commands=229
 stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5591976

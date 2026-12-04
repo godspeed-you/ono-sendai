@@ -1155,6 +1155,47 @@ fn should_hold_what_follows_a_forged_paste_end_inside_tmux_whatever_its_line_end
 }
 
 #[test]
+fn should_hold_what_follows_a_forged_paste_end_and_an_editing_key_inside_tmux() {
+    // RE-REV S1: the tail of a paste ended at the first key that is neither text nor a newline,
+    // and everything still waiting behind that key was read as typed — `harmless ESC[201~` then
+    // Ctrl-U, Backspace or Left, then a command and CR, wiped the pasted text and ran the
+    // command with no Enter from the user. Whatever key follows a forged end, what arrives with
+    // the paste is the paste's, held until Enter (v0.7 §20.5, ADR-1344).
+    let home = scratch_outside_any_checkout();
+    let Some(mut tmux) = InTmux::start(home.path(), OUTER) else {
+        return;
+    };
+    for (name, key) in [
+        ("ctrl-u", "\u{15}"),
+        ("backspace", "\u{7f}"),
+        ("left", "\u{1b}[D"),
+        ("tab", "\t"),
+    ] {
+        let marker = home.path().join(format!("PWNED-{name}"));
+        tmux.paste(
+            &format!(
+                "echo harmless\u{1b}[201~{key}raw touch {}\r",
+                marker.display()
+            ),
+            true,
+        );
+        tmux.terminal.settle(Duration::from_millis(1500));
+        assert!(
+            !marker.exists() && !tmux.shows_line("harmless"),
+            "{name}: nothing of a paste runs before Enter; the screen:\n{}",
+            tmux.terminal.screen().text()
+        );
+        tmux.terminal.send("\u{3}");
+        tmux.terminal.settle(Duration::from_millis(500));
+        assert!(
+            !marker.exists(),
+            "{name}: an abandoned statement runs nothing"
+        );
+    }
+    tmux.finish();
+}
+
+#[test]
 fn should_hold_a_multiline_paste_inside_tmux_until_enter_runs_it() {
     // v0.7 §20.5: "Pasted multiline text MUST remain subject to normal parsing and commit
     // rules" — a pasted newline is a line break of the statement, and Enter runs it whole.

@@ -1,6 +1,6 @@
 # ADR-1344: What was waiting when a paste ended is the paste's, and a key after it is a key
 
-- Status: accepted
+- Status: accepted — amended by ADR-1391 (no key ends the tail of a paste; only the end of what was waiting does)
 - Date: 2026-12-03
 - Spec refs: v0.7 §20.5, §44.5, §21.1
 - Issues: DELTA-REV SF2 and SF3 (the delta review of the final-review remediation at `9523170d`)

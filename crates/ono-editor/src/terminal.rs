@@ -115,30 +115,32 @@ pub fn read_input() -> io::Result<Input> {
     }
 }
 
-/// An event read while a paste's tail was collected that is not part of it: the next read's.
+/// A resize read while a paste's tail was collected: the next read's.
 static HELD: std::sync::Mutex<Option<Event>> = std::sync::Mutex::new(None);
 
 /// `text` with what was already waiting behind it when its end was read. A paste-end sequence
 /// inside the pasted data cannot be told from the real one — a terminal or a multiplexer that
 /// passes ESC through ends the paste there — and the rest of the paste is then already waiting:
-/// it arrived in the same write. So what the terminal holds at that moment is the paste's — a
-/// character is text, and CR, LF and Ctrl-J are pasted newlines, held until Enter — and a key
-/// that arrives after it, the Enter a program sends to run the paste, is a key (v0.7 §20.5;
-/// FINAL-SEC N3, DELTA-REV SF2 and SF3, ADR-1344).
+/// it arrived in the same write. So everything the terminal holds at that moment is the paste's —
+/// a character is text, CR, LF, Ctrl-J and Ctrl-M are pasted newlines, held until Enter, and any
+/// other key (Ctrl-U, Backspace, an arrow, Esc) is dropped rather than read as typed: it ends
+/// nothing, so what follows it stays the paste's too. A resize is kept for the next read. Only a
+/// key that arrives after what was waiting, the Enter a program sends to run the paste, is a key
+/// (v0.7 §20.5; FINAL-SEC N3, DELTA-REV SF2 and SF3, RE-REV S1, ADR-1344, ADR-1391).
 fn with_its_tail(mut text: String) -> io::Result<String> {
     // Asked with the shortest look the reader knows, which hands over only what is waiting.
     while event::poll(SHORTEST_LOOK)? {
         let event = read()?;
         match &event {
             Event::Key(key) if key.kind == KeyEventKind::Release => {}
-            Event::Key(key) if pasted(key).is_some() => text.extend(pasted(key)),
+            Event::Key(key) => text.extend(pasted(key)),
             Event::Paste(more) => text.push_str(more),
-            _ => {
+            Event::Resize(..) => {
                 *HELD
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(event);
-                break;
             }
+            _ => {}
         }
     }
     Ok(text)

@@ -802,15 +802,6 @@ fn relative_perf(
         );
         return ExitCode::FAILURE;
     }
-    let version = |binary: &Path| {
-        Command::new(binary)
-            .arg("--version")
-            .output()
-            .ok()
-            .and_then(|output| String::from_utf8(output.stdout).ok())
-            .map(|text| text.trim().to_owned())
-            .unwrap_or_default()
-    };
     let git = |arguments: &[&str]| {
         Command::new("git")
             .args(arguments)
@@ -822,13 +813,17 @@ fn relative_perf(
             .map(|text| text.trim().to_owned())
             .unwrap_or_default()
     };
-    let reference_version = version(reference);
-    let reference_commit = reference_version
-        .split_whitespace()
-        .last()
-        .map(|number| git(&["rev-parse", &format!("v{number}^{{commit}}")]))
-        .unwrap_or_default();
+    let version = |binary: &Path| relative::version_of(binary);
     let commit = git(&["rev-parse", "HEAD"]);
+    // The previous release, not this tree measured twice (RE-REV S2, ADR-1392).
+    if let Some(refusal) = relative::reference_refusal(reference, &candidate, &commit, &root) {
+        eprintln!(
+            "perf: refused: {refusal}. The gate compares this tree with the previous release"
+        );
+        return ExitCode::FAILURE;
+    }
+    let reference_version = version(reference);
+    let reference_commit = relative::release_commit(&reference_version, &root);
     let host = HostEnvironment::detect();
     let scratch = root.join("target").join("perf-relative");
     let _ = std::fs::remove_dir_all(&scratch);
