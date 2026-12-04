@@ -149,6 +149,16 @@ impl RemoteQuery {
         &self.target
     }
 
+    /// The verb the request is asked in, as the caller sent it; empty is `get`, which is what a
+    /// frame from a build that sent no verb meant.
+    ///
+    /// The serving side reads it to decide what the request needs to be allowed: `read file`
+    /// returns what a file holds, where `get file` returns what the file is (#318, ADR-1416).
+    #[must_use]
+    pub fn verb(&self) -> &str {
+        &self.verb
+    }
+
     /// The selectors narrowing the request.
     #[must_use]
     pub fn selectors(&self) -> &[Selector] {

@@ -75,8 +75,9 @@ pub mod transport;
 
 pub use audit::{Audit, AuditEvent, AuditKind, AuditSink, NoAudit};
 pub use authorization::{
-    ActionGrant, AuthorizationContext, AuthorizedClient, AuthorizedClients, PeerAuthorization,
-    refusal_guidance, unauthenticated_refusal, update_store,
+    ActionGrant, AuthorizationContext, AuthorizedClient, AuthorizedClients,
+    EXPLICIT_READ_CAPABILITIES, PeerAuthorization, explicit_read_capability, refusal_guidance,
+    unauthenticated_refusal, update_store,
 };
 pub use error::ProtocolError;
 pub use features::{FEATURES, LINKS_CAPABILITY, PROBE_CAPABILITY, is_feature};

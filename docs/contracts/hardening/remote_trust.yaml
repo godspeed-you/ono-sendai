@@ -93,8 +93,9 @@ concepts:
     commands: ["add client-key", "get client-key", "set client-key", "remove client-key"]
     establishes: >-
       The operator of the agent host recorded that this authenticated fingerprint may connect, and
-      what it may do: observation by default (§9.4), and exactly the action capability ids that
-      were granted by name (§9.5). This is the only thing on the list that grants authority.
+      what it may do: observation by default (§9.4), which excludes the content of files and the
+      values of the environment (ADR-1416), and exactly the capability ids that were granted by
+      name (§9.5). This is the only thing on the list that grants authority.
     does_not: >-
       It is not authentication and does not replace it — §2.2 puts authentication first, and an
       unauthenticated peer has no identity to authorize. It is also not the capability

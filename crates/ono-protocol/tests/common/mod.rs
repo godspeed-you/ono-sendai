@@ -302,6 +302,19 @@ impl RemoteService for DemoService {
                     .await;
                 Ok(())
             }
+            // Stand-ins for the targets whose answer is what the account holds — a file's content,
+            // the environment's values. What crosses is beside the point; whether the request
+            // reached the service at all is the authorization suite's question (#318).
+            "file" | "env" => {
+                if responder
+                    .send(Value::string("held by the agent's account"))
+                    .await
+                    .is_ok()
+                {
+                    self.observed.sent.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(())
+            }
             "flaky" => {
                 let _ = responder.send(Value::Int(1)).await;
                 let _ = responder

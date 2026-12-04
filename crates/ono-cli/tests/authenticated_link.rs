@@ -66,7 +66,13 @@ impl Drop for Agent {
 /// Starts `ono --agent --listen 127.0.0.1:0` with `key` as its identity, and reads back the port
 /// the system chose and the fingerprint a peer has to pin.
 fn agent(home: &Scratch, key: &str) -> Agent {
-    let mut process: ono_testkit::OwnedChild = Command::new(binary())
+    agent_with_environment(home, key, &[])
+}
+
+/// As [`agent`], with `environment` added to the agent's own environment.
+fn agent_with_environment(home: &Scratch, key: &str, environment: &[(&str, &str)]) -> Agent {
+    let mut command = Command::new(binary());
+    command
         .args([
             "--agent",
             "--listen",
@@ -75,7 +81,11 @@ fn agent(home: &Scratch, key: &str) -> Agent {
             home.path().join(key).to_string_lossy().as_ref(),
         ])
         .env("HOME", home.path())
-        .env("XDG_CONFIG_HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path());
+    for (name, value) in environment {
+        command.env(name, value);
+    }
+    let mut process: ono_testkit::OwnedChild = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -830,5 +840,96 @@ fn should_offer_only_the_trust_decisions_a_link_can_carry() {
     assert_eq!(
         declared, "enum<pinned|unauthenticated>",
         "ono.link/1 offers the two decisions a link can carry, and no trust-on-first-use"
+    );
+}
+
+/// Issue #318, ADR-1416: the default grant is observation of what the machine is. The content of
+/// the agent account's files and the values of its environment are not part of it, and a client
+/// reads them only once the operator named the exact capability with `set client-key --allow`.
+#[test]
+fn should_withhold_file_content_and_environment_values_from_an_observer_until_they_are_granted() {
+    const CONTENT: &str = "content-the-observe-grant-does-not-cover";
+    const VALUE: &str = "value-the-observe-grant-does-not-cover";
+    let home = scratch();
+    let held = home.path().join("held.txt");
+    std::fs::write(&held, format!("{CONTENT}\n")).expect("the fixture file is written");
+    let agent = agent_with_environment(&home, "first.pem", &[("ONO_TEST_GREETING", VALUE)]);
+    let fingerprint = authorize_self(&home);
+    ono_at_home(
+        &home,
+        &format!("add host-key 127.0.0.1 --fingerprint {}", agent.fingerprint),
+    )
+    .assert_success();
+
+    let ask = format!(
+        "link host {address} --transport tcp; enter link {address}; \
+         try {{ read file \"{path}\" --encoding utf-8 | to json }} catch e {{ $e | select code | to json }}; \
+         try {{ get env | where name == \"ONO_TEST_GREETING\" | select value | to json }} \
+         catch e {{ $e | select code | to json }}",
+        address = agent.address,
+        path = held.display()
+    );
+
+    let observing = ono_at_home(&home, &ask);
+    let seen = observing.output();
+    assert!(
+        !seen.contains(CONTENT),
+        "an observe-only client never receives a file's content, got {seen:?}"
+    );
+    assert!(
+        !seen.contains(VALUE),
+        "an observe-only client never receives the agent's environment values, got {seen:?}"
+    );
+
+    ono_at_home(
+        &home,
+        &format!("set client-key {fingerprint} --allow file.read --allow env.read"),
+    )
+    .assert_success();
+
+    let granted = ono_at_home(&home, &ask);
+    assert!(
+        granted.stdout().contains(CONTENT),
+        "a client granted `file.read` reads the file, got {:?}",
+        granted.output()
+    );
+    assert!(
+        granted.stdout().contains(VALUE),
+        "a client granted `env.read` reads the environment, got {:?}",
+        granted.output()
+    );
+}
+
+/// Issue #318: every command whose capability observe does not cover is one the agent refuses to
+/// an observer, so a command added later with `file.read` or `env.read` cannot reach a remote
+/// observer through a spelling the agent's rule does not name.
+#[test]
+fn should_refuse_every_command_that_reads_file_content_or_environment_values_to_an_observer() {
+    let registry = ono_cli::eval::native::registry().expect("the command registry loads");
+    let mut covered = 0;
+    for command in registry.commands() {
+        let (Some(target), Some(capability)) = (command.target(), command.provider_capability())
+        else {
+            continue;
+        };
+        if !ono_protocol::EXPLICIT_READ_CAPABILITIES.contains(&capability) {
+            continue;
+        }
+        assert_eq!(
+            ono_protocol::explicit_read_capability(target, command.verb()),
+            Some(capability),
+            "`{} {target}` needs `{capability}`, and the agent must ask for it",
+            command.verb()
+        );
+        covered += 1;
+    }
+    assert!(
+        covered >= 2,
+        "`read file` and `get env` are both in the registry"
+    );
+    // `tail file` names `file.watch` for its follow, and what it delivers is content.
+    assert_eq!(
+        ono_protocol::explicit_read_capability("file", "tail"),
+        Some("file.read")
     );
 }

@@ -26,6 +26,13 @@
 #                conditional works unprivileged for some targets and needs privilege for others
 #                            — the common case on Linux, and the one a shell must not paper over;
 #                required    cannot work without privilege.
+#   `remote_grant`
+#                `explicit` for a read capability a remote client's default observe grant does
+#                not include: its answer is what the agent's account holds — the content of its
+#                files, the values of its environment — rather than what the machine is. A
+#                listening agent serves it only to a client that may observe and was granted the
+#                exact id with `set client-key <fingerprint> --allow <id>` (#318, ADR-1416).
+#                Absent means v0.4.1 §9.4's rule applies unchanged.
 #   `network`    true for a provider capability that leaves the host — a name resolution, a
 #                probe of another machine. Absent means the capability answers from this host
 #                alone. The command conformance suite reads it: an example that would reach the
@@ -98,6 +105,7 @@ provider_capabilities:
     summary: Read file content.
     risk: read
     elevation: conditional
+    remote_grant: explicit
   - id: file.write
     summary: Create or replace file content.
     risk: mutate
@@ -242,6 +250,7 @@ provider_capabilities:
     summary: Read environment and shell variables.
     risk: read
     elevation: none
+    remote_grant: explicit
   - id: kernel.read
     summary: Read the running kernel's release, the operating system it boots and the uptime.
     risk: read

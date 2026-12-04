@@ -50,6 +50,32 @@ pub fn registry(environment: impl IntoIterator<Item = (String, String)>) -> Prov
     registry_with_tables(environment, Arc::default(), env)
 }
 
+/// What an agent serves in place of the value of a variable whose name says it holds a secret.
+const WITHHELD: &str = "<redacted>";
+
+/// The registry `ono --agent` serves: [`registry`]'s providers, with the value of every variable
+/// whose name says it holds a secret withheld from `get env` (#318, ADR-1416).
+///
+/// The names are the ones history already redacts in an assignment (`API_TOKEN=…`,
+/// `AWS_SECRET_ACCESS_KEY=…`), so one list decides what the shell treats as a secret's name. The
+/// variable stays listed, with its value replaced, because leaving it out would tell the caller it
+/// is unset. No grant unlocks the value: a credential in the agent's environment is the agent's,
+/// and v0.4.1 §5.1 lists it among the assets to protect.
+pub fn agent_registry(environment: impl IntoIterator<Item = (String, String)>) -> ProviderRegistry {
+    let environment: Vec<(String, String)> = environment.into_iter().collect();
+    let secrets = ono_history::Policy::default();
+    let env = Arc::new(ono_provider_linux::EnvProvider::new(
+        environment.iter().map(|(name, value)| {
+            if secrets.names_a_secret(name, value) {
+                ono_provider_linux::EnvBinding::inherited(name, WITHHELD)
+            } else {
+                ono_provider_linux::EnvBinding::inherited(name, value)
+            }
+        }),
+    ));
+    registry_with_tables(environment, Arc::default(), env)
+}
+
 /// The same registry, with the shell's own tables (`ono.shell`) answering from `tables` — the
 /// job and link tables the session publishes before each pipeline runs (spec §18.4, §21;
 /// ADR-0090, ADR-0103), the host sources the environment points at, and `env` answering `get env`

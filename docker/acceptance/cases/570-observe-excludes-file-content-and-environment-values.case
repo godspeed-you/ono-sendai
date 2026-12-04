@@ -1,0 +1,67 @@
+# Issue #318, ADR-1416: `add client-key` tells the operator the client "may observe this machine,
+# and nothing else". Observing is what a machine is — its processes, its files' names and modes —
+# and not what its account holds: the content of its files and the values of its environment
+# reach a client only once the operator named the exact capability with `set client-key --allow`.
+# A variable whose name says it holds a secret is never served at all, under any grant.
+#
+# The forged request no shell sends — a `read file` the offer never mentioned — is refused at
+# dispatch in `crates/ono-protocol/tests/authorization.rs`; this case is what a person sees.
+case: an observer reads neither file content nor environment values until they are granted by name
+timeout: 180
+env: NO_COLOR=1
+run: |
+  HOME=$(mktemp -d)
+  export HOME
+  export XDG_CONFIG_HOME="$HOME"
+  HELD="$HOME/held.txt"
+  printf 'held-content-570\n' > "$HELD"
+  LINK='link host 127.0.0.1:7745 --transport tcp; enter link 127.0.0.1:7745'
+
+  CLIENT=$(ono --print-peer-key)
+  ONO_TEST_GREETING=held-value-570 ONO_TEST_API_TOKEN=token-570 \
+    ono --agent --listen 127.0.0.1:7745 2> "$HOME/agent.log" &
+  AGENT=$!
+  for _ in $(seq 1 50); do grep -q 'listening on' "$HOME/agent.log" && break; sleep 0.2; done
+  HOSTKEY=$(sed -n 's/.*host key //p' "$HOME/agent.log" | head -1)
+  ono -c "add host-key 127.0.0.1 --fingerprint $HOSTKEY | select status" > /dev/null
+  ono -c "add client-key $CLIENT --label observer | select status | to json"
+
+  echo "== the observer reads what the machine is =="
+  ono -c "$LINK; get process 1 | select pid | to json" | tail -1
+
+  echo "== and neither a file's content nor the environment's values =="
+  ono -c "$LINK; try { read file \"$HELD\" --encoding utf-8 | to json } catch e { \$e | select code | to json }" > "$HOME/observer.out" 2>&1
+  ono -c "$LINK; try { get env | where name == \"ONO_TEST_GREETING\" | select value | to json } catch e { \$e | select code | to json }" >> "$HOME/observer.out" 2>&1
+  if grep -q 'held-content-570' "$HOME/observer.out" || grep -q 'held-value-570' "$HOME/observer.out"; then
+    echo "the observer read what observing does not include"
+  else
+    echo "the observer read no file content and no environment value"
+  fi
+  sleep 1
+  echo "== the agent refused the read and recorded the capability it needs =="
+  grep 'event=authorization.denied' "$HOME/agent.log" | grep -o 'requested_capability=file.read' | head -1
+
+  echo "== granted by name, both are read =="
+  ono -c "set client-key $CLIENT --allow file.read --allow env.read | select changed | to json"
+  ono -c 'get client-key | select observe actions | to json'
+  ono -c "$LINK; read file \"$HELD\" --encoding utf-8 | to json" | tail -1
+  ono -c "$LINK; get env | where name == \"ONO_TEST_GREETING\" | select value | to json" | tail -1
+
+  echo "== a secret-named variable's value never leaves the agent, granted or not =="
+  ono -c "$LINK; get env | where name == \"ONO_TEST_API_TOKEN\" | select name value | to json" | tail -1
+
+  kill "$AGENT" 2>/dev/null || true
+exit: 0
+stdout-contains: [{"status":"success"}]
+stdout-contains: [{"pid":1}]
+stdout-contains: the observer read no file content and no environment value
+stdout-contains: requested_capability=file.read
+stdout-contains: [{"changed":true}]
+stdout-contains: [{"observe":true,"actions":["env.read","file.read"]}]
+stdout-contains: held-content-570
+stdout-contains: [{"value":"held-value-570"}]
+stdout-contains: "name":"ONO_TEST_API_TOKEN"
+stdout-contains: redacted
+stdout-not-contains: token-570
+stdout-not-contains: the observer read what observing does not include
+stdout-not-contains: panicked

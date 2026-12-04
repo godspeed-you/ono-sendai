@@ -86,7 +86,8 @@ fn main() -> ExitCode {
             // agent talks the protocol and nothing else — no prompt, no terminal, no config
             // execution surface.
             let environment: Vec<(String, String)> = std::env::vars().collect();
-            let mut registry = ono_cli::providers::registry(environment);
+            // A secret-named variable's value is never served (#318, ADR-1416).
+            let mut registry = ono_cli::providers::agent_registry(environment);
             let runtime = match tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .thread_name("ono-agent")

@@ -995,13 +995,12 @@ where
                     // check runs on the dispatch path, from the connection's own context, whatever
                     // the negotiation happened to contain — §65.3 names hiding a capability in
                     // `Accept` and executing a forged request for it as a failure mode.
-                    let refusal = authorization
-                        .require_observe(&format!("get {}", query.target_name()))
-                        .err();
+                    // File content and environment values need their own grant (#318, ADR-1416).
+                    let (refusal, requested) = read_refusal(&authorization, &query, "get");
                     if let Some(refusal) = &refusal {
                         record(
                             event(AuditKind::AuthorizationDenied, "denied")
-                                .with_requested_capability(format!("get {}", query.target_name()))
+                                .with_requested_capability(requested)
                                 .with_error_code(refusal.code()),
                         );
                     }
@@ -1018,13 +1017,11 @@ where
                     .map_err(|refusal| overrun(refusal, &limits, &record, &event))?;
                 }
                 Message::StartSubscribe(query) => {
-                    let refusal = authorization
-                        .require_observe(&format!("watch {}", query.target_name()))
-                        .err();
+                    let (refusal, requested) = read_refusal(&authorization, &query, "watch");
                     if let Some(refusal) = &refusal {
                         record(
                             event(AuditKind::AuthorizationDenied, "denied")
-                                .with_requested_capability(format!("watch {}", query.target_name()))
+                                .with_requested_capability(requested)
                                 .with_error_code(refusal.code()),
                         );
                     }
@@ -1352,11 +1349,40 @@ fn overrun(
 /// if a future policy profile otherwise allows mutations".
 fn permits(peer: &PeerAuthorization, capability: &CapabilityDescriptor) -> bool {
     use ono_provider_api::Risk;
+    // A read of file content or environment values is outside observe, and is offered only to a
+    // client that may observe and holds the exact id (#318, ADR-1416).
+    if crate::EXPLICIT_READ_CAPABILITIES.contains(&capability.id()) {
+        return peer.allows_observe() && peer.allows_action(capability.id());
+    }
     let observation = matches!(capability.risk(), Risk::Read | Risk::Observe);
     if observation && !capability.needs_elevation() {
         return peer.allows_observe();
     }
     peer.allows_action(capability.id())
+}
+
+/// The refusal a query or a subscription meets on the dispatch path, and the capability the audit
+/// event names for it (§10.2, §14.2).
+///
+/// `default_verb` is how the request is spelled when the peer sent no verb — `get` for a query,
+/// `watch` for a subscription — which is what every earlier build recorded.
+fn read_refusal(
+    authorization: &PeerAuthorization,
+    query: &RemoteQuery,
+    default_verb: &str,
+) -> (Option<ErrorValue>, String) {
+    let verb = if query.verb().is_empty() {
+        default_verb
+    } else {
+        query.verb()
+    };
+    let what = format!("{verb} {}", query.target_name());
+    let refusal = authorization
+        .require_read(query.target_name(), query.verb(), &what)
+        .err();
+    let requested = crate::explicit_read_capability(query.target_name(), query.verb())
+        .map_or(what, ToOwned::to_owned);
+    (refusal, requested)
 }
 
 /// Decides what this connection may do, once, from what the transport proved (§2.2, §10.3).

@@ -132,8 +132,10 @@ refusals:
     example: "remote client sha256:... is authenticated but not authorized for service.restart"
     doc: >-
       §10.4 requires the denial to distinguish observe-off from an absent action capability,
-      because they are fixed by different commands. Both readings say the client was
-      authenticated, which is the sentence §54.1 asks for.
+      because they are fixed by different commands. `denied_because` says which:
+      `observe_not_allowed`, `action_not_granted`, `capability_unknown`, or `read_not_granted` for
+      a read of file content or environment values that observing does not include (ADR-1416).
+      Every reading says the client was authenticated, which is the sentence §54.1 asks for.
   - error: remote.authorization_store_invalid
     boundary: remote.tcp.authorization
     decided_by: ono-protocol

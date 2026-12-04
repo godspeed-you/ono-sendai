@@ -5782,7 +5782,7 @@ Change what an authorized client key may do, by exact capability id.
 
 | name | type | meaning |
 |---|---|---|
-| `--allow` | `string` | Replace the action allowlist with these exact capability ids, one per `--allow`. Not a pattern and never `*`. A comma-separated list in one quoted value is still accepted (ADR-1043); `--allow ""` clears the allowlist. *(repeatable)* |
+| `--allow` | `string` | Replace the allowlist with these exact capability ids, one per `--allow`: the actions the client may take, and `file.read` or `env.read` for the file content and environment values that observing does not include (ADR-1416). Not a pattern and never `*`. A comma-separated list in one quoted value is still accepted (ADR-1043); `--allow ""` clears the allowlist. *(repeatable)* |
 | `--observe` | `bool` | Whether the client may run queries and subscriptions. |
 | `--label` | `string` | Rename the client. |
 

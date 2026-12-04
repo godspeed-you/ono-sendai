@@ -499,6 +499,219 @@ async fn should_refuse_it_on_every_dispatch_path_the_server_exposes() {
     );
 }
 
+// --- #318: file content and environment values are not part of observe ----------------------
+
+/// A store that authorizes the fixture client to observe and grants it exactly `capabilities`.
+fn granted_all(capabilities: &[&str]) -> Arc<AuthorizedClients> {
+    Arc::new(AuthorizedClients::of([AuthorizedClient::observing(
+        client_key().fingerprint(),
+    )
+    .with_actions(capabilities.iter().map(|capability| {
+        capability
+            .parse::<ActionGrant>()
+            .expect("the fixture grants a real capability id")
+    }))]))
+}
+
+/// A request for `target` asked in `verb`, as a client's shell sends one.
+fn asked(target: &str, verb: &str) -> RemoteQuery {
+    RemoteQuery::from_query(&ono_provider_api::Query::target(target).for_verb(verb))
+}
+
+/// The policed agent, also announcing a file provider and an environment provider whose
+/// capabilities are what the policy filters.
+fn policed_with_host_data(store: Arc<AuthorizedClients>) -> ServerConfig {
+    policed(store)
+        .with_provider(
+            ono_protocol::ProviderDescriptor::new("linux.file")
+                .with_targets(["file"])
+                .with_capabilities(["file.list", "file.read"]),
+        )
+        .with_provider(
+            ono_protocol::ProviderDescriptor::new("ono.session")
+                .with_targets(["env"])
+                .with_capabilities(["env.read"]),
+        )
+}
+
+#[tokio::test]
+async fn should_refuse_an_observer_file_content_and_environment_values_at_dispatch() {
+    let fixture = try_connect_proving(
+        client_config("testhost"),
+        policed(observe_only()),
+        Some(client_key()),
+    )
+    .await
+    .expect("a listed client is served");
+
+    // `read file` and `tail file` return what a file holds, and every request about `env` returns
+    // the values: none of them is what a machine *is*, which is all observe grants (ADR-1416).
+    for (target, verb, needed) in [
+        ("file", "read", "file.read"),
+        ("file", "tail", "file.read"),
+        ("env", "get", "env.read"),
+        ("env", "", "env.read"),
+    ] {
+        let mut stream = fixture
+            .link
+            .query(&asked(target, verb))
+            .expect("the stream opens; the refusal arrives on it");
+        let refused = first_failure(&mut stream).await;
+        assert_eq!(
+            refused.code(),
+            ErrorCode::RemoteCapabilityDenied,
+            "`{verb} {target}` from an observe-only client is refused at dispatch, got {refused:?}"
+        );
+        assert_eq!(
+            refused.metadata().get("requested_capability"),
+            Some(&Value::string(needed)),
+            "the refusal names the capability the read needs, got {refused:?}"
+        );
+        assert_eq!(
+            refused.metadata().get("denied_because"),
+            Some(&Value::string("read_not_granted")),
+            "§10.4: told apart from observe being off, got {refused:?}"
+        );
+    }
+    assert_eq!(
+        fixture.observed.sent(),
+        0,
+        "§10.2: no refused read reached the service"
+    );
+
+    // What a file *is* stays observation: the same client still lists it.
+    let mut listing = fixture
+        .link
+        .query(&asked("file", "get"))
+        .expect("the stream opens");
+    assert!(
+        matches!(within(listing.recv()).await, Some(RemoteMessage::Value(_))),
+        "`get file` is observation and is served to an observer"
+    );
+}
+
+#[tokio::test]
+async fn should_serve_file_content_and_environment_values_to_a_client_granted_them() {
+    let fixture = try_connect_proving(
+        client_config("testhost"),
+        policed(granted_all(&["env.read", "file.read"])),
+        Some(client_key()),
+    )
+    .await
+    .expect("a listed client is served");
+
+    for (target, verb) in [("file", "read"), ("file", "tail"), ("env", "get")] {
+        let mut stream = fixture
+            .link
+            .query(&asked(target, verb))
+            .expect("the stream opens");
+        assert!(
+            matches!(within(stream.recv()).await, Some(RemoteMessage::Value(_))),
+            "a client granted the exact capability reads `{verb} {target}`"
+        );
+    }
+}
+
+#[tokio::test]
+async fn should_refuse_file_content_to_a_client_granted_only_environment_values() {
+    let fixture = try_connect_proving(
+        client_config("testhost"),
+        policed(granted_all(&["env.read"])),
+        Some(client_key()),
+    )
+    .await
+    .expect("a listed client is served");
+
+    let mut stream = fixture
+        .link
+        .query(&asked("file", "read"))
+        .expect("the stream opens");
+    let refused = first_failure(&mut stream).await;
+    assert_eq!(refused.code(), ErrorCode::RemoteCapabilityDenied);
+    assert_eq!(
+        refused.metadata().get("requested_capability"),
+        Some(&Value::string("file.read")),
+        "one grant is one capability, got {refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn should_offer_file_content_and_environment_values_only_to_a_client_granted_them() {
+    let ids = |fixture: &common::Fixture| -> Vec<String> {
+        fixture
+            .link
+            .negotiated()
+            .providers()
+            .iter()
+            .flat_map(|provider| provider.capabilities())
+            .map(|capability| capability.id().to_owned())
+            .collect()
+    };
+    let observing = try_connect_proving(
+        client_config("testhost"),
+        policed_with_host_data(observe_only()),
+        Some(client_key()),
+    )
+    .await
+    .expect("a listed client is served");
+    let reading = try_connect_proving(
+        client_config("testhost"),
+        policed_with_host_data(granted_all(&["env.read", "file.read"])),
+        Some(client_key()),
+    )
+    .await
+    .expect("a listed client is served");
+
+    // §10.1: what observe does not cover is absent from the observer's contract, and a provider
+    // left with nothing — the environment's — is withheld whole.
+    let offered = ids(&observing);
+    assert!(offered.contains(&"file.list".to_owned()), "got {offered:?}");
+    assert!(
+        !offered.contains(&"file.read".to_owned()),
+        "got {offered:?}"
+    );
+    assert!(!offered.contains(&"env.read".to_owned()), "got {offered:?}");
+
+    let offered = ids(&reading);
+    assert!(offered.contains(&"file.read".to_owned()), "got {offered:?}");
+    assert!(offered.contains(&"env.read".to_owned()), "got {offered:?}");
+}
+
+#[test]
+fn should_withhold_from_observe_exactly_the_reads_the_capability_registry_marks_explicit() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/contracts/capabilities.yaml"),
+    )
+    .expect("the capability registry is readable");
+    let registry: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(&text).expect("the registry is YAML");
+    let mut marked: Vec<String> = registry
+        .get("provider_capabilities")
+        .and_then(serde_yaml_ng::Value::as_sequence)
+        .expect("the registry lists provider capabilities")
+        .iter()
+        .filter(|row| {
+            row.get("remote_grant")
+                .and_then(serde_yaml_ng::Value::as_str)
+                == Some("explicit")
+        })
+        .filter_map(|row| row.get("id").and_then(serde_yaml_ng::Value::as_str))
+        .map(ToOwned::to_owned)
+        .collect();
+    marked.sort();
+    let mut enforced: Vec<String> = ono_protocol::EXPLICIT_READ_CAPABILITIES
+        .iter()
+        .map(|id| (*id).to_owned())
+        .collect();
+    enforced.sort();
+    assert_eq!(
+        marked, enforced,
+        "the reads the registry says observe does not cover are the reads the agent refuses to an \
+         observer (ADR-1416)"
+    );
+}
+
 // --- §53: the refusals are a stable, structured family --------------------------------------
 
 #[tokio::test]

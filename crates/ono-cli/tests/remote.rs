@@ -224,3 +224,39 @@ fn should_say_what_a_link_negotiated_in_one_bounded_line_without_repeats() {
     );
     assert!(line.contains(" more"), "the rest are counted: {line}");
 }
+
+/// Issue #318, ADR-1416: an agent never serves the value of a variable whose name says it holds a
+/// secret — to no client and under no grant — and serves every other variable as it is.
+#[test]
+fn should_serve_a_secret_named_variable_only_redacted_when_an_agent_answers_get_env() {
+    // The `local` agent is a child of this shell and inherits its environment, so both variables
+    // are the agent's own.
+    let run = ono_testkit::Shell::new()
+        .env("ONO_TEST_API_TOKEN", "value-no-agent-serves")
+        .env("ONO_TEST_GREETING", "value-every-agent-serves")
+        .args([
+            "-c",
+            "link host testbox --transport local; enter link testbox; \
+             get env | where name == \"ONO_TEST_API_TOKEN\" | select value | to json; \
+             get env | where name == \"ONO_TEST_GREETING\" | select value | to json; \
+             leave",
+        ])
+        .run();
+    run.assert_success();
+    let text = run.stdout();
+    assert!(
+        !text.contains("value-no-agent-serves"),
+        "a secret-named variable's value never leaves the agent, got {:?}",
+        run.output()
+    );
+    assert!(
+        text.contains("redacted"),
+        "the variable is listed with its value withheld, so it does not read as unset, got {:?}",
+        run.output()
+    );
+    assert!(
+        text.contains("value-every-agent-serves"),
+        "every other variable is served as it is, got {:?}",
+        run.output()
+    );
+}

@@ -284,6 +284,15 @@ where
     }
 }
 
+/// The verb `query` was asked in, or `default` where the peer sent none (an older frame).
+fn spelled<'a>(query: &'a RemoteQuery, default: &'a str) -> &'a str {
+    if query.verb().is_empty() {
+        default
+    } else {
+        query.verb()
+    }
+}
+
 /// A [`RemoteService`] that answers with a local [`ProviderRegistry`].
 #[derive(Debug)]
 struct RegistryService {
@@ -328,7 +337,12 @@ impl RemoteService for RegistryService {
         // Asked again, here, from the same context the protocol loop asked it with. §10.2 is
         // explicit that negotiation filtering "is not sufficient by itself"; two checks on two
         // sides of the crate boundary are what makes a missed one a bug rather than a breach.
-        peer.require_observe(&format!("get {}", query.target_name()))?;
+        // A read of file content or environment values needs its own grant (#318, ADR-1416).
+        peer.require_read(
+            query.target_name(),
+            query.verb(),
+            &format!("{} {}", spelled(&query, "get"), query.target_name()),
+        )?;
         // §24.5: a windowed request is a question about the past, and the provider that answers
         // for the target decides whether it can be answered. A provider that keeps no history
         // refuses with `temporal.unsupported_source`, which is the far side saying so rather
@@ -439,7 +453,11 @@ impl RemoteService for RegistryService {
         query: RemoteQuery,
         responder: &StreamResponder,
     ) -> Result<(), ErrorValue> {
-        peer.require_observe(&format!("watch {}", query.target_name()))?;
+        peer.require_read(
+            query.target_name(),
+            query.verb(),
+            &format!("{} {}", spelled(&query, "watch"), query.target_name()),
+        )?;
         let mut events = self.registry.subscribe(&query.to_query())?;
         loop {
             let event = tokio::select! {

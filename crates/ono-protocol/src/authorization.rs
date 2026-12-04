@@ -577,6 +577,39 @@ impl AuthorizationContext {
     }
 }
 
+/// The read capabilities observe does not cover: their answers are what the agent's account
+/// holds — the bytes of its files, the values of its environment — rather than what the machine
+/// is, so a client reads them only with the exact capability id in its allowlist (#318,
+/// ADR-1416).
+///
+/// `docs/contracts/capabilities.yaml` marks the same ids `remote_grant: explicit`, and a test
+/// holds the two lists to each other.
+pub const EXPLICIT_READ_CAPABILITIES: [&str; 2] = ["env.read", "file.read"];
+
+/// The capability a request for `target` asked in `verb` needs beyond observe, where it needs one.
+///
+/// Decided from the request's target and verb, never from a capability the peer names (§65.2).
+/// `read file` and `tail file` return what a file holds, and both need `file.read` — `tail`'s
+/// command contract names `file.watch` for its follow, but what it delivers is content. Every
+/// request about `env` needs `env.read`, whatever its verb: the provider answers every verb with
+/// the values.
+///
+/// ```
+/// use ono_protocol::explicit_read_capability;
+///
+/// assert_eq!(explicit_read_capability("file", "read"), Some("file.read"));
+/// assert_eq!(explicit_read_capability("file", "get"), None);
+/// assert_eq!(explicit_read_capability("env", ""), Some("env.read"));
+/// ```
+#[must_use]
+pub fn explicit_read_capability(target: &str, verb: &str) -> Option<&'static str> {
+    match (target, verb) {
+        ("file", "read" | "tail") => Some("file.read"),
+        ("env", _) => Some("env.read"),
+        _ => None,
+    }
+}
+
 /// What a connection is allowed to do, as every dispatch path asks it.
 ///
 /// Two variants, because there are two ways a peer can be admitted and only one of them is a
@@ -643,6 +676,43 @@ impl PeerAuthorization {
                 "on the agent's host, `set client-key <fingerprint> --observe true` grants query \
                  and subscription access (v0.4.1 section 9.7)",
             ))
+    }
+
+    /// Refuses a query or a subscription for `target` asked in `verb` that this connection may
+    /// not make.
+    ///
+    /// Observe first, because it is what lets a client ask anything at all (§9.4); then, for a
+    /// request that returns file content or environment values, the exact capability id
+    /// [`explicit_read_capability`] names — observe does not include it (#318, ADR-1416).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::RemoteCapabilityDenied`]: `denied_because` is `observe_not_allowed` when
+    /// observe is off, and `read_not_granted`, with the `requested_capability`, when the read
+    /// needs a grant the client does not hold.
+    pub fn require_read(&self, target: &str, verb: &str, what: &str) -> Result<(), ErrorValue> {
+        self.require_observe(what)?;
+        let Some(capability) = explicit_read_capability(target, verb) else {
+            return Ok(());
+        };
+        if self.allows_action(capability) {
+            return Ok(());
+        }
+        Err(self
+            .denial(|who| {
+                format!(
+                    "{who} is authenticated but not authorized for `{capability}`, so `{what}` \
+                     is refused: observing a machine does not include the content of its files or \
+                     the values of its environment"
+                )
+            })
+            .with_metadata("requested_capability", Value::string(capability))
+            .with_metadata("denied_because", Value::string("read_not_granted"))
+            .with_help(format!(
+                "on the agent's host, `set client-key <fingerprint> --allow {capability}` grants \
+                 this read (ADR-1416). `--allow` replaces the allowlist, so name every capability \
+                 the client keeps."
+            )))
     }
 
     /// Refuses an action this connection may not perform.

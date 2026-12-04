@@ -35,8 +35,9 @@ fields:
     type: list<string>
     required: true
     doc: >-
-      The exact provider capability ids the client may act with (§9.5). Empty for an
-      observe-only client, which is what adding one produces. Every entry is one capability from
+      The exact provider capability ids the client may act with (§9.5), and the reads observing
+      does not include — `file.read` for file content, `env.read` for environment values
+      (ADR-1416). Empty for an observe-only client, which is what adding one produces. Every entry is one capability from
       docs/contracts/capabilities.yaml; there is no wildcard, no prefix and no risk class, so a
       capability introduced in a later version stays denied until someone grants it by name.
   path:

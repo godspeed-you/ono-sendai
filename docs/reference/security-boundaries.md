@@ -45,6 +45,7 @@ Refusal proved by:
 - `crates/ono-protocol/tests/authorization.rs::should_disclose_no_process_schema_or_capability_inventory_to_an_unlisted_client`
 - `crates/ono-protocol/tests/authorization.rs::should_refuse_a_client_the_transport_authenticated_as_nobody`
 - `crates/ono-cli/tests/authorized_clients.rs::should_never_treat_a_malformed_store_as_an_empty_one`
+- `crates/ono-protocol/tests/authorization.rs::should_refuse_an_observer_file_content_and_environment_values_at_dispatch`
 
 ## `remote.ssh.transport`
 
