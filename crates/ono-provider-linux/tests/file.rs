@@ -583,3 +583,92 @@ async fn should_refuse_to_read_a_device_or_a_file_larger_than_one_value_may_hold
     writer.join().expect("the writer finished");
     assert_eq!(collected.values(), [Value::Bytes(b"go\n".to_vec().into())]);
 }
+
+/// The next value of a live stream, or a panic naming what was being waited for.
+async fn next_value(stream: &mut ono_pipeline::ValueStream, waiting_for: &str) -> Value {
+    match tokio::time::timeout(Duration::from_secs(10), stream.recv()).await {
+        Ok(Some(ono_pipeline::StreamEvent::Value(value))) => value,
+        Ok(Some(ono_pipeline::StreamEvent::Failure(error))) => {
+            panic!("the tail failed while waiting for {waiting_for}: {error:?}")
+        }
+        Ok(None) => panic!("the tail ended while waiting for {waiting_for}"),
+        Err(_) => panic!("nothing arrived within ten seconds while waiting for {waiting_for}"),
+    }
+}
+
+/// The text of a tailed line, which is a string, or bytes when it is not UTF-8.
+fn line_text(value: &Value) -> String {
+    match value {
+        Value::Bytes(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        other => other
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|_| panic!("a tailed line is text, got {other:?}")),
+    }
+}
+
+#[tokio::test]
+async fn should_hold_at_most_a_bounded_part_of_a_line_and_deliver_a_flood_of_lines_in_order() {
+    // #329: a follower holds an unterminated line only up to a bound, delivering what it holds
+    // past it as a line of its own, and a burst of short lines is delivered whole and in order.
+    const BOUND: usize = 1 << 20;
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let log = scratch.path().join("app.log");
+    fs::write(&log, vec![b'a'; 3 * BOUND]).expect("a log ending in a long unterminated line");
+
+    let query = Query::target("file")
+        .with(path_selector(&log))
+        .for_verb("tail")
+        .option("lines", Value::Int(1));
+    let mut stream = provider().snapshot(&query).expect("a tail stream");
+
+    // The line has no end yet, and is three bounds long: it arrives as bounded parts. Waiting for
+    // the first also means the tail has read the file as it was before anything is appended.
+    let mut held = 0;
+    while held < 3 * BOUND {
+        let part = line_text(&next_value(&mut stream, "the parts of the long line").await);
+        assert!(
+            part.len() <= BOUND,
+            "a part of {} bytes was held, past the bound",
+            part.len()
+        );
+        assert!(
+            part.bytes().all(|byte| byte == b'a'),
+            "a part of the long line"
+        );
+        held += part.len();
+    }
+    assert_eq!(held, 3 * BOUND, "every byte of the long line was delivered");
+
+    let mut appended = String::from("b\n");
+    for index in 0..20_000 {
+        appended.push_str(&format!("line-{index}\n"));
+    }
+    appended.push_str("end\n");
+    {
+        use std::io::Write as _;
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(&log)
+            .expect("the log opens for appending");
+        file.write_all(appended.as_bytes())
+            .expect("the burst is appended");
+    }
+
+    assert_eq!(
+        line_text(&next_value(&mut stream, "the end of the long line").await),
+        "b",
+        "the long line's end arrives as the line after its last bounded part"
+    );
+    for index in 0..20_000 {
+        assert_eq!(
+            line_text(&next_value(&mut stream, "the burst").await),
+            format!("line-{index}"),
+            "the burst arrives whole and in order"
+        );
+    }
+    assert_eq!(
+        line_text(&next_value(&mut stream, "the last line").await),
+        "end"
+    );
+}

@@ -736,12 +736,82 @@ fn decode(data: Vec<u8>, encoding: Option<&str>, path: &Path) -> Result<Value, E
     }
 }
 
+/// The longest line `tail file` holds while it waits for the line's end: past it, what is held is
+/// delivered as a line of its own and the rest follows as the next (#329, ADR-1426). A line value
+/// larger than one protocol frame could not cross a remote link anyway.
+pub(crate) const TAIL_LINE_MAX_BYTES: usize = 1 << 20;
+
+/// How much `tail file` reads at a time, backwards for its window and forwards while it follows.
+const TAIL_CHUNK_BYTES: usize = 64 * 1024;
+
+/// The last `lines` lines of `file`, read backwards from its end and bounded by
+/// [`READ_MAX_BYTES`]: the bytes from the start of the earliest line it keeps to the end, and the
+/// offset the end is at. A file that cannot seek (a FIFO) is read forwards, keeping no more than
+/// the same bound of its end.
+fn tail_window(file: &mut std::fs::File, lines: usize) -> std::io::Result<(Vec<u8>, u64)> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+
+    let bound = usize::try_from(READ_MAX_BYTES).unwrap_or(usize::MAX);
+    let Ok(length) = file.seek(SeekFrom::End(0)) else {
+        // Forwards, keeping only the end: the bytes before the last `bound` are dropped as they go.
+        let mut kept: VecDeque<u8> = VecDeque::new();
+        let mut buffer = vec![0u8; TAIL_CHUNK_BYTES];
+        let mut offset = 0u64;
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            offset += read as u64;
+            kept.extend(&buffer[..read]);
+            let excess = kept.len().saturating_sub(bound);
+            kept.drain(..excess);
+        }
+        return Ok((kept.into_iter().collect(), offset));
+    };
+    // Backwards, a chunk at a time, until the window holds one newline more than it keeps lines —
+    // the end of the line before the first one kept — or the start of the file, or the bound.
+    let mut chunks: Vec<Vec<u8>> = Vec::new();
+    let mut position = length;
+    let mut held = 0usize;
+    let mut newlines = 0usize;
+    while position > 0 && newlines <= lines && held < bound {
+        let size = usize::try_from(position)
+            .unwrap_or(usize::MAX)
+            .min(TAIL_CHUNK_BYTES)
+            .min(bound - held);
+        position -= size as u64;
+        file.seek(SeekFrom::Start(position))?;
+        let mut chunk = vec![0u8; size];
+        file.read_exact(&mut chunk)?;
+        newlines += chunk.iter().filter(|byte| **byte == b'\n').count();
+        held += size;
+        chunks.push(chunk);
+    }
+    let mut window: Vec<u8> = chunks.into_iter().rev().flatten().collect();
+    if position > 0 {
+        // The window starts inside a line whose beginning it does not hold: that line is not one
+        // of the last `lines`, or the bound cut it, and either way it is not shown whole.
+        let first = window
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(window.len(), |index| index + 1);
+        window.drain(..first);
+    }
+    Ok((window, length))
+}
+
 /// `tail file`: the last `lines` existing lines, then — while `follow` — every line appended
 /// afterwards, one `string` per line without its terminator (ADR-0083 §3).
 ///
 /// The follow polls the file by name every 100 ms, so a file replaced under the tail (log
 /// rotation) is picked up at its new inode on the next poll; a file that shrinks is read again
 /// from its start. Polling is explicit here because spec §18.2 asks that it be.
+///
+/// Memory and work are bounded whatever is appended (#329, ADR-1426): the existing window is read
+/// backwards from the end within [`READ_MAX_BYTES`], each read is scanned once for line ends and
+/// the delivered lines removed in one step, and a line without its end is held only up to
+/// [`TAIL_LINE_MAX_BYTES`].
 async fn tail_lines(path: PathBuf, lines: usize, follow: bool, sink: StreamSink) {
     use std::io::{Read as _, Seek as _, SeekFrom};
 
@@ -752,12 +822,13 @@ async fn tail_lines(path: PathBuf, lines: usize, follow: bool, sink: StreamSink)
             return;
         }
     };
-    let mut existing = Vec::new();
-    if let Err(error) = file.read_to_end(&mut existing) {
-        let _ = sink.fail(crate::common::io_error(&error, &path)).await;
-        return;
-    }
-    let mut offset = existing.len() as u64;
+    let (existing, mut offset) = match tail_window(&mut file, lines) {
+        Ok(window) => window,
+        Err(error) => {
+            let _ = sink.fail(crate::common::io_error(&error, &path)).await;
+            return;
+        }
+    };
     // A last line without its newline is not a line yet: it stays pending, and the follow
     // completes it when the writer does.
     let complete = existing
@@ -770,14 +841,17 @@ async fn tail_lines(path: PathBuf, lines: usize, follow: bool, sink: StreamSink)
     last.pop();
     let skip = last.len().saturating_sub(lines);
     for line in last.into_iter().skip(skip) {
-        if sink.send(line_value(line)).await.is_err() {
+        if !send_line(&sink, line).await {
             return;
         }
     }
     if !follow {
-        if !pending.is_empty() && lines > 0 && sink.send(line_value(&pending)).await.is_err() {
-            return;
+        if !pending.is_empty() && lines > 0 {
+            let _ = send_line(&sink, &pending).await;
         }
+        return;
+    }
+    if !cut_overlong(&mut pending, &sink).await {
         return;
     }
 
@@ -790,7 +864,7 @@ async fn tail_lines(path: PathBuf, lines: usize, follow: bool, sink: StreamSink)
     } else {
         std::time::Duration::from_millis(100)
     };
-    let mut buffer = vec![0u8; 64 * 1024];
+    let mut buffer = vec![0u8; TAIL_CHUNK_BYTES];
     loop {
         match &mut changed {
             Some(signal) => {
@@ -838,19 +912,52 @@ async fn tail_lines(path: PathBuf, lines: usize, follow: bool, sink: StreamSink)
                 }
             };
             offset += read as u64;
+            // What was pending holds no line end, so only the bytes just read are scanned, and
+            // the lines they complete are removed together once they are delivered.
+            let mut from = pending.len();
             pending.extend_from_slice(&buffer[..read]);
-            while let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
-                let line: Vec<u8> = pending.drain(..=end).collect();
-                if sink
-                    .send(line_value(&line[..line.len() - 1]))
-                    .await
-                    .is_err()
-                {
+            let mut begin = 0;
+            while let Some(found) = pending[from..].iter().position(|byte| *byte == b'\n') {
+                let end = from + found;
+                if !send_line(&sink, &pending[begin..end]).await {
                     return;
                 }
+                begin = end + 1;
+                from = begin;
+            }
+            pending.drain(..begin);
+            if !cut_overlong(&mut pending, &sink).await {
+                return;
             }
         }
     }
+}
+
+/// Delivers `line`, cut into values of at most [`TAIL_LINE_MAX_BYTES`] each, so a long line is the
+/// same values whether it was in the file when the tail began or appended later. `false` once the
+/// consumer has gone.
+async fn send_line(sink: &StreamSink, line: &[u8]) -> bool {
+    if line.is_empty() {
+        return sink.send(line_value(line)).await.is_ok();
+    }
+    for piece in line.chunks(TAIL_LINE_MAX_BYTES) {
+        if sink.send(line_value(piece)).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Delivers what a line without its end holds past [`TAIL_LINE_MAX_BYTES`], a bound's worth at a
+/// time, so that is all that is ever held of it. `false` once the consumer has gone.
+async fn cut_overlong(pending: &mut Vec<u8>, sink: &StreamSink) -> bool {
+    while pending.len() >= TAIL_LINE_MAX_BYTES {
+        let cut: Vec<u8> = pending.drain(..TAIL_LINE_MAX_BYTES).collect();
+        if sink.send(line_value(&cut)).await.is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 /// A line as a string, or as bytes when it is not UTF-8 (spec §12.2: never lost).
