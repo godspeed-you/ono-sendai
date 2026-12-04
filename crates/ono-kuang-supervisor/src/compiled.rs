@@ -453,7 +453,7 @@ fn examine_ancestor(directory: &OwnedFd, path: &Path, euid: u32) -> Result<(), R
 /// primary group, and listing no other member — the group a `USERGROUPS` system (umask `002`)
 /// gives every user, and so that user. An access ACL on the directory could grant others write
 /// behind the group bits, so a directory carrying one is not treated this way.
-fn private_group(directory: &OwnedFd, uid: u32, gid: u32) -> bool {
+pub(crate) fn private_group(directory: &OwnedFd, uid: u32, gid: u32) -> bool {
     use nix::unistd::{Gid, Group, Uid, User};
     let (Ok(Some(user)), Ok(Some(group))) = (
         User::from_uid(Uid::from_raw(uid)),

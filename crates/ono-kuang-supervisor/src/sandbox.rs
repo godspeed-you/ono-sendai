@@ -451,13 +451,32 @@ pub fn private_directory(directory: &Path) -> std::io::Result<()> {
             metadata.uid()
         )));
     }
-    if metadata.mode() & 0o022 != 0 {
+    // Writable by everybody is refused. Writable by the group is refused unless the group is the
+    // user's own private group — the one a `USERGROUPS` system (umask `002`) gives every user, so
+    // that every directory it ever created is group-writable — by the rule the compiled artifact
+    // store already applies (ADR-0915, ADR-1410).
+    let others_may_write = metadata.mode() & 0o002 != 0
+        || (metadata.mode() & 0o020 != 0 && !own_private_group(directory, user, metadata.gid()));
+    if others_may_write {
         return Err(refused(format!(
             "can be written by others than its owner (mode {:o})",
             metadata.mode() & 0o7777
         )));
     }
     Ok(())
+}
+
+/// Whether `gid`, the group of `directory`, is the private group of the user `uid`, read through
+/// the directory itself, never through a link (ADR-0915).
+fn own_private_group(directory: &Path, uid: u32, gid: u32) -> bool {
+    use rustix::fs::{Mode, OFlags};
+    rustix::fs::openat(
+        rustix::fs::CWD,
+        directory,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .is_ok_and(|opened| crate::compiled::private_group(&opened, uid, gid))
 }
 
 /// The refusal of a spawn whose private directory [`private_directory`] refused, in the shape

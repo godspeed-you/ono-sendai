@@ -871,7 +871,13 @@ fn should_create_a_missing_private_directory_that_only_its_owner_can_enter() {
 
 #[test]
 fn should_refuse_an_existing_directory_that_anyone_but_its_owner_can_write() {
-    for mode in [0o777, 0o775, 0o770, 0o702] {
+    // Writable by everybody: always refused. Writable by the group: refused unless the group is
+    // the user's own private group, which a umask-002 system gives every directory (ADR-1410).
+    let mut refused = vec![0o777, 0o702];
+    if !primary_group_is_private() {
+        refused.extend([0o775, 0o770]);
+    }
+    for mode in refused {
         let scratch = ono_testkit::scratch();
         let directory = scratch.path().join("work");
         directory_with_mode(&directory, mode);
@@ -897,6 +903,48 @@ fn should_refuse_an_existing_directory_that_anyone_but_its_owner_can_write() {
              someone else put in it"
         );
     }
+}
+
+/// Whether this user's primary group is their private group — named like them, listing nobody
+/// else — the group every directory they create carries.
+fn primary_group_is_private() -> bool {
+    use nix::unistd::{Group, User, getegid, geteuid};
+    let (Ok(Some(user)), Ok(Some(group))) = (User::from_uid(geteuid()), Group::from_gid(getegid()))
+    else {
+        return false;
+    };
+    group.name == user.name
+        && user.gid == getegid()
+        && group.mem.iter().all(|member| *member == user.name)
+}
+
+#[test]
+fn should_use_a_directory_only_its_owners_private_group_may_also_write() {
+    // A umask-002 system creates every directory group-writable, for the user's own private
+    // group. Such a `work` directory, left by an earlier release, is the user's alone and is
+    // used as it is; where the user has no private group, it is refused like any other.
+    let scratch = ono_testkit::scratch();
+    let directory = scratch.path().join("work");
+    directory_with_mode(&directory, 0o775);
+
+    let answer = private_directory(&directory);
+
+    if primary_group_is_private() {
+        answer.expect("a directory only its owner's private group may write is the owner's");
+    } else {
+        let error = answer.expect_err("a group others are in may have filled it");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied,
+            "{error}"
+        );
+    }
+    let after = std::fs::symlink_metadata(&directory).expect("still there");
+    assert_eq!(
+        after.mode() & 0o777,
+        0o775,
+        "the directory is left as it was found"
+    );
 }
 
 #[test]

@@ -90,3 +90,18 @@ what already existed.
 - Checking the artifact's directory too — refuses packages installed in group-writable or
   system-owned directories that never ran a program there, for no gain the private root does not
   already give.
+
+## Amendment (2026-12-04, before release): the user's own private group may write it
+
+As first written, the rule refused every existing `work` directory with a group write bit. Every
+earlier release created `~/.local/state/ono/kuang/<id>/work` with the default mode, and under a
+umask of `002` — Debian's and Ubuntu's default for a user with a private group — that is `0775`:
+every installed plugin would have been refused after the upgrade until the user repaired each
+directory by hand. A group write bit is a risk only when somebody else is in the group. The
+directory is now refused when **others** may write it, or when the **group** may and the group is
+not the user's own private group — named like the user, the user's primary group, listing nobody
+else, and the directory carrying no access ACL — the rule `compiled::private_group` already
+applies to the compiled artifact store (ADR-0915). A directory this release creates is still
+`0700`. Tests: `should_refuse_an_existing_directory_that_anyone_but_its_owner_can_write` (modes
+`0777` and `0702` always; `0775` and `0770` where the user has no private group) and
+`should_use_a_directory_only_its_owners_private_group_may_also_write`.
