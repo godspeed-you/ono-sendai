@@ -58,8 +58,57 @@ impl Gauge {
 struct State {
     wasi: WasiCtx,
     table: ResourceTable,
-    memory_max: u64,
+    memory: MemoryBudget,
     gauge: Arc<Gauge>,
+}
+
+/// The most core instances, linear memories and tables one component instance may create
+/// (#326, ADR-1435). A component built by the usual tool chains has a handful of each; wasmtime's
+/// defaults are ten thousand, each with its own cost in the shell's memory.
+const MAX_INSTANCES: usize = 256;
+const MAX_MEMORIES: usize = 16;
+const MAX_TABLES: usize = 64;
+
+/// What one component instance has committed across all of its linear memories, against the
+/// plugin's memory ceiling (#326, ADR-1435).
+///
+/// A component instantiates several core modules, each of which may own a memory, and each memory
+/// grows on its own. The ceiling is the plugin's, so it bounds their total: a component with four
+/// memories cannot commit four ceilings.
+#[derive(Debug)]
+struct MemoryBudget {
+    ceiling: u64,
+    committed: u64,
+}
+
+impl MemoryBudget {
+    const fn new(ceiling: u64) -> Self {
+        Self {
+            ceiling,
+            committed: 0,
+        }
+    }
+
+    /// Whether one memory may grow from `current` to `desired` bytes — a new memory starts at
+    /// zero — counting the growth when it may.
+    fn grow(&mut self, current: usize, desired: usize) -> bool {
+        let current = u64::try_from(current).unwrap_or(u64::MAX);
+        let desired = u64::try_from(desired).unwrap_or(u64::MAX);
+        let total = self
+            .committed
+            .saturating_sub(current)
+            .saturating_add(desired);
+        if total > self.ceiling {
+            return false;
+        }
+        self.committed = total;
+        true
+    }
+
+    /// The bytes committed across every memory so far.
+    const fn committed(&self) -> u64 {
+        self.committed
+    }
 }
 
 impl WasiView for State {
@@ -74,14 +123,14 @@ impl WasiView for State {
 impl ResourceLimiter for State {
     fn memory_growing(
         &mut self,
-        _current: usize,
+        current: usize,
         desired: usize,
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        let desired_bytes = u64::try_from(desired).unwrap_or(u64::MAX);
-        let allowed = desired_bytes <= self.memory_max && maximum.is_none_or(|max| desired <= max);
+        let allowed =
+            maximum.is_none_or(|max| desired <= max) && self.memory.grow(current, desired);
         if allowed {
-            self.gauge.record(desired_bytes);
+            self.gauge.record(self.memory.committed());
         }
         Ok(allowed)
     }
@@ -93,6 +142,18 @@ impl ResourceLimiter for State {
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
         Ok(desired <= 1 << 20 && maximum.is_none_or(|max| desired <= max))
+    }
+
+    fn instances(&self) -> usize {
+        MAX_INSTANCES
+    }
+
+    fn memories(&self) -> usize {
+        MAX_MEMORIES
+    }
+
+    fn tables(&self) -> usize {
+        MAX_TABLES
     }
 }
 
@@ -194,7 +255,7 @@ impl WasmInstance {
             State {
                 wasi,
                 table: ResourceTable::new(),
-                memory_max,
+                memory: MemoryBudget::new(memory_max),
                 gauge: Arc::clone(&gauge),
             },
         );
@@ -273,5 +334,43 @@ impl Drop for WasmInstance {
             task.abort();
         }
         self.ticker.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MemoryBudget;
+
+    const MIB: usize = 1 << 20;
+
+    #[test]
+    fn should_refuse_growth_past_the_ceiling_counted_across_every_memory() {
+        // #326: four memories, each asking for half the ceiling. Two fit; the third would take the
+        // instance past it and is refused, however small it is on its own.
+        let mut budget = MemoryBudget::new(64 * MIB as u64);
+        assert!(budget.grow(0, 32 * MIB), "the first memory fits");
+        assert!(budget.grow(0, 32 * MIB), "the second fills the ceiling");
+        assert!(
+            !budget.grow(0, 32 * MIB),
+            "a third memory may not commit past the instance's ceiling"
+        );
+        assert!(!budget.grow(0, 1), "not even a page more, in any memory");
+        assert_eq!(
+            budget.committed(),
+            64 * MIB as u64,
+            "a refusal commits nothing"
+        );
+    }
+
+    #[test]
+    fn should_count_a_memory_s_growth_once_not_its_whole_size_again() {
+        // A memory growing from 16 to 24 MiB adds 8 MiB to what the instance holds.
+        let mut budget = MemoryBudget::new(40 * MIB as u64);
+        assert!(budget.grow(0, 16 * MIB));
+        assert!(budget.grow(0, 8 * MIB));
+        assert!(budget.grow(16 * MIB, 24 * MIB), "24 + 8 is within 40");
+        assert_eq!(budget.committed(), 32 * MIB as u64);
+        assert!(!budget.grow(8 * MIB, 17 * MIB), "24 + 17 is past 40");
+        assert_eq!(budget.committed(), 32 * MIB as u64);
     }
 }
