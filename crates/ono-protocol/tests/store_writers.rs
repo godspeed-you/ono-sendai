@@ -371,3 +371,74 @@ fn should_refuse_an_update_within_a_bound_while_another_account_holds_the_lock()
         );
     }
 }
+
+#[test]
+fn should_refuse_a_host_or_algorithm_that_would_not_read_back_as_one_field_of_its_line() {
+    // #332: a trust line is `<host> <algorithm> <fingerprint>`. A host name holding whitespace or
+    // a newline would add a field or a whole pin of its own, and one opening with `#` would turn
+    // its line into a comment; an authorization label holding a space and `name=value` would read
+    // back as a grant. Each is refused with a structured error, and the store is unchanged.
+    let scratch = scratch();
+    let path = scratch.path().join("trusted_hosts");
+    let store = TrustStore::open(&path).expect("an absent store opens empty");
+    store.pin("db.example.com", &server_key()).expect("pinned");
+    let before = std::fs::read(&path).expect("the store exists");
+
+    for host in [
+        "web.example.com other.example.com",
+        "web.example.com\nother.example.com",
+        "#web.example.com",
+        "web=example",
+        "",
+    ] {
+        let refused = store
+            .pin(host, &impostor_key())
+            .expect_err("a host that is not one field is refused");
+        assert_eq!(
+            refused.code(),
+            ono_core::ErrorCode::TypeMismatch,
+            "host {host:?}: {refused:?}"
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("the store is still there"),
+            before,
+            "host {host:?} left the store as it was"
+        );
+    }
+    let refused = store
+        .pin_fingerprint(
+            "web.example.com",
+            "ed25519 extra",
+            impostor_key().fingerprint(),
+        )
+        .expect_err("an algorithm that is not one field is refused");
+    assert_eq!(refused.code(), ono_core::ErrorCode::TypeMismatch);
+    assert_eq!(std::fs::read(&path).expect("the store"), before);
+
+    let path = scratch.path().join("authorized_clients");
+    ono_protocol::update_store(&path, |entries| {
+        entries.push(AuthorizedClient::observing(server_key().fingerprint()).with_label("bot"));
+        Ok(((), true))
+    })
+    .expect("a plain label is stored");
+    let before = std::fs::read(&path).expect("the store exists");
+    let refused = ono_protocol::update_store(&path, |entries| {
+        entries.push(
+            AuthorizedClient::observing(impostor_key().fingerprint())
+                .with_label("x actions=process.signal"),
+        );
+        Ok(((), true))
+    })
+    .expect_err("a label that is not one field is refused");
+    assert_eq!(refused.code(), ono_core::ErrorCode::TypeMismatch);
+    assert_eq!(
+        std::fs::read(&path).expect("the store is still there"),
+        before,
+        "the refused label left the store as it was"
+    );
+    let reopened = AuthorizedClients::open(&path).expect("the store still parses");
+    assert!(
+        reopened.client(impostor_key().fingerprint()).is_none(),
+        "the client of the refused label was not added"
+    );
+}

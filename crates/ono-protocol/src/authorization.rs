@@ -774,8 +774,10 @@ impl PeerAuthorization {
 /// # Errors
 ///
 /// [`ErrorCode::RemoteAuthorizationStoreInvalid`] when the store exists and cannot be read or does
-/// not parse — never an empty store; whatever `change` refuses with; and `io.permission_denied`
-/// when the store cannot be written. The store is unchanged whenever this returns an error.
+/// not parse — never an empty store; whatever `change` refuses with; [`ErrorCode::TypeMismatch`]
+/// when an entry it added or altered carries a label that cannot be stored as one field (#332);
+/// and `io.permission_denied` when the store cannot be written. The store is unchanged whenever
+/// this returns an error.
 pub fn update_store<T>(
     path: &Path,
     change: impl FnOnce(&mut Vec<AuthorizedClient>) -> Result<(T, bool), ErrorValue>,
@@ -783,8 +785,16 @@ pub fn update_store<T>(
     let locked =
         crate::store_file::lock(path).map_err(|(at, error)| store_io_error(&at, &error))?;
     let mut entries = AuthorizedClients::open(path)?.entries;
+    let before = entries.clone();
     let (answer, changed) = change(&mut entries)?;
     if changed {
+        // Only what this update wrote is held to the one-field rule (ADR-1441), so a store an
+        // earlier release wrote can still be repaired through the commands that update it.
+        for entry in entries.iter().filter(|entry| !before.contains(entry)) {
+            if let Some(label) = entry.label() {
+                crate::store_file::one_field("label", label)?;
+            }
+        }
         crate::store_file::replace(&locked, path, render(&entries).as_bytes())
             .map_err(|(at, error)| store_io_error(&at, &error))?;
     }

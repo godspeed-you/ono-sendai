@@ -274,6 +274,58 @@ fn should_refuse_a_pattern_in_any_one_of_several_allows_and_change_nothing() {
 }
 
 #[test]
+fn should_refuse_a_label_that_would_not_read_back_as_one_field_and_leave_the_store_unchanged() {
+    // #332: the store is one entry per line, `<fingerprint> observe=… [actions=…] [label=…]`. A
+    // label holding a space and a `name=value` would read back as a field of its own — here an
+    // action grant nobody gave — and one holding a newline as an entry of its own.
+    let home = scratch();
+    let first = fingerprint('6');
+    ono_at_home(&home, &format!("add client-key {first} --label watcher")).assert_success();
+    let store = home.path().join("ono").join("authorized_clients");
+    let before = std::fs::read(&store).expect("the store was written");
+
+    let second = fingerprint('7');
+    let labels = [
+        "x actions=process.signal".to_owned(),
+        format!("x\\n{} observe=true", fingerprint('9')),
+        "x=y".to_owned(),
+    ];
+    for label in &labels {
+        // `add` of a new key, and `set` of the key already there.
+        for (command, client) in [("add", &second), ("set", &first)] {
+            let refused = ono_at_home(
+                &home,
+                &format!(
+                    "try {{ {command} client-key {client} --label \"{label}\" }} catch e {{ $e | select code | to json }}"
+                ),
+            );
+            refused.assert_success();
+            assert!(
+                last_line(&refused).contains("Ono-Sendai-E0201"),
+                "`{command} client-key --label {label:?}` is refused with a structured error, got {:?}",
+                refused.stdout()
+            );
+            assert_eq!(
+                std::fs::read(&store).expect("the store is still there"),
+                before,
+                "`{command} client-key --label {label:?}` left the store as it was"
+            );
+        }
+    }
+
+    let listed = ono_at_home(
+        &home,
+        "get client-key | select fingerprint actions | to json",
+    );
+    assert_eq!(
+        last_line(&listed),
+        format!("[{{\"fingerprint\":\"{first}\",\"actions\":[]}}]"),
+        "no entry and no grant came from a label, got {:?}",
+        listed.stdout()
+    );
+}
+
+#[test]
 fn should_remove_a_client_key_so_the_store_no_longer_lists_it() {
     let home = scratch();
     let client = fingerprint('6');

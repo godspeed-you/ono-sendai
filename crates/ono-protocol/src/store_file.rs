@@ -25,6 +25,41 @@ use std::fs::File;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
+/// Refuses a value that would not read back from a store's line as the one field it was written
+/// as (#332, ADR-1441).
+///
+/// Both stores are one entry per line, with fields separated by whitespace and, in
+/// `authorized_clients`, written as `name=value`. A label, host name or algorithm holding a space,
+/// an `=`, a newline or another control character would add a field to its own entry or a whole
+/// entry after it — a label that reads back as an action grant, a host line that pins a second
+/// host — or make the store unparsable, which refuses every client. One beginning with `#` would
+/// turn its trust line into a comment. Such a value is refused before anything is written, so the
+/// store is unchanged.
+pub(crate) fn one_field(what: &str, value: &str) -> Result<(), ono_value::ErrorValue> {
+    let problem = if value.is_empty() {
+        "is empty"
+    } else if value.chars().any(char::is_whitespace) {
+        "contains whitespace"
+    } else if value.chars().any(char::is_control) {
+        "contains a control character"
+    } else if value.contains('=') {
+        "contains `=`"
+    } else if value.starts_with('#') {
+        "begins with `#`, which starts a comment"
+    } else {
+        return Ok(());
+    };
+    Err(ono_value::ErrorValue::new(
+        ono_core::ErrorCode::TypeMismatch,
+        format!("the {what} {value:?} {problem}, so it cannot be stored as one field"),
+    )
+    .with_metadata("field", ono_value::Value::string(what))
+    .with_help(
+        "a label, a host name and a key algorithm are each one word in the store's line: no \
+         whitespace, no control characters, no `=`, and no leading `#`. Nothing was written.",
+    ))
+}
+
 /// An exclusive lock on the directory a store lives in, released when dropped.
 #[derive(Debug)]
 pub(crate) struct Locked {

@@ -391,14 +391,18 @@ impl TrustStore {
         };
         let Some(path) = inner.path.clone() else {
             let mut entries = inner.entries.clone();
+            let before = entries.clone();
             let (answer, _) = change(&mut entries)?;
+            storable(&before, &entries)?;
             inner.entries = entries;
             return Ok(answer);
         };
         let locked = crate::store_file::lock(&path).map_err(|(at, error)| io_error(&at, &error))?;
         let mut entries = read_entries(&path)?;
+        let before = entries.clone();
         let (answer, changed) = change(&mut entries)?;
         if changed {
+            storable(&before, &entries)?;
             crate::store_file::replace(&locked, &path, render(&entries).as_bytes())
                 .map_err(|(at, error)| io_error(&at, &error))?;
         }
@@ -453,6 +457,17 @@ fn recorded(entries: &[TrustEntry], host: &str) -> Option<Fingerprint> {
         .iter()
         .find(|entry| entry.host == host)
         .map(TrustEntry::fingerprint)
+}
+
+/// Refuses an update whose new or altered entries name a host or an algorithm that would not read
+/// back as one field of its line (#332, ADR-1441). Entries already in the store are left to it,
+/// so a store an earlier release wrote can still be updated.
+fn storable(before: &[TrustEntry], after: &[TrustEntry]) -> Result<(), ErrorValue> {
+    for entry in after.iter().filter(|entry| !before.contains(entry)) {
+        crate::store_file::one_field("host name", &entry.host)?;
+        crate::store_file::one_field("key algorithm", &entry.algorithm)?;
+    }
+    Ok(())
 }
 
 fn entry(host: &str, algorithm: &str, fingerprint: Fingerprint) -> TrustEntry {
