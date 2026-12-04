@@ -1848,9 +1848,15 @@ impl ono_kuang_supervisor::HostServices for FakeHost {
         tokio::sync::mpsc::Receiver<(String, ono_kuang_supervisor::Connection)>,
         ono_kuang_supervisor::HostError,
     > {
+        let (accepted_tx, accepted) = tokio::sync::mpsc::channel(2);
+        // On the quiet port nobody ever connects: the listener stays open, and empty, until the
+        // package closes it.
+        if port == QUIET_PORT {
+            tokio::spawn(async move { accepted_tx.closed().await });
+            return Ok(accepted);
+        }
         // One peer connects a moment after the listener opens, says hello, and reports what
         // the package answered into the host's own log.
-        let (accepted_tx, accepted) = tokio::sync::mpsc::channel(2);
         let heard = std::sync::Arc::clone(&self.heard);
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(30)).await;
@@ -2527,6 +2533,138 @@ async fn should_broker_a_connection_within_the_granted_hosts_and_ports_and_refus
     plugin
         .shutdown(ono_kuang_protocol::ShutdownReason::Unload)
         .await;
+}
+
+/// The port on which [`FakeHost`] lets nobody connect: a host stream that never yields.
+const QUIET_PORT: u16 = 9091;
+
+/// The example package with the quiet port in its listening scope as well, granted.
+async fn listening_on_the_quiet_port() -> LoadedPlugin {
+    let mut scope = JsonMap::new();
+    scope.insert("ports".to_owned(), json!([QUIET_PORT.to_string()]));
+    TestHost::new(
+        PLUGIN,
+        &manifest().replace(
+            r#"network.listen: {ports: ["9090"]}"#,
+            r#"network.listen: {ports: ["9090", "9091"]}"#,
+        ),
+    )
+    .host(std::sync::Arc::new(FakeHost::default()))
+    .grant_scoped(Capability::NetworkListen, scope)
+    .load()
+    .await
+    .expect("loads")
+}
+
+#[tokio::test]
+async fn should_answer_a_streams_next_at_the_call_deadline_whatever_deadline_the_package_asks_for()
+{
+    // #327: the deadline a package passes to `streams.next` is the package's to choose — one no
+    // duration can hold (1e300 seconds), a century as an ISO span. The host holds each to the
+    // call deadline, five seconds: the wait on a listener nobody connects to is answered, empty,
+    // and the same instance serves the next command (ADR-1412).
+    let plugin = listening_on_the_quiet_port().await;
+    for deadline in [json!(1e300), json!("PT876000H")] {
+        let invocation = plugin
+            .invoke(
+                "dev.example.echo.command.await-peer",
+                args(&[("port", json!(QUIET_PORT)), ("deadline", deadline.clone())]),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("deadline {deadline}: starts: {error:?}"));
+        let (events, result) =
+            tokio::time::timeout(std::time::Duration::from_secs(30), invocation.collect())
+                .await
+                .unwrap_or_else(|_| {
+                    panic!("deadline {deadline}: the wait is answered within thirty seconds")
+                });
+        assert_eq!(
+            result.status,
+            InvokeStatus::Completed,
+            "deadline {deadline}: {:?}",
+            result.error
+        );
+        assert_eq!(
+            strings(&events),
+            ["listening", "nobody connected"],
+            "deadline {deadline}: the wait was answered at the call deadline, empty"
+        );
+
+        let invocation = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            plugin.invoke("dev.example.echo.command.emit", args(&[("count", json!(2))])),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            panic!("deadline {deadline}: the instance takes the next command within thirty seconds")
+        })
+        .unwrap_or_else(|error| {
+            panic!("deadline {deadline}: the instance that served the wait serves the next command: {error:?}")
+        });
+        let (events, result) =
+            tokio::time::timeout(std::time::Duration::from_secs(30), invocation.collect())
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "deadline {deadline}: the next command is answered within thirty seconds"
+                    )
+                });
+        assert_eq!(
+            result.status,
+            InvokeStatus::Completed,
+            "deadline {deadline}: the next command: {:?}",
+            result.error
+        );
+        assert_eq!(values_of(&events).len(), 2, "and answers it whole");
+    }
+    plugin
+        .shutdown(ono_kuang_protocol::ShutdownReason::Unload)
+        .await;
+}
+
+#[tokio::test]
+async fn should_carry_out_a_shutdown_asked_for_during_a_century_long_streams_next_at_the_call_deadline()
+ {
+    // #327: a shutdown asked for while a package's `streams.next` waits on a listener nobody
+    // connects to queues behind that wait. The package asked for a century (`PT876000H`); the
+    // host holds the wait to the call deadline, five seconds, so the shutdown is carried out then
+    // and not a century later (ADR-1412).
+    let plugin = listening_on_the_quiet_port().await;
+    let mut invocation = plugin
+        .invoke(
+            "dev.example.echo.command.await-peer",
+            args(&[
+                ("port", json!(QUIET_PORT)),
+                ("deadline", json!("PT876000H")),
+            ]),
+        )
+        .await
+        .expect("starts");
+    let mut events = Vec::new();
+    while strings(&events).is_empty() {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(30), invocation.next())
+            .await
+            .expect("the package says it is listening")
+            .expect("the stream is open while the package listens");
+        events.push(event);
+    }
+    assert_eq!(strings(&events), ["listening"]);
+
+    // The package asks for the wait right after it says it is listening; a moment later the wait
+    // is in flight in the instance's actor.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        plugin.shutdown(ono_kuang_protocol::ShutdownReason::Unload),
+    )
+    .await
+    .expect(
+        "the shutdown is carried out within twenty seconds: the wait it queued behind was held \
+         to the call deadline",
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(10), invocation.collect())
+        .await
+        .expect("the invocation ended with the instance");
 }
 
 #[tokio::test]

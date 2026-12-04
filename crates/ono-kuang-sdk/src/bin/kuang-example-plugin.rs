@@ -1270,6 +1270,12 @@ fn honest_at_most(at_once: u32) -> Plugin {
             &["network.listen"],
         ))
         .contribute_command(command(
+            "await-peer",
+            "Listen on a brokered port and wait for a peer as long as `deadline` asks.",
+            "stream<string>",
+            &["network.listen"],
+        ))
+        .contribute_command(command(
             "browse",
             "Browse the items in the package's view; the items as a stream when redirected.",
             "stream<string>",
@@ -2181,6 +2187,46 @@ fn honest_at_most(at_once: u32) -> Plugin {
             let _ = ctx.host_call(method::NETWORK_CLOSE, json!({"connection": connection}));
             let _ = ctx.host_call(method::NETWORK_CLOSE, json!({"connection": listener}));
             Outcome::Completed
+        })
+        // The wait for a peer is as long as the caller's `deadline`, passed to the host verbatim
+        // — a number of seconds, an ISO span, anything — so a test can choose what a package
+        // chooses (issue #327). Nobody connecting is an answer, not a failure.
+        .command(&format!("{PACKAGE}.command.await-peer"), |ctx| {
+            let port = int_argument(ctx, "port", 0);
+            let deadline = json_argument(ctx, "deadline");
+            let listener = match ctx.host_call(
+                method::NETWORK_LISTEN,
+                json!({"port": port, "protocol": "tcp"}),
+            ) {
+                Ok(opened) => opened.get("handle").and_then(serde_json::Value::as_u64),
+                Err(error) => return Outcome::Failed(error),
+            };
+            let Some(listener) = listener else {
+                return Outcome::Completed;
+            };
+            let _ = ctx.emit(&Value::String("listening".into()));
+            let mut next = json!({"handle": listener, "max": 1});
+            if !deadline.is_null() {
+                next["deadline"] = deadline;
+            }
+            let answer = ctx.host_call(method::STREAMS_NEXT, next);
+            let _ = ctx.host_call(method::NETWORK_CLOSE, json!({"connection": listener}));
+            match answer {
+                Ok(answer) => {
+                    let came = answer
+                        .get("values")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|values| !values.is_empty());
+                    let shown = if came {
+                        "a peer connected"
+                    } else {
+                        "nobody connected"
+                    };
+                    let _ = ctx.emit(&Value::String(shown.into()));
+                    Outcome::Completed
+                }
+                Err(error) => Outcome::Failed(error),
+            }
         })
         .contribute_view(ViewContribution {
             id: format!("{PACKAGE}.view.items"),

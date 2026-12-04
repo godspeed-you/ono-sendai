@@ -2,10 +2,12 @@
 //! most the shell's grace period, and an instance whose actor is still serving a call is shut
 //! down as soon as that call ends (issue #327, ADR-1412).
 //!
-//! The instance's actor answers one thing at a time. What holds it here is the one thing a test
-//! can hold without a timer: a just-in-time question the person has not answered yet. The person
-//! is faked — a consent source that says when it has been asked and answers when the test lets
-//! it — and the broker and the package are real.
+//! The instance's actor answers one thing at a time. What holds it in the first test is the one
+//! thing a test can hold without a timer: a just-in-time question the person has not answered
+//! yet. The person is faked — a consent source that says when it has been asked and answers when
+//! the test lets it — and the broker and the package are real. In the second, the shell itself
+//! runs the package, and what holds the actor is a wait the package asked for on a listener
+//! nobody connects to.
 
 // The core build of #127 leaves this tier out (ADR-0910, ADR-0913).
 #![cfg(feature = "kuang")]
@@ -135,5 +137,77 @@ async fn should_stop_waiting_for_a_shutdown_at_its_bound_and_still_end_the_insta
         plugin.state(),
         PluginState::Enabled,
         "the shutdown nobody waited for was still carried out: the instance is unloaded"
+    );
+}
+
+/// The example package installed under `<home>/plugins`, free to ask for a listener on any port.
+fn listening_package(home: &ono_testkit::Scratch) {
+    home.write(
+        "plugins/dev.example.echo/manifest.yaml",
+        MANIFEST.replace(
+            "    - process.exec\n",
+            "    - process.exec\n    - network.listen: {ports: [\"*\"]}\n",
+        ),
+    );
+    let entry = home.path().join("plugins/dev.example.echo/runtime/echo");
+    std::fs::create_dir_all(entry.parent().expect("a parent")).expect("the runtime directory");
+    ono_testkit::executable_copy(example_binary(), &entry);
+}
+
+#[test]
+fn should_unload_a_package_within_the_grace_period_while_its_century_long_wait_is_in_flight() {
+    // #327: a package asks `streams.next` to wait a century (`PT876000H`) for a peer nobody
+    // sends. `unload plugin`, typed while that wait is in flight, returns within the shell's
+    // grace period of two seconds, and the shell then ends — it waits neither a century nor
+    // the call it interrupted (ADR-1412).
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("a port")
+        .local_addr()
+        .expect("addr")
+        .port();
+    let home = ono_testkit::scratch();
+    listening_package(&home);
+    // The package's invocation is under way once the instance is active; it says it is listening
+    // and asks for the wait at once, so a moment later the wait is in flight.
+    let script = format!(
+        "grant capability network.listen --plugin dev.example.echo --scope \"ports={port}\" | count\n\
+         load plugin dev.example.echo\n\
+         echo:await-peer --port {port} --deadline \"PT876000H\" | count &\n\
+         while (get plugin | where id == \"dev.example.echo\" and state == \"active\" | count) == 0 {{ sleep 0.01 }}\n\
+         sleep 0.3\n\
+         let before = now()\n\
+         unload plugin dev.example.echo | count\n\
+         let took = now() - before\n\
+         echo \"unloaded in $took\"\n\
+         echo (took < 4s)\n"
+    );
+    let root = home.path();
+    let run = ono_testkit::Shell::new()
+        .args(["-c", script.as_str()])
+        .env("HOME", root.join("home").display().to_string())
+        .env("XDG_STATE_HOME", root.join("state").display().to_string())
+        .env("XDG_CONFIG_HOME", root.join("config").display().to_string())
+        .env("XDG_CACHE_HOME", root.join("cache").display().to_string())
+        .env(
+            "ONO_PLUGIN_PATH",
+            root.join("plugins").display().to_string(),
+        )
+        .cwd(root)
+        .timeout(Duration::from_secs(30))
+        .try_run()
+        .unwrap_or_else(|error| {
+            panic!(
+                "`unload plugin` returned and the shell ended within thirty seconds while the \
+                 package's wait was in flight: {error}"
+            )
+        });
+    run.assert_success();
+    assert_eq!(
+        run.stdout().trim().lines().last(),
+        Some("true"),
+        "`unload plugin` returned within the grace period (two seconds, and less than four \
+         seconds with the shell's own work), not when the wait it interrupted was answered at the \
+         call deadline: {:?}",
+        run.output()
     );
 }
