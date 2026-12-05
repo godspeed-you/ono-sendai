@@ -1545,3 +1545,101 @@ fn should_type_the_script_it_measures_and_ask_where_providers_answer() {
         "the report states what the figure excludes:\n{report}"
     );
 }
+
+// --- v0.8 §40: the Deck's performance matrix, through the real binary at a pty ---------------------
+
+#[test]
+fn should_measure_the_deck_scenarios() {
+    // v0.8 §40.1–§40.4 and §40.7, measured as a person sees them: the built `ono deck` at a
+    // 120×40 pseudo-terminal, each sample from the key written to the pty until the screen the
+    // Deck's bytes draw shows it. A short run: this asserts that the measurement works, never
+    // §31.2's targets, which are engineering targets and reported only (issue #252).
+    use xtask::perf::deck::{DECK_SCRIPT, DeckPlan, measure_deck};
+
+    let plan = DeckPlan::short();
+    let measured = measure_deck(&ono_testkit::ono_binary(), &plan)
+        .unwrap_or_else(|problem| panic!("the Deck could not be measured: {problem}"));
+    let script: Vec<String> = DECK_SCRIPT
+        .iter()
+        .take(plan.lines)
+        .map(|line| (*line).to_owned())
+        .collect();
+    let keys: usize = script.iter().map(|line| line.chars().count()).sum();
+
+    // §40.1: every key of every line timed, and every line arrived whole in the editor row.
+    assert_eq!(
+        measured.keystroke_static.len(),
+        keys,
+        "every typed key beside the 100,000-value result is a sample"
+    );
+    assert_eq!(
+        measured.static_typed, script,
+        "the editor row showed each line exactly as typed"
+    );
+    assert!(
+        measured.table_rows >= 100_000,
+        "the large table has at least 100,000 rows, by the Deck's own count: {}",
+        measured.table_rows
+    );
+    // §40.2: the same beside a live view, and the live view kept drawing while keys were typed.
+    assert_eq!(measured.keystroke_live.len(), keys);
+    assert_eq!(
+        measured.live_typed, script,
+        "the editor row showed each line exactly as typed beside the live view"
+    );
+    assert!(
+        measured.live_frames > 0,
+        "the live view drew frames while the keys were typed"
+    );
+    // §40.3: the selection moved, row by row, and the process's memory was read both times.
+    assert!(
+        !measured.scroll.is_empty(),
+        "Down moved the selection and each move was timed"
+    );
+    assert_eq!(
+        measured.scroll_last_row,
+        measured.scroll.len() + 1,
+        "every Down reached the next row"
+    );
+    assert!(measured.rss_before.is_some() && measured.rss_after.is_some());
+    // §40.4: every resize was made, the final geometry was drawn and the Deck survived it.
+    assert_eq!(measured.resizes, plan.resizes);
+    assert!(
+        measured.converged_ms.is_some(),
+        "the screen showed a composition of the final size"
+    );
+    assert!(
+        measured.alive_after_storm,
+        "the Deck is alive and echoes a key after the storm"
+    );
+    // §40.7: both kinds of frame were counted in bytes.
+    assert_eq!(measured.character_bytes.len(), plan.characters);
+    assert_eq!(measured.redraw_bytes.len(), plan.redraws);
+    assert!(
+        measured
+            .character_bytes
+            .iter()
+            .chain(&measured.redraw_bytes)
+            .all(|bytes| *bytes > 0),
+        "every frame measured wrote bytes"
+    );
+
+    let report = measured.report();
+    for needed in [
+        "deck.keystroke_static",
+        "deck.keystroke_live",
+        "deck.scroll_large_table",
+        "deck.resize_storm",
+        "deck.redraw_bytes",
+        "median",
+        "p95",
+        "<= 16 ms",
+        "reported, not gated",
+    ] {
+        assert!(
+            report.contains(needed),
+            "the report names `{needed}`:\n{report}"
+        );
+    }
+    println!("{report}");
+}
