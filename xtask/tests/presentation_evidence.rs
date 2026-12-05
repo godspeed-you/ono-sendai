@@ -2399,7 +2399,7 @@ const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 /// boundary is taken out, or a sentence beginning `no value text: ` that says why none can reach it
 /// (ADR-1366). A function missing here, one that stops making its call, and a writer that value
 /// text reaches with no proof named are render paths around the sanitiser.
-const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 42] = [
+const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 41] = [
     // The notes and notices of the shell (ADR-0015 T1).
     (
         "crates/ono-cli/src/report.rs",
@@ -2594,9 +2594,6 @@ const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 42] = [
         "",
         &[],
     ),
-    // A shell ended by a signal switches off the modes the editor's and the views' guards hold:
-    // fixed control sequences, no value text (ADR-1145).
-    ("crates/ono-cli/src/shutdown.rs", "on_termination", "", &[]),
     // The diagnostic macro itself; every call site is held to the statement rule.
     ("crates/ono-core/src/diagnostic.rs", "diagnostic", "", &[]),
     // An invocation flag's one answer (`--version`, `--complete` words), read by a script: the
@@ -2792,7 +2789,7 @@ const PRODUCT_WORDS: [&str; 3] = [
 
 /// Where a character predicate a sanitiser is built from may appear outside the one boundary,
 /// and why it is not a second sanitiser (ADR-1149 decision 4).
-const CONTROL_PREDICATES: [(&str, &str); 4] = [
+const CONTROL_PREDICATES: [(&str, &str); 5] = [
     // The protocol strips control characters from text it stores and bounds; where that text is
     // shown it passes `sanitise` on the way out (ADR-1149 decision 4, #237).
     (
@@ -2809,6 +2806,13 @@ const CONTROL_PREDICATES: [(&str, &str); 4] = [
     ("crates/ono-cli/src/repl.rs", "c.is_ascii_control()"),
     // A key's character is classified as input, not shown.
     ("crates/ono-editor/src/key.rs", "!character.is_control()"),
+    // The Deck's screen drops a control character from text the sanitiser already passed — a
+    // second line behind it that never shows the character, and measures the text as the
+    // terminal will draw it once the character is gone (ADR-1452, ADR-1462).
+    (
+        "crates/ono-view-host/src/screen.rs",
+        "!character.is_control()",
+    ),
 ];
 
 /// The shipped Rust sources under `root`: every crate's `src/`, without the test support crate
