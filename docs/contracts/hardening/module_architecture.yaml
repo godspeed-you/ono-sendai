@@ -146,6 +146,11 @@ composition_root:
     - config.rs
     - context.rs
     - context_jobs.rs
+    # The Deck of v0.8 (ADR-1450 … ADR-1457): a presentation of the interactive session, never a
+    # mode — layout, focus, keys, the auxiliary projections, the capture of the standard streams
+    # and the host thread that draws through ono-view-host. Every line runs through the same turn
+    # as the prompt (`repl::Turns`); it holds no domain state of its own (v0.8 §4.5).
+    - deck
     - eval
     - expand.rs
     # The session's half of `explain` (ADR-0942): the aliases, prefix assignments, functions,

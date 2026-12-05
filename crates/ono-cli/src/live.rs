@@ -68,6 +68,11 @@ impl Region {
     /// (v0.7 §2 invariant 8, §9.5; FINAL-ARC S1, ADR-1337). Its first rows are kept, then a line
     /// that counts what is left out, then its last line — a view's own footer.
     pub(crate) fn draw(&mut self, out: &mut impl Write, lines: &[String]) -> std::io::Result<()> {
+        // In the Deck a live frame is the primary view's, drawn by its host (v0.8 §20.2).
+        #[cfg(feature = "deck")]
+        if crate::deck::output::live(lines) {
+            return Ok(());
+        }
         if self.painted > 0 {
             write!(out, "\x1b[{}A\x1b[2K\x1b[2G\x1b[J\x1b[1G", self.painted)?;
         }

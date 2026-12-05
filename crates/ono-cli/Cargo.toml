@@ -17,7 +17,7 @@ path = "src/main.rs"
 default = ["full"]
 # Every tier. `cargo build -p ono-cli` builds this, and every test and acceptance case of the
 # default profile is written against it.
-full = ["adapter", "change", "container", "graph", "kuang", "remote", "spatial", "systemd", "temporal"]
+full = ["adapter", "change", "container", "deck", "graph", "kuang", "remote", "spatial", "systemd", "temporal"]
 # The object shell alone, for container images and embedded Linux targets: the language, the
 # evaluator, typed pipelines, the native commands and the Linux and network providers, and none
 # of the tiers below. A compiled-out command refuses with `resolve.not_in_build`, a compiled-out
@@ -43,6 +43,8 @@ change = [
     "dep:ono-recovery-files", "dep:ono-recovery-zfs", "dep:sha2",
 ]
 container = ["dep:ono-provider-container"]
+# The Deck of v0.8 (ADR-1453): the full-screen workspace and the host it draws through.
+deck = ["dep:ono-view-host"]
 graph = []
 kuang = [
     "dep:ono-kuang-protocol", "dep:ono-kuang-supervisor", "dep:ono-model-broker", "dep:ring",
@@ -62,6 +64,7 @@ temporal = [
 ]
 
 [dependencies]
+ono-view-host = { workspace = true, optional = true }
 # v0.6 §32.2: the size of a filesystem mounted beneath a recursive removal, from statvfs(3).
 nix = { workspace = true, features = ["fs", "poll", "term"] }
 bytes.workspace = true

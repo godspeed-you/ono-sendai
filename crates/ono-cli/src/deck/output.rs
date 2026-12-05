@@ -1,0 +1,112 @@
+//! The presentation port: where the sink's values and the live region's frames go while the Deck
+//! owns the terminal (ADR-1455 decision 3).
+//!
+//! The sink and the live region ask [`values`] and [`live`] first; outside the Deck both answer
+//! `false` and the output path is byte for byte what it always was. Inside, the values are drawn by
+//! the same v0.7 path at the primary view's width and handed to the host — the command, the
+//! evaluator and the values are untouched (§2.1, §46.1).
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::mpsc::Sender;
+
+use ono_value::Value;
+
+use super::message::{Drawn, ToHost};
+
+struct Port {
+    host: Sender<ToHost>,
+    generation: u64,
+}
+
+static PORT: Mutex<Option<Port>> = Mutex::new(None);
+
+/// The primary view's width, set by the host whenever its layout changes.
+static PRIMARY_WIDTH: AtomicU16 = AtomicU16::new(80);
+
+/// Opens the port to `host`.
+pub(super) fn install(host: Sender<ToHost>) {
+    if let Ok(mut port) = PORT.lock() {
+        *port = Some(Port {
+            host,
+            generation: 0,
+        });
+    }
+}
+
+/// Closes the port: output goes to the standard streams again.
+pub(super) fn uninstall() {
+    if let Ok(mut port) = PORT.lock() {
+        *port = None;
+    }
+}
+
+/// The command now running is `generation`.
+pub(super) fn begin(generation: u64) {
+    if let Ok(mut port) = PORT.lock()
+        && let Some(port) = port.as_mut()
+    {
+        port.generation = generation;
+    }
+}
+
+/// The primary view is now `width` columns wide.
+pub(super) fn set_width(width: u16) {
+    PRIMARY_WIDTH.store(width, Ordering::Relaxed);
+}
+
+/// The primary view's width.
+pub(super) fn width() -> u16 {
+    PRIMARY_WIDTH.load(Ordering::Relaxed)
+}
+
+/// Whether the Deck has the terminal.
+#[must_use]
+pub fn active() -> bool {
+    PORT.lock().is_ok_and(|port| port.is_some())
+}
+
+/// Hands `values` to the Deck, drawn by `sink` at the primary view's width; `false` outside the
+/// Deck, where the caller writes them as always.
+pub fn values(sink: &crate::sink::Sink, values: &[Value]) -> bool {
+    let Ok(port) = PORT.lock() else {
+        return false;
+    };
+    let Some(port) = port.as_ref() else {
+        return false;
+    };
+    let width = width();
+    let sink = sink.clone().with_width(usize::from(width));
+    let lines = sink.render(values);
+    let table = matches!(
+        sink.decisions(values).drawn_as,
+        ono_render::ViewFamily::Table
+    );
+    let rows = (table && !values.is_empty() && lines.len() >= values.len()).then_some(values.len());
+    let header_lines = rows.map_or(0, |rows| lines.len() - rows);
+    let _ = port.host.send(ToHost::Values {
+        generation: port.generation,
+        drawn: Drawn {
+            lines,
+            rows,
+            header_lines,
+            values: None,
+        },
+    });
+    true
+}
+
+/// Hands a live region's frame to the Deck (§20.2); `false` outside it.
+pub fn live(lines: &[String]) -> bool {
+    let Ok(port) = PORT.lock() else {
+        return false;
+    };
+    let Some(port) = port.as_ref() else {
+        return false;
+    };
+    let _ = port.host.send(ToHost::Live {
+        generation: port.generation,
+        lines: lines.to_vec(),
+    });
+    true
+}

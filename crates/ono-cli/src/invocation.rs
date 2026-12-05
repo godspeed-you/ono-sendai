@@ -10,6 +10,8 @@ use std::path::PathBuf;
 pub enum Invocation {
     /// Read from the terminal until the user leaves.
     Interactive(Options),
+    /// `ono deck`: the same interactive session, presented as the Deck (v0.8 §5.1, ADR-1454).
+    Deck(Options),
     /// Run the given source, then exit with its status.
     Source(String, Options),
     /// Run a script file, then exit with its status.
@@ -90,6 +92,7 @@ impl Invocation {
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Self {
         let mut options = Options::default();
         let mut rest = args.into_iter().peekable();
+        let mut after_separator = false;
 
         while let Some(argument) = rest.peek().cloned() {
             match argument.as_str() {
@@ -242,6 +245,7 @@ impl Invocation {
                 }
                 "--" => {
                     rest.next();
+                    after_separator = true;
                     break;
                 }
                 flag if flag.starts_with('-') && flag.len() > 1 => {
@@ -252,6 +256,11 @@ impl Invocation {
         }
 
         match rest.next() {
+            // `deck` alone, as the first word after the options and not after `--`, asks for the
+            // Deck; a script named `deck` is still `ono ./deck` or `ono -- deck` (ADR-1454).
+            Some(word) if word == "deck" && !after_separator && rest.peek().is_none() => {
+                Self::Deck(options)
+            }
             Some(path) => Self::Script(PathBuf::from(path), rest.collect(), options),
             None => Self::Interactive(options),
         }

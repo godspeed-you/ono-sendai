@@ -134,6 +134,14 @@ impl Sink {
         self
     }
 
+    /// Lays out for `width` columns rather than the terminal's: the Deck's primary view (v0.8
+    /// §7.1, ADR-1455).
+    #[must_use]
+    pub fn with_width(mut self, width: usize) -> Self {
+        self.width = width;
+        self
+    }
+
     /// Puts `fields` in focus: the keys the user's own pipeline last sorted by, which a narrow
     /// rich layout keeps after identity and safety state (v0.7 §38.2, §44.2; ADR-1172).
     #[must_use]
@@ -174,6 +182,12 @@ impl Sink {
     /// first. That is a property of tables, not of the pipeline: `to json` and the other
     /// serialising views stream, and a future in-place `watch` renderer (spec §18.3) will too.
     pub fn write(&self, values: &[Value]) {
+        // In the Deck the values are drawn into the primary view rather than written to standard
+        // output; the values themselves are untouched (v0.8 §7.1, ADR-1455).
+        #[cfg(feature = "deck")]
+        if self.at_terminal && crate::deck::output::values(self, values) {
+            return;
+        }
         let lines = if values.is_empty() {
             self.empty_window()
         } else {
@@ -206,6 +220,11 @@ impl Sink {
     /// It is never a column and never a value (v0.7 §6.6): a pipe, a file and a script get the
     /// rows and nothing else (ADR-1159).
     pub fn write_footer(&self, text: &str) {
+        // The Deck's primary view states the result's reference in its own header.
+        #[cfg(feature = "deck")]
+        if crate::deck::output::active() {
+            return;
+        }
         if !matches!(
             self.presentation,
             Presentation::Terminal | Presentation::Plain

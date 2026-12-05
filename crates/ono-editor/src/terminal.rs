@@ -354,6 +354,44 @@ pub fn read_event_timeout(patience: std::time::Duration) -> io::Result<Option<Te
     }
 }
 
+/// The next input — a key, a paste or a resize — waiting at most `patience`; `None` when nothing
+/// arrived. What [`read_input`] reads, for a host that also has other work (the Deck, v0.8
+/// §4.6): an event the editor has no use for is dropped, never an error (§33.4).
+///
+/// # Errors
+///
+/// Fails when the terminal cannot be read.
+pub fn read_input_timeout(patience: std::time::Duration) -> io::Result<Option<Input>> {
+    if resize_since_the_last_read().is_some() {
+        return Ok(Some(Input::Resize));
+    }
+    let deadline = std::time::Instant::now() + patience;
+    loop {
+        let left = deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .max(SHORTEST_LOOK);
+        if !event::poll(left)? {
+            return Ok(None);
+        }
+        match read()? {
+            Event::Key(key) => {
+                if let Some(press) = key_press(key) {
+                    return Ok(Some(Input::Key(press)));
+                }
+            }
+            Event::Paste(text) => return Ok(Some(Input::Paste(text))),
+            Event::Resize(columns, rows) => {
+                trace_resize(columns.into(), rows.into());
+                return Ok(Some(Input::Resize));
+            }
+            _ => {}
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
+    }
+}
+
 /// The column the terminal's cursor stands in, as the terminal itself reports it (`ESC [ 6 n`).
 ///
 /// `None` when no report came back: crossterm waits a bounded two seconds for it, and a key typed

@@ -687,6 +687,13 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
         .with_highlighter(ParserHighlighter)
         .with_completer(completer);
     editor.set_history(turns.recalled());
+    if let Some(draft) = PENDING_DRAFT
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending.take())
+    {
+        editor.set_line(draft);
+    }
 
     if crate::terminal::capabilities().facts().stdout_is_tty {
         print_identity_line(session, &theme, presentation);
@@ -784,6 +791,17 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     session.status()
 }
 
+/// The draft the next prompt starts with: what was being typed when the Deck was left (v0.8 §5.4,
+/// ADR-1454 decision 6).
+static PENDING_DRAFT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Hands `draft` to the next prompt.
+pub fn set_pending_draft(draft: String) {
+    if let Ok(mut pending) = PENDING_DRAFT.lock() {
+        *pending = (!draft.is_empty()).then_some(draft);
+    }
+}
+
 /// What a session does once it becomes interactive, at the prompt or in the Deck: the signals a
 /// terminal generates for the foreground job are noted rather than obeyed, so Ctrl-C reaches the
 /// running command and leaves the shell standing (spec §18.1), and finished children are watched.
@@ -839,6 +857,23 @@ impl Turns {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// This session's identity in the history file, which its result references belong to.
+    #[cfg(feature = "deck")]
+    pub(crate) fn session_id(&self) -> Option<&str> {
+        self.history.as_ref().map(History::session)
+    }
+
+    /// The newest `count` history entries, oldest first.
+    #[cfg(feature = "deck")]
+    pub(crate) fn entries(&self, count: usize) -> Vec<&ono_history::HistoryEntry> {
+        self.history.as_ref().map_or_else(Vec::new, |history| {
+            let entries = history.entries();
+            entries[entries.len().saturating_sub(count)..]
+                .iter()
+                .collect()
+        })
     }
 
     /// Runs `line` and records it. `restore_terminal` puts back the modes a program the terminal

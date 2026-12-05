@@ -16,6 +16,7 @@
         feature = "adapter",
         feature = "change",
         feature = "container",
+        feature = "deck",
         feature = "graph",
         feature = "kuang",
         feature = "remote",
@@ -27,6 +28,7 @@
         feature = "adapter",
         feature = "change",
         feature = "container",
+        feature = "deck",
         feature = "graph",
         feature = "kuang",
         feature = "remote",
@@ -53,6 +55,8 @@ pub mod complete;
 pub mod config;
 pub mod context;
 pub mod context_jobs;
+#[cfg(feature = "deck")]
+pub mod deck;
 pub mod eval;
 pub mod expand;
 pub mod explain;
@@ -133,6 +137,7 @@ pub fn usage_text() -> String {
         "{product} - a typed, structured Unix shell\n\
          \n\
          usage: {name} [options] [script [arguments...]]\n\
+         \x20      {name} [options] deck\n\
          \n\
          options:\n\
          \x20 -c <source>      run <source>, then exit with its status\n\
@@ -152,6 +157,8 @@ pub fn usage_text() -> String {
          \x20 -h, --help       print this help and exit\n\
          \n\
          With no script and no -c, {name} reads commands from the terminal.\n\
+         `{name} deck` reads them in the Deck: the result, a side view and the command line\n\
+         on one full screen. A script named deck runs as `{name} ./deck`.\n\
          \n\
          The command reference lives in docs/reference/, generated from the contracts in\n\
          docs/contracts/. `explain <command>` reports how a name resolves.",

@@ -39,6 +39,8 @@ pub enum Tier {
     Change,
     /// The container engine provider (spec §9.1).
     Container,
+    /// The Deck of spec v0.8: the full-screen workspace and its host.
+    Deck,
     /// The relationship graph and `trace` of spec §22.
     Graph,
     /// The KUANG/11 plugin runtime of spec §31.
@@ -55,10 +57,11 @@ pub enum Tier {
 
 impl Tier {
     /// Every tier, in the order `ono --version` lists them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Adapter,
         Self::Change,
         Self::Container,
+        Self::Deck,
         Self::Graph,
         Self::Kuang,
         Self::Remote,
@@ -74,6 +77,7 @@ impl Tier {
             Self::Adapter => "adapter",
             Self::Change => "change",
             Self::Container => "container",
+            Self::Deck => "deck",
             Self::Graph => "graph",
             Self::Kuang => "kuang",
             Self::Remote => "remote",
@@ -90,6 +94,7 @@ impl Tier {
             Self::Adapter => "the external command adapters (spec v0.3)",
             Self::Change => "prospective change, protection and recovery (spec v0.6)",
             Self::Container => "the container engine provider",
+            Self::Deck => "the Deck, the full-screen workspace (spec v0.8)",
             Self::Graph => "the relationship graph and `trace` (spec §22)",
             Self::Kuang => "the KUANG/11 plugin runtime (spec §31)",
             Self::Remote => "remote links and the agent (spec §21)",
@@ -106,6 +111,7 @@ impl Tier {
             Self::Adapter => cfg!(feature = "adapter"),
             Self::Change => cfg!(feature = "change"),
             Self::Container => cfg!(feature = "container"),
+            Self::Deck => cfg!(feature = "deck"),
             Self::Graph => cfg!(feature = "graph"),
             Self::Kuang => cfg!(feature = "kuang"),
             Self::Remote => cfg!(feature = "remote"),

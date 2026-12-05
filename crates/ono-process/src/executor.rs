@@ -444,11 +444,25 @@ impl Executor {
     ///
     /// As [`Executor::run_foreground`].
     pub fn start_foreground(&mut self, pipeline: &Pipeline) -> Result<Foreground> {
+        // A presentation that owns the terminal steps aside first, so the job's processes inherit
+        // the real terminal and nothing else writes to it while they have it (v0.8 §16.3).
+        let interactive = self.terminal.is_interactive();
+        if interactive {
+            crate::terminal::handover_before();
+        }
         // Remembered before the spawn: the child claims the terminal before `exec` (spawn.rs),
         // so after `start` returns it may already have changed the attributes being saved.
         self.terminal.remember_attributes();
         let cell = Arc::clone(&self.foreground);
-        let running = self.start(pipeline, true, &cell)?;
+        let running = match self.start(pipeline, true, &cell) {
+            Ok(running) => running,
+            Err(error) => {
+                if interactive {
+                    crate::terminal::handover_after();
+                }
+                return Err(error);
+            }
+        };
         if running.pgid != 0 {
             if let Err(error) = self.terminal.give_to(running.pgid) {
                 // The pipeline cannot be run in the foreground, and nothing else will wait for
@@ -464,6 +478,10 @@ impl Executor {
                     }
                 }
                 *group = 0;
+                drop(group);
+                if interactive {
+                    crate::terminal::handover_after();
+                }
                 return Err(error);
             }
             self.foreground.set(running.pgid);
@@ -521,6 +539,9 @@ impl Executor {
         };
         if foreground.owns_terminal {
             let reclaimed = self.terminal.reclaim();
+            if self.terminal.is_interactive() {
+                crate::terminal::handover_after();
+            }
             outcome?;
             reclaimed?;
         } else {
@@ -615,11 +636,21 @@ impl Executor {
             drop(foreground);
             tracked.running
         };
+        let interactive = self.terminal.is_interactive();
+        if interactive {
+            crate::terminal::handover_before();
+        }
         self.terminal.remember_attributes();
         // The terminal is handed over before the group is woken: a job continued first could
         // read in the instant before the handover and be stopped again by `SIGTTIN`.
-        if !running.is_finished() && running.pgid != 0 {
-            self.terminal.give_to(running.pgid)?;
+        if !running.is_finished()
+            && running.pgid != 0
+            && let Err(error) = self.terminal.give_to(running.pgid)
+        {
+            if interactive {
+                crate::terminal::handover_after();
+            }
+            return Err(error);
         }
         if running.is_stopped() {
             continue_group(&mut running)?;
@@ -627,6 +658,9 @@ impl Executor {
         let outcome = wait_foreground(&mut running, &self.foreground);
         self.foreground.set(0);
         let reclaimed = self.terminal.reclaim();
+        if interactive {
+            crate::terminal::handover_after();
+        }
         outcome?;
         reclaimed?;
         self.settle(running)

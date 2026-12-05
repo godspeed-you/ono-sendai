@@ -1,0 +1,393 @@
+//! The Deck: a persistent full-screen composition of the views Ono already has around the shell's
+//! own editor (v0.8; ADR-1450 … ADR-1457).
+//!
+//! The Deck is a presentation, never a mode (§1.2): the session stays on the main thread and every
+//! line runs through the same turn the normal prompt runs — parse, evaluate, record history,
+//! retain the result. The host thread owns the terminal; this module wires the two,
+//! captures what commands write, and projects the session's state for the host after
+//! every command, read from the owners ADR-1450 names.
+
+pub mod entry;
+
+mod auxiliary;
+mod focus;
+mod host;
+mod keys;
+mod layout;
+mod message;
+pub mod output;
+mod port;
+
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::Instant;
+
+use ono_core::ExitStatus;
+
+use crate::invocation::Options;
+use crate::report::Reporter;
+use crate::session::Session;
+
+use message::{HistoryLine, JobLine, Provenance, Snapshot, ToHost, ToShell};
+
+/// How a Deck session ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    /// The shell is over: `exit`, end of input, or a status the session is leaving with.
+    Exit(ExitStatus),
+    /// The user left the Deck; the session continues in the normal shell with this draft.
+    Leave(String),
+    /// The Deck could not go on; the terminal is restored and the session continues in the
+    /// normal shell where it can (§33.2).
+    Failed {
+        /// What happened, for the one line the normal shell prints.
+        reason: String,
+        /// The draft.
+        draft: String,
+    },
+}
+
+/// Runs the session in the Deck until it ends or is left.
+pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Ended {
+    let mut turns = match crate::repl::Turns::open(session, options, reporter) {
+        Ok(turns) => turns,
+        Err(status) => return Ended::Exit(status),
+    };
+    crate::repl::prepare_interactive(session, reporter);
+
+    let (to_host, host_messages) = mpsc::channel::<ToHost>();
+    let (to_shell, shell_messages) = mpsc::channel::<ToShell>();
+    let (port, terminal) = match port::Port::open(&to_host) {
+        Ok(opened) => opened,
+        Err(error) => {
+            return Ended::Failed {
+                reason: format!("the Deck could not take the terminal: {error}"),
+                draft: String::new(),
+            };
+        }
+    };
+    let port = Arc::new(port);
+    ono_process::set_handover(Some(Arc::new(port::Handover::new(
+        to_host.clone(),
+        Arc::clone(&port),
+    ))));
+    output::install(to_host.clone());
+    // Every program the Deck starts is told it runs inside one (ADR-1454 decision 4).
+    session.set_env(entry::NESTED, "1");
+
+    let completer = crate::repl::ShellCompleter::for_session(session);
+    let recalled = turns.recalled();
+    let profile = crate::terminal::profile();
+    let auxiliary = auxiliary::Kind::from_setting(session.settings().text("deck.auxiliary"));
+    let theme = (*crate::terminal::theme()).clone();
+    let presentation = profile.stdout();
+    let unicode = profile.unicode();
+    let guidance = profile.guidance();
+    let host_thread = std::thread::Builder::new()
+        .name("deck-host".to_owned())
+        .spawn(move || {
+            let mut editor = ono_editor::Editor::new()
+                .with_highlighter(crate::repl::ParserHighlighter)
+                .with_completer(completer);
+            editor.set_history(recalled);
+            editor.set_guidance(guidance);
+            host::run(host::Setup {
+                editor,
+                terminal,
+                messages: host_messages,
+                shell: to_shell,
+                auxiliary,
+                unicode,
+                presentation,
+                theme,
+            })
+        });
+    let host_thread = match host_thread {
+        Ok(thread) => thread,
+        Err(error) => {
+            close(session, port);
+            return Ended::Failed {
+                reason: format!("the Deck could not start: {error}"),
+                draft: String::new(),
+            };
+        }
+    };
+
+    let _ = to_host.send(ToHost::Prompt(crate::repl::prompt_of(session)));
+    let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, &turns))));
+    let mut generation = 0u64;
+    let ended = loop {
+        let Ok(message) = shell_messages.recv() else {
+            break Ended::Failed {
+                reason: "the Deck's screen stopped".to_owned(),
+                draft: String::new(),
+            };
+        };
+        match message {
+            ToShell::Submit(line) => {
+                generation += 1;
+                output::begin(generation);
+                let _ = to_host.send(ToHost::Started { generation });
+                let started = Instant::now();
+                let newest_before = session.result_history().newest();
+                port.take_handed();
+                let status = match turns.run(session, &line, reporter, false) {
+                    Ok(status) => status,
+                    Err(status) => break Ended::Exit(status),
+                };
+                let program = port.take_handed().then(|| {
+                    line.split_whitespace()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned()
+                });
+                let (provenance, values) = retained(session, newest_before, &line);
+                let _ = to_host.send(ToHost::Finished {
+                    generation,
+                    status,
+                    elapsed: started.elapsed(),
+                    provenance,
+                    values,
+                    program,
+                });
+                let _ = to_host.send(ToHost::Prompt(crate::repl::prompt_of(session)));
+                let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, &turns))));
+                if let Some(status) = session.leaving() {
+                    break Ended::Exit(status);
+                }
+            }
+            ToShell::Leave(draft) => break Ended::Leave(draft),
+            ToShell::Exit => break Ended::Exit(session.status()),
+            ToShell::Help(word) => {
+                let _ = to_host.send(ToHost::Help(help_lines(&word)));
+            }
+            ToShell::Open(number) => {
+                let _ = to_host.send(opened(session, number));
+            }
+            ToShell::Details { number, index } => {
+                let _ = to_host.send(ToHost::Details(details(session, number, index)));
+            }
+            ToShell::Redraw { number, width } => {
+                output::set_width(width);
+                if let Some(drawn) = drawn_result(session, number) {
+                    let _ = to_host.send(ToHost::Redrawn { number, drawn });
+                }
+            }
+        }
+    };
+    let _ = to_host.send(ToHost::Shutdown);
+    let host_ended = host_thread.join();
+    close(session, port);
+    match (ended, host_ended) {
+        (Ended::Failed { reason, draft }, _) => Ended::Failed { reason, draft },
+        (ended, Ok(host::Ended::Shutdown)) => ended,
+        (_, Ok(host::Ended::Failed(reason))) => Ended::Failed {
+            reason,
+            draft: String::new(),
+        },
+        (_, Err(_)) => Ended::Failed {
+            reason: "the Deck's screen failed".to_owned(),
+            draft: String::new(),
+        },
+    }
+}
+
+/// Undoes what [`run`] set up, in reverse.
+fn close(session: &mut Session, port: Arc<port::Port>) {
+    ono_process::set_handover(None);
+    output::uninstall();
+    session.remove_env(entry::NESTED);
+    if let Ok(port) = Arc::try_unwrap(port) {
+        port.close();
+    }
+}
+
+/// The header facts and shared values of the result the command retained, if it retained one.
+fn retained(
+    session: &Session,
+    newest_before: Option<ono_history::ResultRef>,
+    line: &str,
+) -> (Option<Provenance>, Option<Arc<[ono_value::Value]>>) {
+    let results = session.result_history();
+    let Some(reference) = results
+        .newest()
+        .filter(|newest| Some(*newest) != newest_before)
+    else {
+        return (None, None);
+    };
+    let Ok(values) = results.resolve(reference) else {
+        return (None, None);
+    };
+    let count = values.len();
+    let provenance = Provenance {
+        title: format!(
+            "{} · {count} {}",
+            ono_render::truncate(line.trim(), 48),
+            if count == 1 { "result" } else { "results" }
+        ),
+        source: format!(
+            "Result @-1 (result {}) · captured {} · {}",
+            reference.number(),
+            clock_now(),
+            session.link_host().unwrap_or_else(|| "local".to_owned())
+        ),
+        historical: false,
+        number: Some(reference.number()),
+    };
+    (Some(provenance), Some(Arc::clone(values)))
+}
+
+fn clock_now() -> String {
+    jiff::Zoned::now().strftime("%H:%M:%S").to_string()
+}
+
+/// The context, history and jobs views' facts, read from their owners (§8.2, §8.3, §8.5).
+fn snapshot(session: &mut Session, turns: &crate::repl::Turns) -> Snapshot {
+    let link = session.link_host().unwrap_or_default();
+    let place = session.cwd().display().to_string();
+    let privileged = nix::unistd::Uid::effective().is_root();
+    let mut context = vec![
+        (
+            "Runs on".to_owned(),
+            if link.is_empty() {
+                "this machine (local)".to_owned()
+            } else {
+                format!("{link} (linked)")
+            },
+        ),
+        ("Directory".to_owned(), place.clone()),
+        (
+            "User".to_owned(),
+            format!(
+                "{}{}",
+                std::env::var("USER").unwrap_or_default(),
+                if privileged { " (root)" } else { "" }
+            ),
+        ),
+    ];
+    for frame in session.frames() {
+        context.push(("Context".to_owned(), frame.frame.identity().to_string()));
+    }
+    #[cfg(feature = "spatial")]
+    if let Some(place) = crate::spatial::place_segment() {
+        context.push(("Place".to_owned(), place));
+    }
+    #[cfg(feature = "temporal")]
+    context.push((
+        "Time".to_owned(),
+        match crate::temporal::historical_instant() {
+            Some(at) => format!("{at} (historical)"),
+            None => "now".to_owned(),
+        },
+    ));
+    let _ = session.executor().poll_jobs();
+    let jobs: Vec<JobLine> = session
+        .executor()
+        .jobs()
+        .into_iter()
+        .map(|job| JobLine {
+            id: format!("#{}", job.id),
+            command: job.command.clone(),
+            state: format!("{:?}", job.state).to_lowercase(),
+        })
+        .collect();
+    let results = session.result_history();
+    let session_id = turns.session_id().unwrap_or_default().to_owned();
+    let history: Vec<HistoryLine> = turns
+        .entries(200)
+        .into_iter()
+        .map(|entry| {
+            let result = entry
+                .result_ref_in(&session_id)
+                .map(|reference| (reference.number(), results.resolve(reference).is_ok()));
+            HistoryLine {
+                time: entry
+                    .at()
+                    .to_zoned(jiff::tz::TimeZone::system())
+                    .strftime("%H:%M:%S")
+                    .to_string(),
+                command: entry.command_text().to_owned(),
+                status: entry.exit_status().map_or(0, ExitStatus::code),
+                duration: entry
+                    .duration()
+                    .map(|duration| format!("{:.1} s", duration.as_secs_f64()))
+                    .unwrap_or_default(),
+                result,
+                host: entry
+                    .context()
+                    .and_then(|context| context.link().map(str::to_owned))
+                    .unwrap_or_else(|| "local".to_owned()),
+            }
+        })
+        .collect();
+    Snapshot {
+        context,
+        history,
+        jobs,
+        link,
+        place,
+        privileged,
+        newest_result: results.newest().map(ono_history::ResultRef::number),
+    }
+}
+
+/// Help for `word` from the command registry, as `help` renders it, without asking a provider
+/// (§8.4, §31.3).
+fn help_lines(word: &str) -> Vec<String> {
+    let Ok(registry) = crate::eval::native::registry() else {
+        return vec!["Help is not available in this build.".to_owned()];
+    };
+    match ono_command::help(registry, None, word) {
+        Ok(page) => page.render().lines().map(ono_render::sanitise).collect(),
+        Err(error) => vec![ono_render::sanitise(error.message())],
+    }
+}
+
+/// A historical result reopened from history: its values from the result store, never a rerun
+/// (§7.2, §7.5, §12.2).
+fn opened(session: &Session, number: u64) -> ToHost {
+    let reference = ono_history::ResultRef::from_number(number);
+    let provenance = Provenance {
+        title: format!("Historical result {number}"),
+        source: format!("result {number} · reopened from history · not current"),
+        historical: true,
+        number: Some(number),
+    };
+    let drawn = reference.and_then(|_| drawn_result(session, number));
+    ToHost::Opened { provenance, drawn }
+}
+
+/// Result `number` drawn at the primary view's width, when it is still retained.
+fn drawn_result(session: &Session, number: u64) -> Option<message::Drawn> {
+    let reference = ono_history::ResultRef::from_number(number)?;
+    let values = session.result_history().resolve(reference).ok()?;
+    let sink = crate::sink::Sink::for_stdout().with_width(usize::from(output::width()));
+    let lines = sink.render(values);
+    let table = matches!(
+        sink.decisions(values).drawn_as,
+        ono_render::ViewFamily::Table
+    );
+    let rows = (table && !values.is_empty() && lines.len() >= values.len()).then_some(values.len());
+    Some(message::Drawn {
+        header_lines: rows.map_or(0, |rows| lines.len() - rows),
+        lines,
+        rows,
+        values: Some(Arc::clone(values)),
+    })
+}
+
+/// The fields of the value at `index` of result `number`, drawn as a record.
+fn details(session: &Session, number: u64, index: usize) -> Vec<String> {
+    let results = session.result_history();
+    let Some(values) = ono_history::ResultRef::from_number(number)
+        .and_then(|reference| results.resolve(reference).ok())
+    else {
+        return vec!["Result expired. Run the command again for current data.".to_owned()];
+    };
+    let Some(value) = values.get(index) else {
+        return vec!["No such row.".to_owned()];
+    };
+    crate::sink::Sink::for_stdout()
+        .with_width(usize::from(output::width()))
+        .render(std::slice::from_ref(value))
+}

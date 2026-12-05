@@ -92,6 +92,6 @@ pub use signals::{
     take_child_transition, take_interrupt, terminating, termination_signals,
 };
 pub use terminal::{
-    Terminal, WindowSize, note_terminal_shared, restore_if_foreground, take_handover,
-    terminal_held_elsewhere,
+    Handover, Terminal, WindowSize, note_terminal_shared, restore_if_foreground, set_handover,
+    take_handover, terminal_held_elsewhere,
 };

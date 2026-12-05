@@ -255,6 +255,14 @@ pub fn cursor_position_unanswered() {
     }
 }
 
+/// The terminal's size now, columns by rows, as the terminal reports it — for a host that lays
+/// out the whole screen and must follow every resize (the Deck, v0.8 §19); `None` where it does
+/// not answer.
+#[must_use]
+pub fn current_size() -> Option<(usize, usize)> {
+    ono_editor::terminal_size().ok()
+}
+
 /// Puts back, before the next prompt, the terminal modes a program that had the terminal may have
 /// left behind and that are safe to reset whatever it did (v0.7 §41.3, §45.8; ADR-1189) — only at
 /// a terminal the line editor drives: a dumb one gets no control sequence (§4.8), and a redirected

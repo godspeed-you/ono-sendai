@@ -261,6 +261,20 @@ pub const CATALOGUE: &[SettingSpec] = &[
         range: None,
     },
     SettingSpec {
+        key: "deck.fallback",
+        ty: SettingType::String,
+        description: "What `ono deck` does where the Deck cannot start — standard output redirected, `TERM` dumb, `render.tty` plain, a terminal smaller than 60×16, or a Deck already running (v0.8 §5.2; ADR-1454): `shell` continues as the normal interactive shell after one diagnostic line, `exit` ends with status 2. Standard input that is not a terminal always ends with status 2.",
+        default: DefaultValue::Str("shell"),
+        range: None,
+    },
+    SettingSpec {
+        key: "deck.auxiliary",
+        ty: SettingType::String,
+        description: "The side view the Deck opens with on a terminal wide enough for one (v0.8 §8; ADR-1454): `context`, `history`, `help`, `jobs`, `provenance` or `none`. F2 or Alt-V switches it while the Deck runs; nothing about the layout is saved.",
+        default: DefaultValue::Str("context"),
+        range: None,
+    },
+    SettingSpec {
         key: "render.reduced_motion",
         ty: SettingType::Bool,
         description: "Whether the shell avoids motion it does not need (v0.7 §29.3; ADR-1186): progress is then written once per step as plain lines rather than redrawn in place with a running clock. The rich renderer animates nothing either way; `spatial.reduced_motion` is the setting in effect for the spatial views.",
@@ -844,6 +858,8 @@ pub fn words(key: &str) -> Option<&'static [&'static str]> {
         "render.unicode" => ono_render::UnicodePreference::WORDS,
         "render.density" => ono_render::Density::WORDS,
         "render.progress" => ono_render::ProgressPreference::WORDS,
+        "deck.fallback" => &["shell", "exit"],
+        "deck.auxiliary" => &["context", "history", "help", "jobs", "provenance", "none"],
         _ => return None,
     })
 }

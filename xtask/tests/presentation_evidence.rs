@@ -2399,7 +2399,7 @@ const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 /// boundary is taken out, or a sentence beginning `no value text: ` that says why none can reach it
 /// (ADR-1366). A function missing here, one that stops making its call, and a writer that value
 /// text reaches with no proof named are render paths around the sanitiser.
-const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 43] = [
+const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 46] = [
     // The notes and notices of the shell (ADR-0015 T1).
     (
         "crates/ono-cli/src/report.rs",
@@ -2652,6 +2652,11 @@ const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 43] = [
         "",
         &["crates/ono-view-host/tests/screen.rs::should_sanitise_every_cell"],
     ),
+    // The Deck's capture plumbing: it duplicates and redirects descriptors 1 and 2 and flushes
+    // standard output before it does, writing no text of its own (v0.8 §14.5; ADR-1455).
+    ("crates/ono-cli/src/deck/port.rs", "open", "", &[]),
+    ("crates/ono-cli/src/deck/port.rs", "capture", "", &[]),
+    ("crates/ono-cli/src/deck/port.rs", "release", "", &[]),
     // The terminal lease's mode switches, and the same switches written from a panicking thread:
     // constant control sequences, no value text (v0.8 §14, §15.3; ADR-1451).
     ("crates/ono-editor/src/lease.rs", "with_output", "", &[]),
@@ -4205,11 +4210,27 @@ fn flag_literals(text: &str) -> Vec<(String, usize)> {
         .collect()
 }
 
-/// Every Deck concept the tree under `root` names, one line each.
+/// Where v0.8 places the Deck and its terminal ownership (ADR-1450 … ADR-1453): the tranche that
+/// v0.7 §2 invariant 22 and §37.1 deferred these concepts to. v0.7's rule still holds for every
+/// other source — the v0.7 presentation types never name a pane, a focus or a workspace.
+const V08_DECK_OWNERS: [&str; 3] = [
+    "crates/ono-cli/src/deck/",
+    "crates/ono-view-host/",
+    "crates/ono-editor/src/lease.rs",
+];
+
+/// Every Deck concept the tree under `root` names outside v0.8's own places, one line each.
 fn deck_concepts(root: &Path) -> Vec<String> {
     let mut found = Vec::new();
     for (path, text) in product_files(root, "crates", &["rs"]) {
+        if V08_DECK_OWNERS.iter().any(|owner| path.starts_with(owner)) {
+            continue;
+        }
         for (kind, name, at) in declarations(&text) {
+            // The module that holds v0.8's Deck, declared in the crate root.
+            if path == "crates/ono-cli/src/lib.rs" && kind == "mod" && name == "deck" {
+                continue;
+            }
             for word in DECK_WORDS {
                 if names_word(&name, word) {
                     found.push(format!(
@@ -4222,9 +4243,11 @@ fn deck_concepts(root: &Path) -> Vec<String> {
         }
         let mut spelled = Vec::new();
         if path == "crates/ono-cli/src/settings.rs" {
+            // v0.8's own settings, `deck.*` (ADR-1454), are the Deck's, not a v0.7 setting.
             spelled.extend(
                 setting_keys(&text)
                     .into_iter()
+                    .filter(|(key, _)| !key.starts_with("deck."))
                     .map(|(key, at)| ("setting", key, at)),
             );
         }

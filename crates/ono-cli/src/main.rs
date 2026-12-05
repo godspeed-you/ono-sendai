@@ -261,6 +261,7 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Invocation::Deck(options) => deck(&options),
         Invocation::Interactive(options) => {
             // `ono` with no arguments means "read commands from standard input". When standard
             // input is a terminal that is a conversation; when it is a pipe or a file it is a
@@ -290,6 +291,63 @@ fn not_in_build(flag: &str) -> ExitStatus {
     let error = ono_cli::absent::not_in_build(flag, ono_cli::absent::Tier::Remote);
     ono_cli::terminal::reporter().error(&error);
     ono_cli::eval::status_for(&error)
+}
+
+/// `ono deck` (v0.8 §5, ADR-1454): the interactive session presented as the Deck where it can be,
+/// the normal shell or status 2 where it cannot, and the normal shell after the Deck is left.
+#[cfg(feature = "deck")]
+fn deck(options: &Options) -> ExitStatus {
+    use ono_cli::deck::{self, Ended, entry};
+    if !std::io::stdin().is_terminal() {
+        ono_core::diagnostic!(
+            "{}: {}; nothing to fall back to",
+            ono_core::SHORT_NAME,
+            ono_render::sanitise(&entry::Refusal::NoTerminalInput.reason())
+        );
+        return ExitStatus::USAGE;
+    }
+    let (mut session, reporter) = start(true, options);
+    if let Some(refusal) = entry::refusal(&session) {
+        if entry::fallback(&session) == entry::Fallback::Exit {
+            ono_core::diagnostic!(
+                "{}: {}",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(&refusal.reason())
+            );
+            return ExitStatus::USAGE;
+        }
+        ono_core::diagnostic!(
+            "{}: {}; starting the normal shell instead",
+            ono_core::SHORT_NAME,
+            ono_render::sanitise(&refusal.reason())
+        );
+        return repl::run(&mut session, options, &reporter);
+    }
+    match deck::run(&mut session, options, &reporter) {
+        Ended::Exit(status) => status,
+        Ended::Leave(draft) => {
+            repl::set_pending_draft(draft);
+            repl::run(&mut session, options, &reporter)
+        }
+        Ended::Failed { reason, draft } => {
+            ono_core::diagnostic!(
+                "{}: the Deck stopped: {}; continuing in the normal shell",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(&reason)
+            );
+            repl::set_pending_draft(draft);
+            repl::run(&mut session, options, &reporter)
+        }
+    }
+}
+
+/// `ono deck` in a build without the Deck tier refuses as every compiled-out surface does
+/// (ADR-0911, ADR-1453), writing no terminal mode.
+#[cfg(not(feature = "deck"))]
+fn deck(_options: &Options) -> ExitStatus {
+    let error = ono_cli::absent::not_in_build("deck", ono_cli::absent::Tier::Deck);
+    ono_cli::terminal::reporter().error(&error);
+    ExitStatus::USAGE
 }
 
 /// Builds the session and reads configuration (ADR-0010).

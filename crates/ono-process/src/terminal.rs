@@ -206,6 +206,46 @@ impl Terminal {
     }
 }
 
+/// What a full-screen presentation that owns the terminal — the Deck — does around a job the shell
+/// hands the terminal to (v0.8 §16.3, §17.5; ADR-1455 decision 4).
+///
+/// [`Handover::before`] runs before the job's processes are started or continued, so they inherit
+/// the real terminal, and must not return until the presentation has stopped writing to it
+/// (§34.5); [`Handover::after`] runs once the shell has taken the terminal back. Job control itself
+/// — the process group, the attributes, the order of hand-over and `SIGCONT` — is unchanged.
+pub trait Handover: Send + Sync {
+    /// The terminal is about to be handed to a job.
+    fn before(&self);
+    /// The shell has the terminal back.
+    fn after(&self);
+}
+
+static HANDOVER: std::sync::RwLock<Option<std::sync::Arc<dyn Handover>>> =
+    std::sync::RwLock::new(None);
+
+/// Registers the presentation that steps aside for a job, or removes it with `None`.
+pub fn set_handover(hook: Option<std::sync::Arc<dyn Handover>>) {
+    if let Ok(mut slot) = HANDOVER.write() {
+        *slot = hook;
+    }
+}
+
+/// Runs the registered hook's [`Handover::before`].
+pub(crate) fn handover_before() {
+    let hook = HANDOVER.read().ok().and_then(|slot| slot.clone());
+    if let Some(hook) = hook {
+        hook.before();
+    }
+}
+
+/// Runs the registered hook's [`Handover::after`].
+pub(crate) fn handover_after() {
+    let hook = HANDOVER.read().ok().and_then(|slot| slot.clone());
+    if let Some(hook) = hook {
+        hook.after();
+    }
+}
+
 /// Whether a program has been the terminal's foreground group since [`take_handover`] last
 /// answered.
 static HANDED_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
