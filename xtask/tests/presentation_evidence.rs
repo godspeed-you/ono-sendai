@@ -2516,9 +2516,11 @@ const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 41] = [
         ],
     ),
     (
+        // The prompt's browser writes in `browse` and renders every frame in `browse_with`,
+        // through `render_view_styled` (the Deck's hosted browser shares that loop).
         "crates/ono-cli/src/view.rs",
         "browse",
-        "render_view_styled(",
+        "browse_with(",
         &[
             "crates/ono-cli/tests/terminal_writers.rs::should_draw_the_view_browser_and_its_pane_inert_over_hostile_rows",
         ],
@@ -2564,7 +2566,7 @@ const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 41] = [
     // (`ono_editor::frame::display_cluster`), and the prompt sanitises its segments.
     (
         "crates/ono-cli/src/repl.rs",
-        "run",
+        "serve",
         "ono_editor::Renderer::new(",
         &[
             "crates/ono-cli/tests/terminal_writers.rs::should_draw_pasted_hostile_text_inert_in_the_line_editor",
