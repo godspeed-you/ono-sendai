@@ -46,7 +46,7 @@ use xtask::evidence::{
 };
 
 mod support;
-use support::{read, repo, report, section};
+use support::{cited_issues, read, repo, report, section};
 
 /// The heading §4.13 opens with.
 const HEADING: &str = "### 4.13 The v0.7 tranche";
@@ -451,19 +451,6 @@ fn assert_clean(found: &str, what: &str) {
 }
 
 // --- the rules §4.13 states for itself -----------------------------------------------------------
-
-/// The issue numbers a box's text cites as `#NNN`.
-fn cited_issues(text: &str) -> Vec<u32> {
-    text.match_indices('#')
-        .filter_map(|(at, _)| {
-            let digits: String = text[at + 1..]
-                .chars()
-                .take_while(char::is_ascii_digit)
-                .collect();
-            digits.parse().ok()
-        })
-        .collect()
-}
 
 /// Every box cites the issue of #225–#239 that delivers it, and every one of those issues is
 /// cited by at least one box — #225's "every acceptance criterion of every issue is reachable".
@@ -4755,12 +4742,17 @@ fn should_declare_the_version_the_tranche_releases() {
         .skip_while(|line| line.trim() != "[workspace.package]")
         .find_map(|line| line.trim().strip_prefix("version = "))
         .map(|version| version.trim_matches('"').to_owned());
-    // A patch release of the line (v0.7.1, the security fixes) declares its own version; the
-    // tranche is released in 0.7.0 and its note stays.
+    // A patch release of the line (v0.7.1, the security fixes) declares its own version, and a
+    // later tranche its own (v0.8.0, ADR-1458); the tranche is released in 0.7.0 and its note
+    // stays. What may never happen is a version below the one this tranche released.
     let declared = declared.expect("the workspace declares a version");
+    let numbers: Vec<u32> = declared
+        .split('.')
+        .map(|part| part.parse().expect("a numeric version"))
+        .collect();
     assert!(
-        declared.starts_with("0.7."),
-        "the workspace version is of the 0.7 line, got {declared}"
+        numbers.as_slice() >= [0, 7, 0].as_slice(),
+        "the workspace version is 0.7.0 or later, got {declared}"
     );
     assert!(
         repo().join("docs/releases/v0.7.0.md").is_file(),

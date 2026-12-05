@@ -212,3 +212,17 @@ pub fn report(problems: &[xtask::scan::Problem]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// Every issue number a text cites as `#NN`, in order — what a checklist box names as the
+/// issue that delivers it.
+pub fn cited_issues(text: &str) -> Vec<u32> {
+    text.match_indices('#')
+        .filter_map(|(at, _)| {
+            let digits: String = text[at + 1..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        })
+        .collect()
+}
