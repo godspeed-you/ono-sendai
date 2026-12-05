@@ -169,3 +169,31 @@ impl ono_process::Handover for Handover {
         self.port.capture();
     }
 }
+
+#[cfg(test)]
+mod testing {
+    use super::*;
+
+    impl Port {
+        /// A capture that redirects nothing: pipes no descriptor points at, for a host's test.
+        pub fn detached(host: &Sender<ToHost>) -> (Self, File) {
+            let stdout = std::io::stdout();
+            let duplicate = || nix::unistd::dup(stdout.as_fd()).expect("a duplicate of stdout");
+            let (read_out, capture_out) = nix::unistd::pipe().expect("a pipe");
+            let (read_err, capture_err) = nix::unistd::pipe().expect("a pipe");
+            let port = Self {
+                saved_out: duplicate(),
+                saved_err: duplicate(),
+                capture_out,
+                capture_err,
+                readers: vec![
+                    reader(read_out, Stream::Out, host.clone()),
+                    reader(read_err, Stream::Err, host.clone()),
+                ],
+                captured: Arc::new(Mutex::new(false)),
+                handed: std::sync::atomic::AtomicBool::new(false),
+            };
+            (port, File::from(duplicate()))
+        }
+    }
+}

@@ -1481,3 +1481,114 @@ fn seconds(elapsed: Duration) -> String {
         format!("{} s", elapsed.as_secs())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host with no terminal: a released lease, the screen written to `/dev/null`.
+    fn host() -> Host {
+        let (shell, _) = std::sync::mpsc::channel();
+        let (port_host, _) = std::sync::mpsc::channel();
+        let (port, _terminal) = super::super::port::Port::detached(&port_host);
+        Host {
+            port: std::sync::Arc::new(port),
+            screen: Screen::new(120, 40),
+            out: File::create("/dev/null").expect("/dev/null"),
+            lease: Lease::released(),
+            editor: Editor::new(),
+            focus: Focus::default(),
+            auxiliary: Auxiliary::new(Kind::Context),
+            auxiliary_in_front: false,
+            primary: Primary::Empty,
+            primary_generation: 0,
+            queued: None,
+            running: None,
+            generation: 0,
+            captured_out: Vec::new(),
+            captured_err: Vec::new(),
+            diagnostics: Vec::new(),
+            notice: None,
+            snapshot: Snapshot::default(),
+            before_mount: None,
+            transient: None,
+            transient_scroll: 0,
+            unicode: true,
+            presentation: Presentation::Plain,
+            theme: Theme::default(),
+            shell,
+            dirty: false,
+        }
+    }
+
+    fn drawn(line: &str) -> Drawn {
+        Drawn {
+            lines: vec![line.to_owned()],
+            rows: None,
+            header_lines: 0,
+            values: None,
+        }
+    }
+
+    fn shown(host: &Host) -> Option<&str> {
+        match &host.primary {
+            Primary::Result { drawn, .. } => drawn.lines.first().map(String::as_str),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn should_drop_a_frame_from_a_replaced_command() {
+        // §34.3: "When a view is replaced while an asynchronous render/query completes, stale
+        // completion MUST NOT overwrite the new primary view."
+        let mut host = host();
+        host.take(ToHost::Started { generation: 1 });
+        host.take(ToHost::Values {
+            generation: 1,
+            drawn: drawn("first"),
+        });
+        host.take(ToHost::Started { generation: 2 });
+        host.take(ToHost::Values {
+            generation: 2,
+            drawn: drawn("second"),
+        });
+        host.take(ToHost::Values {
+            generation: 1,
+            drawn: drawn("late from the first"),
+        });
+        host.take(ToHost::Live {
+            generation: 1,
+            lines: vec!["late live frame".to_owned()],
+        });
+        assert_eq!(
+            shown(&host),
+            Some("second"),
+            "a late frame of a replaced command is dropped"
+        );
+    }
+
+    #[test]
+    fn should_drop_a_redrawn_result_that_is_no_longer_shown() {
+        // §34.3 for the host's own requests: a redraw answered after another result took the
+        // primary view does not bring the old one back.
+        let mut host = host();
+        host.take(ToHost::Started { generation: 1 });
+        host.take(ToHost::Values {
+            generation: 1,
+            drawn: drawn("shown"),
+        });
+        if let Primary::Result { provenance, .. } = &mut host.primary {
+            provenance.number = Some(5);
+        }
+        host.take(ToHost::Redrawn {
+            number: 4,
+            drawn: drawn("result four, redrawn late"),
+        });
+        assert_eq!(shown(&host), Some("shown"));
+        host.take(ToHost::Redrawn {
+            number: 5,
+            drawn: drawn("result five, redrawn"),
+        });
+        assert_eq!(shown(&host), Some("result five, redrawn"));
+    }
+}
