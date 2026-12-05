@@ -1008,7 +1008,11 @@ impl Host {
             .width
             .max(areas.auxiliary.width)
             .saturating_sub(2);
-        let mounted_size = (areas.primary.width.saturating_sub(2), areas.primary.height);
+        // A mounted view has the primary area under its one host line.
+        let mounted_size = (
+            areas.primary.width.saturating_sub(2),
+            areas.primary.height.saturating_sub(1),
+        );
         if super::output::primary_size().1 != areas.primary.height
             || width != super::output::width()
         {
@@ -1232,9 +1236,20 @@ impl Host {
                 ),
             ],
             Primary::Mounted { lines, .. } => {
-                // The view draws its whole frame; the host adds only where the focus is.
-                let mut out: Vec<String> = lines.iter().map(|line| gutter(line)).collect();
-                if focused && out.is_empty() {
+                // The view draws its frame below one host line: what runs there and whether it has
+                // the focus, in words (§29.6) — the view cannot draw that line itself (§24.2).
+                let command = self
+                    .running
+                    .as_ref()
+                    .map_or_else(|| "A view".to_owned(), |(_, line, _)| short(line));
+                let mut out = vec![format!("{command} · its own keys{focus_mark}")];
+                out.extend(
+                    lines
+                        .iter()
+                        .take(height.saturating_sub(1))
+                        .map(|line| gutter(line)),
+                );
+                if out.len() == 1 {
                     out.push("Opening…".to_owned());
                 }
                 out

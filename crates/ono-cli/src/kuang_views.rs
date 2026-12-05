@@ -330,7 +330,16 @@ fn serve(
                     size: None,
                 });
             }
-            Ok(Some(HostEvent::Focus(_)) | None) => {}
+            // The Deck moves the focus to and from the view (v0.8 §24.4): the package hears
+            // `focus` and `blur`, the contract's own events (protocol `view.event`).
+            Ok(Some(HostEvent::Focus(focused))) => {
+                let _ = events.blocking_send(ViewEvent {
+                    kind: if focused { "focus" } else { "blur" }.to_owned(),
+                    key: None,
+                    size: None,
+                });
+            }
+            Ok(None) => {}
             Err(_) => {
                 let _ = events.blocking_send(ViewEvent {
                     kind: "cancel".to_owned(),

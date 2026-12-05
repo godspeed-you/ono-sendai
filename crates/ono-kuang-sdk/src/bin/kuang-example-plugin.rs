@@ -2286,11 +2286,14 @@ fn honest_at_most(at_once: u32) -> Plugin {
             let mut selected = 0usize;
             let mut inspecting = false;
             let mut size = opened.size;
+            // Whether the host has the view in the foreground: it says so with `focus` and
+            // `blur` (spec §31.28's `focused <-> background`), and the status line repeats it.
+            let mut focused = true;
             loop {
                 let tree = if broken {
                     json!({"component": "Marquee", "text": "not a component"})
                 } else {
-                    items_tree(&label, &items, selected, inspecting, size)
+                    items_tree(&label, &items, selected, inspecting, size, focused)
                 };
                 if let Err(error) = ctx.submit_view(opened.handle, tree) {
                     return Outcome::Failed(error);
@@ -2319,6 +2322,8 @@ fn honest_at_most(at_once: u32) -> Plugin {
                         _ => {}
                     },
                     "resize" => size = notice.size,
+                    "focus" => focused = true,
+                    "blur" => focused = false,
                     "cancel" | "close" | "unmount" => break,
                     _ => {}
                 }
@@ -2736,6 +2741,7 @@ fn items_tree(
     selected: usize,
     inspecting: bool,
     size: Option<ono_kuang_protocol::ViewSize>,
+    focused: bool,
 ) -> serde_json::Value {
     let mut panes = vec![json!({
         "component": "Table",
@@ -2755,7 +2761,12 @@ fn items_tree(
     });
     panes.push(json!({
         "component": "StatusLine",
-        "text": format!("{}/{}{geometry} · up/down move · enter inspect · q close", selected + 1, items.len()),
+        "text": format!(
+            "{}/{}{geometry}{} · up/down move · enter inspect · q close",
+            selected + 1,
+            items.len(),
+            if focused { "" } else { " · in background" }
+        ),
     }));
     json!({"component": "Split", "direction": "vertical", "panes": panes})
 }

@@ -282,3 +282,214 @@ fn should_host_the_map_inside_and_outside_the_deck_alike() {
     );
     terminal.send("exit\r");
 }
+
+/// A Deck whose session can load the example KUANG/11 package, which is loaded with `ui.view`.
+fn plugin_deck(home: &ono_testkit::Scratch, rows: u16, columns: u16) -> Terminal {
+    support::view_plugin_home(home);
+    home_with_config(home.path());
+    let plugins = home.path().join("plugins").display().to_string();
+    let mut terminal = Terminal::start(
+        home.path(),
+        rows,
+        columns,
+        &["deck"],
+        &[("ONO_PLUGIN_PATH", plugins.as_str())],
+    );
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    terminal.send(
+        "grant capability ui.view --plugin dev.example.echo | count; load plugin dev.example.echo\r",
+    );
+    wait(
+        &mut terminal,
+        |text| text.contains("dev.example.echo"),
+        "the package loads",
+    );
+    terminal
+}
+
+/// The size the package says its view was given: the `· RxC` of its status line.
+fn view_size(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (_, after) = line.split_once("/3 · ")?;
+        let size = after.split(' ').next()?;
+        size.contains('x').then(|| size.to_owned())
+    })
+}
+
+/// The Deck's own rows are on the screen: the command rule, and the status line under the editor.
+fn deck_chrome(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .iter()
+        .position(|line| line.starts_with("── Command"))
+        .is_some_and(|rule| {
+            lines
+                .iter()
+                .skip(rule + 2)
+                .any(|line| line.starts_with("local · "))
+        })
+}
+
+#[test]
+fn should_mount_a_plugin_view_as_the_primary_view() {
+    // §24.1, §24.4: the example package's view is the primary view, and it receives the
+    // established events — keys, resize, focus and background, cancellation — and nothing else.
+    let home = ono_testkit::scratch();
+    let mut terminal = plugin_deck(&home, 40, 120);
+    terminal.send("echo:browse --count 3\r");
+    wait(
+        &mut terminal,
+        |text| {
+            text.contains("1/3")
+                && text.contains("item 3")
+                && deck_chrome(text)
+                && text
+                    .lines()
+                    .any(|line| line.starts_with("echo:browse --count 3 · its own keys [focus]"))
+        },
+        "the package's view is mounted inside the Deck, which marks its focus",
+    );
+    terminal.send("\x1b[B");
+    wait(
+        &mut terminal,
+        |text| text.contains("2/3"),
+        "the key reached the package",
+    );
+    let before = view_size(&terminal.screen().text())
+        .unwrap_or_else(|| panic!("the package names its size:\n{}", terminal.screen().text()));
+    terminal.resize(36, 110);
+    wait(
+        &mut terminal,
+        |text| view_size(text).is_some_and(|size| size != before) && deck_chrome(text),
+        "the package hears the resize and draws at its new size",
+    );
+    terminal.send("\x07");
+    wait(
+        &mut terminal,
+        |text| text.contains("in background") && text.contains("── Command [focus]"),
+        "back to the command line, the package hears it is in the background",
+    );
+    terminal.send("\x1bo");
+    wait(
+        &mut terminal,
+        |text| text.contains("2/3") && !text.contains("in background"),
+        "the focus returns and the package hears it",
+    );
+    terminal.send("\x1b");
+    wait(
+        &mut terminal,
+        |text| text.contains("selected: item 2"),
+        "Esc cancels the view and the package's answer is the result",
+    );
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_degrade_an_oversized_plugin_view() {
+    // §24.5: a tree that cannot be drawn is refused and the view closed; a tree larger than the
+    // primary view is cut to it. Either way the Deck keeps the terminal and its chrome.
+    let home = ono_testkit::scratch();
+    let mut terminal = plugin_deck(&home, 20, 100);
+    terminal.send("echo:browse --count 3 --broken 1\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("refused") && deck_chrome(text),
+        "an invalid tree is refused and the Deck stays",
+    );
+    terminal.send("echo:browse --count 500\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("1/500") && deck_chrome(text),
+        "a tree taller than the primary view is cut to it",
+    );
+    let text = terminal.screen().text();
+    let rule = text
+        .lines()
+        .position(|line| line.starts_with("── Command"))
+        .expect("the command rule");
+    assert!(
+        !text.lines().skip(rule).any(|line| line.contains("item ")),
+        "nothing of the package's view is drawn over the command line or the status line:\n{text}"
+    );
+    terminal.send("\x1b");
+    wait(
+        &mut terminal,
+        |text| text.contains("selected: item 1"),
+        "the view closes",
+    );
+    terminal.send("let after = [{a: 1}]; $after\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("1 result"),
+        "the Deck runs the next command",
+    );
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_keep_recovery_keys_from_plugin_views() {
+    // §10.6, §24.2: while a package's view has the focus, Ctrl-G and F6 still belong to the
+    // Deck — the package never receives them — and what is typed at the command line afterwards
+    // goes to the editor, not to the view.
+    let home = ono_testkit::scratch();
+    let mut terminal = plugin_deck(&home, 40, 120);
+    terminal.send("echo:browse --count 3\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("1/3"),
+        "the view is mounted",
+    );
+    terminal.send("\x07");
+    wait(
+        &mut terminal,
+        |text| {
+            text.lines()
+                .any(|line| line.starts_with("── Command [focus]"))
+        },
+        "Ctrl-G returns to the command line",
+    );
+    terminal.send("jj");
+    terminal.settle(Duration::from_millis(400));
+    let text = terminal.screen().text();
+    assert!(
+        text.contains("1/3"),
+        "the keys went to the editor, not to the package:\n{text}"
+    );
+    assert!(
+        text.lines().any(|line| line.contains("> jj")),
+        "the editor has them:\n{text}"
+    );
+    terminal.send("\x15\x1bo");
+    wait(
+        &mut terminal,
+        |text| {
+            !text
+                .lines()
+                .any(|line| line.starts_with("── Command [focus]"))
+        },
+        "Alt-O gives the view the focus",
+    );
+    terminal.send("\x1b[17~");
+    wait(
+        &mut terminal,
+        |text| {
+            text.lines().any(|line| line.contains("[focus]"))
+                && !text
+                    .lines()
+                    .any(|line| line.starts_with("── Command [focus]"))
+                && text.contains("1/3")
+        },
+        "F6 moves the focus on from the view; the package's selection is untouched",
+    );
+    terminal.send("\x07\x1bo\x1b");
+    wait(
+        &mut terminal,
+        |text| text.contains("selected: item 1"),
+        "the view closes on Esc",
+    );
+    terminal.send("exit\r");
+}

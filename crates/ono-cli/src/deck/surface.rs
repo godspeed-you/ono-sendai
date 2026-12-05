@@ -26,7 +26,9 @@ impl DeckSurface {
         let (to_view, events) = channel();
         host.send(ToHost::Mount(to_view))
             .map_err(|_| std::io::Error::other("the Deck is closing"))?;
-        let size = super::output::primary_size();
+        // The view has the primary area under the host's one line (ADR-1457).
+        let (columns, rows) = super::output::primary_size();
+        let size = (columns, rows.saturating_sub(1));
         Ok(Self { host, events, size })
     }
 }
