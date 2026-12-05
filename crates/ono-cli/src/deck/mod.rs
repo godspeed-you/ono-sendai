@@ -261,12 +261,26 @@ fn retained(
         return (not_retained(), None);
     };
     let count = values.len();
-    let provenance = Provenance {
-        title: format!(
+    // A v0.6 plan says, in its header, that it is a proposal and whether anything of it ran —
+    // from the plan's own state, never from the Deck (§23.5, §27.5, ADR-1457 decision 3).
+    let title = match plan_state(values) {
+        Some((intent, applied)) => format!(
+            "Proposed change: {} · {}",
+            ono_render::truncate(&intent, 40),
+            if applied {
+                "applied (see its state)"
+            } else {
+                "NOT APPLIED"
+            }
+        ),
+        None => format!(
             "{} · {count} {}",
             ono_render::truncate(line.trim(), 48),
             if count == 1 { "result" } else { "results" }
         ),
+    };
+    let provenance = Provenance {
+        title,
         source: format!(
             "Result @-1 (result {}) · captured {} · {}",
             reference.number(),
@@ -277,6 +291,42 @@ fn retained(
         number: Some(reference.number()),
     };
     (Some(provenance), Some(Arc::clone(values)))
+}
+
+/// The intent of a v0.6 change plan shown alone, and whether its state says any action ran
+/// (`docs/contracts/schemas/change-plan.v1.yaml`, §4.1): a draft, resolved, sealed, expired,
+/// preparing, prepare-failed or protected plan has changed nothing.
+fn plan_state(values: &[ono_value::Value]) -> Option<(String, bool)> {
+    let [value] = values else {
+        return None;
+    };
+    let record = value.as_record().ok()?;
+    if record.schema_id().to_string() != "ono.change-plan/1" {
+        return None;
+    }
+    let state = record
+        .get("state")
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let intent = record
+        .get("intent")
+        .and_then(|value| value.as_str().ok())
+        .unwrap_or_default();
+    let unapplied = [
+        "draft",
+        "resolved",
+        "sealed",
+        "expired",
+        "preparing",
+        "prepare-failed",
+        "protected",
+    ];
+    Some((
+        intent.to_owned(),
+        !unapplied
+            .iter()
+            .any(|word| state.trim_matches('"') == *word),
+    ))
 }
 
 fn clock_now() -> String {
