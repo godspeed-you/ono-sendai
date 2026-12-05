@@ -205,8 +205,24 @@ pub fn profile() -> TerminalProfile {
 #[must_use]
 pub fn view_size() -> (usize, usize) {
     match ono_editor::terminal_size() {
-        Ok((columns, rows)) if columns >= 4 && rows >= 2 => (columns, rows),
-        _ => (ono_render::ASSUMED_WIDTH, ono_render::ASSUMED_HEIGHT),
+        Ok((columns, rows)) => usable(columns, rows),
+        Err(_) => (ono_render::ASSUMED_WIDTH, ono_render::ASSUMED_HEIGHT),
+    }
+}
+
+/// The size a full-screen view is drawn at on a surface of `columns` by `rows` cells: the
+/// surface's own, or — where it is too small for a frame — the assumed size, as [`view_size`]
+/// answers for the terminal (ADR-1141 decision 6).
+#[must_use]
+pub fn usable_view_size((columns, rows): (u16, u16)) -> (usize, usize) {
+    usable(usize::from(columns), usize::from(rows))
+}
+
+fn usable(columns: usize, rows: usize) -> (usize, usize) {
+    if columns >= 4 && rows >= 2 {
+        (columns, rows)
+    } else {
+        (ono_render::ASSUMED_WIDTH, ono_render::ASSUMED_HEIGHT)
     }
 }
 

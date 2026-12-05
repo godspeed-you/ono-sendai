@@ -6,11 +6,11 @@
 //! testable without a PTY.
 
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossterm::cursor;
 use crossterm::event::{Event, KeyEvent, KeyEventKind, KeyModifiers, read};
-use crossterm::terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode, size};
+use crossterm::terminal::{Clear, ClearType, size};
 use crossterm::{QueueableCommand, event};
 
 use crate::frame::Frame;
@@ -172,65 +172,16 @@ fn trace_resize(columns: u64, rows: u64) {
     );
 }
 
-/// Bracketed paste, switched off again when this value is dropped (v0.7 §20.5, ADR-1145).
-///
-/// The terminal then marks a paste, and a newline inside it reaches the editor as text rather
-/// than as Enter. It is held only while a line is being read: a program the shell runs finds the
-/// terminal without it, as it would under any other shell, so Ono never leaves a child a mode it
-/// did not ask for (v0.7 §43.4).
-#[derive(Debug)]
-pub struct BracketedPaste {
-    _private: (),
-}
-
-impl BracketedPaste {
-    /// Asks the terminal to mark pastes.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the terminal cannot be written to.
-    pub fn enable() -> io::Result<Self> {
-        let mut out = io::stdout();
-        out.queue(event::EnableBracketedPaste)?;
-        out.flush()?;
-        PASTE_ON.store(true, Ordering::SeqCst);
-        Ok(Self { _private: () })
-    }
-}
-
-impl Drop for BracketedPaste {
-    fn drop(&mut self) {
-        let mut out = io::stdout();
-        let _ = out.queue(event::DisableBracketedPaste);
-        let _ = out.flush();
-        PASTE_ON.store(false, Ordering::SeqCst);
-    }
-}
-
-/// Whether a [`BracketedPaste`] guard holds the terminal in paste mode right now.
-static PASTE_ON: AtomicBool = AtomicBool::new(false);
-
-/// Whether an [`AlternateScreen`] guard holds the terminal on the alternate screen right now.
-static SCREEN_ON: AtomicBool = AtomicBool::new(false);
-
-/// The bytes that switch off every terminal mode a guard of this module holds on right now —
+/// The bytes that switch off every terminal mode the terminal lease holds on right now —
 /// bracketed paste, the alternate screen and its hidden cursor — or nothing.
 ///
-/// For a process ending without unwinding, whose guards' `Drop` never runs: a signal that ends the
+/// For a process ending without unwinding, whose lease's `Drop` never runs: a signal that ends the
 /// shell at the prompt must not leave the terminal it goes back to in paste mode or on the
-/// alternate screen (v0.7 §20.5, §43.4; ADR-1145 decision 2). The caller writes them where the
-/// guards wrote, standard output, without taking its lock.
+/// alternate screen (v0.7 §20.5, §43.4; ADR-1145 decision 2, ADR-1451 decision 7). The caller
+/// writes them where the lease wrote, standard output, without taking its lock.
 #[must_use]
 pub fn modes_to_release() -> String {
-    // What the terminal lease holds, then what a guard of this module still holds.
-    let mut release = crate::lease::release_bytes();
-    if PASTE_ON.load(Ordering::SeqCst) {
-        release.push_str("\x1b[?2004l");
-    }
-    if SCREEN_ON.load(Ordering::SeqCst) {
-        release.push_str("\x1b[?25h\x1b[?1049l");
-    }
-    release
+    crate::lease::release_bytes()
 }
 
 /// The switches for the terminal modes a program may leave behind that are safe to reset whatever
@@ -441,93 +392,6 @@ fn resize_since_the_last_read() -> Option<TerminalEvent> {
     // `remember_terminal_size`, so a reader that only wanted a key cannot swallow it. A view that
     // has never asked the size has nothing drawn to be the wrong size, so zero reports nothing.
     (previous != 0 && previous != packed).then_some(TerminalEvent::Resize(columns, rows))
-}
-
-/// The alternate screen buffer, left when this value is dropped.
-///
-/// A full-screen view borrows the terminal rather than scrolling the shell's own screen away:
-/// entering the alternate buffer saves what was there, and leaving it puts it back, which is what
-/// §49.8 and §52.2 of the v0.4 specification mean by a view that is entered deliberately and left
-/// cleanly. The cursor is hidden while the view owns the screen and shown again afterwards.
-#[derive(Debug)]
-pub struct AlternateScreen {
-    _private: (),
-}
-
-impl AlternateScreen {
-    /// Enters the alternate screen buffer.
-    ///
-    /// The switch is *queued* rather than flushed, so the first [`paint`] after it leaves with
-    /// it in one write. Nobody — a person or a test reading the terminal — ever sees an empty
-    /// alternate screen between the two.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the terminal cannot be written to.
-    pub fn enter() -> io::Result<Self> {
-        let mut out = io::stdout();
-        out.queue(crossterm::terminal::EnterAlternateScreen)?;
-        out.queue(cursor::Hide)?;
-        SCREEN_ON.store(true, Ordering::SeqCst);
-        Ok(Self { _private: () })
-    }
-}
-
-impl Drop for AlternateScreen {
-    fn drop(&mut self) {
-        // Giving the screen back matters more than reporting that it could not be given back.
-        let mut out = io::stdout();
-        let _ = out.queue(cursor::Show);
-        let _ = out.queue(crossterm::terminal::LeaveAlternateScreen);
-        let _ = out.flush();
-        SCREEN_ON.store(false, Ordering::SeqCst);
-    }
-}
-
-/// Paints `lines` over the whole alternate screen, one per row.
-///
-/// # Errors
-///
-/// Fails when the terminal cannot be written to.
-pub fn paint(lines: &[String]) -> io::Result<()> {
-    let mut out = io::stdout();
-    out.queue(cursor::MoveTo(0, 0))?;
-    for (row, line) in lines.iter().enumerate() {
-        out.queue(cursor::MoveTo(0, u16::try_from(row).unwrap_or(u16::MAX)))?;
-        out.queue(Clear(ClearType::CurrentLine))?;
-        out.write_all(line.as_bytes())?;
-    }
-    out.queue(Clear(ClearType::FromCursorDown))?;
-    out.flush()
-}
-
-/// Raw mode, released when this value is dropped.
-///
-/// A line editor must see every key press itself, so the terminal's own line discipline is
-/// switched off while the prompt is up — and switched back on however the shell leaves.
-#[derive(Debug)]
-pub struct RawMode {
-    _private: (),
-}
-
-impl RawMode {
-    /// Puts the terminal into raw mode.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the terminal cannot be reconfigured.
-    pub fn enter() -> io::Result<Self> {
-        enable_raw_mode()?;
-        Ok(Self { _private: () })
-    }
-}
-
-impl Drop for RawMode {
-    fn drop(&mut self) {
-        // Leaving the terminal cooked matters more than reporting that it could not be done:
-        // there is nowhere left to report it to.
-        let _ = disable_raw_mode();
-    }
 }
 
 /// Paints frames where the previous frame stood.

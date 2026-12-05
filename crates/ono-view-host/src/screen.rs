@@ -126,6 +126,10 @@ pub struct Screen {
     written: Vec<Option<String>>,
     /// Bytes the last flush wrote, for the damage measurement of §40.7.
     last_bytes: usize,
+    /// Whether a row this screen wrote carried paint. Until one has, the screen writes no
+    /// attribute reset of its own either: a view drawn without colour reaches the terminal
+    /// without a single SGR sequence (v0.7 §29.1).
+    painted: bool,
 }
 
 impl Screen {
@@ -268,15 +272,17 @@ impl Screen {
         // Synchronised update where the terminal supports it, so a frame is never seen half
         // drawn (§18.5); a terminal that does not know the mode ignores it.
         bytes.extend_from_slice(b"\x1b[?2026h\x1b[?25l");
+        let rows: Vec<String> = (0..self.rows.len()).map(|index| self.row(index)).collect();
+        self.painted = self.painted || rows.iter().any(|row| row.contains('\x1b'));
+        let reset = if self.painted { "\x1b[0m" } else { "" };
         if self.written.iter().all(Option::is_none) {
-            bytes.extend_from_slice(b"\x1b[0m\x1b[H\x1b[2J");
+            let _ = write!(bytes, "{reset}\x1b[H\x1b[2J");
         }
-        for index in 0..self.rows.len() {
-            let row = self.row(index);
+        for (index, row) in rows.into_iter().enumerate() {
             if self.written[index].as_deref() == Some(row.as_str()) {
                 continue;
             }
-            let _ = write!(bytes, "\x1b[{};1H\x1b[0m{row}", index + 1);
+            let _ = write!(bytes, "\x1b[{};1H{reset}{row}", index + 1);
             self.written[index] = Some(row);
         }
         if let Some((column, row)) = cursor {
@@ -303,6 +309,7 @@ fn cells_of(text: &str, from: usize, to: usize) -> String {
     let mut paint = String::new();
     let mut column = 0usize;
     let mut started = false;
+    let mut painted = false;
     let mut rest = text;
     while !rest.is_empty() && column < to {
         if let Some(after) = rest.strip_prefix('\x1b') {
@@ -311,6 +318,7 @@ fn cells_of(text: &str, from: usize, to: usize) -> String {
                 if started {
                     out.push('\x1b');
                     out.push_str(sgr);
+                    painted = true;
                 } else {
                     paint.push('\x1b');
                     paint.push_str(sgr);
@@ -329,6 +337,7 @@ fn cells_of(text: &str, from: usize, to: usize) -> String {
         }
         if !started {
             started = true;
+            painted = !paint.is_empty();
             out.push_str(&paint);
         }
         if column < from || next > to {
@@ -340,7 +349,9 @@ fn cells_of(text: &str, from: usize, to: usize) -> String {
         }
         column = next;
     }
-    out.push_str("\x1b[0m");
+    if painted {
+        out.push_str("\x1b[0m");
+    }
     for _ in column.max(from)..to {
         out.push(' ');
     }

@@ -49,12 +49,12 @@ graph = []
 kuang = [
     "dep:ono-kuang-protocol", "dep:ono-kuang-supervisor", "dep:ono-model-broker", "dep:ring",
     "dep:rustls-pki-types", "dep:rustls-webpki", "dep:x509-parser", "dep:base64", "dep:tar",
-    "dep:ureq", "dep:sha2",
+    "dep:ureq", "dep:sha2", "dep:ono-view-host",
 ]
 remote = ["dep:ono-protocol", "dep:ono-remote"]
 spatial = [
     "dep:ono-spatial-core", "dep:ono-spatial-events", "dep:ono-spatial-index",
-    "dep:ono-spatial-query", "dep:ono-spatial-render", "dep:sha2",
+    "dep:ono-spatial-query", "dep:ono-spatial-render", "dep:ono-view-host", "dep:sha2",
 ]
 systemd = ["dep:ono-provider-systemd", "ono-provider-linux/systemd"]
 temporal = [
@@ -64,7 +64,6 @@ temporal = [
 ]
 
 [dependencies]
-ono-view-host = { workspace = true, optional = true }
 # v0.6 §32.2: the size of a filesystem mounted beneath a recursive removal, from statvfs(3).
 nix = { workspace = true, features = ["fs", "poll", "term"] }
 bytes.workspace = true
@@ -117,6 +116,7 @@ ono-temporal-query = { workspace = true, optional = true }
 ono-temporal-reconstruct = { workspace = true, optional = true }
 ono-temporal-render = { workspace = true, optional = true }
 ono-value.workspace = true
+ono-view-host = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true

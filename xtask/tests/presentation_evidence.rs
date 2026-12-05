@@ -2399,7 +2399,7 @@ const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 /// boundary is taken out, or a sentence beginning `no value text: ` that says why none can reach it
 /// (ADR-1366). A function missing here, one that stops making its call, and a writer that value
 /// text reaches with no proof named are render paths around the sanitiser.
-const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 46] = [
+const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 42] = [
     // The notes and notices of the shell (ADR-0015 T1).
     (
         "crates/ono-cli/src/report.rs",
@@ -2645,12 +2645,18 @@ const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 46] = [
     ),
     // The full-screen surface writes the screen's rows: every cell is `fit()` of a line the view
     // renderers already sanitised, and `fit` drops any escape that is not SGR (v0.8 §18.6;
-    // ADR-1452).
+    // ADR-1452). The map, the timeline and a package's view draw through it (#243).
     (
         "crates/ono-view-host/src/surface.rs",
         "present",
         "",
-        &["crates/ono-view-host/tests/screen.rs::should_sanitise_every_cell"],
+        &[
+            "crates/ono-view-host/tests/screen.rs::should_sanitise_every_cell",
+            "crates/ono-cli/tests/presentation_security.rs::should_draw_a_hostile_place_name_inert_in_the_full_screen_map",
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_the_full_screen_timeline_inert_over_a_hostile_place",
+            "crates/ono-cli/tests/terminal_writers.rs::should_draw_the_timelines_why_overlay_inert_over_a_hostile_subject",
+            "crates/ono-cli/tests/kuang_views.rs::should_render_a_hostile_plugin_tree_sanitised",
+        ],
     ),
     // The Deck's capture plumbing: it duplicates and redirects descriptors 1 and 2 and flushes
     // standard output before it does, writing no text of its own (v0.8 §14.5; ADR-1455).
@@ -2665,23 +2671,6 @@ const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 46] = [
         "restore_after_panic",
         "",
         &[],
-    ),
-    // The terminal's own modes and the alternate screen: control sequences the renderer
-    // generates, and frames the view renderers composed, which sanitise every line they accept
-    // (ADR-1150 S1, S2).
-    ("crates/ono-editor/src/terminal.rs", "enable", "", &[]),
-    ("crates/ono-editor/src/terminal.rs", "drop", "", &[]),
-    ("crates/ono-editor/src/terminal.rs", "enter", "", &[]),
-    (
-        "crates/ono-editor/src/terminal.rs",
-        "paint",
-        "",
-        &[
-            "crates/ono-cli/tests/presentation_security.rs::should_draw_a_hostile_place_name_inert_in_the_full_screen_map",
-            "crates/ono-cli/tests/terminal_writers.rs::should_draw_the_full_screen_timeline_inert_over_a_hostile_place",
-            "crates/ono-cli/tests/terminal_writers.rs::should_draw_the_timelines_why_overlay_inert_over_a_hostile_subject",
-            "crates/ono-cli/tests/kuang_views.rs::should_render_a_hostile_plugin_tree_sanitised",
-        ],
     ),
 ];
 
@@ -3119,9 +3108,11 @@ fn invocations(text: &str, writer: &str) -> Vec<(usize, Vec<String>)> {
         .collect()
 }
 
-/// Writers that write what they are given unchanged — the full-screen painter — whose callers carry
-/// the boundary: each names its callers' proofs although its own boundary is empty (ADR-1366).
-const PASS_THROUGH_WRITERS: [(&str, &str); 1] = [("crates/ono-editor/src/terminal.rs", "paint")];
+/// Writers that write what they are given unchanged — the full-screen surface, which only fits the
+/// lines into cells — whose callers carry the boundary: each names its callers' proofs although its
+/// own boundary is empty (ADR-1366, ADR-1452).
+const PASS_THROUGH_WRITERS: [(&str, &str); 1] =
+    [("crates/ono-view-host/src/surface.rs", "present")];
 
 /// One entry of [`TERMINAL_WRITERS`]: the file, the function, its boundary and its proofs.
 type TerminalWriter = (
@@ -3461,7 +3452,7 @@ fn should_report_a_terminal_writer_whose_hostile_text_proof_is_missing_in_a_muta
     for writer in &mut writers {
         match (writer.0, writer.1) {
             ("crates/ono-cli/src/report.rs", "note")
-            | ("crates/ono-editor/src/terminal.rs", "paint") => {
+            | ("crates/ono-view-host/src/surface.rs", "present") => {
                 writer.3 = &[];
             }
             ("crates/ono-cli/src/view.rs", "browse") => {
@@ -3478,7 +3469,7 @@ fn should_report_a_terminal_writer_whose_hostile_text_proof_is_missing_in_a_muta
     );
     assert_reports(
         &found,
-        "crates/ono-editor/src/terminal.rs: `paint` lets value text reach",
+        "crates/ono-view-host/src/surface.rs: `present` lets value text reach",
     );
     assert_reports(
         &found,

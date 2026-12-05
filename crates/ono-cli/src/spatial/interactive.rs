@@ -8,9 +8,10 @@
 //!
 //! Three promises are kept here and nowhere else:
 //!
-//! - **The shell's screen survives.** The view runs on the alternate buffer and in raw mode, and
-//!   both are guards: however the loop ends — Esc, Ctrl-C, an error, a panic unwinding — the
-//!   terminal is cooked and the screen is back before the next prompt (§49.8, §52.2, §44.10).
+//! - **The shell's screen survives.** The view draws on a full-screen surface of the one host
+//!   (`ono_view_host`), whose terminal lease holds the alternate buffer and raw mode: however the
+//!   loop ends — Esc, Ctrl-C, an error, a panic unwinding — the terminal is cooked and the screen
+//!   is back before the next prompt (§49.8, §52.2, §44.10; v0.8 ADR-1451, ADR-1452).
 //! - **Focus is not movement.** The view answers with an [`Effect`], and only `Enter`, `Follow`,
 //!   `Back`, `Up` and `Home` touch the session's place (§23.4, §53).
 //! - **A script never gets a screen.** [`may_open`] is false unless the evaluator says these
@@ -24,11 +25,12 @@ use std::time::Duration;
 use jiff::Timestamp;
 use ono_command::Invocation;
 use ono_core::ErrorCode;
-use ono_editor::{AlternateScreen, KeyCode, KeyPress, RawMode, TerminalEvent};
+use ono_editor::{KeyCode, KeyPress};
 use ono_spatial_core::{Movement, NavigationStep, SpatialId};
 use ono_spatial_query::{Candidate, MapRequest};
 use ono_spatial_render::{Action, Effect, Key, Keymap, MapView};
 use ono_value::ErrorValue;
+use ono_view_host::{HostEvent, Surface};
 
 use crate::spatial::session::SpatialSessionState;
 
@@ -114,14 +116,62 @@ async fn while_answering<T>(
 }
 
 /// What a redraw needs from the terminal side, kept together: how to draw, what the keys mean,
-/// and where a key pressed while it runs waits for its turn.
-struct Ui<'a> {
+/// where a key pressed while it runs waits for its turn, and the surface those keys come from.
+struct Ui<'a, 's> {
     /// The character set the view draws with (§39.2).
     charset: ono_spatial_render::Charset,
     /// What a key means, so the one that closes the view is recognised while a provider is slow.
     keymap: &'a Keymap,
     /// Keys typed during the observation, answered by the loop once it is done.
     waiting: &'a mut VecDeque<Key>,
+    /// Where the keys are read.
+    input: &'a mut Input<'s>,
+}
+
+/// The surface the map draws on and reads from, and what was read from it while work ran that
+/// only the loop may answer.
+struct Input<'s> {
+    surface: &'s mut dyn Surface,
+    /// A resize read while a projection ran. `ready_key` asks for a key and a resize is not one;
+    /// one it dropped was a resize the view never heard about (issue #6), so it is kept for the
+    /// loop, which acts on it once the keys typed before it are answered.
+    resized: Option<(u16, u16)>,
+    /// The host asked the view to close (v0.8 §4.3's `closed`) while work ran.
+    closed: bool,
+}
+
+impl Input<'_> {
+    /// The next key the surface has ready, without waiting for one. After a resize or a close it
+    /// reads nothing more, so nothing typed after either is answered before it.
+    fn ready_key(&mut self) -> Option<Key> {
+        if self.resized.is_some() || self.closed {
+            return None;
+        }
+        match self.surface.next_event(Duration::ZERO) {
+            Ok(Some(HostEvent::Key(press))) => translate(press),
+            Ok(Some(HostEvent::Resize(columns, rows))) => {
+                self.resized = Some((columns, rows));
+                None
+            }
+            Ok(Some(HostEvent::Close)) => {
+                self.closed = true;
+                None
+            }
+            Ok(Some(HostEvent::Focus(_)) | None) | Err(_) => None,
+        }
+    }
+
+    /// The next event for the loop, waiting at most `patience`: a resize read while work ran
+    /// first, then the surface's own.
+    fn next_event(&mut self, patience: Duration) -> std::io::Result<Option<HostEvent>> {
+        if self.closed {
+            return Ok(Some(HostEvent::Close));
+        }
+        if let Some((columns, rows)) = self.resized.take() {
+            return Ok(Some(HostEvent::Resize(columns, rows)));
+        }
+        self.surface.next_event(patience)
+    }
 }
 
 /// The frame drawn before the first projection exists (v0.4.1 §33.1, §35.2).
@@ -151,14 +201,6 @@ fn opening_frame(place: &str, columns: usize, rows: usize) -> Vec<String> {
 /// its edge and a cut name does not read as whole (v0.7 §15.3, §20.3).
 fn truncated(text: &str, width: usize) -> String {
     ono_render::truncate(text, width)
-}
-
-/// The next key the terminal has ready, without waiting for one.
-fn ready_key() -> Option<Key> {
-    match ono_editor::read_event_timeout(Duration::ZERO) {
-        Ok(Some(TerminalEvent::Key(press))) => translate(press),
-        _ => None,
-    }
 }
 
 /// Whether the full-screen view may take this terminal (§23.3, §29.1, §47's `spatial.map.mode`).
@@ -219,27 +261,28 @@ pub async fn run_map_view(
     let charset = crate::sink::map_charset();
     let mut request = request;
     let mut center = center;
-
-    let (columns, rows) = crate::terminal::view_size();
     let keymap = configured_keymap();
 
-    // Both guards, and in this order: the screen is given back before the line discipline, so a
-    // terminal that dies mid-view is left cooked either way.
-    //
-    // They are taken *before* the opening projection, and a frame is painted before it too. v0.4
-    // §34 requires the shell to "remain interactive and progressively update rather than block
+    // The surface — the terminal through a full-screen lease, or a host's slot — is taken
+    // *before* the opening projection, and a frame is presented before it too. v0.4 §34 requires
+    // the shell to "remain interactive and progressively update rather than block
     // unnecessarily", and v0.4.1 §33.1 makes time to first useful result a first-class target;
     // projecting COMPUTE on a busy host takes about a second, and doing it with the terminal
     // still cooked meant no frame, no key read and nothing on the screen for the whole of it
     // (issue #20, ADR-0493).
-    let _raw = RawMode::enter().map_err(terminal_refused)?;
-    let _screen = AlternateScreen::enter().map_err(terminal_refused)?;
+    let mut surface = ono_view_host::open().map_err(terminal_refused)?;
+    let (columns, rows) = crate::terminal::usable_view_size(surface.size());
+    let mut input = Input {
+        surface: &mut *surface,
+        resized: None,
+        closed: false,
+    };
 
     // Keys typed while an observation was running. They are answered in order once it is done,
     // so nothing a user pressed is lost to a slow provider (ADR-0424).
     let mut waiting: VecDeque<Key> = VecDeque::new();
     let opening = opening_frame(&place_path(session, &center), columns, rows);
-    let _ = ono_editor::paint(&opening);
+    let _ = input.surface.present(&opening);
     let mut painted: Vec<String> = opening;
 
     // The projection now runs where a key can reach it: §35.2's "the UI MAY progressively refine
@@ -247,7 +290,7 @@ pub async fn run_map_view(
     // than pretending the place is empty (§2.17).
     let mut record = match while_answering(
         crate::spatial::map::projection(ctx, session, &center, &request, now),
-        ready_key,
+        || input.ready_key(),
         &keymap,
         &mut waiting,
     )
@@ -274,7 +317,10 @@ pub async fn run_map_view(
         // therefore not written at all: the view is still exactly as long as the system is.
         let frame = view.frame();
         if frame != painted {
-            let _ = ono_editor::paint(&frame);
+            // A changed frame is written whole, as the view always wrote it: what a reader of the
+            // terminal sees after a key is the frame, never a patch of the rows that changed.
+            input.surface.redraw();
+            let _ = input.surface.present(&frame);
             painted = frame;
         }
 
@@ -284,7 +330,7 @@ pub async fn run_map_view(
             Some(waited) => waited,
             None => {
                 let patience = if view.is_live() { LIVE_TICK } else { IDLE_TICK };
-                let event = ono_editor::read_event_timeout(patience).map_err(terminal_refused)?;
+                let event = input.next_event(patience).map_err(terminal_refused)?;
 
                 let Some(event) = event else {
                     // A live view has a second reason to redraw: the machine changed. §25.1 allows an
@@ -311,6 +357,7 @@ pub async fn run_map_view(
                                 charset,
                                 keymap: &keymap,
                                 waiting: &mut waiting,
+                                input: &mut input,
                             },
                         )
                         .await
@@ -324,7 +371,8 @@ pub async fn run_map_view(
                 };
 
                 let press = match event {
-                    TerminalEvent::Resize(columns, rows) => {
+                    HostEvent::Resize(columns, rows) => {
+                        let (columns, rows) = (usize::from(columns), usize::from(rows));
                         // §43.4: a resize preserves the current place and the focus. Neither is touched
                         // here; only the width the projection is drawn at and the viewport are (§39.3).
                         // v0.5 §18: a resize changes the width and nothing semantic. A rewound
@@ -344,14 +392,13 @@ pub async fn run_map_view(
                                 view.set_place(place_path(session, &center));
                                 view.resize(&record, columns, rows, charset);
                                 draw_temporal(&mut view, &cursor, Some(&world), columns);
-                                ono_editor::remember_terminal_size(columns, rows);
                                 continue;
                             }
                         }
                         let at = Timestamp::now();
                         let observed = while_answering(
                             crate::spatial::map::projection(ctx, session, &center, &request, at),
-                            ready_key,
+                            || input.ready_key(),
                             &keymap,
                             &mut waiting,
                         )
@@ -363,14 +410,13 @@ pub async fn run_map_view(
                         view.set_place(place_path(session, &center));
                         view.resize(&record, columns, rows, charset);
                         draw_temporal(&mut view, &cursor, None, columns);
-                        // The view has drawn itself at the new size, so the change is answered.
-                        // Until this is said, the terminal keeps reporting it — which is what
-                        // stops `ready_key` from swallowing a resize that arrives while a
-                        // projection is running (issue #6).
-                        ono_editor::remember_terminal_size(columns, rows);
                         continue;
                     }
-                    TerminalEvent::Key(press) => press,
+                    HostEvent::Key(press) => press,
+                    // Focus changes nothing the map draws; a host closing the view closes it as
+                    // Esc would, keeping the place (v0.8 §4.3).
+                    HostEvent::Focus(_) => continue,
+                    HostEvent::Close => return Ok(()),
                 };
                 let Some(key) = translate(press) else {
                     continue;
@@ -409,6 +455,7 @@ pub async fn run_map_view(
                         charset,
                         keymap: &keymap,
                         waiting: &mut waiting,
+                        input: &mut input,
                     },
                 )
                 .await
@@ -433,6 +480,7 @@ pub async fn run_map_view(
                             charset,
                             keymap: &keymap,
                             waiting: &mut waiting,
+                            input: &mut input,
                         },
                     )
                     .await
@@ -468,6 +516,7 @@ pub async fn run_map_view(
                                 charset,
                                 keymap: &keymap,
                                 waiting: &mut waiting,
+                                input: &mut input,
                             },
                         )
                         .await
@@ -493,6 +542,7 @@ pub async fn run_map_view(
                         charset,
                         keymap: &keymap,
                         waiting: &mut waiting,
+                        input: &mut input,
                     },
                 )
                 .await
@@ -519,6 +569,7 @@ pub async fn run_map_view(
                         charset,
                         keymap: &keymap,
                         waiting: &mut waiting,
+                        input: &mut input,
                     },
                 )
                 .await
@@ -575,6 +626,7 @@ pub async fn run_map_view(
                     columns,
                     &keymap,
                     &mut waiting,
+                    &mut input,
                 )
                 .await
                 {
@@ -614,6 +666,7 @@ pub async fn run_map_view(
                     columns,
                     &keymap,
                     &mut waiting,
+                    &mut input,
                 )
                 .await
                 {
@@ -634,6 +687,7 @@ pub async fn run_map_view(
                     columns,
                     &keymap,
                     &mut waiting,
+                    &mut input,
                 )
                 .await
                 {
@@ -661,6 +715,7 @@ pub async fn run_map_view(
                     columns,
                     &keymap,
                     &mut waiting,
+                    &mut input,
                 )
                 .await
                 {
@@ -675,13 +730,16 @@ pub async fn run_map_view(
                 Ok(changed) => view.show_detail(returned_frame(&changed, columns)),
                 Err(error) => view.say(error.message().to_owned()),
             },
-            // §19.1: `T` opens the full-screen timeline at the cursor. It draws itself over this
-            // terminal and hands it back, so the map's own guards stay held and the frame is
-            // painted again from scratch when it returns.
+            // §19.1: `T` opens the full-screen timeline at the cursor. It draws on the map's
+            // surface and hands it back, so the map's lease stays held and the frame is drawn
+            // again whole when it returns.
             Effect::OpenTimeline => {
-                if let Err(error) = open_timeline(session, &center, &cursor).await {
+                if let Err(error) =
+                    open_timeline(&mut *input.surface, session, &center, &cursor).await
+                {
                     view.say(error.message().to_owned());
                 }
+                input.surface.redraw();
                 painted = Vec::new();
             }
         }
@@ -695,10 +753,10 @@ pub async fn run_map_view(
 /// coordinate is the cursor's, spelled and resolved through the one function `at` and `--at` both
 /// use, because §4.5 forbids a second historical code path (ADR-0781).
 ///
-/// The timeline draws over this terminal rather than taking one of its own: the map already holds
-/// raw mode and the alternate buffer, and entering the one alternate screen twice would leave it
-/// once.
+/// The timeline draws on the map's surface rather than opening one of its own: the map already
+/// holds the terminal's lease, and the lease refuses a second owner (v0.8 §5.6, ADR-1451).
 async fn open_timeline(
+    surface: &mut dyn Surface,
     session: &SpatialSessionState,
     center: &SpatialId,
     cursor: &crate::spatial::TemporalCursor,
@@ -730,7 +788,7 @@ async fn open_timeline(
         }
         None => crate::temporal::session::coordinate(),
     };
-    crate::temporal::views::timeline_view::drive(request, context).await
+    crate::temporal::views::timeline_view::drive(surface, request, context).await
 }
 
 /// The places around `center` this session knows, as the stepper's horizon (§18.4, §11.3).
@@ -794,6 +852,7 @@ async fn temporal_redraw(
     columns: usize,
     keymap: &Keymap,
     waiting: &mut VecDeque<Key>,
+    input: &mut Input<'_>,
 ) -> Awaited<ono_value::RecordValue> {
     if cursor.is_historical() {
         let drawn = match cursor.world() {
@@ -833,6 +892,7 @@ async fn temporal_redraw(
             charset: crate::sink::map_charset(),
             keymap,
             waiting,
+            input,
         },
     )
     .await
@@ -847,12 +907,13 @@ async fn redraw(
     center: &SpatialId,
     request: &MapRequest,
     previous: ono_value::RecordValue,
-    ui: Ui<'_>,
+    ui: Ui<'_, '_>,
 ) -> Awaited<ono_value::RecordValue> {
     let at = Timestamp::now();
+    let input = ui.input;
     let observed = while_answering(
         crate::spatial::map::projection(ctx, session, center, request, at),
-        ready_key,
+        || input.ready_key(),
         ui.keymap,
         ui.waiting,
     )
