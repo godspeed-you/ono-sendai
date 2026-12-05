@@ -313,6 +313,23 @@ gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
 
+**Found during the v0.8 run (2026-12-05, `implementation-v080`).**
+
+- **`multiplexer_pty`'s picker test sees fixture processes of another run.**
+  `should_keep_each_picker_redraw_out_of_tmux_history_when_the_picker_opens_on_the_first_row`
+  spawns three `pickfixture` processes and expects the picker to name three; under the full gate
+  it named six (PIDs of an earlier spawn still alive), and passed three times in isolation
+  (`~/.cache/ono-sendai-v080/logs/gate1-lease.log` in the run's records). The fixture's name is not
+  unique per test run, so a leaked or concurrent `Namesakes` from another test makes the count
+  wrong. Closes with a per-run unique fixture name, or by reaping the namesakes before the picker
+  opens.
+- **`xtask/tests/perf_relative.rs` can race `ETXTBSY`.**
+  `should_not_adjudicate_a_row_the_reference_answered_nothing_to` failed once with "Text file
+  busy" while spawning a stand-in binary another test thread had just written (gate of `cafde08e`),
+  and passed twice on rerun. The classic write-then-exec race of parallel tests that write
+  executables: a forked child of another thread can hold the write descriptor open. Closes by
+  writing the stand-in to a temporary name and renaming it, or by serialising the spawns.
+
 **Found while fixing the delta review of the final-review remediation (2026-12-03,
 `implementation-v070-delta`).**
 
