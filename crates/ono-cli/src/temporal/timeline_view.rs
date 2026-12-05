@@ -13,11 +13,12 @@
 //!
 //! Three promises are kept here:
 //!
-//! - **The shell's screen survives.** `open` takes raw mode and the alternate buffer as guards,
-//!   in that order, so however the loop ends — Esc, Ctrl-C, an error, a panic unwinding — the
-//!   terminal is cooked and the screen is back before the next prompt (v0.4 §49.8, §52.2,
-//!   §44.10). `drive` is the same loop for a caller that already owns the terminal, which is
-//!   how `T` opens this view from inside the map without a second set of guards over one screen.
+//! - **The shell's screen survives.** `open` takes a full-screen surface of the one host
+//!   (`ono_view_host`), whose terminal lease holds raw mode and the alternate buffer, so however
+//!   the loop ends — Esc, Ctrl-C, an error, a panic unwinding — the terminal is cooked and the
+//!   screen is back before the next prompt (v0.4 §49.8, §52.2, §44.10; v0.8 ADR-1451). `drive`
+//!   is the same loop on a surface the caller already holds, which is how `T` opens this view
+//!   from inside the map: the lease refuses a second owner, so the map lends its surface.
 //! - **A script never gets a screen.** `may_open` is false unless the evaluator says these
 //!   values are being shown to a person at a terminal, so `timeline --view` in a pipe, in `ono
 //!   -c` or under `TERM=dumb` answers with the text timeline instead (v0.2 §50, v0.4 §29.1).
@@ -30,11 +31,12 @@ use std::time::Duration;
 use jiff::Timestamp;
 use ono_command::Invocation;
 use ono_core::ErrorCode;
-use ono_editor::{AlternateScreen, KeyCode, KeyPress, RawMode, TerminalEvent};
+use ono_editor::{KeyCode, KeyPress};
 use ono_temporal_core::TemporalContext;
 use ono_temporal_query::timeline::TimelineRequest;
 use ono_temporal_render::RenderOptions;
 use ono_value::{ErrorValue, RecordValue, Value};
+use ono_view_host::{HostEvent, Surface};
 
 /// How long the view blocks on a key before coming up for air.
 ///
@@ -68,30 +70,30 @@ pub async fn open(
     request: TimelineRequest,
     context: Arc<TemporalContext>,
 ) -> Result<(), ErrorValue> {
-    // Both guards, and in this order: the screen is given back before the line discipline, so a
-    // terminal that dies mid-view is left cooked either way (v0.4 §44.10).
-    let _raw = RawMode::enter().map_err(terminal_refused)?;
-    let _screen = AlternateScreen::enter().map_err(terminal_refused)?;
-    drive(request, context).await
+    // The surface gives the screen back before the line discipline, so a terminal that dies
+    // mid-view is left cooked either way (v0.4 §44.10).
+    let mut surface = ono_view_host::open().map_err(terminal_refused)?;
+    drive(&mut *surface, request, context).await
 }
 
-/// The same view, for a caller that already owns raw mode and the alternate screen.
+/// The same view, on a surface the caller already holds.
 ///
-/// §18.3's `T` opens the timeline from inside the map, which is already holding both. Taking
-/// them again would enter one alternate buffer twice and leave it once, so the map would paint
-/// the rest of its life onto the shell's own screen; the guards therefore stay with whoever took
-/// them first.
+/// §18.3's `T` opens the timeline from inside the map, which already holds the terminal. A second
+/// acquisition is refused by the lease (v0.8 §5.6, ADR-1451), and entering one alternate buffer
+/// twice would leave it once; the surface therefore stays with whoever took it first and is lent
+/// here.
 ///
 /// # Errors
 ///
 /// Whatever §34 refusal the ledger raised while the window was being read.
 pub async fn drive(
+    surface: &mut dyn Surface,
     request: TimelineRequest,
     context: Arc<TemporalContext>,
 ) -> Result<(), ErrorValue> {
-    let (columns, rows) = crate::terminal::view_size();
+    let (columns, rows) = crate::terminal::usable_view_size(surface.size());
     let mut view = View::open(request, context, columns, rows).await?;
-    view.run().await
+    view.run(surface).await
 }
 
 /// What a key press asked the loop to do next.
@@ -172,40 +174,46 @@ impl View {
     }
 
     /// Draw, read a key, act, redraw (§19.2, §19.3).
-    async fn run(&mut self) -> Result<(), ErrorValue> {
+    async fn run(&mut self, surface: &mut dyn Surface) -> Result<(), ErrorValue> {
         let mut painted: Vec<String> = Vec::new();
         loop {
             let frame = self.frame();
             if frame != painted {
-                let _ = ono_editor::paint(&frame);
+                // A changed frame is written whole, as the view always wrote it: what a reader of
+                // the terminal sees after a key is the frame, never a patch of the rows that
+                // changed.
+                surface.redraw();
+                let _ = surface.present(&frame);
                 painted = frame;
             }
-            let Some(event) =
-                ono_editor::read_event_timeout(IDLE_TICK).map_err(terminal_refused)?
-            else {
+            let Some(event) = surface.next_event(IDLE_TICK).map_err(terminal_refused)? else {
                 continue;
             };
             match event {
-                TerminalEvent::Resize(columns, rows) => {
+                HostEvent::Resize(columns, rows) => {
                     // A resize is geometry. The window, the coordinate and the selection are
                     // untouched; only the width the rows are laid out at changes (v0.4 §43.4).
-                    self.columns = columns;
-                    self.height = rows;
-                    ono_editor::remember_terminal_size(columns, rows);
+                    self.columns = usize::from(columns);
+                    self.height = usize::from(rows);
                     painted.clear();
                 }
-                TerminalEvent::Key(press) if self.search.is_some() => self.type_into_search(press),
-                TerminalEvent::Key(press) => {
+                HostEvent::Key(press) if self.search.is_some() => self.type_into_search(press),
+                HostEvent::Key(press) => {
                     let flow = self.act(press).await;
                     match flow {
                         Flow::Leave => return Ok(()),
                         Flow::Stay => {}
                         Flow::Overlay(lines) => {
-                            self.show(&lines)?;
+                            if let Flow::Leave = self.show(surface, &lines)? {
+                                return Ok(());
+                            }
                             painted.clear();
                         }
                     }
                 }
+                HostEvent::Focus(_) => {}
+                // A host closing the view closes it as Esc would (v0.8 §4.3).
+                HostEvent::Close => return Ok(()),
             }
         }
     }
@@ -640,8 +648,9 @@ impl View {
         }
     }
 
-    /// Shows `lines` over the whole screen until the next key press.
-    fn show(&mut self, lines: &[String]) -> Result<(), ErrorValue> {
+    /// Shows `lines` over the whole screen until the next key press; [`Flow::Leave`] when the host
+    /// closed the view meanwhile.
+    fn show(&mut self, surface: &mut dyn Surface, lines: &[String]) -> Result<Flow, ErrorValue> {
         let room = self.height.saturating_sub(1).max(1);
         let mut frame: Vec<String> = lines
             .iter()
@@ -652,17 +661,18 @@ impl View {
             frame.push(String::new());
         }
         frame.push(clip(" any key returns to the timeline", self.columns));
-        let _ = ono_editor::paint(&frame);
+        surface.redraw();
+        let _ = surface.present(&frame);
         loop {
-            match ono_editor::read_event_timeout(IDLE_TICK).map_err(terminal_refused)? {
-                Some(TerminalEvent::Key(_)) => return Ok(()),
-                Some(TerminalEvent::Resize(columns, rows)) => {
-                    self.columns = columns;
-                    self.height = rows;
-                    ono_editor::remember_terminal_size(columns, rows);
-                    return Ok(());
+            match surface.next_event(IDLE_TICK).map_err(terminal_refused)? {
+                Some(HostEvent::Key(_)) => return Ok(Flow::Stay),
+                Some(HostEvent::Resize(columns, rows)) => {
+                    self.columns = usize::from(columns);
+                    self.height = usize::from(rows);
+                    return Ok(Flow::Stay);
                 }
-                None => {}
+                Some(HostEvent::Close) => return Ok(Flow::Leave),
+                Some(HostEvent::Focus(_)) | None => {}
             }
         }
     }

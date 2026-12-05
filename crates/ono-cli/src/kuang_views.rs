@@ -5,20 +5,23 @@
 //! size and the session's presentation profile — colour, Unicode, rich or plain — passing every
 //! string through the sanitisation boundary. It forwards every key, resize and cancellation to
 //! the package, and owns every byte on the terminal and the two exits — `Esc` and `Ctrl-C` —
-//! whatever the package does. Where output may be repainted the view takes the alternate screen;
-//! where it may not (`--plain`) each tree is appended below the last as plain lines and no screen
-//! is switched; where standard output is not a terminal it takes nothing, so the package emits its
-//! fallback.
+//! whatever the package does. Where output may be repainted the view draws on a full-screen
+//! surface of the one host (`ono_view_host`, v0.8 ADR-1452); where it may not (`--plain`) each
+//! tree is appended below the last as plain lines under an inline terminal lease and no screen is
+//! switched (ADR-1451); where standard output is not a terminal it takes nothing, so the package
+//! emits its fallback.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ono_editor::{AlternateScreen, KeyCode, KeyPress, RawMode, TerminalEvent};
+use ono_editor::lease::{Lease, Mode};
+use ono_editor::{KeyCode, KeyPress, TerminalEvent};
 use ono_kuang_protocol::{ViewContribution, ViewEvent, ViewSize};
 use ono_kuang_supervisor::{MountedView, ViewHost};
 use ono_render::{
     Cell, Column, Density, Layout, Node, Presentation, TableNode, Theme, Token, TreeNode,
 };
+use ono_view_host::{HostEvent, Surface};
 use serde_json::Value as Json;
 use tokio::sync::mpsc;
 
@@ -91,7 +94,6 @@ impl ViewHost for ShellViews {
         } else {
             return Ok(None);
         };
-        let (columns, rows) = crate::terminal::view_size();
         let painter = Painter {
             rich: (profile.styling() == ono_render::Styling::Rich)
                 .then(|| (profile.unicode(), profile.density())),
@@ -99,18 +101,14 @@ impl ViewHost for ShellViews {
             presentation: profile.stdout(),
             appended,
         };
-        let size = ViewSize {
-            rows: u16::try_from(rows).unwrap_or(u16::MAX),
-            columns: u16::try_from(columns).unwrap_or(u16::MAX),
-        };
         let (commands, inbox) = std::sync::mpsc::channel();
         let (ready, taken) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("kuang-view".to_owned())
-            .spawn(move || serve(&inbox, &events, &ready, &painter, columns, rows))
+            .spawn(move || serve(&inbox, &events, &ready, &painter))
             .map_err(|error| format!("no thread for the view: {error}"))?;
         match taken.recv() {
-            Ok(Ok(())) => Ok(Some(Box::new(TerminalView {
+            Ok(Ok(size)) => Ok(Some(Box::new(TerminalView {
                 commands,
                 size,
                 thread: Mutex::new(Some(thread)),
@@ -146,21 +144,85 @@ impl Painter {
         }
     }
 
-    /// Draws `tree`: a full-screen frame painted over the last, or — where output may not be
+    /// Draws `tree`: a full-screen frame presented over the last, or — where output may not be
     /// repainted — the tree's lines appended below the last frame, unless they are the same.
-    fn draw(&self, tree: &Json, columns: usize, rows: usize, last: &mut Vec<String>) {
-        if self.appended {
-            append_frame(tree, &self.layout(columns), self, last);
-        } else {
-            let _ = ono_editor::paint(&render_with(
-                tree,
-                &self.layout(columns),
-                rows,
-                &self.theme,
-                self.presentation,
-            ));
+    fn draw(
+        &self,
+        seat: &mut Seat,
+        tree: &Json,
+        (columns, rows): (usize, usize),
+        last: &mut Vec<String>,
+    ) {
+        match seat {
+            Seat::Appended { .. } => append_frame(tree, &self.layout(columns), self, last),
+            Seat::Screen(surface) => {
+                // Each tree is written whole, as it always was: the package's frame, never a
+                // patch of the rows that changed.
+                surface.redraw();
+                let _ = surface.present(&render_with(
+                    tree,
+                    &self.layout(columns),
+                    rows,
+                    &self.theme,
+                    self.presentation,
+                ));
+            }
         }
     }
+}
+
+/// What the view's thread holds the terminal with: a full-screen surface, or — where frames are
+/// appended — an inline lease for the keys and no screen at all.
+enum Seat {
+    Screen(Box<dyn Surface>),
+    /// The lease is held for its release when the view ends.
+    Appended {
+        _lease: Lease,
+    },
+}
+
+impl Seat {
+    /// Takes the terminal the way the painter draws.
+    fn take(painter: &Painter) -> Result<Self, String> {
+        if painter.appended {
+            Lease::acquire(Mode::inline())
+                .map(|lease| Seat::Appended { _lease: lease })
+                .map_err(|error| format!("raw mode was refused: {error}"))
+        } else {
+            ono_view_host::open()
+                .map(Seat::Screen)
+                .map_err(|error| format!("the full-screen surface was refused: {error}"))
+        }
+    }
+
+    /// The size the view is drawn at.
+    fn size(&self) -> (usize, usize) {
+        match self {
+            Seat::Screen(surface) => crate::terminal::usable_view_size(surface.size()),
+            Seat::Appended { .. } => crate::terminal::view_size(),
+        }
+    }
+
+    /// The next event, waiting at most `patience`.
+    fn next_event(&mut self, patience: Duration) -> std::io::Result<Option<HostEvent>> {
+        match self {
+            Seat::Screen(surface) => surface.next_event(patience),
+            Seat::Appended { .. } => Ok(match ono_editor::read_event_timeout(patience)? {
+                Some(TerminalEvent::Key(key)) => Some(HostEvent::Key(key)),
+                Some(TerminalEvent::Resize(columns, rows)) => {
+                    // Answered here, as the full-screen surface answers it: the next tree is
+                    // drawn at the new width (issue #6).
+                    ono_editor::remember_terminal_size(columns, rows);
+                    Some(HostEvent::Resize(cells(columns), cells(rows)))
+                }
+                None => None,
+            }),
+        }
+    }
+}
+
+fn cells(value: usize) -> u16 {
+    u16::try_from(value).unwrap_or(u16::MAX)
 }
 
 /// Writes a tree's lines below what the terminal already shows, as plain committed output: no
@@ -182,38 +244,29 @@ fn append_frame(tree: &Json, layout: &Layout, painter: &Painter, last: &mut Vec<
     *last = lines;
 }
 
-/// The terminal thread: both guards, and in this order, so the screen is given back before the
-/// line discipline and a terminal that dies mid-view is left cooked either way. Appended frames
-/// take raw mode for the keys and no screen at all.
+/// The terminal thread: the seat, which gives the screen back before the line discipline so a
+/// terminal that dies mid-view is left cooked either way, then the package's trees and the keys.
+/// Appended frames take an inline lease for the keys and no screen at all.
 fn serve(
     inbox: &std::sync::mpsc::Receiver<Command>,
     events: &mpsc::Sender<ViewEvent>,
-    ready: &std::sync::mpsc::Sender<Result<(), String>>,
+    ready: &std::sync::mpsc::Sender<Result<ViewSize, String>>,
     painter: &Painter,
-    mut columns: usize,
-    mut rows: usize,
 ) {
-    let _raw = match RawMode::enter() {
-        Ok(guard) => guard,
-        Err(error) => {
-            let _ = ready.send(Err(format!("raw mode was refused: {error}")));
+    let mut seat = match Seat::take(painter) {
+        Ok(seat) => seat,
+        Err(why) => {
+            let _ = ready.send(Err(why));
             return;
         }
     };
-    let _screen = if painter.appended {
-        None
-    } else {
-        match AlternateScreen::enter() {
-            Ok(guard) => Some(guard),
-            Err(error) => {
-                let _ = ready.send(Err(format!("the alternate screen was refused: {error}")));
-                return;
-            }
-        }
-    };
-    let _ = ready.send(Ok(()));
-    if !painter.appended {
-        let _ = ono_editor::paint(&[String::new()]);
+    let (mut columns, mut rows) = seat.size();
+    let _ = ready.send(Ok(ViewSize {
+        rows: cells(rows),
+        columns: cells(columns),
+    }));
+    if let Seat::Screen(surface) = &mut seat {
+        let _ = surface.present(&[]);
     }
     let mut tree: Option<Json> = None;
     let mut last: Vec<String> = Vec::new();
@@ -221,15 +274,15 @@ fn serve(
         loop {
             match inbox.try_recv() {
                 Ok(Command::Draw(next)) => {
-                    painter.draw(&next, columns, rows, &mut last);
+                    painter.draw(&mut seat, &next, (columns, rows), &mut last);
                     tree = Some(next);
                 }
                 Ok(Command::Close) | Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
             }
         }
-        match ono_editor::read_event_timeout(Duration::from_millis(25)) {
-            Ok(Some(TerminalEvent::Key(key))) => {
+        match seat.next_event(Duration::from_millis(25)) {
+            Ok(Some(HostEvent::Key(key))) => {
                 let event = if is_cancel(key) {
                     ViewEvent {
                         kind: "cancel".to_owned(),
@@ -247,30 +300,37 @@ fn serve(
                 };
                 let _ = events.blocking_send(event);
             }
-            Ok(Some(TerminalEvent::Resize(next_columns, next_rows))) => {
+            Ok(Some(HostEvent::Resize(next_columns, next_rows))) => {
                 if next_columns < 4 || next_rows < 2 {
                     continue;
                 }
-                columns = next_columns;
-                rows = next_rows;
-                ono_editor::remember_terminal_size(columns, rows);
+                columns = usize::from(next_columns);
+                rows = usize::from(next_rows);
                 // A resize repaints a screen; appended frames already committed stay as they are
                 // (v0.7 §9.6), and the package's next tree is drawn at the new width.
-                if !painter.appended
+                if let Seat::Screen(_) = seat
                     && let Some(tree) = &tree
                 {
-                    painter.draw(tree, columns, rows, &mut last);
+                    painter.draw(&mut seat, tree, (columns, rows), &mut last);
                 }
                 let _ = events.blocking_send(ViewEvent {
                     kind: "resize".to_owned(),
                     key: None,
                     size: Some(ViewSize {
-                        rows: u16::try_from(rows).unwrap_or(u16::MAX),
-                        columns: u16::try_from(columns).unwrap_or(u16::MAX),
+                        rows: next_rows,
+                        columns: next_columns,
                     }),
                 });
             }
-            Ok(None) => {}
+            // A host closing the view is the host's exit, as Esc is: the package hears `cancel`.
+            Ok(Some(HostEvent::Close)) => {
+                let _ = events.blocking_send(ViewEvent {
+                    kind: "cancel".to_owned(),
+                    key: None,
+                    size: None,
+                });
+            }
+            Ok(Some(HostEvent::Focus(_)) | None) => {}
             Err(_) => {
                 let _ = events.blocking_send(ViewEvent {
                     kind: "cancel".to_owned(),
