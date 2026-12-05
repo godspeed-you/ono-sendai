@@ -191,19 +191,6 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [v071-orchestrator | 2026-12-04 14:10 UTC] `v0.7.1 — Security Fixes` (#316–#337) on the sub-branch
-  `implementation-v071`, ledger `docs/runs/v0.7.1-2026-12-04.md`. Phase A (resource-constrained, no
-  compilation or tests until the owner authorizes Phase B): workstreams run one at a time, ADRs from
-  ADR-1400, acceptance cases from 560. Files: `crates/ono-recovery-files/`, `crates/ono-recovery-btrfs/`,
-  `crates/ono-kuang-supervisor/`, `crates/ono-cli/src/{kuang_services,kuang_host,kuang_permissions,remote,trust,repl,session}.rs`,
-  `crates/ono-remote/`, `crates/ono-protocol/`, `crates/ono-provider-linux/`, `crates/ono-change-protection/src/domain.rs`,
-  `crates/ono-adapter/src/registry.rs`, `crates/ono-command/src/explain.rs`, `crates/ono-value/`,
-  `scripts/verify-release.sh`, the contracts and documents these touch.
-  **Phase A complete (2026-12-04 15:37 UTC):** all 22 issues implemented with regression tests and
-  ADRs (ADR-1400 … ADR-1443, gaps in the reserved ranges), reviewed by the orchestrator, committed
-  locally and **not compiled, run or pushed**. Waiting for the owner's authorization of Phase B,
-  whose plan is in the ledger. No issue is closed.
-
 ## What is left, and why
 
 **v0.7 — Presentation Consolidation & Rich TTY — is released** as `v0.7.0` (2026-12-04, tag
@@ -213,8 +200,13 @@ finding of every review is fixed (the ledger in `docs/runs/v0.7.0-2026-11-30.md`
 is `v0.7.1 — Security Fixes` (#316–#337, the findings of the security audit of 2026-12-04 against
 ono 0.7.0; fixes only, no new capability; #316–#324 carry their details in private draft security
 advisories until the fix is released), and it comes **before** `v0.8.0` in the build order. It is
-implemented on `implementation-v071` and awaits verification (*In progress*, and the ledger
-`docs/runs/v0.7.1-2026-12-04.md`). Then
+implemented and **verified locally** on the unpublished branch `implementation-v071` (the workspace
+declares 0.7.1): every issue's proof fails on the pre-fix code and passes, an independent security
+review's eight findings are fixed, and `scripts/release-check.sh` is green in every step but the
+performance step, which cannot adjudicate the two keystroke rows on a host other than the one that
+recorded them (same-host evidence in the ledger `docs/runs/v0.7.1-2026-12-04.md`). Its issues stay
+open and nothing is pushed until the owner authorizes publication: the fixes are under embargo
+while the private advisories of #316–#324 are unpublished. CI and the release run are outstanding. Then
 v0.8, Deck Workspace Composition, behind which v0.9 and v0.10 follow.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
@@ -525,9 +517,6 @@ at the end of Phase A.
   `crates/ono-provider-linux/src/process.rs`): a control group whose path is not UTF-8 reports a
   read error in the process's `cgroup`, `service` and `container` fields; the process stays
   listed (ADR-1427). Severity low.
-- **#334's residual:** a user can name a control group inside their own delegation after an engine
-  shape (`…/user@1000.service/docker-<id>.scope`) and is attributed to that id (ADR-1443); rootless
-  Podman lives there. Severity low; an owner decision.
 - **`process.exec` drops the package's environment.** `kuang_services::process_exec` sets
   `envs(environment)`, then `sandbox::apply` clears the environment and sets only `PATH`, `HOME`,
   `LC_ALL` and `TZ`: the `environment` parameter of `protocol.v1.yaml` never reaches the program.
@@ -556,8 +545,33 @@ at the end of Phase A.
 - **Environment redaction is by name** (ADR-1416): a secret under another name — a URL holding a
   password — reaches a client granted `env.read`. Severity low; inherent to redaction by name.
 - **The file provider reads content on the verb alone**, for `dir` as for `file`: `read dir --path
-  <file>` returns the file's bytes locally. The remote rule covers it (`eb032191`); the local
+  <file>` returns the file's bytes locally. The remote rule covers it (`feb61e2b`); the local
   surface accepting `read` and `tail` on `dir` is a contract oddity. Severity cosmetic.
+
+**Found during the v0.7.1 run's Phase B (2026-12-04 … 2026-12-05).**
+
+- **The unattended-job report and the line editor's redraw interleave on the terminal.** The report
+  ("ono: job %1 ended with status 1: …") and the editor's redraw of typed input are written without
+  excluding each other, so under load the echo lands inside the report ("job %" <redraw> "1 ended
+  …"). `crates/ono-cli/tests/jobs_attach.rs::should_report_a_job_that_failed_unattended_when_the_prompt_returns`
+  failed once this way in a full parallel release check (2026-12-04 22:40 UTC) and passed 20 of 20
+  times alone and in every later run. Pre-existing. Severity low. Exit: the report is written whole
+  between redraws.
+- **The trails of unloaded instances grow without bound in a session** (`retained_audit`,
+  `crates/ono-cli/src/kuang_host.rs`): up to 10,001 records per unloaded instance (ADR-1437 bounds a
+  live instance). Severity low.
+- **No per-agent budget for remote file reads**: each `read file` over a link holds at most one frame
+  (ADR-1425 amended), but streams × connections of them can be in flight at once. Severity low.
+- **A local `tail file --follow` of a FIFO idles after its writer closes** instead of reopening it.
+  Severity cosmetic.
+- **Inside a link frame, `resolve.target_not_found` for a target the agent no longer serves**
+  (ADR-1416 amended: the agent's session state) could say that the far side does not serve it.
+  Severity cosmetic.
+- **The performance gate cannot adjudicate the keystroke rows on any host but the one that recorded
+  them**: `performance_relative_baseline.json` is one file at a fixed path, so "another host records
+  its own file" (ADR-1386) is not implemented, and a release check on another host exits 4 at the
+  performance step whatever the figures. Severity medium for the harness (AGENTS.md §14); an owner
+  decision whether a host records its own file beside the i7's.
 
 **Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
 issue's scope, found by the three Phase A audits of `9e754878` (the value-to-terminal path, the
