@@ -144,6 +144,15 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
     session.set_env(entry::NESTED, "1");
 
     let completer = crate::repl::ShellCompleter::for_session(session);
+    // Completion offers values only from the context the next command runs in (ADR-1230): the
+    // frame is kept current after every command, as the prompt keeps it before every line.
+    let link_frame = completer.link_frame();
+    let sync_link = |session: &Session| {
+        if let Ok(mut link) = link_frame.write() {
+            *link = session.link_host();
+        }
+    };
+    sync_link(session);
     let recalled = turns.recalled();
     let profile = crate::terminal::profile();
     let auxiliary = auxiliary::Kind::from_setting(session.settings().text("deck.auxiliary"));
@@ -226,6 +235,7 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
                     values,
                     program,
                 });
+                sync_link(session);
                 let _ = to_host.send(ToHost::Prompt(crate::repl::prompt_of(session)));
                 let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, turns))));
                 if let Some(status) = session.leaving() {

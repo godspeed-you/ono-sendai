@@ -245,3 +245,43 @@ fn should_mark_the_focus_wherever_it_lands() {
     }
     terminal.send("\x07exit\r");
 }
+
+#[cfg(feature = "remote")]
+#[test]
+fn should_offer_no_local_value_inside_a_link_frame() {
+    // §9.3, ADR-1230: in the Deck as at the prompt, completion offers values only from the context
+    // the next command runs in — none of this machine's inside a link frame, and this machine's
+    // again once the frame is left.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), &[]);
+    for line in ["link host testbox --transport local", "enter link testbox"] {
+        terminal.send(line);
+        terminal.send("\r");
+        terminal.settle(Duration::from_millis(800));
+    }
+    wait(
+        &mut terminal,
+        |text| text.contains("testbox://"),
+        "the prompt is inside the link frame",
+    );
+    terminal.send("get user ro\t");
+    terminal.settle(Duration::from_millis(800));
+    let text = terminal.screen().text();
+    assert!(
+        text.lines().any(|line| line.ends_with("> get user ro")),
+        "no value of this machine was inserted under a remote frame:\n{text}"
+    );
+    terminal.send("\x15leave\r");
+    wait(
+        &mut terminal,
+        |text| text.lines().any(|line| line.starts_with("local://")),
+        "back on this machine",
+    );
+    terminal.send("get user ro\t");
+    wait(
+        &mut terminal,
+        |text| text.lines().any(|line| line.ends_with("> get user root")),
+        "this machine's values complete again",
+    );
+    terminal.send("\x15exit\r");
+}
