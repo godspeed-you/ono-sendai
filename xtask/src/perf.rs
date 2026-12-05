@@ -24,6 +24,7 @@
 //! The baseline lives at `docs/contracts/hardening/performance_baseline.json`; the profiles its records
 //! name are `docs/contracts/hardening/performance_profiles.yaml` (ADR-0488). Decisions: ADR-0489.
 
+pub mod deck;
 pub mod fixture;
 pub mod relative;
 pub mod sample;

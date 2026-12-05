@@ -150,9 +150,11 @@ fn usage() {
     eprintln!(
         "  perf           run the performance benchmarks of spec section 37.1 \
 [--profile S|M|L] [--iterations N] [--compare <path>] [--write-baseline] \
-[--skip-temporal] [--skip-completion] [--keystrokes]; --compare exits 0 when every row held, 3 \
+[--skip-temporal] [--skip-completion] [--keystrokes] [--deck [--seconds N]]; --compare exits 0 when every row held, 3 \
 when one regressed, 4 when none regressed and one could not be adjudicated (ADR-0909); \
---keystrokes reports only v0.7 section 30.2's edit and guidance latency; --against <ono> \
+--keystrokes reports only v0.7 section 30.2's edit and guidance latency; --deck measures v0.8 \
+section 40's Deck scenarios through the built `ono` at a pseudo-terminal, with N seconds of \
+navigation (30 by default); --against <ono> \
 [--candidate <ono>] [--write-relative] samples the previous release and this build alternately \
 on this host and holds this build to the relative tolerance of ADR-1386"
     );
@@ -442,6 +444,8 @@ fn perf(args: &[String]) -> ExitCode {
     let mut against: Option<PathBuf> = None;
     let mut candidate: Option<PathBuf> = None;
     let mut write_relative = false;
+    let mut deck = false;
+    let mut seconds: Option<u64> = None;
 
     let mut rest = args.iter();
     while let Some(argument) = rest.next() {
@@ -494,6 +498,12 @@ fn perf(args: &[String]) -> ExitCode {
                 None => return usage_error("perf: --candidate needs a path"),
             },
             "--write-relative" => write_relative = true,
+            // v0.8 §40's Deck matrix, through the built `ono deck` at a pseudo-terminal.
+            "--deck" => deck = true,
+            "--seconds" => match rest.next().and_then(|count| count.parse::<u64>().ok()) {
+                Some(count) if count > 0 => seconds = Some(count),
+                _ => return usage_error("perf: --seconds needs a positive number"),
+            },
             other => return usage_error(&format!("perf: unknown argument `{other}`")),
         }
     }
@@ -506,6 +516,13 @@ fn perf(args: &[String]) -> ExitCode {
 
     if let Some(name) = sample_temporal {
         return sample_temporal_row(&name, sample_index);
+    }
+
+    if deck {
+        return deck_perf(seconds);
+    }
+    if seconds.is_some() {
+        return usage_error("perf: --seconds goes with --deck");
     }
 
     if keystrokes_only {
@@ -1101,6 +1118,40 @@ fn built_binary(root: &Path) -> Option<(PathBuf, String)> {
         }
     }
     None
+}
+
+/// Measures v0.8 §40's Deck scenarios through the built `ono` at a pseudo-terminal and reports
+/// them beside §31.2's targets, which are engineering targets: reported, never gated. §40.3 asks
+/// for 30 seconds of navigation; `--seconds` sets another duration.
+fn deck_perf(seconds: Option<u64>) -> ExitCode {
+    const SECONDS: u64 = 30;
+    let root = repo_root();
+    let Some((binary, build)) = built_binary(&root) else {
+        eprintln!(
+            "perf: no `ono` binary is built; run `cargo build -p ono-cli --all-features` first"
+        );
+        return ExitCode::FAILURE;
+    };
+    println!(
+        "perf: v0.8 section 40's Deck scenarios, {} ({build} build), {}x{} pseudo-terminal, load \
+         average {} on {} cores",
+        binary.display(),
+        perf::deck::COLUMNS,
+        perf::deck::ROWS,
+        perf::read_load_average().map_or_else(|| "unknown".to_owned(), |load| load.to_string()),
+        std::thread::available_parallelism().map_or(0, std::num::NonZeroUsize::get)
+    );
+    let plan = perf::deck::DeckPlan::recorded(seconds.unwrap_or(SECONDS));
+    match perf::deck::measure_deck(&binary, &plan) {
+        Ok(measured) => {
+            println!("{}", measured.report());
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            eprintln!("perf: the Deck could not be measured: {problem}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// A usage mistake, reported the way the other tasks report theirs.
