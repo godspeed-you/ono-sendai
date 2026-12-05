@@ -1,0 +1,55 @@
+# Issue #243, v0.8 §4.4, §14.6, §21.2, §39.7, §44.3 (ADR-1452, ADR-1460): the full-screen map opens
+# through the shared host at the normal prompt and in the Deck, shows the same nodes in both, closes
+# with Esc in both — and in the Deck the primary slot shows again what it showed before.
+case: the map runs on the shared host inside and outside the Deck
+timeout: 180
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  work="$HOME/deck-$$"; mkdir -p "$work" && cd "$work"
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  PANE=d
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { type_text "$1"; key Enter; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $1: $2"; else echo "FAILED $1: $2"; text | sed 's/^/        /' | tail -14; fi; }
+  # The Deck in a tmux pane of the given size; the pane keeps the shell's last words after it ends.
+  deck() {
+    local columns="$1" rows="$2"; shift 2
+    $T kill-server 2>/dev/null; sleep 0.2
+    $T new-session -d -s "$PANE" -x "$columns" -y "$rows" "$* ono --no-config deck; echo DECK-ENDED status=\$?; sleep 600"
+    await 'No result yet' 40
+  }
+  $T kill-server 2>/dev/null
+  $T new-session -d -s "$PANE" -x 120 -y 40 "ono --no-config; sleep 600"
+  await '://' 40 || true
+  run_line 'map'
+  await '├─' 40 || true
+  outside=$(text | grep -o '├─ [A-Za-z]*' | head -3 | tr '\n' ' ')
+  key Escape; sleep 1
+  prove outside-closes "Esc closes the map at the normal prompt" "! text | grep -q '├─ COMPUTE'"
+  deck 120 40 || true
+  run_line 'map'
+  await '├─' 40 || true
+  inside=$(text | grep -o '├─ [A-Za-z]*' | head -3 | tr '\n' ' ')
+  prove same-nodes "the same nodes inside and outside the Deck ($outside)" "[ -n '$outside' ] && [ '$outside' = '$inside' ]"
+  prove keeps-composition "the map draws in the primary slot, the command line below" "text | grep -q 'Command' && text | grep -q 'own keys'"
+  key Escape; sleep 1
+  prove inside-closes "Esc closes the map in the Deck and the slot shows what it showed" "text | grep -q 'No result yet'"
+  run_line 'exit'; await 'DECK-ENDED' || true
+  $T kill-server 2>/dev/null
+exit: 0
+stdout-contains: PROVED outside-closes
+stdout-contains: PROVED same-nodes
+stdout-contains: PROVED keeps-composition
+stdout-contains: PROVED inside-closes
+stdout-not-contains: FAILED

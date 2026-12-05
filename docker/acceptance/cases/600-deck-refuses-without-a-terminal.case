@@ -1,0 +1,30 @@
+# Issue #241, v0.8 §5.2, §13.4, §37 (ADR-1451, ADR-1454): where the terminal cannot be driven the
+# lease is never taken — `ono deck` with a standard input that is not a terminal, with `TERM=dumb`
+# and with a redirected standard output writes one line saying what is missing and not one mode
+# byte (alternate screen, cursor, bracketed paste); without a terminal to read from it ends with
+# status 2, otherwise the normal shell runs the session.
+case: ono deck takes no terminal mode where the terminal cannot be driven
+timeout: 120
+run: |
+  cd "$HOME"
+  ono deck < /dev/null > /tmp/600-stdin.out 2>&1; echo "stdin-status=$?"
+  head -1 /tmp/600-stdin.out
+  printf 'echo FALLBACK-RAN\nexit\n' | TERM=dumb script -qec 'ono deck' /tmp/600-dumb.ts > /dev/null 2>&1
+  printf 'echo FALLBACK-RAN\nexit\n' | TERM=xterm-256color script -qec 'ono deck > /tmp/600-redirected.out' /tmp/600-redirected.ts > /dev/null 2>&1
+  for file in /tmp/600-stdin.out /tmp/600-dumb.ts /tmp/600-redirected.ts /tmp/600-redirected.out; do
+    if grep -qaE $'\\e\\[\\?(1049|2004|25)[hl]' "$file"; then echo "FAILED no-mode-bytes $file"; else echo "PROVED no-mode-bytes $(basename $file)"; fi
+  done
+  grep -a 'cursor addressing' /tmp/600-dumb.ts | head -1
+  grep -aq FALLBACK-RAN /tmp/600-dumb.ts && echo "PROVED dumb-continues-in-the-normal-shell"
+  grep -a 'standard output is not' /tmp/600-redirected.ts | head -1
+exit: 0
+stdout-contains: stdin-status=2
+stdout-contains: the Deck needs a terminal to read from
+stdout-contains: PROVED no-mode-bytes 600-stdin.out
+stdout-contains: PROVED no-mode-bytes 600-dumb.ts
+stdout-contains: PROVED no-mode-bytes 600-redirected.ts
+stdout-contains: PROVED no-mode-bytes 600-redirected.out
+stdout-contains: the Deck needs a terminal with cursor addressing
+stdout-contains: PROVED dumb-continues-in-the-normal-shell
+stdout-contains: standard output is not one
+stdout-not-contains: FAILED

@@ -1,0 +1,46 @@
+# Issue #244, v0.8 §39.1, §39.2, §44.4 gate: the real binary in a real tmux pane — `ono deck`
+# opens on the alternate screen with the empty-state copy, runs a native command whose typed result
+# becomes the primary view with its count, result number and capture time, and `exit` returns the
+# pane to its own screen with the status the shell ended with.
+case: ono deck runs a command in tmux and gives the terminal back
+timeout: 120
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  work="$HOME/deck-$$"; mkdir -p "$work" && cd "$work"
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  PANE=d
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { type_text "$1"; key Enter; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $1: $2"; else echo "FAILED $1: $2"; text | sed 's/^/        /' | tail -14; fi; }
+  # The Deck in a tmux pane of the given size; the pane keeps the shell's last words after it ends.
+  deck() {
+    local columns="$1" rows="$2"; shift 2
+    $T kill-server 2>/dev/null; sleep 0.2
+    $T new-session -d -s "$PANE" -x "$columns" -y "$rows" "$* ono --no-config deck; echo DECK-ENDED status=\$?; sleep 600"
+    await 'No result yet' 40
+  }
+  deck 120 40 || { echo "FAILED start"; text | tail -8; exit 0; }
+  prove opens "the Deck opens with its empty state and keys" "text | grep -q 'F1 Help'"
+  run_line 'let r = [{name: "alpha", size: 1}, {name: "beta", size: 2}]; $r'
+  await '2 results' || true
+  prove result "the typed result is the primary view, counted and dated" "text | grep -q '2 results' && text | grep -q 'captured' && text | grep -q 'alpha'"
+  run_line 'exit'
+  await 'DECK-ENDED' || true
+  prove exit "exit ends the shell and the pane's own screen is back" "text | grep -q 'DECK-ENDED status=0' && ! text | grep -q 'F1 Help'"
+  $T kill-server 2>/dev/null
+exit: 0
+stdout-contains: PROVED opens
+stdout-contains: PROVED result
+stdout-contains: PROVED exit
+stdout-not-contains: FAILED

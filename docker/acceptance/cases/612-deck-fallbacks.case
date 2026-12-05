@@ -1,0 +1,30 @@
+# Issue #244, v0.8 §5.2, §5.6, §6.5, §13.3, §13.4 (ADR-1454): every way the Deck cannot start says
+# one line and either continues in the normal shell (`deck.fallback = shell`, the default) or ends
+# with status 2 (`exit`) — deterministic, and configurable for tests through the setting's
+# variable `ONO_DECK_FALLBACK`. A terminal below 60×16, `--plain`, a dumb terminal and a nested
+# request (`ONO_DECK` set by an enclosing Deck) are each refused by name.
+case: ono deck falls back deterministically and says why
+timeout: 180
+run: |
+  cd "$HOME"
+  attempt() {
+    local label="$1" size="$2"; shift 2
+    printf 'exit\n' | script -qec "stty rows ${size% *} cols ${size#* }; $*; echo \"$label-status=\$?\"" /tmp/612-$label.ts > /dev/null 2>&1
+    tr -d '\r' < /tmp/612-$label.ts | grep -aE 'Deck|status=' | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | head -3
+  }
+  attempt small "12 50" "TERM=xterm-256color ONO_DECK_FALLBACK=exit ono deck"
+  attempt plain "40 120" "TERM=xterm-256color ONO_DECK_FALLBACK=exit ono --plain deck"
+  attempt dumb "40 120" "TERM=dumb ONO_DECK_FALLBACK=exit ono deck"
+  attempt nested "40 120" "TERM=xterm-256color ONO_DECK=1 ONO_DECK_FALLBACK=exit ono deck"
+  attempt shell "12 50" "TERM=xterm-256color ono deck"
+exit: 0
+stdout-contains: at least 60×16 (this one is 50×12)
+stdout-contains: small-status=2
+stdout-contains: render.tty set to plain
+stdout-contains: plain-status=2
+stdout-contains: cursor addressing
+stdout-contains: dumb-status=2
+stdout-contains: already inside a Deck
+stdout-contains: nested-status=2
+stdout-contains: starting the normal shell instead
+stdout-contains: shell-status=0

@@ -1,0 +1,14 @@
+# Issue #244, ADR-1453, ADR-0911: the core build leaves the Deck out and says so by name, with the
+# status of a usage the build cannot honour and no terminal mode written.
+case: the core build refuses ono deck by name
+profile: core
+timeout: 60
+run: |
+  ono deck > /tmp/613.out 2>&1; echo "status=$?"
+  head -1 /tmp/613.out
+  if grep -qa $'\e\[?1049h' /tmp/613.out; then echo "FAILED alternate screen"; else echo "PROVED no-alternate-screen"; fi
+exit: 0
+stdout-contains: status=2
+stdout-contains: `deck` belongs to the Deck, the full-screen workspace (spec v0.8), which this core build of ono does not include
+stdout-contains: Ono-Sendai-E0104 resolve.not_in_build
+stdout-contains: PROVED no-alternate-screen

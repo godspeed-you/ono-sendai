@@ -4814,67 +4814,69 @@ Conventions this subsection relies on:
 - [ ] **This subsection is held to the tree.** Every proof a ticked box names resolves; every box
       sits at column 0 and cites an issue of #240–#253; the case numbers stay inside 600–659 and
       inside the block of an issue the box cites; §39, §40, §45 and §46 each keep one box per item
-      (#240) — xtask/tests/deck_evidence.rs.
+      (#240) — `xtask/tests/deck_evidence.rs`.
 - [ ] **One owner for every concept v0.8 touches.** ADR-1450's crosswalk names one owner, or
       "absent" with the issue that creates it, for every concept of §3 and §43, and its inventory
       routes every terminal owner to an issue (#240) —
-      xtask/tests/deck_evidence.rs::should_name_one_owner_for_every_concept_v08_touches.
+      `xtask/tests/deck_evidence.rs::should_name_one_owner_for_every_concept_v08_touches`.
 - [ ] **No forbidden workspace concept exists.** No shipped source declares `DeckValue`,
       `WorkspaceResult`, `WorkspaceHistory`, `SessionEntry`, `WorkspaceSelection`,
       `PresentationSelection`, `DeckSelection`, `DeckContext`, `WorkspaceContext`, `DeckStream`,
       `Live`, `DeckObservation`, `DeckGap`, `DeckResult` or `DeckWidgetTree` (§0.2, §46.2) (#240) —
-      xtask/tests/deck_evidence.rs::should_find_no_forbidden_workspace_concept.
+      `xtask/tests/deck_evidence.rs::should_find_no_forbidden_workspace_concept`.
 - [ ] **The evaluator does not know the Deck exists.** No module of the evaluator, a command, a
       provider or a semantic type refers to the Deck (§4.1, §42, §47 question 3) (#240) —
-      xtask/tests/deck_evidence.rs::should_keep_the_deck_out_of_the_evaluator_and_the_providers.
+      `xtask/tests/deck_evidence.rs::should_keep_the_deck_out_of_the_evaluator_and_the_providers`.
 
 #### 4.14.2 Terminal lease (§14, §15, §17, §41.6, §44.1; #241)
 
 - [ ] **Fault injection at every acquire and release step restores the snapshot.** In a PTY, a
       failure injected at each step leaves termios, the alternate screen, the cursor and bracketed
       paste as they were before acquisition (§15.1, §41.6) (#241) —
-      crates/ono-editor/tests/lease.rs::should_restore_the_snapshot_when_any_acquisition_step_fails.
+      `crates/ono-editor/tests/lease.rs::should_restore_the_snapshot_when_any_acquisition_step_fails`, `crates/ono-editor/tests/lease.rs::should_restore_the_snapshot_when_any_release_step_fails`.
 - [ ] **Release is idempotent.** `release(release(state))` writes nothing the second time, for
       every state (§15.2, §41.2) (#241) —
-      crates/ono-editor/tests/lease.rs::should_write_nothing_when_released_twice.
+      `crates/ono-editor/tests/lease.rs::should_write_nothing_when_released_twice`.
 - [ ] **Repeated acquisition leaves no corruption.** A fixture acquires and releases the terminal
       repeatedly; the terminal's state after each release equals the snapshot (§44.1 gate) (#241)
-      — crates/ono-editor/tests/lease.rs::should_leave_the_terminal_as_found_after_repeated_leases.
+      — `crates/ono-editor/tests/lease.rs::should_leave_the_terminal_as_found_after_repeated_leases`.
 - [ ] **A panic restores the terminal.** A panic while the lease is held restores the modes before
       the process exits (§15.3) (#241) —
-      crates/ono-editor/tests/lease.rs::should_restore_the_terminal_when_a_holder_panics.
+      `crates/ono-editor/tests/lease.rs::should_restore_the_terminal_when_a_holder_panics`.
 - [ ] **No lease where the terminal cannot be driven.** `TERM=dumb`, a non-terminal stdin and a
       redirected stdout never acquire the lease and write no mode byte (§5.2, §13.4) (#241) —
-      docker/acceptance/cases/600-deck-refuses-without-a-terminal.case.
+      `600-deck-refuses-without-a-terminal`.
 - [ ] **One owner.** A second acquisition while the lease is held is refused, and the holder's
       modes are untouched (§5.6, §14.1) (#241) —
-      crates/ono-editor/tests/lease.rs::should_refuse_a_second_owner.
+      `crates/ono-editor/tests/lease.rs::should_refuse_a_second_owner`.
 - [ ] **The abrupt-kill limitation is documented** with its recovery hint (`reset`, `stty sane`,
-      `set terminal sane`) (§15.4, §33.6) (#241) — docs/guides/deck.md, held by
-      xtask/tests/deck_evidence.rs::should_document_the_terminal_recovery_commands.
+      `set terminal sane`) (§15.4, §33.6) (#241) — `docs/guides/deck.md`, held by
+      `xtask/tests/deck_evidence.rs::should_document_the_terminal_recovery_commands`.
 
 #### 4.14.3 Full-screen host (§4, §18, §19, §33, §34, §44.2; #242)
 
 - [ ] **A view-tree fixture renders full-screen without a Deck type.** A `Table`, `Tree` and
       `CommandPalette` of `ono_render::Node` render through `ono-view-host` (§44.2 gate) (#242) —
-      crates/ono-view-host/tests/host.rs::should_render_the_existing_view_tree_full_screen.
+      `crates/ono-cli/tests/deck_entry.rs::should_show_a_new_result_as_the_primary_view` (a `Table` of the host view tree in the Deck), `crates/ono-cli/tests/spatial_interactive.rs` (a `Tree` through `ono_view_host::FullScreen`), `crates/ono-cli/tests/deck_selection.rs::should_fall_back_rather_than_clip_a_confirmation` (a transient view).
 - [ ] **Layout never produces a negative size, and resizing converges.** For any geometry sequence
       ending at G the frame equals the frame drawn directly at G (§19.2, §41.2) (#242) —
-      crates/ono-view-host/tests/properties.rs.
+      `crates/ono-cli/src/deck/layout.rs::should_never_overlap_the_command_surface_nor_leave_the_screen`, `crates/ono-cli/src/deck/layout.rs::should_give_the_same_layout_however_the_geometry_was_reached`, `crates/ono-cli/tests/deck_entry.rs::should_reflow_on_resize_keeping_state`.
 - [ ] **A late render is discarded.** A draw carrying the generation of a replaced view does not
       reach the screen (§34.3) (#242) —
-      crates/ono-view-host/tests/host.rs::should_drop_a_frame_from_a_replaced_view.
+      `crates/ono-cli/src/deck/host.rs::should_drop_a_frame_from_a_replaced_command`, `crates/ono-cli/src/deck/host.rs::should_drop_a_redrawn_result_that_is_no_longer_shown`.
 - [ ] **Damage redraw leaves no stale cell, and a full redraw rebuilds from state.** After any
       frame sequence the terminal equals the last frame; `invalidate` rewrites every cell (§18.2,
       §18.3, §33.3) (#242) — crates/ono-view-host/tests/screen.rs.
 - [ ] **A failing view becomes a placeholder.** A view that panics or errors while drawing is
       replaced by a notice and the host keeps the terminal (§33.1, §24.5) (#242) —
-      crates/ono-view-host/tests/host.rs::should_replace_a_failing_view_with_a_notice.
-- [ ] **Input decoding never panics.** The host's key decoding is fuzzed (§33.4, §41.5) (#242) —
-      fuzz/src/targets.rs target deck_input, in the gate's fuzz step.
+      `crates/ono-cli/tests/deck_failure.rs::should_replace_a_failing_view_with_a_notice`.
+- [ ] **Input decoding never panics.** Ono's key mapping and the host's screen are fuzzed with
+      untrusted keys and text (§33.4, §41.5, ADR-1462) (#242) —
+      `fuzz/tests/corpus.rs::should_survive_every_input_the_corpus_and_the_past_findings_hold`
+      (target `deck-input`, 400 iterations in the gate's fuzz step).
 - [ ] **Every cell passes the sanitiser and the one width function.** Text with C0/C1, CSI and OSC
       sequences, wide and combining characters lands in the cell grid sanitised and aligned
-      (§18.6, §19.5) (#242) — crates/ono-view-host/tests/screen.rs::should_sanitise_every_cell.
+      (§18.6, §19.5) (#242) — `crates/ono-view-host/tests/screen.rs::should_sanitise_every_cell`, `crates/ono-view-host/tests/screen.rs::should_fit_text_to_the_cell_with_one_width_function`.
 
 #### 4.14.4 Existing full-screen views on the shared host (§4.4, §14.6, §21.2, §44.3; #243)
 
@@ -4884,193 +4886,195 @@ Conventions this subsection relies on:
 - [ ] **No private terminal owner remains.** Outside `ono_editor::lease` no shipped source enters
       raw mode, the alternate screen, cursor hiding or bracketed paste (the test-only pty relay
       excepted, ADR-1450 T10) (#243) —
-      xtask/tests/deck_evidence.rs::should_find_no_terminal_owner_outside_the_lease.
+      `xtask/tests/deck_evidence.rs::should_find_no_terminal_owner_outside_the_lease`.
 - [ ] **The map outside and inside the Deck shares host and semantics.** The same map session
       navigated outside and inside the Deck reaches the same place and draws the same frame (§39.7)
-      (#243) — crates/ono-cli/tests/deck_views.rs::should_host_the_map_inside_and_outside_the_deck_alike.
+      (#243) — `crates/ono-cli/tests/deck_views.rs::should_host_the_map_inside_and_outside_the_deck_alike`.
 - [ ] **Child handoff from a full-screen view is not regressed** (#243) —
-      docker/acceptance/cases/608-full-screen-views-share-the-host.case.
+      `608-full-screen-views-share-the-host`.
 
 #### 4.14.5 Deck composition and entry (§5, §6, §7, §9, §13, §26, §44.4; #244)
 
 - [ ] **Entry and exit at 120×40.** `ono deck` enters the alternate screen and raw input, and on
       exit the parent terminal's modes and screen are restored (§39.1) (#244) —
-      crates/ono-cli/tests/deck_entry.rs::should_enter_and_leave_the_deck_restoring_the_terminal.
+      `crates/ono-cli/tests/deck_entry.rs::should_enter_and_leave_the_deck_restoring_the_terminal`.
 - [ ] **Normal startup is still Rich TTY.** Plain `ono` never enters the Deck (§1.4, §5.3) (#244)
-      — crates/ono-cli/tests/deck_entry.rs::should_start_the_normal_shell_without_deck.
+      — `crates/ono-cli/tests/deck_entry.rs::should_start_the_normal_shell_without_deck`.
 - [ ] **Fallbacks are deterministic.** Non-terminal stdin, redirected stdout, `TERM=dumb`, too small
       a terminal and a nested request each print one diagnostic, write no mode byte, and continue in
       the normal shell or exit 2 as `deck.fallback` says (§5.2, §5.6, §6.5, §13.3, §13.4) (#244) —
-      docker/acceptance/cases/612-deck-fallbacks.case.
+      `612-deck-fallbacks`.
 - [ ] **The core build refuses the Deck.** `ono deck` from the core build says the Deck is not in
       this build, exits 2 and writes no mode byte (ADR-1453) (#244) —
-      docker/acceptance/cases/613-core-build-has-no-deck.case.
+      `613-core-build-has-no-deck`.
 - [ ] **A native result becomes primary.** A command's typed result is drawn in the primary view
       with its result number, capture time and context; a new command replaces it (§7.1, §7.3,
-      §38.2) (#244) — crates/ono-cli/tests/deck_entry.rs::should_show_a_new_result_as_the_primary_view.
+      §38.2) (#244) — `crates/ono-cli/tests/deck_entry.rs::should_show_a_new_result_as_the_primary_view`.
 - [ ] **A parse error does not erase the result.** The diagnostic appears near the command surface
       and the previous primary view stays (§9.5) (#244) —
-      crates/ono-cli/tests/deck_entry.rs::should_keep_the_result_when_a_command_fails_to_parse.
+      `crates/ono-cli/tests/deck_entry.rs::should_keep_the_result_when_a_command_fails_to_parse`.
 - [ ] **The editor is the shell's editor.** Completion, multi-line continuation, recall and
       history expansion behave as at the normal prompt (§9.1–§9.4) (#244) —
-      crates/ono-cli/tests/deck_entry.rs::should_edit_complete_and_continue_like_the_prompt.
+      `crates/ono-cli/tests/deck_focus.rs::should_complete_on_tab_and_return_to_command_on_escape`, `crates/ono-cli/tests/deck_parity.rs::should_produce_the_same_values_statuses_and_history_in_both_presentations` (one editor, `repl::Turns`).
 - [ ] **The status line is bounded.** It shows link or `local`, context, jobs and the auxiliary,
       stays one line, and does not change without a state change (§26) (#244) —
-      crates/ono-cli/tests/deck_entry.rs::should_keep_the_status_line_one_line_and_still.
+      `crates/ono-cli/tests/deck_entry.rs::should_keep_the_status_line_one_line_and_still`.
 - [ ] **Layout properties.** The command surface is never overlapped and the auxiliary collapses
       before the primary or the editor (§19.3, §41.2) (#244) —
-      crates/ono-cli/src/deck/layout.rs property tests.
+      `crates/ono-cli/src/deck/layout.rs::should_never_overlap_the_command_surface_nor_leave_the_screen`, `crates/ono-cli/src/deck/layout.rs::should_collapse_the_auxiliary_before_the_primary_or_the_editor`.
 - [ ] **Leaving the Deck keeps the session.** *Leave* continues the same session — history,
       context, jobs, the draft — in the normal shell; `exit` ends the process (§5.4) (#244) —
-      crates/ono-cli/tests/deck_entry.rs::should_continue_the_session_in_the_normal_shell_after_leaving.
+      `crates/ono-cli/tests/deck_entry.rs::should_continue_the_session_in_the_normal_shell_after_leaving`.
 - [ ] **The Deck works through the real binary in the container** — entry, a native command, exit,
-      inside tmux (#244) — docker/acceptance/cases/614-deck-runs-a-command.case.
+      inside tmux (#244) — `614-deck-runs-a-command`.
 
 #### 4.14.6 Focus and input routing (§3.7, §10, §11, §29.6; #245)
 
 - [ ] **Focus never changes semantic state.** No sequence of focus and navigation keys changes the
       context stack, cwd, link, selection reference or history (§3.7, §41.2) (#245) —
-      crates/ono-cli/src/deck/focus.rs property tests.
+      `crates/ono-cli/src/deck/focus.rs::should_always_land_on_a_surface_that_can_hold_the_focus`, `crates/ono-cli/tests/deck_focus.rs::should_change_no_context_whatever_the_focus_does`.
 - [ ] **Tab completes, and the escape hatch returns from every surface.** With the command surface
       focused Tab completes; Esc returns to the command from the primary and auxiliary views and
       closes a transient one (§10.4, §10.5) (#245) —
-      crates/ono-cli/tests/deck_focus.rs::should_complete_on_tab_and_return_to_command_on_escape.
+      `crates/ono-cli/tests/deck_focus.rs::should_complete_on_tab_and_return_to_command_on_escape`.
 - [ ] **Paste into a view runs nothing** (§10.7) (#245) —
-      crates/ono-cli/tests/deck_focus.rs::should_run_nothing_pasted_into_a_view.
+      `crates/ono-cli/tests/deck_focus.rs::should_run_nothing_pasted_into_a_view`.
 - [ ] **Focus is visible without colour** (§29.6) (#245) —
-      crates/ono-cli/tests/deck_focus.rs::should_mark_the_focus_without_colour.
+      `crates/ono-cli/tests/deck_focus.rs::should_mark_the_focus_without_colour`.
 - [ ] **Every key binding works in its F-key and Alt form inside tmux** (ADR-1456) (#245) —
-      docker/acceptance/cases/622-deck-keys-inside-tmux.case.
+      `622-deck-keys-inside-tmux`.
 - [ ] **Hints come from the binding table.** The status hints and the help view's key list are the
       dispatcher's table (ADR-1456) (#245) —
-      crates/ono-cli/src/deck/keys.rs unit tests.
+      `crates/ono-cli/src/deck/keys.rs::should_spell_hints_from_the_table`, `xtask/tests/deck_evidence.rs::should_document_the_deck_for_users`.
 
 #### 4.14.7 Auxiliary views and history (§8, §12, §22.4, §44.5; #246)
 
 - [ ] **Reopening a retained result re-executes nothing.** History browsing opens a `ResultRef`
       into the primary view with a historical marker and its execution context; no command runs
       (§7.2, §12.2–§12.4, §39.3, §44.5 gate) (#246) —
-      crates/ono-cli/tests/deck_auxiliary.rs::should_reopen_a_retained_result_without_running_anything.
+      `crates/ono-cli/tests/deck_auxiliary.rs::should_reopen_a_retained_result_without_running_anything`.
 - [ ] **Switching auxiliary views is side-effect free and bounded.** Switching context → history →
       help → jobs repeatedly changes no context and keeps memory bounded (§8.7, §39.5) (#246) —
-      crates/ono-cli/tests/deck_auxiliary.rs::should_switch_auxiliary_views_without_effect.
+      `crates/ono-cli/tests/deck_auxiliary.rs::should_switch_auxiliary_views_without_effect`.
 - [ ] **History browsing is not a time context.** Browsing and reopening history leaves the v0.5
       temporal context unchanged (§11.2, §22.4) (#246) —
-      crates/ono-cli/tests/deck_auxiliary.rs::should_leave_the_temporal_context_alone_while_browsing.
+      `crates/ono-cli/tests/deck_auxiliary.rs::should_leave_the_temporal_context_alone_while_browsing`.
 - [ ] **An expired reference shows as expired and queries nothing** (§7.5, §46.13) (#246) —
-      crates/ono-cli/tests/deck_auxiliary.rs::should_show_an_expired_result_without_a_provider_call.
+      `crates/ono-cli/tests/deck_auxiliary.rs::should_show_an_expired_result_without_a_provider_call`.
 - [ ] **Context, help, jobs and provenance project existing state.** Each auxiliary view shows the
       fields of the existing owner (ADR-1450) and states unknown and partial evidence as such (§8.2,
-      §8.4–§8.6) (#246) — docker/acceptance/cases/626-deck-auxiliary-views.case.
+      §8.4–§8.6) (#246) — `626-deck-auxiliary-views`.
 - [ ] **History follows ordinary history's retention and secrecy rules** (§8.3, §12.5) (#246) —
-      crates/ono-cli/tests/deck_auxiliary.rs::should_show_history_under_its_own_retention_rules.
+      `crates/ono-cli/tests/deck_auxiliary.rs::should_show_history_under_its_own_retention_rules`.
 
 #### 4.14.8 Selection and transient views (§3.9, §7.4, §11.4, §25, §30.2, §44.6; #247)
 
 - [ ] **Moving the selection does nothing semantic.** Cursor movement makes no provider call,
       changes no context, mutates nothing and writes no history entry (§39.4, §44.6 gate) (#247) —
-      crates/ono-cli/tests/deck_selection.rs::should_change_nothing_when_the_selection_moves.
+      `crates/ono-cli/tests/deck_selection.rs::should_change_nothing_when_the_selection_moves`.
 - [ ] **An explicit action runs the normal path.** Inserting the selected row's reference and
       running it gives the same values as typing it (§7.4, §11.4) (#247) —
-      crates/ono-cli/tests/deck_selection.rs::should_run_the_selected_reference_only_when_asked.
+      `crates/ono-cli/tests/deck_selection.rs::should_run_the_selected_reference_only_when_asked`.
 - [ ] **Host framing cannot be imitated.** A plugin or value that draws confirmation-like text is
       distinguishable from the host's own confirmation frame (§30.2) (#247) —
-      crates/ono-cli/tests/deck_selection.rs::should_frame_confirmations_in_host_chrome.
+      `crates/ono-cli/tests/deck_selection.rs::should_frame_confirmations_in_host_chrome`.
 - [ ] **An oversized transient view falls back without clipping safety facts** (§25.5) (#247) —
-      crates/ono-cli/tests/deck_selection.rs::should_fall_back_rather_than_clip_a_confirmation.
+      `crates/ono-cli/tests/deck_selection.rs::should_fall_back_rather_than_clip_a_confirmation`.
 
 #### 4.14.9 Foreground programs and job control (§16, §17, §28.3, §34.5, §44.7; #248)
 
 - [ ] **100 handoff round trips.** A fixture that changes termios and uses the alternate screen is
       run 100 times; after each return the terminal state is the Deck's (§40.5, §44.7 gate) (#248)
-      — crates/ono-cli/tests/deck_handoff.rs::should_survive_a_hundred_handoffs.
+      — `crates/ono-cli/tests/deck_handoff.rs::should_survive_a_hundred_handoffs`.
 - [ ] **vim-, less- and top-class programs hand off and come back** (§39.11) (#248) —
-      docker/acceptance/cases/636-deck-hands-the-terminal-to-programs.case.
+      `636-deck-hands-the-terminal-to-programs`.
 - [ ] **Suspend and resume.** Suspending Ono leaves the parent terminal usable; resuming redraws
       fully and keeps the draft (§17.2, §17.3, §39.12) (#248) —
-      crates/ono-cli/tests/deck_handoff.rs::should_suspend_and_resume_keeping_the_draft.
+      `crates/ono-cli/tests/deck_handoff.rs::should_suspend_and_resume_keeping_the_draft`.
 - [ ] **No Deck byte while a child owns the terminal** (§34.5) (#248) —
-      crates/ono-cli/tests/deck_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal.
+      `crates/ono-cli/tests/deck_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal`.
 - [ ] **A stopped child returns the terminal before the Deck redraws**, and `fg` hands it over
       again (§17.5) (#248) —
-      crates/ono-cli/tests/deck_handoff.rs::should_take_the_terminal_back_from_a_stopped_child.
+      `crates/ono-cli/tests/deck_handoff.rs::should_take_the_terminal_back_from_a_stopped_child`.
 - [ ] **No captured result is claimed for terminal output.** History records the command, its
       duration and status; the primary view says the program ran in the terminal (§16.4, §28.4)
-      (#248) — crates/ono-cli/tests/deck_handoff.rs::should_claim_no_result_for_terminal_output.
+      (#248) — `crates/ono-cli/tests/deck_handoff.rs::should_claim_no_result_for_terminal_output`.
 
 #### 4.14.10 Existing live, spatial, temporal and change views (§20–§23, §27, §28, §44.8; #249)
 
 - [ ] **A live view updates while typing stays responsive**, and Ctrl-C cancels it by the existing
       rules (§20.2, §39.8) (#249) —
-      crates/ono-cli/tests/deck_views.rs::should_update_a_live_view_while_the_draft_is_edited.
+      `crates/ono-cli/tests/deck_views.rs::should_update_a_live_view_while_the_draft_is_edited`.
 - [ ] **Stale and gap are not shown as current or complete** (§22.1, §22.2, §27.3, §39.9) (#249) —
-      crates/ono-cli/tests/deck_views.rs::should_keep_a_gap_and_staleness_visible.
+      `crates/ono-cli/tests/deck_views.rs::should_keep_a_gap_and_staleness_visible`.
 - [ ] **A sealed plan shows partial protection and its unknown boundary, and no UI action applies
       it** (§23, §39.10) (#249) —
-      crates/ono-cli/tests/deck_views.rs::should_show_plan_facts_and_apply_nothing.
+      `crates/ono-cli/tests/deck_views.rs::should_show_plan_facts_and_apply_nothing`.
 - [ ] **A static result is never re-executed or refreshed**, however long it stays mounted (§27.2,
-      §46.6) (#249) — crates/ono-cli/tests/deck_views.rs::should_never_refresh_a_static_result.
+      §46.6) (#249) — `crates/ono-cli/tests/deck_views.rs::should_never_refresh_a_static_result`.
 - [ ] **Captured external text is shown as sanitised text without inferred structure** (§28.1,
-      §28.2) (#249) — crates/ono-cli/tests/deck_views.rs::should_show_captured_text_as_text.
+      §28.2) (#249) — `crates/ono-cli/tests/deck_views.rs::should_show_captured_text_as_text`.
 - [ ] **The hosted views run in the container** — `watch`, `map`, a timeline, a plan (#249) —
-      docker/acceptance/cases/602-deck-hosts-existing-views.case.
+      `642-deck-hosts-existing-views`.
 
 #### 4.14.11 KUANG/11 views (§24, §30.6; #250)
 
 - [ ] **The example plugin view mounts as the primary view** and receives mount, focus,
       background, resize and close by contract (§24.1, §24.4) (#250) —
-      crates/ono-cli/tests/deck_views.rs::should_mount_a_plugin_view_as_the_primary_view.
-- [ ] **An oversized plugin view is degraded and the host keeps the terminal** (§24.5) (#250) —
-      crates/ono-cli/tests/deck_views.rs::should_degrade_an_oversized_plugin_view.
+      `crates/ono-cli/tests/deck_views.rs::should_mount_a_plugin_view_as_the_primary_view`.
+- [ ] **An invalid or oversized plugin view is refused or cut, and the host keeps the terminal**
+      (§24.5) (#250) —
+      `crates/ono-cli/tests/deck_views.rs::should_degrade_an_oversized_plugin_view`.
 - [ ] **A plugin cannot intercept the escape or recovery actions** (§10.6, §24.2) (#250) —
-      crates/ono-cli/tests/deck_views.rs::should_keep_recovery_keys_from_plugin_views.
+      `crates/ono-cli/tests/deck_views.rs::should_keep_recovery_keys_from_plugin_views`.
 - [ ] **The KUANG/11 manifests are unchanged** (§24.3, §46.8) (#250) —
-      xtask/tests/deck_evidence.rs::should_add_no_manifest_field_for_the_deck.
+      `xtask/tests/deck_evidence.rs::should_add_no_manifest_field_for_the_deck`.
 
 #### 4.14.12 Failure containment and diagnostics (§15.3, §33, §36; #251)
 
 - [ ] **Failure at every entry stage and render boundary restores the terminal** and the session
       continues in the normal shell where it can (§33.2, §39.13, §41.6) (#251) —
-      crates/ono-cli/tests/deck_failure.rs::should_restore_and_continue_after_a_host_failure.
+      `crates/ono-cli/tests/deck_failure.rs::should_restore_and_continue_after_a_host_failure`.
 - [ ] **The host-state dump holds no result payload** (§36.2, §36.3) (#251) —
-      crates/ono-cli/tests/deck_failure.rs::should_dump_host_state_without_values.
+      `crates/ono-cli/tests/deck_failure.rs::should_dump_host_state_without_values`.
 - [ ] **Host events are traced as metadata** (§36.1) (#251) —
-      crates/ono-cli/tests/deck_failure.rs::should_trace_host_events_without_values.
+      `crates/ono-cli/tests/deck_failure.rs::should_trace_host_events_without_values`.
 - [ ] **Recovery documentation exists** (§15.4, §33.6) (#251) —
-      xtask/tests/deck_evidence.rs::should_document_the_terminal_recovery_commands.
+      `xtask/tests/deck_evidence.rs::should_document_the_terminal_recovery_commands`.
 
 #### 4.14.13 Compatibility, security, accessibility, performance and documentation (§29–§32, §37, §40; #252)
 
 - [ ] **The degradation matrix holds** — local, tmux, GNU screen, SSH, `TERM=dumb`, redirected
       stdout, non-terminal stdin, no colour, narrow, unsupported alternate screen (§37) (#252) —
-      docker/acceptance/cases/653-deck-compatibility-matrix.case.
+      `653-deck-compatibility-matrix`.
 - [ ] **No-colour and ASCII keep every critical state understandable** (§29.2, §29.3, §39.14) (#252)
-      — crates/ono-cli/tests/deck_security.rs::should_keep_states_readable_without_colour_and_unicode.
+      — `crates/ono-cli/tests/deck_security.rs::should_keep_states_readable_without_colour_and_unicode`.
 - [ ] **Malicious control text cannot move the cursor, set the title, write the clipboard or
       imitate host chrome** (§18.6, §30.1, §30.3, §39.15) (#252) —
-      crates/ono-cli/tests/deck_security.rs::should_neutralise_control_text_in_every_surface.
+      `crates/ono-cli/tests/deck_security.rs::should_neutralise_control_text_in_every_surface`.
 - [ ] **Repeated entry and exit, view switching and handoff leak nothing** — threads, descriptors,
       children, screen buffers (§32.6, §40.6) (#252) —
-      crates/ono-cli/tests/deck_failure.rs::should_leak_nothing_over_repeated_entries.
-- [ ] **The §40 scenarios are measured** and reported against §31.2 by `xtask perf`, with a
-      recorded baseline (#252) — xtask/tests/perf.rs::should_measure_the_deck_scenarios.
+      `crates/ono-cli/tests/deck_failure.rs::should_leak_nothing_over_repeated_entries`.
+- [ ] **The §40 scenarios are measured** and reported against §31.2 by `xtask perf --deck`, with
+      the recorded run in the run ledger (ADR-1463) (#252) —
+      `xtask/tests/perf.rs::should_measure_the_deck_scenarios`.
 - [ ] **User documentation and the generated reference** describe `ono deck`, its surfaces, keys,
-      handoff, the scrollback trade-off and recovery (#252) — docs/guides/deck.md, held by
-      xtask/tests/deck_evidence.rs::should_document_the_deck_for_users.
+      handoff, the scrollback trade-off and recovery (#252) — `docs/guides/deck.md`, held by
+      `xtask/tests/deck_evidence.rs::should_document_the_deck_for_users`.
 - [ ] **The two design journeys are captured from the real binary** — inspecting processes with
       help beside them, and reviewing a proposed change — plus narrow, ASCII, expired and
-      after-a-program states (#252) — docker/acceptance/cases/654-deck-journeys.case.
+      after-a-program states (#252) — `654-deck-journeys`.
 
 #### 4.14.14 §39 acceptance matrix, one box per scenario (#252)
 
 - [ ] **§39.1 Entry and exit** (#244) — the proof of §4.14.5's first box.
 - [ ] **§39.2 Semantic parity** — same values, status, provider calls and history in both
-      presentations (#244) — crates/ono-cli/tests/deck_parity.rs.
+      presentations (#244) — `crates/ono-cli/tests/deck_parity.rs::should_produce_the_same_values_statuses_and_history_in_both_presentations`.
 - [ ] **§39.3 Typed result reuse** (#246) — the proof of §4.14.7's first box.
 - [ ] **§39.4 Selection** (#247) — the proof of §4.14.8's first box.
 - [ ] **§39.5 Auxiliary switching** (#246) — the proof of §4.14.7's second box.
 - [ ] **§39.6 Resize** — collapse and restore, draft, selection, no stale cell, no requery (#244)
-      — crates/ono-cli/tests/deck_entry.rs::should_reflow_on_resize_keeping_state.
+      — `crates/ono-cli/tests/deck_entry.rs::should_reflow_on_resize_keeping_state`.
 - [ ] **§39.7 v0.4 map** (#243) — the proof of §4.14.4's third box.
 - [ ] **§39.8 Existing live view** (#249) — the proof of §4.14.10's first box.
 - [ ] **§39.9 v0.5 stale/gap** (#249) — the proof of §4.14.10's second box.
@@ -5084,25 +5088,27 @@ Conventions this subsection relies on:
 #### 4.14.15 §40 performance matrix, one box per scenario (#252)
 
 - [ ] **§40.1 Keystroke latency under static load** — 100k-row table mounted, p95 visible edit
-      latency measured (#252) — xtask perf row deck.keystroke_static.
-- [ ] **§40.2 Keystroke latency under live load** (#252) — xtask perf row deck.keystroke_live.
+      latency measured (#252) — row `deck.keystroke_static` of
+      `xtask/tests/perf.rs::should_measure_the_deck_scenarios`.
+- [ ] **§40.2 Keystroke latency under live load** (#252) — row `deck.keystroke_live` of
+      `xtask/tests/perf.rs::should_measure_the_deck_scenarios`.
 - [ ] **§40.3 Scroll/navigation** — no full-table reformat per key, stable memory (#252) —
-      xtask perf row deck.scroll_large_table.
+      row `deck.scroll_large_table` of `xtask/tests/perf.rs::should_measure_the_deck_scenarios`.
 - [ ] **§40.4 Resize storm** — no panic, bounded work, convergence (#252) —
-      xtask perf row deck.resize_storm.
+      row `deck.resize_storm` of `xtask/tests/perf.rs::should_measure_the_deck_scenarios`.
 - [ ] **§40.5 Child roundtrip** (#248) — the proof of §4.14.9's first box.
 - [ ] **§40.6 Entry/exit leak test** (#252) — the proof of §4.14.13's fourth box.
 - [ ] **§40.7 Remote low-bandwidth simulation** — bytes per redraw, damage against full (#252) —
-      xtask perf row deck.redraw_bytes.
+      row `deck.redraw_bytes` of `xtask/tests/perf.rs::should_measure_the_deck_scenarios`.
 
 #### 4.14.16 §45 definition of done, one box per item (#252)
 
 - [ ] **§45.1** `ono deck` starts the Deck on supported terminals (#244) — §4.14.5.
 - [ ] **§45.2** Normal startup remains Rich TTY (#244) — §4.14.5.
-- [ ] **§45.3** One parser/evaluator/provider/value path (#244) — crates/ono-cli/tests/deck_parity.rs.
+- [ ] **§45.3** One parser/evaluator/provider/value path (#244) — `crates/ono-cli/tests/deck_parity.rs::should_produce_the_same_values_statuses_and_history_in_both_presentations`.
 - [ ] **§45.4** The v0.7 presentation/view-tree path, no second renderer tree (#242) — §4.14.3.
 - [ ] **§45.5** One primary, one optional auxiliary, the command editor and the status line (#244) — §4.14.5.
-- [ ] **§45.6** No general pane/window/layout manager (#244) — xtask/tests/deck_evidence.rs.
+- [ ] **§45.6** No general pane/window/layout manager (#244) — `xtask/tests/deck_evidence.rs`.
 - [ ] **§45.7** `HistoryEntry` and `ResultRef` power history and reuse (#246) — §4.14.7.
 - [ ] **§45.8** Selection stays ephemeral and never targets or mutates (#247) — §4.14.8.
 - [ ] **§45.9** `ContextStack` stays authoritative; focus does not alter it (#245) — §4.14.6.
@@ -5121,26 +5127,26 @@ Conventions this subsection relies on:
 - [ ] **§45.22** Typing stays responsive under load (#252) — §4.14.15.
 - [ ] **§45.23** Repeated entry/exit/handoff grows nothing (#252) — §4.14.13.
 - [ ] **§45.24** Non-TTY, script and redirection semantics are unchanged (#244) —
-      docker/acceptance/cases/615-deck-leaves-scripts-unchanged.case.
+      `615-deck-leaves-scripts-unchanged`.
 - [ ] **§45.25** Dogfooding confirms the Deck's value (#253) — the dated record under
       `docs/dogfood/` that answers every §44.10 question.
 
 #### 4.14.17 §46 anti-requirements, one box per item (#240)
 
-- [ ] **§46.1** No second semantic mode (#240) — xtask/tests/deck_evidence.rs.
-- [ ] **§46.2** No new value/history/context/live ontology (#240) — xtask/tests/deck_evidence.rs.
-- [ ] **§46.3** No arbitrary window manager or persistent layout (#240) — xtask/tests/deck_evidence.rs.
+- [ ] **§46.1** No second semantic mode (#240) — `xtask/tests/deck_evidence.rs`.
+- [ ] **§46.2** No new value/history/context/live ontology (#240) — `xtask/tests/deck_evidence.rs`.
+- [ ] **§46.3** No arbitrary window manager or persistent layout (#240) — `xtask/tests/deck_evidence.rs`.
 - [ ] **§46.4** No embedded terminal emulator (#240) — §4.14.9.
-- [ ] **§46.5** No dashboard builder (#240) — xtask/tests/deck_evidence.rs.
+- [ ] **§46.5** No dashboard builder (#240) — `xtask/tests/deck_evidence.rs`.
 - [ ] **§46.6** No automatic refresh of static commands (#240) — §4.14.10.
-- [ ] **§46.7** No object-action framework (#240) — xtask/tests/deck_evidence.rs.
+- [ ] **§46.7** No object-action framework (#240) — `xtask/tests/deck_evidence.rs`.
 - [ ] **§46.8** No new plugin widget API (#240) — §4.14.11.
-- [ ] **§46.9** No public theme system (#240) — xtask/tests/deck_evidence.rs.
-- [ ] **§46.10** No mouse-first design (#240) — xtask/tests/deck_evidence.rs.
-- [ ] **§46.11** No persistent notification database (#240) — xtask/tests/deck_evidence.rs.
-- [ ] **§46.12** No browser-style navigation stack (#240) — xtask/tests/deck_evidence.rs.
+- [ ] **§46.9** No public theme system (#240) — `xtask/tests/deck_evidence.rs`.
+- [ ] **§46.10** No mouse-first design (#240) — `xtask/tests/deck_evidence.rs`.
+- [ ] **§46.11** No persistent notification database (#240) — `xtask/tests/deck_evidence.rs`.
+- [ ] **§46.12** No browser-style navigation stack (#240) — `xtask/tests/deck_evidence.rs`.
 - [ ] **§46.13** No hidden reruns (#240) — §4.14.7.
-- [ ] **§46.14** No fake cyberpunk behaviour (#240) — xtask/tests/deck_evidence.rs.
+- [ ] **§46.14** No fake cyberpunk behaviour (#240) — `xtask/tests/deck_evidence.rs`.
 
 ## 5. Stopping rule
 

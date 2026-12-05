@@ -1,0 +1,22 @@
+# Issue #244, v0.8 §45 item 24 ("Non-TTY/script/redirection semantics are unchanged by the existence
+# of v0.8"): the script, `-c`, pipe and redirection scenarios of case 558 still write the bytes 0.6.6
+# wrote for them, under a capable and a dumb terminal; and `deck` is a subcommand only as the first
+# word on its own — a script named `deck` runs as `ono ./deck` and `ono -- deck` (ADR-1454).
+case: scripts and redirects are unchanged, and a script named deck still runs
+timeout: 120
+run: |
+  fixtures=/opt/ono-fixtures/scripts-v066
+  for label in capable dumb; do
+    rm -rf "/tmp/615-$label"
+    if [ "$label" = capable ]; then env TERM=xterm-256color "$fixtures/run.sh" "/tmp/615-$label"; else env TERM=dumb "$fixtures/run.sh" "/tmp/615-$label"; fi
+    diff -r "$fixtures/expected" "/tmp/615-$label" > /dev/null && echo "PROVED $label: every scenario wrote 0.6.6's bytes" || echo "FAILED $label"
+  done
+  cd "$HOME"; mkdir -p 615 && cd 615
+  printf 'echo SCRIPT-NAMED-DECK\n' > deck
+  ono ./deck
+  ono -- deck
+exit: 0
+stdout-contains: PROVED capable: every scenario
+stdout-contains: PROVED dumb: every scenario
+stdout-matches: ^SCRIPT-NAMED-DECK$
+stdout-not-contains: FAILED

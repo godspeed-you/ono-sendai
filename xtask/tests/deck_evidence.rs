@@ -198,8 +198,8 @@ fn should_keep_the_v08_case_block() {
         report(&problems)
     );
     let outside = passage().replacen(
-        "docker/acceptance/cases/600-deck-refuses-without-a-terminal.case",
-        "docker/acceptance/cases/690-deck-refuses-without-a-terminal.case",
+        "`600-deck-refuses-without-a-terminal`",
+        "`690-deck-refuses-without-a-terminal`",
         1,
     );
     assert!(
@@ -217,8 +217,8 @@ fn should_cite_an_issue_of_the_milestone_in_every_v08_box() {
         problems.join("\n")
     );
     let uncited = passage().replacen(
-        "(#241) —\n      crates/ono-editor/tests/lease.rs::should_write_nothing",
-        "—\n      crates/ono-editor/tests/lease.rs::should_write_nothing",
+        "(#241) —\n      `crates/ono-editor/tests/lease.rs::should_write_nothing",
+        "—\n      `crates/ono-editor/tests/lease.rs::should_write_nothing",
         1,
     );
     assert!(
@@ -693,4 +693,72 @@ fn should_find_no_terminal_owner_outside_the_lease() {
         ],
         "the scan must see every planted owner, and only those"
     );
+}
+
+/// The Deck's user guide.
+const GUIDE: &str = "docs/guides/deck.md";
+
+/// Whether `text` holds every one of `needles`, naming the first it lacks.
+fn missing<'a>(text: &str, needles: &[&'a str]) -> Option<&'a str> {
+    needles
+        .iter()
+        .copied()
+        .find(|needle| !text.contains(needle))
+}
+
+#[test]
+fn should_document_the_terminal_recovery_commands() {
+    // §15.4, §33.6: documentation is honest about uncatchable termination and gives the recovery
+    // commands for a terminal left in a strange state.
+    let guide = read(GUIDE);
+    assert_eq!(
+        missing(
+            &guide,
+            &["SIGKILL", "set terminal sane", "stty sane", "reset"]
+        ),
+        None,
+        "{GUIDE} names the limit and every recovery command"
+    );
+    assert_eq!(
+        missing("set terminal sane", &["stty sane"]),
+        Some("stty sane"),
+        "the check bites"
+    );
+}
+
+#[test]
+fn should_document_the_deck_for_users() {
+    // #252: `ono deck`, its surfaces, its keys, the handoff to programs, the scrollback trade-off
+    // and how to leave are documented for users — every key the dispatcher answers among them.
+    let guide = read(GUIDE);
+    assert_eq!(
+        missing(
+            &guide,
+            &[
+                "ono deck",
+                "side view",
+                "command line",
+                "status line",
+                "## Programs",
+                "## Scrollback",
+                "alternate screen",
+                "## Leaving",
+                "deck.fallback",
+                "deck.auxiliary",
+            ]
+        ),
+        None,
+        "{GUIDE} covers what a user needs"
+    );
+    let keys = read("crates/ono-cli/src/deck/keys.rs");
+    for spelled in keys
+        .split("spelled: \"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+    {
+        assert!(
+            guide.contains(spelled),
+            "{GUIDE} lists the key `{spelled}` the Deck answers"
+        );
+    }
 }
