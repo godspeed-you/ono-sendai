@@ -336,6 +336,17 @@ gh issue list --label class-c    # the large ones, a tranche each
   `dup`/`pipe` calls, which are close-on-exec — likely a dependency's (the terminal event source or
   a signal pipe). A program can read from or hold open what they point at. Exit: a test that a
   program started from the prompt inherits only 0–2, and close-on-exec on the two.
+- **The full `ono` binary is over its size budget with the Deck — an owner decision.** The
+  release build of `implementation-v080` (x86_64-unknown-linux-gnu, `cargo build --release
+  --locked -p ono-cli`) is 24,386,688 bytes against `build.ono_stripped_bytes` = 24,350,304
+  (36,384 over; CI's packages job failed at 24,358,272 on `5d3568f8`). The budget is ADR-0864's
+  release size plus ten percent; v0.7.1 stood at 24,023,432. The Deck adds about 350 KB — its own
+  code about 73 KB, the rest generic instantiations (channels, its threads) and code shared by the
+  prompt and the Deck moved out of line; no single part is waste worth the overrun (symbol
+  comparison against v0.7.1 in the run's records). The run's order says to preserve the existing
+  budgets, so this run does not raise it. Exit: the owner raises the budget by an ADR saying what
+  the bytes buy (the Deck), or funds a size reduction of at least 40 KB elsewhere in the full build.
+  The core build is under its budget (7,998,048 bytes, #343).
 - **A late chunk of a background job's output is shown under the next command.** The capture
   carries no command generation (ADR-1455 decision 7 asks for one), so text a job writes after
   the next command started is shown as that command's output. Its header and values are not
