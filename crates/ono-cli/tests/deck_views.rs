@@ -666,3 +666,24 @@ fn should_scroll_a_long_result_and_keep_a_plans_facts_in_its_header() {
     );
     terminal.send("\x07exit\r");
 }
+
+#[test]
+fn should_say_a_live_view_stopped_once_it_has() {
+    // §20.2, §27.3, §27.6: a live view that ended keeps its last frame and says it stopped and
+    // when it last updated — never "live" or "Ctrl-C stops it" once nothing updates it.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), 120);
+    terminal.send("watch process --every 300ms\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("Live view"),
+        "the live view runs",
+    );
+    terminal.send("\x03");
+    wait(
+        &mut terminal,
+        |text| text.contains("Live view stopped") && !text.contains("Ctrl-C stops it"),
+        "it says it stopped",
+    );
+    terminal.send("exit\r");
+}

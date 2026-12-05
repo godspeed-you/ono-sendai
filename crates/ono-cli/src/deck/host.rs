@@ -77,6 +77,8 @@ enum Primary {
     Live {
         lines: Vec<String>,
         updated: std::time::SystemTime,
+        /// Whether its command ended: the frame is the last one, and nothing updates it any more.
+        stopped: bool,
     },
     Terminal {
         program: String,
@@ -349,6 +351,7 @@ impl Host {
                 self.primary = Primary::Live {
                     lines,
                     updated: std::time::SystemTime::now(),
+                    stopped: false,
                 };
             }
             ToHost::Output { stream, waiting } => {
@@ -488,6 +491,12 @@ impl Host {
         values: Option<std::sync::Arc<[ono_value::Value]>>,
         program: Option<String>,
     ) {
+        // A live view of this command keeps its last frame and says it stopped (§27.6).
+        if self.primary_generation == self.generation
+            && let Primary::Live { stopped, .. } = &mut self.primary
+        {
+            *stopped = true;
+        }
         let line = self
             .running
             .take()
@@ -1391,13 +1400,24 @@ impl Host {
                     keys::keys_of(Action::ShowTerminal)
                 ),
             ],
-            Primary::Live { lines, updated } => {
+            Primary::Live {
+                lines,
+                updated,
+                stopped,
+            } => {
                 // The time of the last frame the stream delivered, never "fresh" because the
-                // screen was redrawn (§27.3, §27.6).
-                let mut out = vec![format!(
-                    "Live view{focus_mark} · updated {} · Ctrl-C stops it",
-                    clock_of(*updated)
-                )];
+                // screen was redrawn; once the command ended, it says it stopped (§27.3, §27.6).
+                let mut out = vec![if *stopped {
+                    format!(
+                        "Live view stopped{focus_mark} · last updated {}",
+                        clock_of(*updated)
+                    )
+                } else {
+                    format!(
+                        "Live view{focus_mark} · updated {} · Ctrl-C stops it",
+                        clock_of(*updated)
+                    )
+                }];
                 out.extend(
                     lines
                         .iter()
