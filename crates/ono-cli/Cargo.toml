@@ -44,7 +44,7 @@ change = [
 ]
 container = ["dep:ono-provider-container"]
 # The Deck of v0.8 (ADR-1453): the full-screen workspace and the host it draws through.
-deck = ["dep:ono-view-host"]
+deck = ["dep:ono-view-host", "ono-editor/fault-injection", "ono-process/handover"]
 graph = []
 kuang = [
     "dep:ono-kuang-protocol", "dep:ono-kuang-supervisor", "dep:ono-model-broker", "dep:ring",

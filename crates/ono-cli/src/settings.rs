@@ -260,6 +260,8 @@ pub const CATALOGUE: &[SettingSpec] = &[
         default: DefaultValue::Str("auto"),
         range: None,
     },
+    // The Deck's settings belong to its tier (ADR-1453): a core build has no Deck to set.
+    #[cfg(feature = "deck")]
     SettingSpec {
         key: "deck.fallback",
         ty: SettingType::String,
@@ -267,6 +269,7 @@ pub const CATALOGUE: &[SettingSpec] = &[
         default: DefaultValue::Str("shell"),
         range: None,
     },
+    #[cfg(feature = "deck")]
     SettingSpec {
         key: "deck.auxiliary",
         ty: SettingType::String,
@@ -858,7 +861,9 @@ pub fn words(key: &str) -> Option<&'static [&'static str]> {
         "render.unicode" => ono_render::UnicodePreference::WORDS,
         "render.density" => ono_render::Density::WORDS,
         "render.progress" => ono_render::ProgressPreference::WORDS,
+        #[cfg(feature = "deck")]
         "deck.fallback" => &["shell", "exit"],
+        #[cfg(feature = "deck")]
         "deck.auxiliary" => &["context", "history", "help", "jobs", "provenance", "none"],
         _ => return None,
     })

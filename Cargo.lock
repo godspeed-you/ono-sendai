@@ -1822,6 +1822,7 @@ dependencies = [
  "crossterm",
  "nix",
  "ono-core",
+ "ono-editor",
  "ono-process",
  "ono-render",
  "ono-testkit",

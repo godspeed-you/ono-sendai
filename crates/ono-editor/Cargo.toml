@@ -8,6 +8,12 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+# `ONO_TEST_LEASE_FAULT` (ADR-1451 decision 10): the tests' way to fail a lease step from outside
+# the binary. The full build carries it for its PTY suites; the core build, whose size budget is a
+# product requirement (#127), does not.
+fault-injection = []
+
 [dependencies]
 ono-core.workspace = true
 ono-render.workspace = true
@@ -20,6 +26,8 @@ crossterm.workspace = true
 nix = { workspace = true, features = ["poll", "signal", "term"] }
 ono-process.workspace = true
 ono-testkit.workspace = true
+# The lease's own tests inject faults.
+ono-editor = { path = ".", features = ["fault-injection"] }
 unicode-width.workspace = true
 
 [lints]

@@ -233,15 +233,23 @@ pub fn set_handover(hook: Option<std::sync::Arc<dyn Handover>>) {
 
 /// Runs the registered hook's [`Handover::before`].
 pub(crate) fn handover_before() {
+    #[cfg(feature = "handover")]
     let hook = HANDOVER.read().ok().and_then(|slot| slot.clone());
+    #[cfg(feature = "handover")]
     if let Some(hook) = hook {
         hook.before();
     }
 }
 
 /// Runs the registered hook's [`Handover::after`].
+#[cfg_attr(
+    not(feature = "handover"),
+    allow(unused_variables, reason = "no hook without the feature")
+)]
 pub(crate) fn handover_after(stopped: bool) {
+    #[cfg(feature = "handover")]
     let hook = HANDOVER.read().ok().and_then(|slot| slot.clone());
+    #[cfg(feature = "handover")]
     if let Some(hook) = hook {
         hook.after(stopped);
     }

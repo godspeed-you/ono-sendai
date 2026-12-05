@@ -467,20 +467,28 @@ pub fn contain_panics<T>(body: impl FnOnce() -> T) -> T {
 /// input is the line discipline's, which the caller restores from its saved attributes.
 #[must_use]
 pub fn release_bytes() -> String {
-    let applied = APPLIED.load(Ordering::SeqCst);
-    let mut bytes = String::new();
-    if applied & Step::Cursor.bit() != 0 {
-        bytes.push_str("\x1b[?25h");
-    }
-    if applied & Step::Screen.bit() != 0 {
-        bytes.push_str("\x1b[?1049l");
-    }
-    if applied & Step::Paste.bit() != 0 {
-        bytes.push_str("\x1b[?2004l");
-    }
-    bytes
+    release_sequence(APPLIED.load(Ordering::SeqCst)).to_owned()
 }
 
+/// The switches that undo the steps in `applied`, in release order — cursor shown, alternate
+/// screen left, pastes unmarked — as one constant, so the panic path allocates nothing.
+const fn release_sequence(applied: u8) -> &'static str {
+    let cursor = applied & Step::Cursor.bit() != 0;
+    let screen = applied & Step::Screen.bit() != 0;
+    let paste = applied & Step::Paste.bit() != 0;
+    match (cursor, screen, paste) {
+        (false, false, false) => "",
+        (false, false, true) => "\x1b[?2004l",
+        (false, true, false) => "\x1b[?1049l",
+        (false, true, true) => "\x1b[?1049l\x1b[?2004l",
+        (true, false, false) => "\x1b[?25h",
+        (true, false, true) => "\x1b[?25h\x1b[?2004l",
+        (true, true, false) => "\x1b[?25h\x1b[?1049l",
+        (true, true, true) => "\x1b[?25h\x1b[?1049l\x1b[?2004l",
+    }
+}
+
+#[cfg(feature = "fault-injection")]
 fn injected(step: Step, phase: &str) -> io::Result<()> {
     if !FAULTS.load(Ordering::SeqCst) {
         return Ok(());
@@ -495,6 +503,16 @@ fn injected(step: Step, phase: &str) -> io::Result<()> {
     {
         return Err(io::Error::other(format!("fault injected at {wanted}")));
     }
+    Ok(())
+}
+
+/// Without the `fault-injection` feature no fault is ever injected.
+#[cfg(not(feature = "fault-injection"))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the injecting build's"
+)]
+const fn injected(_step: Step, _phase: &str) -> io::Result<()> {
     Ok(())
 }
 
@@ -564,7 +582,7 @@ fn restore_after_panic() {
     if APPLIED.load(Ordering::SeqCst) == 0 {
         return;
     }
-    let bytes = release_bytes();
+    let bytes = release_sequence(APPLIED.load(Ordering::SeqCst));
     if !bytes.is_empty() {
         match OUTPUT.try_lock() {
             Ok(mut guard) if guard.is_some() => {

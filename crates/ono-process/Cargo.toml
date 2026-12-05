@@ -8,6 +8,11 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+# The hook a full-screen holder of the terminal (the Deck) registers around job control (v0.8
+# §16.3). The core build has no such holder and, under its size budget (#127), no hook.
+handover = []
+
 [dependencies]
 ono-core.workspace = true
 nix = { workspace = true, features = ["fs", "ioctl", "poll", "process", "signal", "term", "user"] }
