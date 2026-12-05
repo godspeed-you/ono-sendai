@@ -43,6 +43,8 @@ pub struct Drawn {
     pub rows: Option<usize>,
     /// How many heading lines precede the rows.
     pub header_lines: usize,
+    /// Whether the rows are a display preview of more values (ADR-1461).
+    pub preview: bool,
     /// The values, shared with the result history when retained (§32.1).
     pub values: Option<Arc<[Value]>>,
 }

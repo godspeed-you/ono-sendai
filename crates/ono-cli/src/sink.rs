@@ -134,6 +134,16 @@ impl Sink {
         self
     }
 
+    /// How many of `count` values a table drawn by this sink shows: all of them, or the display
+    /// preview at a terminal (ADR-1159).
+    #[must_use]
+    pub fn preview_rows(&self, count: usize) -> usize {
+        match self.max_rows {
+            Some(max_rows) if self.at_terminal => count.min(max_rows),
+            _ => count,
+        }
+    }
+
     /// Lays out for `width` columns rather than the terminal's: the Deck's primary view (v0.8
     /// §7.1, ADR-1455).
     #[must_use]

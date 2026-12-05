@@ -221,3 +221,54 @@ fn should_fall_back_rather_than_clip_a_confirmation() {
     );
     terminal.send("\x07exit\r");
 }
+
+#[test]
+fn should_select_within_a_display_preview_and_count_what_ran() {
+    // §7.6, §9.6, ADR-1461: a result larger than `render.table.max_rows` shows its preview and the
+    // selection moves through the rows drawn; the header counts what the command produced and
+    // says how many values result history kept (v0.4.1 §24.2), never the kept count as the total.
+    let home = ono_testkit::scratch();
+    // The harness points ONO_CONFIG_DIR at `$HOME/ono`.
+    std::fs::create_dir_all(home.path().join("ono")).unwrap();
+    std::fs::write(
+        home.path().join("ono/config.ono"),
+        "set config render.table.max_rows = 5\nset config limits.history_items_per_result = 8\n",
+    )
+    .unwrap();
+    let mut terminal = Terminal::start(home.path(), 40, 120, &["deck"], &[]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    let records: Vec<String> = (1..=12)
+        .map(|n| format!("{{n: {n}, word: \"w{n}\"}}"))
+        .collect();
+    terminal.send(&format!("let many = [{}]; $many", records.join(", ")));
+    terminal.send(ENTER);
+    wait(
+        &mut terminal,
+        |text| text.contains("12 results (8 kept)") && text.contains("showing 5 of"),
+        "the header counts the twelve values the command produced and says eight were kept",
+    );
+    terminal.send(FOCUS);
+    wait(
+        &mut terminal,
+        |text| text.contains("Row 1 of 5 shown"),
+        "the selection stands on the preview's first row",
+    );
+    for _ in 0..7 {
+        terminal.send(DOWN);
+    }
+    wait(
+        &mut terminal,
+        |text| {
+            text.contains("Row 5 of 5 shown")
+                && text
+                    .lines()
+                    .any(|line| line.starts_with("> ") && line.contains("w5"))
+        },
+        "the selection stops on the last row drawn, which is shown",
+    );
+    terminal.send("\x07exit\r");
+}

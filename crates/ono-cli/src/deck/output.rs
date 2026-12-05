@@ -107,22 +107,36 @@ pub fn values(sink: &crate::sink::Sink, values: &[Value]) -> bool {
     let width = width();
     let sink = sink.clone().with_width(usize::from(width));
     let lines = sink.render(values);
+    let _ = port.host.send(ToHost::Values {
+        generation: port.generation,
+        drawn: drawn(&sink, values, lines, None),
+    });
+    true
+}
+
+/// `lines`, the v0.7 rendering of `values` by `sink`, with the rows a selection can stand on: the
+/// rows of a table of more than one value — its display preview when the table was cut
+/// (ADR-1461) — under the one heading line v0.7's table renderer writes, with any note the
+/// renderer adds below them left out of the selection.
+pub(super) fn drawn(
+    sink: &crate::sink::Sink,
+    values: &[Value],
+    lines: Vec<String>,
+    shared: Option<std::sync::Arc<[Value]>>,
+) -> Drawn {
     let table = matches!(
         sink.decisions(values).drawn_as,
         ono_render::ViewFamily::Table
     );
-    let rows = (table && values.len() > 1 && lines.len() >= values.len()).then_some(values.len());
-    let header_lines = rows.map_or(0, |rows| lines.len() - rows);
-    let _ = port.host.send(ToHost::Values {
-        generation: port.generation,
-        drawn: Drawn {
-            lines,
-            rows,
-            header_lines,
-            values: None,
-        },
-    });
-    true
+    let preview = sink.preview_rows(values.len());
+    let rows = (table && values.len() > 1 && lines.len() > preview).then_some(preview);
+    Drawn {
+        header_lines: usize::from(rows.is_some()),
+        preview: preview < values.len(),
+        lines,
+        rows,
+        values: shared,
+    }
 }
 
 /// Hands a live region's frame to the Deck (§20.2); `false` outside it.

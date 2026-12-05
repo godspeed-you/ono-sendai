@@ -260,7 +260,16 @@ fn retained(
     let Ok(values) = results.resolve(reference) else {
         return (not_retained(), None);
     };
-    let count = values.len();
+    // The header counts what the command produced; where result history kept fewer values (its
+    // per-result budget, v0.4.1 §24.2), it says how many, so the kept count never reads as the
+    // total (ADR-1461).
+    let kept = values.len();
+    let count = shown.max(kept);
+    let kept_note = if kept < count {
+        format!(" ({kept} kept)")
+    } else {
+        String::new()
+    };
     // A v0.6 plan says, in its header, that it is a proposal and whether anything of it ran —
     // from the plan's own state, never from the Deck (§23.5, §27.5, ADR-1457 decision 3).
     let title = match plan_state(values) {
@@ -274,7 +283,7 @@ fn retained(
             }
         ),
         None => format!(
-            "{} · {count} {}",
+            "{} · {count} {}{kept_note}",
             ono_render::truncate(line.trim(), 48),
             if count == 1 { "result" } else { "results" }
         ),
@@ -453,19 +462,18 @@ fn opened(session: &Session, number: u64) -> ToHost {
 fn drawn_result(session: &Session, number: u64) -> Option<message::Drawn> {
     let reference = ono_history::ResultRef::from_number(number)?;
     let values = session.result_history().resolve(reference).ok()?;
-    let sink = crate::sink::Sink::for_stdout().with_width(usize::from(output::width()));
+    // Drawn as at the prompt: the same width and the same display preview (ADR-1461).
+    let mut sink = crate::sink::Sink::for_stdout().with_width(usize::from(output::width()));
+    if let Some(limit) = crate::terminal::table_row_limit() {
+        sink = sink.with_max_rows(limit);
+    }
     let lines = sink.render(values);
-    let table = matches!(
-        sink.decisions(values).drawn_as,
-        ono_render::ViewFamily::Table
-    );
-    let rows = (table && values.len() > 1 && lines.len() >= values.len()).then_some(values.len());
-    Some(message::Drawn {
-        header_lines: rows.map_or(0, |rows| lines.len() - rows),
+    Some(output::drawn(
+        &sink,
+        values,
         lines,
-        rows,
-        values: Some(Arc::clone(values)),
-    })
+        Some(Arc::clone(values)),
+    ))
 }
 
 /// The fields of the value at `index` of result `number`, drawn as a record.

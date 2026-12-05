@@ -1382,9 +1382,12 @@ impl Host {
                 };
                 out.extend(body);
                 if let Some(rows) = drawn.rows.filter(|rows| *rows > 0) {
+                    // A cut preview says its rows are the ones shown; the note above says how
+                    // many exist (ADR-1461).
                     out.push(format!(
-                        "Row {} of {rows}{}",
+                        "Row {} of {rows}{}{}",
                         *selected + 1,
+                        if drawn.preview { " shown" } else { "" },
                         if focused {
                             " · Enter: details · i: insert reference · selecting runs nothing"
                         } else {
@@ -1541,6 +1544,7 @@ mod tests {
             lines: vec![line.to_owned()],
             rows: None,
             header_lines: 0,
+            preview: false,
             values: None,
         }
     }
