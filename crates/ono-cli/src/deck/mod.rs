@@ -35,7 +35,8 @@ use message::{HistoryLine, JobLine, Provenance, Snapshot, ToHost, ToShell};
 /// how the failure containment of v0.8 §33 and §41.6 is proven from outside the binary. Stages:
 /// `first-draw` (the host fails before its first frame), `draw-panic` (the host panics while
 /// drawing), `primary-render` (one view fails to draw), `main-panic` (the shell's own thread
-/// panics running a command).
+/// panics running a command), `worker-panic` (a worker thread panics and is caught),
+/// `values-panic` (the shell's thread panics while a result is rendered for the Deck).
 pub(crate) fn fault(stage: &str) -> bool {
     crate::sink::test_hooks_allowed()
         && std::env::var("ONO_TEST_DECK_FAULT")
@@ -248,6 +249,16 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
                     !fault("main-panic"),
                     "a panic injected on the Deck's main thread (ONO_TEST_DECK_FAULT)"
                 );
+                if fault("worker-panic") {
+                    // A worker's panic its owner catches, as a tokio pool catches a task's.
+                    let _ = std::thread::spawn(|| {
+                        assert!(
+                            !fault("worker-panic"),
+                            "a panic injected on a worker thread (ONO_TEST_DECK_FAULT)"
+                        );
+                    })
+                    .join();
+                }
                 generation += 1;
                 output::begin(generation);
                 let _ = to_host.send(ToHost::Started { generation });

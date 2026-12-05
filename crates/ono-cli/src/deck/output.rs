@@ -42,11 +42,16 @@ pub(super) fn install(host: Sender<ToHost>) {
             host,
             generation: 0,
         });
+        ACTIVE.store(true, Ordering::SeqCst);
     }
 }
 
+/// Whether the port is open, readable without the port's lock — a panic hook asks it (§33.2).
+static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Closes the port: output goes to the standard streams again.
 pub(super) fn uninstall() {
+    ACTIVE.store(false, Ordering::SeqCst);
     if let Ok(mut port) = PORT.lock() {
         *port = None;
     }
@@ -87,17 +92,22 @@ pub(super) fn width() -> u16 {
 /// Whether the Deck has the terminal.
 #[must_use]
 pub fn active() -> bool {
-    PORT.lock().is_ok_and(|port| port.is_some())
+    ACTIVE.load(Ordering::SeqCst)
 }
 
 /// Hands `values` to the Deck, drawn by `sink` at the primary view's width; `false` outside the
 /// Deck, where the caller writes them as always.
 pub fn values(sink: &crate::sink::Sink, values: &[Value]) -> bool {
-    let Ok(port) = PORT.lock() else {
-        return false;
-    };
-    let Some(port) = port.as_ref() else {
-        return false;
+    // The port's lock is held only to read where the values go, never while they are rendered:
+    // a panic while rendering must not find the lock held by its own thread (§33.2).
+    let (host, generation) = {
+        let Ok(port) = PORT.lock() else {
+            return false;
+        };
+        let Some(port) = port.as_ref() else {
+            return false;
+        };
+        (port.host.clone(), port.generation)
     };
     // An empty result prints nothing at the prompt; in the Deck it leaves the primary view alone.
     if values.is_empty() {
@@ -106,9 +116,13 @@ pub fn values(sink: &crate::sink::Sink, values: &[Value]) -> bool {
     SHOWN.fetch_add(values.len(), Ordering::Relaxed);
     let width = width();
     let sink = sink.clone().with_width(usize::from(width));
+    assert!(
+        !super::fault("values-panic"),
+        "a panic injected while a result is rendered for the Deck (ONO_TEST_DECK_FAULT)"
+    );
     let lines = sink.render(values);
-    let _ = port.host.send(ToHost::Values {
-        generation: port.generation,
+    let _ = host.send(ToHost::Values {
+        generation,
         drawn: drawn(&sink, values, lines, None),
     });
     true

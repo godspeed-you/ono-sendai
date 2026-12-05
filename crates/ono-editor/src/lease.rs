@@ -186,6 +186,9 @@ static FAULTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 static PANIC_HOOK: Once = Once::new();
 
+/// The thread that acquired the lease, while it is held.
+static HOLDER: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
+
 /// Whether the terminal left a cursor-position question unanswered (§16.4).
 static SILENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -228,6 +231,9 @@ impl Lease {
             STATE.store(0, Ordering::SeqCst);
             lease.released = true;
             return Err(error);
+        }
+        if let Ok(mut holder) = HOLDER.lock() {
+            *holder = Some(std::thread::current().id());
         }
         trace("terminal.acquire", mode);
         Ok(lease)
@@ -380,6 +386,9 @@ impl Lease {
         self.released = true;
         self.unapply();
         STATE.store(0, Ordering::SeqCst);
+        if let Ok(mut holder) = HOLDER.lock() {
+            *holder = None;
+        }
         trace("terminal.release", self.mode);
     }
 
@@ -562,7 +571,14 @@ fn install_panic_hook() {
             if CONTAINED.with(Cell::get) {
                 return;
             }
-            restore_after_panic();
+            // Only a panic that ends the holder — on the main thread, or on the thread holding
+            // the lease — restores the terminal. A worker's panic that its pool catches (a tokio
+            // task, a plugin's loader thread) leaves a live holder's terminal alone (§33.1).
+            let current = std::thread::current();
+            let holder = HOLDER.try_lock().ok().and_then(|holder| *holder);
+            if current.name() == Some("main") || holder == Some(current.id()) {
+                restore_after_panic();
+            }
             previous(info);
         }));
     });

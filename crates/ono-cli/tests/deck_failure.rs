@@ -438,3 +438,64 @@ fn should_restore_and_report_a_panic_on_the_shells_thread() {
         "no frame of the Deck was drawn after the restore:\n{text}"
     );
 }
+
+#[test]
+fn should_keep_the_terminal_when_a_caught_panic_happens_elsewhere() {
+    // §33.1: a panic on a worker thread that its owner catches — a tokio task, a plugin's loader
+    // — is no failure of the Deck: the terminal stays the Deck's and the session goes on.
+    let home = ono_testkit::scratch();
+    let mut terminal = under_sh(home.path(), &[("ONO_TEST_DECK_FAULT", "worker-panic")]);
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .text()
+            .contains("No result yet")),
+        "the Deck opens"
+    );
+    terminal.send("let first = [{a: 1}]; $first\r");
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen.alternate()
+            && screen.text().contains("1 result")),
+        "the Deck still holds the terminal and shows the result:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("let second = [{b: 2}, {b: 3}]; $second\r");
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen.alternate()
+            && screen.text().contains("2 results")),
+        "the session goes on in the Deck:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_end_cleanly_when_rendering_a_result_panics() {
+    // §33.2: a panic on the shell's thread while a result is rendered for the Deck ends the
+    // process with the terminal restored and the message shown — it cannot wait on a lock its
+    // own thread holds.
+    let home = ono_testkit::scratch();
+    let mut terminal = under_sh(home.path(), &[("ONO_TEST_DECK_FAULT", "values-panic")]);
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .text()
+            .contains("No result yet")),
+        "the Deck opens"
+    );
+    terminal.send("let v = [{a: 1}]; $v\r");
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .text()
+            .contains("PARENT-DONE")
+            && !screen.alternate()),
+        "the process ended on the main screen:\n{}",
+        terminal.screen().text()
+    );
+    assert!(
+        terminal
+            .screen()
+            .text()
+            .contains("a panic injected while a result is rendered"),
+        "the message reached the terminal:\n{}",
+        terminal.screen().text()
+    );
+}
