@@ -762,3 +762,42 @@ fn should_document_the_deck_for_users() {
         );
     }
 }
+
+#[test]
+fn should_keep_the_deck_out_of_the_core_build() {
+    // ADR-1453: the Deck, its host crate and its test hooks are not in the core build (#127): the
+    // `core` feature enables nothing, every feature that names `ono-view-host` or the hand-over and
+    // fault-injection features is a tier `core` does not reach, and the crate is optional.
+    let manifest: toml::Table = toml::from_str(
+        &std::fs::read_to_string(repo().join("crates/ono-cli/Cargo.toml"))
+            .expect("the ono-cli manifest"),
+    )
+    .expect("TOML");
+    let features = manifest["features"].as_table().expect("a [features] table");
+    let core = features["core"].as_array().expect("the core feature");
+    assert!(core.is_empty(), "`core` enables nothing: {core:?}");
+    let deck_only = [
+        "dep:ono-view-host",
+        "ono-editor/fault-injection",
+        "ono-process/handover",
+    ];
+    for (name, enables) in features {
+        let enables: Vec<&str> = enables
+            .as_array()
+            .expect("a feature list")
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .collect();
+        if enables.iter().any(|item| deck_only.contains(item)) {
+            assert!(
+                ["deck", "spatial", "kuang"].contains(&name.as_str()),
+                "`{name}` enables what only the tiers above core may: {enables:?}"
+            );
+        }
+    }
+    assert_eq!(
+        manifest["dependencies"]["ono-view-host"]["optional"].as_bool(),
+        Some(true),
+        "ono-view-host is an optional dependency of ono-cli"
+    );
+}
