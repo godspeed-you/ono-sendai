@@ -347,3 +347,56 @@ fn should_keep_the_keys_in_view_however_long_the_help() {
     );
     terminal.send("\x15exit\r");
 }
+
+#[test]
+fn should_keep_a_reopened_result_when_a_job_prints_later() {
+    // §34.3: output a background job writes after an older result was reopened from history does
+    // not replace it.
+    let home = ono_testkit::scratch();
+    fixture(home.path());
+    std::fs::write(
+        home.path().join("late"),
+        "#!/bin/sh\nsleep 4\necho LATE-JOB-TEXT\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        home.path().join("late"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let mut terminal = deck(home.path(), 40, 140);
+    run(&mut terminal, "./mark | from json", "2 results");
+    terminal.send("./late &\r");
+    terminal.send(F2);
+    wait(
+        &mut terminal,
+        |text| text.contains("Command history"),
+        "the history view",
+    );
+    for _ in 0..3 {
+        if terminal.screen().text().contains("Command history [focus]") {
+            break;
+        }
+        terminal.send("\x1bo");
+        terminal.settle(Duration::from_millis(300));
+    }
+    wait(
+        &mut terminal,
+        |text| text.contains("Command history [focus]"),
+        "the history view has the focus",
+    );
+    terminal.send(DOWN);
+    terminal.send(ENTER);
+    wait(
+        &mut terminal,
+        |text| text.contains("Historical result"),
+        "the older result is reopened",
+    );
+    terminal.settle(Duration::from_millis(3000));
+    let text = terminal.screen().text();
+    assert!(
+        text.contains("Historical result") && !text.contains("LATE-JOB-TEXT"),
+        "the reopened result stays the primary view:\n{text}"
+    );
+    terminal.send("\x07exit\r");
+}

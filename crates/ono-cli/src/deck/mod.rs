@@ -229,8 +229,9 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let _ = session.executor().poll_jobs();
                 session.report_failed_jobs(false);
-                let current = snapshot(session, turns);
-                if current.jobs != shown_jobs {
+                // Only the jobs are compared; the whole snapshot is built when they changed.
+                if jobs_of(session) != shown_jobs {
+                    let current = snapshot(session, turns);
                     shown_jobs.clone_from(&current.jobs);
                     let _ = to_host.send(ToHost::Snapshot(Box::new(current)));
                 }
@@ -286,7 +287,9 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
                 });
                 sync_link(session);
                 let _ = to_host.send(ToHost::Prompt(crate::repl::prompt_of(session)));
-                let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, turns))));
+                let current = snapshot(session, turns);
+                shown_jobs.clone_from(&current.jobs);
+                let _ = to_host.send(ToHost::Snapshot(Box::new(current)));
                 if let Some(status) = session.leaving() {
                     break Ended::Exit(status);
                 }
@@ -314,13 +317,16 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
     let host_ended = host_thread.join();
     ono_core::trace::event("deck.leave", &[]);
     close(session, port);
+    // The host's own reason and draft, where it failed, say more than the main thread's
+    // "the screen stopped" (§33.2).
     match (ended, host_ended) {
-        (Ended::Failed { reason, draft }, _) => Ended::Failed { reason, draft },
-        (ended, Ok(host::Ended::Shutdown)) => ended,
+        (_, Ok(host::Ended::FailedWith { reason, draft })) => Ended::Failed { reason, draft },
         (_, Ok(host::Ended::Failed(reason))) => Ended::Failed {
             reason,
             draft: String::new(),
         },
+        (Ended::Failed { reason, draft }, _) => Ended::Failed { reason, draft },
+        (ended, Ok(host::Ended::Shutdown)) => ended,
         (_, Err(_)) => Ended::Failed {
             reason: "the Deck's screen failed".to_owned(),
             draft: String::new(),
@@ -337,6 +343,20 @@ fn close(session: &mut Session, port: Arc<port::Port>) {
     if let Ok(port) = Arc::try_unwrap(port) {
         port.close();
     }
+}
+
+/// The session's jobs as the jobs side view and the status line show them.
+fn jobs_of(session: &mut Session) -> Vec<JobLine> {
+    session
+        .executor()
+        .jobs()
+        .into_iter()
+        .map(|job| JobLine {
+            id: format!("#{}", job.id),
+            command: job.command.clone(),
+            state: job.state.to_string(),
+        })
+        .collect()
 }
 
 /// The header facts and shared values of the result the command retained, if it retained one.
@@ -509,16 +529,7 @@ fn snapshot(session: &mut Session, turns: &crate::repl::Turns) -> Snapshot {
         },
     ));
     let _ = session.executor().poll_jobs();
-    let jobs: Vec<JobLine> = session
-        .executor()
-        .jobs()
-        .into_iter()
-        .map(|job| JobLine {
-            id: format!("#{}", job.id),
-            command: job.command.clone(),
-            state: job.state.to_string(),
-        })
-        .collect();
+    let jobs = jobs_of(session);
     let results = session.result_history();
     let session_id = turns.session_id().unwrap_or_default().to_owned();
     let history: Vec<HistoryLine> = turns

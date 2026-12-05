@@ -499,3 +499,19 @@ fn should_end_cleanly_when_rendering_a_result_panics() {
         terminal.screen().text()
     );
 }
+
+#[test]
+fn should_name_the_hosts_own_reason_when_it_fails() {
+    // §33.2: when the Deck's screen fails, the one line the normal shell prints names what
+    // failed, not only that the screen stopped.
+    let home = ono_testkit::scratch();
+    let mut terminal = under_sh(home.path(), &[("ONO_TEST_DECK_FAULT", "first-draw")]);
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .text()
+            .contains("a fault injected before the first frame")),
+        "the host's reason is shown:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("exit\r");
+}

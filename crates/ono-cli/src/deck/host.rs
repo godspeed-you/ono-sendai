@@ -57,6 +57,13 @@ pub enum Ended {
     Shutdown,
     /// The terminal could not be taken or kept.
     Failed(String),
+    /// The same, as `run` reports it: the reason and the draft the command line held.
+    FailedWith {
+        /// What went wrong.
+        reason: String,
+        /// What was being typed.
+        draft: String,
+    },
 }
 
 /// The primary view's content (§7).
@@ -138,6 +145,12 @@ struct Host {
     refused: Option<String>,
     /// What the last program the terminal was handed to did, for its note.
     handed: Option<Handed>,
+    /// How many more lines of standard error there are than the three `diagnostics` keeps.
+    diagnostics_more: usize,
+    /// Whether the shown result waits to be drawn again at a width it changed to meanwhile.
+    redraw_later: bool,
+    /// When the status line was last drawn while a command ran, so its clock moves.
+    ticked: Instant,
     /// A question waiting for its answer, and the draft the command line held before it.
     asking: Option<(std::sync::mpsc::Sender<Option<String>>, String)>,
     /// The shell's prompt, given back after a question.
@@ -199,12 +212,22 @@ pub fn run(setup: Setup) -> Ended {
         dirty: true,
         refused: None,
         handed: None,
+        redraw_later: false,
+        diagnostics_more: 0,
+        ticked: Instant::now(),
         asking: None,
         prompt: ono_editor::Prompt::plain(""),
     };
     let ended = host.serve(&messages);
     host.lease.release();
     ono_editor::lease::write_to(None);
+    // A failure keeps what was being typed: the normal shell starts with it (§33.2 step 3).
+    if let Ended::Failed(reason) = ended {
+        return Ended::FailedWith {
+            reason,
+            draft: host.editor.line().to_owned(),
+        };
+    }
     ended
 }
 
@@ -239,6 +262,11 @@ impl Host {
             }
             if ono_process::take_continued() {
                 self.continued();
+            }
+            // A running command's clock on the status line moves once a second (§26.4).
+            if self.running.is_some() && self.ticked.elapsed() >= Duration::from_secs(1) {
+                self.ticked = Instant::now();
+                self.dirty = true;
             }
             // The terminal could not be taken back after F4, Ctrl-Z or a continue: the Deck ends
             // rather than draw on a terminal it does not hold (§14.4).
@@ -352,6 +380,7 @@ impl Host {
                 self.captured_out.clear();
                 self.captured_err.clear();
                 self.diagnostics.clear();
+                self.diagnostics_more = 0;
             }
             ToHost::Values { generation, drawn } if generation == self.generation => {
                 self.primary_generation = generation;
@@ -391,6 +420,9 @@ impl Host {
                 self.finished(status.code(), elapsed, provenance, values, program);
             }
             ToHost::Opened { provenance, drawn } => {
+                // The reopened result is the primary view now: late output of an earlier
+                // command does not replace it (§34.3).
+                self.primary_generation = self.generation;
                 self.primary = match drawn {
                     Some(drawn) => Primary::Result {
                         provenance,
@@ -468,12 +500,14 @@ impl Host {
         // What a command wrote to standard error is a diagnostic as it arrives — the capture's
         // reader may deliver it after the command's end, so nothing waits for the end (§9.5).
         if matches!(stream, Stream::Err) {
-            self.diagnostics = self
+            // The strip shows three lines and a count: only those are kept, so a flood on
+            // standard error costs no copy of everything it wrote (§31.1).
+            let mut written = self
                 .captured_err
                 .iter()
-                .filter(|line| !line.trim().is_empty())
-                .cloned()
-                .collect();
+                .filter(|line| !line.trim().is_empty());
+            self.diagnostics = written.by_ref().take(3).cloned().collect();
+            self.diagnostics_more = written.count();
         }
         if !matches!(stream, Stream::Out) || self.generation == 0 {
             return;
@@ -512,6 +546,15 @@ impl Host {
             && let Primary::Live { stopped, .. } = &mut self.primary
         {
             *stopped = true;
+        }
+        if std::mem::take(&mut self.redraw_later)
+            && let Primary::Result { provenance, .. } = &self.primary
+            && let Some(number) = provenance.number
+        {
+            let _ = self.shell.send(ToShell::Redraw {
+                number,
+                width: super::output::width(),
+            });
         }
         let line = self
             .running
@@ -583,6 +626,7 @@ impl Host {
             };
         } else {
             self.diagnostics = errors;
+            self.diagnostics_more = 0;
         }
         if status != 0 && self.diagnostics.is_empty() && matches!(self.primary, Primary::Empty) {
             self.diagnostics = vec![format!("exit {status}")];
@@ -1212,9 +1256,13 @@ impl Host {
             super::output::set_width(width);
             if let Primary::Result { provenance, .. } = &self.primary
                 && let Some(number) = provenance.number
-                && self.running.is_none()
             {
-                let _ = self.shell.send(ToShell::Redraw { number, width });
+                if self.running.is_none() {
+                    let _ = self.shell.send(ToShell::Redraw { number, width });
+                } else {
+                    // The shell is busy; the result is drawn again once the command ends (§34.4).
+                    self.redraw_later = true;
+                }
             }
         }
         if !areas.primary.is_empty() {
@@ -1253,8 +1301,9 @@ impl Host {
         }
         if !areas.diagnostics.is_empty() {
             let mut lines: Vec<String> = self.diagnostics.iter().take(3).cloned().collect();
-            if self.diagnostics.len() > 3 {
-                lines[2] = format!("… {} more lines", self.diagnostics.len() - 2);
+            let total = self.diagnostics.len() + self.diagnostics_more;
+            if total > 3 {
+                lines[2] = format!("… {} more lines", total - 2);
             }
             // Inset like every content line, so error text cannot draw host chrome at the
             // screen's edge (§18.6, §30.2).
@@ -1909,6 +1958,9 @@ mod tests {
             dirty: false,
             refused: None,
             handed: None,
+            redraw_later: false,
+            diagnostics_more: 0,
+            ticked: Instant::now(),
             asking: None,
             prompt: ono_editor::Prompt::plain(""),
         }
