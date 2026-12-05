@@ -107,7 +107,15 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     };
     let draft = match present(session, &mut turns, reporter) {
         Ended::Exit(status) => return status,
-        Ended::Leave(draft) => draft,
+        Ended::Leave(draft) => {
+            // Where the person is now, and that the Deck does not come back in this session
+            // (§5.4, §5.5: no in-process toggle back).
+            ono_core::diagnostic!(
+                "{}: left the Deck; this session goes on here. `ono deck` starts a new session in the Deck.",
+                ono_core::SHORT_NAME
+            );
+            draft
+        }
         Ended::Failed { reason, draft } => {
             ono_core::diagnostic!(
                 "{}: the Deck stopped: {}; continuing in the normal shell",

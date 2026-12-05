@@ -122,5 +122,5 @@ terminal is left in a strange state:
 ## Leaving
 
 - F10 or Alt-Q leaves the Deck; the same session continues at the normal prompt, with whatever you
-  had typed.
+  had typed. The Deck does not come back in that session: `ono deck` starts a new one.
 - `exit` or Ctrl-D on an empty line ends Ono.

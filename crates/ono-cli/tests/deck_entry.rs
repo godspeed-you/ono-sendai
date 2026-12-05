@@ -185,6 +185,7 @@ fn should_continue_the_session_in_the_normal_shell_after_leaving() {
         "Alt-Q leaves the Deck for the main screen:\n{}",
         terminal.screen().text()
     );
+    wait_text(&mut terminal, "left the Deck; this session goes on here");
     terminal.send("echo $kept\r");
     wait_text(&mut terminal, "SESSION-KEPT");
     // §5.4, ADR-1454 decision 6: the same history session — the commands of the Deck and of the
