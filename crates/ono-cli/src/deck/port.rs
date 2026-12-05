@@ -118,25 +118,97 @@ fn private_pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC).map_err(std::io::Error::from)
 }
 
+/// How much captured text waits for the host at most, per stream. A writer faster than the host
+/// draws loses what does not fit, and the host says how much (§31.1, §32.1); nothing it writes
+/// ever blocks on the Deck.
+const WAITING_BYTES: usize = 256 * 1024;
+
+/// What one stream's reader has read and the host has not taken yet.
+#[derive(Debug, Default)]
+pub struct Waiting {
+    state: Mutex<(String, u64)>,
+    /// Whether a message telling the host is on its way.
+    told: std::sync::atomic::AtomicBool,
+}
+
+impl Waiting {
+    /// The text read since the last call, and how many bytes did not fit and were dropped.
+    pub fn take(&self) -> (String, u64) {
+        self.told.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.state
+            .lock()
+            .map(|mut state| std::mem::take(&mut *state))
+            .unwrap_or_default()
+    }
+
+    fn put(&self, text: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            let room = WAITING_BYTES.saturating_sub(state.0.len());
+            if text.len() <= room {
+                state.0.push_str(text);
+            } else {
+                let mut cut = room;
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                state.0.push_str(&text[..cut]);
+                state.1 += u64::try_from(text.len() - cut).unwrap_or(u64::MAX);
+            }
+        }
+    }
+}
+
 fn reader(pipe: OwnedFd, stream: Stream, host: Sender<ToHost>) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("deck-capture".to_owned())
         .spawn(move || {
             let mut file = File::from(pipe);
             let mut buffer = [0u8; 8192];
+            let waiting = Arc::new(Waiting::default());
+            // The bytes of a character a read cut in two, kept for the next read.
+            let mut carry: Vec<u8> = Vec::new();
             loop {
                 match file.read(&mut buffer) {
                     Ok(0) | Err(_) => break,
                     Ok(read) => {
-                        let text = String::from_utf8_lossy(&buffer[..read]).into_owned();
-                        if host.send(ToHost::Output { stream, text }).is_err() {
-                            // The host is gone; keep draining so a writer never blocks.
+                        carry.extend_from_slice(&buffer[..read]);
+                        let text = decoded(&mut carry);
+                        waiting.put(&text);
+                        // One message at a time tells the host there is text; it takes all of
+                        // it, so a flood is one message, not one per read.
+                        if !waiting.told.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                            let _ = host.send(ToHost::Output {
+                                stream,
+                                waiting: Arc::clone(&waiting),
+                            });
                         }
                     }
                 }
             }
         })
         .unwrap_or_else(|_| std::thread::spawn(|| {}))
+}
+
+/// The text `bytes` hold, leaving in them the start of a character the next read completes.
+fn decoded(bytes: &mut Vec<u8>) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => {
+            let text = text.to_owned();
+            bytes.clear();
+            text
+        }
+        Err(error) if error.error_len().is_none() => {
+            let complete = error.valid_up_to();
+            let text = String::from_utf8_lossy(&bytes[..complete]).into_owned();
+            bytes.drain(..complete);
+            text
+        }
+        Err(_) => {
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            bytes.clear();
+            text
+        }
+    }
 }
 
 /// The handover hook the Deck registers with job control: the host steps aside before a job gets

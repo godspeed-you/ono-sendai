@@ -493,3 +493,30 @@ fn should_keep_recovery_keys_from_plugin_views() {
     );
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_keep_a_mounted_view_open_when_a_job_prints() {
+    // §24.4, §17.4: what a background job writes while a full-screen view is mounted is kept and
+    // never closes the view or takes the primary view from it.
+    let home = ono_testkit::scratch();
+    script(home.path(), "late", "sleep 1.5; echo LATE-JOB-OUTPUT");
+    let mut terminal = deck(home.path(), 120);
+    terminal.send("./late &\r");
+    terminal.send("map\r");
+    assert!(
+        terminal.wait_for(Duration::from_secs(30), |screen| map_nodes(&screen.text())
+            .len()
+            >= 3),
+        "the map opens in the primary view:\n{}",
+        terminal.screen().text()
+    );
+    terminal.settle(Duration::from_millis(3000));
+    let text = terminal.screen().text();
+    assert!(
+        map_nodes(&text).len() >= 3 && !text.contains("LATE-JOB-OUTPUT"),
+        "the map is still the primary view after the job printed:\n{text}"
+    );
+    terminal.send("\x1b");
+    terminal.settle(Duration::from_millis(500));
+    terminal.send("exit\r");
+}

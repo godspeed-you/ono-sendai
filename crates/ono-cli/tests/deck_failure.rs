@@ -356,3 +356,53 @@ fn should_end_the_deck_when_the_terminal_cannot_be_taken_back() {
     );
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_stay_bounded_under_a_flood_of_output() {
+    // §31.1, §32.1, §17.4: a background job that writes as fast as it can — lines, and one line
+    // without an end — grows the Deck's memory by a bounded amount, and the Deck keeps answering.
+    let home = ono_testkit::scratch();
+    script(
+        home.path(),
+        "flood",
+        "head -c 150000000 /dev/zero | tr '\\0' x; yes flood-line | head -n 3000000",
+    );
+    std::fs::create_dir_all(home.path().join("xdg/ono")).unwrap();
+    std::fs::write(home.path().join("xdg/ono/config.ono"), "").unwrap();
+    let mut terminal = Terminal::start(home.path(), 40, 120, &["deck"], &[]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    let pid = terminal.pid();
+    let resident_kib = || -> u64 {
+        std::fs::read_to_string(format!("/proc/{pid}/status"))
+            .ok()
+            .and_then(|status| {
+                status
+                    .lines()
+                    .find(|line| line.starts_with("VmRSS:"))
+                    .and_then(|line| line.split_whitespace().nth(1)?.parse().ok())
+            })
+            .unwrap_or(0)
+    };
+    let before = resident_kib();
+    terminal.send("./flood &\r");
+    let mut peak = before;
+    for _ in 0..40 {
+        terminal.settle(Duration::from_millis(250));
+        peak = peak.max(resident_kib());
+    }
+    assert!(
+        peak.saturating_sub(before) < 96 * 1024,
+        "the Deck's resident set grew from {before} KiB to {peak} KiB under the flood"
+    );
+    terminal.send("echo still-answering\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("still-answering"),
+        "the Deck still runs commands",
+    );
+    terminal.send("exit\r");
+}

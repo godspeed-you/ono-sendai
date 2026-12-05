@@ -115,12 +115,13 @@ pub enum ToHost {
         /// The drawing.
         drawn: Drawn,
     },
-    /// Text a native command wrote to a standard stream, or a job's captured output.
+    /// Text a native command wrote to a standard stream, or a job's captured output, waits:
+    /// the host takes it from `waiting` (bounded, §31.1).
     Output {
         /// Which stream.
         stream: Stream,
-        /// The text, unsanitised.
-        text: String,
+        /// The text read and not yet taken, unsanitised.
+        waiting: std::sync::Arc<super::port::Waiting>,
     },
     /// A live view's latest frame (§20.2).
     Live {

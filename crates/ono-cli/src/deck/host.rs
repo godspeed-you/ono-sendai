@@ -313,7 +313,16 @@ impl Host {
                     updated: std::time::SystemTime::now(),
                 };
             }
-            ToHost::Output { stream, text } => self.captured(stream, &text),
+            ToHost::Output { stream, waiting } => {
+                let (text, dropped) = waiting.take();
+                self.captured(stream, &text);
+                if dropped > 0 {
+                    self.captured(
+                        stream,
+                        &format!("\n({dropped} bytes of output came faster than the Deck draws and were not kept)\n"),
+                    );
+                }
+            }
             ToHost::Finished {
                 generation,
                 status,
@@ -397,21 +406,7 @@ impl Host {
             Stream::Out => &mut self.captured_out,
             Stream::Err => &mut self.captured_err,
         };
-        let mut lines = text
-            .split('\n')
-            .map(|line| inert(line.trim_end_matches('\r')));
-        // A chunk continues the line the previous chunk left open; the first chunk opens one.
-        if let Some(first) = lines.next() {
-            match target.last_mut() {
-                Some(last) => last.push_str(&first),
-                None => target.push(first),
-            }
-        }
-        target.extend(lines);
-        if target.len() > MAX_TEXT_LINES {
-            let excess = target.len() - MAX_TEXT_LINES;
-            target.drain(..excess);
-        }
+        append_captured(target, text);
         // Standard output of a command that drew no values is its result while it runs.
         // What a command wrote to standard error is a diagnostic as it arrives — the capture's
         // reader may deliver it after the command's end, so nothing waits for the end (§9.5).
@@ -423,18 +418,27 @@ impl Host {
                 .cloned()
                 .collect();
         }
-        if self.generation > 0
-            && matches!(stream, Stream::Out)
-            && (self.primary_generation != self.generation
-                || !matches!(self.primary, Primary::Result { .. } | Primary::Live { .. }))
-        {
-            self.primary_generation = self.generation;
-            self.primary = Primary::Text {
-                provenance: Provenance::default(),
-                lines: self.captured_out.clone(),
-                dropped: 0,
-                scroll: usize::MAX,
-            };
+        if !matches!(stream, Stream::Out) || self.generation == 0 {
+            return;
+        }
+        match &mut self.primary {
+            // A mounted view keeps the primary view; the text is kept for after it (§24.4).
+            Primary::Mounted { .. } => {}
+            // The command's own text grows as it arrives, its header kept (§9.5).
+            Primary::Text { lines, .. } if self.primary_generation == self.generation => {
+                append_captured(lines, text);
+            }
+            Primary::Result { .. } | Primary::Live { .. }
+                if self.primary_generation == self.generation => {}
+            _ => {
+                self.primary_generation = self.generation;
+                self.primary = Primary::Text {
+                    provenance: Provenance::default(),
+                    lines: self.captured_out.clone(),
+                    dropped: 0,
+                    scroll: usize::MAX,
+                };
+            }
         }
     }
 
@@ -1095,12 +1099,12 @@ impl Host {
             if self.diagnostics.len() > 3 {
                 lines[2] = format!("… {} more lines", self.diagnostics.len() - 2);
             }
-            let painted: Vec<String> = lines
-                .iter()
-                .map(|line| self.paint(line, Token::Danger))
-                .collect();
             // Inset like every content line, so error text cannot draw host chrome at the
             // screen's edge (§18.6, §30.2).
+            let painted: Vec<String> = lines
+                .iter()
+                .map(|line| gutter(&self.paint(line, Token::Danger)))
+                .collect();
             self.screen.put(areas.diagnostics, &painted);
         }
         self.screen.put(areas.rule, &[self.rule(areas.rule.width)]);
@@ -1534,6 +1538,58 @@ fn stage_at(line: &str, cursor: usize) -> &str {
         }
     }
     line[start..].trim()
+}
+
+/// The longest captured line kept, in bytes; the rest of a longer line is dropped and the line
+/// says so (§31.1).
+const MAX_LINE_BYTES: usize = 4_096;
+
+/// Appends captured `text` to `lines`: a chunk continues the line the previous one left open,
+/// every line is made inert, no line grows past [`MAX_LINE_BYTES`], and only the last
+/// [`MAX_TEXT_LINES`] lines are kept.
+fn append_captured(lines: &mut Vec<String>, text: &str) {
+    const CUT: &str = " …(line cut)";
+    let mut pieces = text.split('\n');
+    if let Some(first) = pieces.next() {
+        match lines.last_mut() {
+            Some(last) => extend_line(last, first),
+            None => lines.push(bounded_line(first)),
+        }
+    }
+    for piece in pieces {
+        lines.push(bounded_line(piece));
+        if lines.len() > MAX_TEXT_LINES * 2 {
+            lines.drain(..lines.len() - MAX_TEXT_LINES);
+        }
+    }
+    if lines.len() > MAX_TEXT_LINES {
+        let excess = lines.len() - MAX_TEXT_LINES;
+        lines.drain(..excess);
+    }
+
+    fn bounded_line(piece: &str) -> String {
+        let mut line = String::new();
+        extend_line(&mut line, piece);
+        line
+    }
+
+    fn extend_line(line: &mut String, piece: &str) {
+        if line.ends_with(CUT) {
+            return;
+        }
+        let piece = inert(piece.trim_end_matches('\r'));
+        let room = MAX_LINE_BYTES.saturating_sub(line.len());
+        if piece.len() <= room {
+            line.push_str(&piece);
+        } else {
+            let mut cut = room;
+            while !piece.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            line.push_str(&piece[..cut]);
+            line.push_str(CUT);
+        }
+    }
 }
 
 fn short(line: &str) -> String {
