@@ -677,29 +677,16 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     // read the way the terminal's own line discipline reads it, and nothing but the prompt's text
     // is written (v0.7 §4.8, ADR-1144); the loop below asks at every prompt.
 
-    let mut history = match open_history(session, options, reporter) {
-        Ok(history) => history,
+    let mut turns = match Turns::open(session, options, reporter) {
+        Ok(turns) => turns,
         Err(status) => return status,
     };
-    // A flush that failed is reported once, not after every command (ADR-1195).
-    let mut flush_failing = false;
     let completer = ShellCompleter::for_session(session);
     let link_frame = completer.link_frame();
     let mut editor = Editor::new()
         .with_highlighter(ParserHighlighter)
         .with_completer(completer);
-    editor.set_history(
-        history
-            .as_ref()
-            .map(|history| {
-                history
-                    .entries()
-                    .iter()
-                    .map(|entry| entry.command_text().to_owned())
-                    .collect()
-            })
-            .unwrap_or_default(),
-    );
+    editor.set_history(turns.recalled());
 
     if crate::terminal::capabilities().facts().stdout_is_tty {
         print_identity_line(session, &theme, presentation);
@@ -715,22 +702,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
         print_startup_horizon(session, reporter);
     }
 
-    // The shell ignores the signals a terminal generates for the foreground job, so Ctrl-C
-    // reaches the running command and leaves the prompt standing rather than killing the shell
-    // out from under the user (spec §18.1). Children have these reset before `exec`, so a
-    // program still sees a normal signal environment.
-    if let Err(error) = ono_process::install_shell_signals() {
-        reporter.error(&ono_value::ErrorValue::new(
-            error.code(),
-            error.message().to_owned(),
-        ));
-    }
-    if let Err(error) = ono_process::install_child_watch() {
-        reporter.error(&ono_value::ErrorValue::new(
-            error.code(),
-            error.message().to_owned(),
-        ));
-    }
+    prepare_interactive(session, reporter);
 
     // The renderer is stateful: it remembers how tall the last frame was so it can paint over it.
     // A fresh one per keystroke would leave every previous frame on the screen.
@@ -796,45 +768,8 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
             continue;
         }
 
-        let started = std::time::Instant::now();
-        let _ = session.take_adaptations();
-        let newest_before = session.result_history().newest();
-        let status = run_source(session, &line, reporter);
-        // A program that had the terminal may have left modes behind; they are put back before
-        // the next prompt (v0.7 §41.3, §45.8; ADR-1189).
-        if ono_process::take_handover() {
-            crate::terminal::restore_after_child();
-        }
-        // §34.1: "Expensive discovery SHOULD occur asynchronously after prompt availability."
-        // The command may have moved the place; what is in the collection it now stands in is
-        // read behind the prompt, so completion has members to offer (§9.4, ADR-0984).
-        crate::spatial::discover_behind_the_prompt(session);
-        let (adapters, plans): (Vec<String>, Vec<String>) =
-            session.take_adaptations().into_iter().unzip();
-
-        if let Some(history) = history.as_mut() {
-            let outcome = HistoryOutcome::new(status, started.elapsed())
-                .adapted_by(adapters, plans)
-                .with_context(context_snapshot(session))
-                .with_variables(expandable_variables(session));
-            let outcome = with_result(session, newest_before, outcome);
-            history.record(&line, session.cwd(), outcome);
-            match history.flush() {
-                Ok(()) => flush_failing = false,
-                Err(error) => {
-                    if strict_durability(session) {
-                        reporter.error(&history_failure(&error));
-                        return ExitStatus::from_code(EX_IOERR);
-                    }
-                    if !flush_failing {
-                        reporter.warning(&format!(
-                            "{error}; this command was not saved to history, and the shell keeps \
-                             running (v0.7 §45.6)"
-                        ));
-                    }
-                    flush_failing = true;
-                }
-            }
+        if let Err(status) = turns.run(session, &line, reporter, true) {
+            return status;
         }
         // Recall is conventional history whether or not a file keeps it: under `--no-config`, and
         // when the file could not be opened, Up still reaches what this session ran (v0.7 §16.4;
@@ -847,6 +782,120 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     }
 
     session.status()
+}
+
+/// What a session does once it becomes interactive, at the prompt or in the Deck: the signals a
+/// terminal generates for the foreground job are noted rather than obeyed, so Ctrl-C reaches the
+/// running command and leaves the shell standing (spec §18.1), and finished children are watched.
+/// Children have the signals reset before `exec`, so a program still sees a normal signal
+/// environment.
+pub(crate) fn prepare_interactive(session: &mut Session, reporter: &Reporter) {
+    let _ = session;
+    if let Err(error) = ono_process::install_shell_signals() {
+        reporter.error(&ono_value::ErrorValue::new(
+            error.code(),
+            error.message().to_owned(),
+        ));
+    }
+    if let Err(error) = ono_process::install_child_watch() {
+        reporter.error(&ono_value::ErrorValue::new(
+            error.code(),
+            error.message().to_owned(),
+        ));
+    }
+}
+
+/// One interactive turn after a line was read — run it, put the terminal's modes back after a
+/// program had it, discover behind the prompt, record history — shared by the normal prompt and
+/// the Deck, so both run a line the same way (v0.8 §2 invariant 1, ADR-1455 decision 1).
+pub(crate) struct Turns {
+    history: Option<History>,
+    /// A flush that failed is reported once, not after every command (ADR-1195).
+    flush_failing: bool,
+}
+
+impl Turns {
+    /// Opens the persistent history for the session's turns.
+    pub(crate) fn open(
+        session: &Session,
+        options: &Options,
+        reporter: &Reporter,
+    ) -> Result<Self, ExitStatus> {
+        Ok(Self {
+            history: open_history(session, options, reporter)?,
+            flush_failing: false,
+        })
+    }
+
+    /// The command texts recall starts with.
+    pub(crate) fn recalled(&self) -> Vec<String> {
+        self.history
+            .as_ref()
+            .map(|history| {
+                history
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.command_text().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Runs `line` and records it. `restore_terminal` puts back the modes a program the terminal
+    /// was handed to may have left — the prompt's job; the Deck reacquires its own.
+    ///
+    /// # Errors
+    ///
+    /// The status to leave with when history must be durable and could not be written.
+    pub(crate) fn run(
+        &mut self,
+        session: &mut Session,
+        line: &str,
+        reporter: &Reporter,
+        restore_terminal: bool,
+    ) -> Result<ExitStatus, ExitStatus> {
+        let started = std::time::Instant::now();
+        let _ = session.take_adaptations();
+        let newest_before = session.result_history().newest();
+        let status = run_source(session, line, reporter);
+        // A program that had the terminal may have left modes behind; they are put back before
+        // the next prompt (v0.7 §41.3, §45.8; ADR-1189).
+        if ono_process::take_handover() && restore_terminal {
+            crate::terminal::restore_after_child();
+        }
+        // §34.1: "Expensive discovery SHOULD occur asynchronously after prompt availability."
+        // The command may have moved the place; what is in the collection it now stands in is
+        // read behind the prompt, so completion has members to offer (§9.4, ADR-0984).
+        crate::spatial::discover_behind_the_prompt(session);
+        let (adapters, plans): (Vec<String>, Vec<String>) =
+            session.take_adaptations().into_iter().unzip();
+
+        if let Some(history) = self.history.as_mut() {
+            let outcome = HistoryOutcome::new(status, started.elapsed())
+                .adapted_by(adapters, plans)
+                .with_context(context_snapshot(session))
+                .with_variables(expandable_variables(session));
+            let outcome = with_result(session, newest_before, outcome);
+            history.record(line, session.cwd(), outcome);
+            match history.flush() {
+                Ok(()) => self.flush_failing = false,
+                Err(error) => {
+                    if strict_durability(session) {
+                        reporter.error(&history_failure(&error));
+                        return Err(ExitStatus::from_code(EX_IOERR));
+                    }
+                    if !self.flush_failing {
+                        reporter.warning(&format!(
+                            "{error}; this command was not saved to history, and the shell keeps \
+                             running (v0.7 §45.6)"
+                        ));
+                    }
+                    self.flush_failing = true;
+                }
+            }
+        }
+        Ok(status)
+    }
 }
 
 /// Reads one statement as the terminal's own line discipline delivers it: the prompt as plain
@@ -1176,7 +1225,7 @@ fn print_identity_line(session: &Session, theme: &Theme, presentation: Presentat
 
 /// The prompt as a HUD (spec §4.2): where commands will run, and where you are — fitted to the
 /// room the terminal leaves for typing (v0.7 §10.3).
-fn prompt_of(session: &mut Session) -> ono_editor::Prompt {
+pub(crate) fn prompt_of(session: &mut Session) -> ono_editor::Prompt {
     let elevated = ono_process::effective_uid() == 0;
     fit_prompt(
         prompt_segments(session, elevated),
