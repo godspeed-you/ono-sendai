@@ -30,6 +30,8 @@ pub struct Screen {
     bottom: usize,
     /// The cursor `ESC 7` saved, for `ESC 8`.
     saved: (usize, usize),
+    /// The main screen and its cursor while the alternate screen is shown (`ESC [ ? 1049 h`).
+    main: Option<(Vec<Vec<char>>, (usize, usize))>,
 }
 
 /// A cell nobody has written, or one a clear emptied.
@@ -53,7 +55,14 @@ impl Screen {
             top: 0,
             bottom: rows.max(1) - 1,
             saved: (0, 0),
+            main: None,
         }
+    }
+
+    /// Whether the alternate screen is shown (`ESC [ ? 1049 h` without its `l`).
+    #[must_use]
+    pub const fn alternate(&self) -> bool {
+        self.main.is_some()
     }
 
     /// Replays `text` onto the screen and returns what the terminal would answer: a cursor
@@ -118,6 +127,18 @@ impl Screen {
         }
         for row in &mut self.cells {
             row.resize(columns, BLANK);
+        }
+        // The main screen kept behind the alternate one changes size with the terminal too.
+        if let Some((main, (row, column))) = self.main.as_mut() {
+            main.truncate(rows);
+            while main.len() < rows {
+                main.push(vec![BLANK; columns]);
+            }
+            for line in main.iter_mut() {
+                line.resize(columns, BLANK);
+            }
+            *row = (*row).min(rows - 1);
+            *column = (*column).min(columns - 1);
         }
         self.rows = rows;
         self.columns = columns;
@@ -289,6 +310,24 @@ impl Screen {
     }
 
     fn control(&mut self, parameters: &str, command: char, answers: &mut String) {
+        // The alternate screen (v0.8 §13.3, §15): entering saves the main screen and its cursor
+        // and shows a blank one; leaving brings them back, as xterm's mode 1049 does.
+        if parameters == "?1049" && command == 'h' && self.main.is_none() {
+            let blank = vec![vec![BLANK; self.columns]; self.rows];
+            let main = std::mem::replace(&mut self.cells, blank);
+            self.main = Some((main, (self.row, self.column)));
+            self.pending_wrap = false;
+            return;
+        }
+        if parameters == "?1049" && command == 'l' {
+            if let Some((main, (row, column))) = self.main.take() {
+                self.cells = main;
+                self.row = row.min(self.rows - 1);
+                self.column = column.min(self.columns - 1);
+                self.pending_wrap = false;
+            }
+            return;
+        }
         if parameters.starts_with('?') || parameters.starts_with('>') {
             return;
         }
