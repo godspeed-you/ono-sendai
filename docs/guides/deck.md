@@ -30,7 +30,8 @@ local · ~/work · 0 jobs · side: context          F1 Help  F2 Views  F6 Focus 
   itself: run the command again for current data. `watch` and other live commands say
   `Live view · updated 12:41:10` instead.
 - **The side view** (right) shows one of: context, history, help, jobs, provenance — or nothing.
-  On a terminal narrower than 110 columns it is hidden, and F2 shows it in place of the result.
+  On a terminal narrower than 110 columns it is hidden, and F2 shows it in place of the result;
+  Esc puts the result back. Your keys stay on the command line.
 - **The command line** is the shell's own editor: completion with Tab, history with Up and Ctrl-R,
   multi-line commands — all as at the normal prompt.
 - **The status line** says where commands run (`local` or the linked host), the directory, the
@@ -47,7 +48,7 @@ of them for themselves.
 | Keys | What they do |
 |---|---|
 | F1, Alt-H | Help for the command you are typing (or the Deck's keys) in the side view |
-| F2, Alt-V | Next side view: context, history, help, jobs, provenance, none |
+| F2, Alt-V | Show the side view, then the next one: context, history, help, jobs, provenance, none |
 | F6, Alt-O | Move the focus: command line → result → side view |
 | Esc, Ctrl-G | Back to the command line (Ctrl-G always works, even inside a map) |
 | F4, Alt-S | Show the terminal's own screen — what programs printed — until a key |
@@ -81,6 +82,10 @@ command — gets the real terminal. The Deck steps aside while it runs and comes
 - The Deck does not turn a program's output into a result: if you want values, use the commands
   that produce them (`get file`, adapters) or `from json`/`from csv`.
 - A line you type while a command runs waits and runs after it, like typeahead in any shell.
+- When a command asks a question — `Apply it? … [y/N]` before a risky change, a permission a
+  package asks for — the command line becomes the answer line under `── Question [focus]`. Type the
+  answer and Enter; Esc or Ctrl-C answers no. The answer is not a command and is not kept in
+  history.
 
 ## Scrollback
 

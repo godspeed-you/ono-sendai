@@ -26,7 +26,8 @@ declared risk, the session's shared instances and the contributed places and rel
 it cannot read, refusals that say why over the wire, links that are probed when a view shows them,
 a ledger that says what happened and bounds its work, and package names held to one package.
 Section 17 is v0.7: no recompile and no required step, and what the presentation tranche changes
-for a script, a file and a person at a terminal.
+for a script, a file and a person at a terminal. Section 19 is v0.8: no recompile and no required
+step; `ono deck` and two settings are new.
 
 ## 1. Ordinary local use — nothing to do
 
@@ -1270,6 +1271,36 @@ a defect. The first ones can make something that worked before refuse, and say w
   ADR-1428).
 - **A linked client mounts only target words, and at most 1,024 distinct ones per process** (#335,
   ADR-1442).
+
+## 19. What changes with v0.8
+
+*(the milestone `v0.8.0`, #240–#253, built on `implementation-v080` and not yet released;
+ADR-1450 … ADR-1464; `docs/guides/deck.md` is the user guide)*
+
+What v0.8 changes for someone upgrading from v0.7.1. **Nothing is required**: wasmtime is
+unchanged, so no KUANG/11 component needs `kuang-compile` again; configuration files, history and
+scripts work as they did; no manifest field is added. Plain `ono` is still the normal shell, and
+nothing switches to the Deck by itself.
+
+- **`ono deck` is new**: an optional full-screen workspace with the result, one side view and the
+  command line on one screen. It runs the same commands through the same shell — the same values,
+  history, `@N` references and context — and `F10` (or `Alt-Q`) continues the same session at the
+  normal prompt. It needs a terminal of at least 60×16 with cursor addressing; otherwise it says
+  why in one line and starts the normal shell (`deck.fallback = exit` ends with status 2 instead).
+  The core build (#127) has no Deck and says so.
+- **Two settings are new**: `deck.fallback` (`shell` or `exit`, also `ONO_DECK_FALLBACK`) and
+  `deck.auxiliary` (the side view the Deck opens with).
+- **A script named `deck`**: `ono deck` with nothing after it now starts the Deck; `ono ./deck`
+  and `ono -- deck` run the file, as `ono deck` did before (case `615-deck-leaves-scripts-unchanged`).
+- **The Deck uses the alternate screen**, like `vim` or `less`: its frames do not go into your
+  terminal's scrollback. A program run from the Deck starts on a clear normal screen, and what was
+  there before scrolls into the scrollback.
+- **What the full-screen map, the timeline and a KUANG/11 view do at the normal prompt is
+  unchanged**; they now take the terminal through the same lease the Deck uses, and inside the
+  Deck they appear in its result area with their own keys.
+- **A KUANG/11 view hears `focus` and `blur`** in the Deck when the keyboard moves to it and away,
+  events the protocol always named (`view.event`). A package that ignores unknown event kinds, as
+  the protocol asks, needs no change.
 
 ## What to read next
 

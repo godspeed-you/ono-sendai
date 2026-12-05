@@ -329,6 +329,17 @@ gh issue list --label class-c    # the large ones, a tranche each
   and passed twice on rerun. The classic write-then-exec race of parallel tests that write
   executables: a forked child of another thread can hold the write descriptor open. Closes by
   writing the stand-in to a temporary name and renaming it, or by serialising the spawns.
+- **The interactive shell passes two descriptors of its own to every program it starts.** A
+  program started from the normal prompt (v0.7.1 as well as now) inherits, besides 0–2, a pipe and
+  a second descriptor on the terminal (`ls -l /proc/$$/fd` in a script: e.g. `3 pipe:[…]`,
+  `11 /dev/pts/2`). Neither is the Deck's (fixed in `0dfc08eb`); the sources are not in Ono's own
+  `dup`/`pipe` calls, which are close-on-exec — likely a dependency's (the terminal event source or
+  a signal pipe). A program can read from or hold open what they point at. Exit: a test that a
+  program started from the prompt inherits only 0–2, and close-on-exec on the two.
+- **A late chunk of a background job's output is shown under the next command.** The capture
+  carries no command generation (ADR-1455 decision 7 asks for one), so text a job writes after
+  the next command started is shown as that command's output. Its header and values are not
+  affected (`53ac5232`). Exit: output attributed by job, or shown apart from the command's text.
 
 **Found while fixing the delta review of the final-review remediation (2026-12-03,
 `implementation-v070-delta`).**
