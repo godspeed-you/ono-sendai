@@ -358,6 +358,15 @@ gh issue list --label class-c    # the large ones, a tranche each
 - **Under `LANG=C` the Deck still writes `·` and `›`** in its own lines (usability review U13):
   borders and rules turn to ASCII, these separators do not. Exit: the host's own separators from
   the ASCII set when Unicode is off, with a deck_security assertion.
+- **Smaller findings of the v0.8 performance and failure review, not fixed in the run.**
+  (a) The text view's 5,000-line trim never says how many earlier lines it dropped
+  (`Primary::Text.dropped` is never counted). (b) Handing the terminal to a program asks the
+  terminal for its cursor two or three times; on a slow link that is latency, and keys typed while
+  crossterm waits for the answer reach the Deck after the program. (c) The history side view has
+  no viewport, and its cursor counts from the newest entry, so a snapshot that arrives between a
+  move and Enter can open a neighbouring result. (d) Captured text still waiting when the Deck
+  ends is lost (`echo bye; exit`); a resize storm re-renders the result once per step; the picker
+  redraws every 200 ms; the idle host wakes about 60 times a second. Exits: one test each.
 - **A late chunk of a background job's output is shown under the next command.** The capture
   carries no command generation (ADR-1455 decision 7 asks for one), so text a job writes after
   the next command started is shown as that command's output. Its header and values are not

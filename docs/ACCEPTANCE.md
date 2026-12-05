@@ -4866,7 +4866,8 @@ Conventions this subsection relies on:
       `crates/ono-cli/src/deck/host.rs::should_drop_a_frame_from_a_replaced_command`, `crates/ono-cli/src/deck/host.rs::should_drop_a_redrawn_result_that_is_no_longer_shown`.
 - [ ] **Damage redraw leaves no stale cell, and a full redraw rebuilds from state.** After any
       frame sequence the terminal equals the last frame; `invalidate` rewrites every cell (§18.2,
-      §18.3, §33.3) (#242) — crates/ono-view-host/tests/screen.rs.
+      §18.3, §33.3) (#242) — `crates/ono-view-host/tests/screen.rs::should_leave_no_stale_cell_after_any_frame_sequence`,
+      `crates/ono-view-host/tests/screen.rs::should_rewrite_every_row_after_invalidate`.
 - [ ] **A failing view becomes a placeholder.** A view that panics or errors while drawing is
       replaced by a notice and the host keeps the terminal (§33.1, §24.5) (#242) —
       `crates/ono-cli/tests/deck_failure.rs::should_replace_a_failing_view_with_a_notice`.
