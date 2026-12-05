@@ -32,6 +32,10 @@ fn lines(tag: &str) -> Vec<String> {
         format!("get process | where pid == 1 | select pid | to json > provider-{tag}.json"),
         format!("get file /etc/hostname | select name | to json > file-{tag}.json"),
         "get file /no/such/path/for/parity".to_owned(),
+        // Shown, not redirected: the Deck draws it where the prompt prints it, and what the
+        // session retains of it is the same — read back through `@` (§7.1, §39.2).
+        "let shown = [{n: 1, s: \"one\"}, {n: 2, s: null}]; $shown".to_owned(),
+        format!("@-1 | to json > retained-{tag}.json"),
     ]
 }
 
@@ -89,7 +93,7 @@ fn should_produce_the_same_values_statuses_and_history_in_both_presentations() {
     let deck = ono_testkit::scratch();
     session(normal.path(), false, "normal");
     session(deck.path(), true, "deck");
-    for name in ["values", "provider", "file"] {
+    for name in ["values", "provider", "file", "retained"] {
         let a = std::fs::read_to_string(normal.path().join(format!("{name}-normal.json"))).unwrap();
         let b = std::fs::read_to_string(deck.path().join(format!("{name}-deck.json"))).unwrap();
         assert_eq!(
