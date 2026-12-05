@@ -424,3 +424,39 @@ fn should_reset_the_modes_a_program_left_on() {
     }
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_refuse_to_suspend_where_nothing_would_continue_it() {
+    // §17.2, ADR-1459: Ctrl-Z stops the Deck only where a shell above it does job control — one
+    // that put it in a process group of its own. Started by a shell that does not (`sh -c`), the
+    // Deck says so and goes on, rather than stop with nobody to continue it.
+    let home = ono_testkit::scratch();
+    let ono = ono_testkit::ono_binary();
+    let command = format!("'{}' --no-config deck; echo PARENT-DONE", ono.display());
+    let mut terminal = Terminal::start_program(
+        home.path(),
+        40,
+        120,
+        Path::new("/bin/sh"),
+        &["-c", &command],
+        &[],
+    );
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    terminal.send("\x1a");
+    wait(
+        &mut terminal,
+        |text| text.contains("runs no job control"),
+        "the Deck says why it does not stop",
+    );
+    terminal.send("echo still-here\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("still-here"),
+        "the Deck goes on",
+    );
+    terminal.send("exit\r");
+}

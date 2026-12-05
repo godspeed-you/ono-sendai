@@ -352,3 +352,22 @@ fn should_show_a_job_that_ended_while_nothing_ran() {
     );
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_keep_help_and_the_way_out_in_a_narrow_status_line() {
+    // The order's §3.1, §3.3: at 80 columns the status line keeps the hints for help and for
+    // leaving, where all four do not fit.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), 24, 80);
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .lines()
+            .last()
+            .is_some_and(
+                |line| line.contains("F1 Help") && line.contains("F10 Leave Deck")
+            )),
+        "the last row keeps help and leave:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("exit\r");
+}

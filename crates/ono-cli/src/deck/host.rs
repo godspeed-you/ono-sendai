@@ -660,6 +660,15 @@ impl Host {
             );
             return;
         }
+        // A shell that does job control puts the process in a group of its own; under one that
+        // does not (`sh -c`), nothing would continue a stopped Deck (usability review U15).
+        if nix::unistd::getpgrp() != pid {
+            self.notice = Some(
+                "The shell that started Ono runs no job control; Ctrl-Z would stop it for good."
+                    .to_owned(),
+            );
+            return;
+        }
         let _ = self.out.flush();
         self.lease.hand_off();
         self.port.release();
@@ -1338,9 +1347,11 @@ impl Host {
         } else {
             self.snapshot.link.clone()
         }];
+        let mut place_part = None;
         if !self.snapshot.place.is_empty() {
             // A long directory is shortened in its middle, so the key hints keep their room.
             let room = (usize::from(width) / 4).max(16);
+            place_part = Some(parts.len());
             parts.push(ono_render::truncate_middle(&self.snapshot.place, room));
         }
         if self.snapshot.privileged {
@@ -1378,6 +1389,28 @@ impl Host {
                 Action::NextFocus,
                 Action::Leave,
             ]),
+        };
+        // Where the four hints do not fit, help and the way out do, and the facts give way to
+        // them (usability review U14).
+        let mut facts = facts;
+        let room = usize::from(width).saturating_sub(ono_render::display_width(&facts) + 3);
+        let hints = if ono_render::display_width(&hints) > room && self.notice.is_none() {
+            let short = keys::hints(&[Action::Help, Action::Leave]);
+            let left = usize::from(width).saturating_sub(ono_render::display_width(&short) + 3);
+            if ono_render::display_width(&facts) > left && place_part.is_some() {
+                // The directory goes first: the context side view names it in full.
+                facts = parts
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, _)| Some(*at) != place_part)
+                    .map(|(_, part)| part.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+            }
+            facts = ono_render::truncate(&facts, left);
+            short
+        } else {
+            hints
         };
         let room = usize::from(width).saturating_sub(ono_render::display_width(&facts) + 3);
         let hints = ono_render::truncate(&hints, room);
