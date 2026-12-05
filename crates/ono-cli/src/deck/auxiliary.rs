@@ -230,8 +230,18 @@ impl Auxiliary {
                 }
             }
             Kind::Help => {
+                // The keys below always fit: a long help page is cut to the room above them and
+                // says where the rest is (the order's §3.2: help, navigation and exit stay
+                // discoverable).
+                const KEYS_BLOCK: usize = 10;
+                let room = usize::from(area.height)
+                    .saturating_sub(lines.len() + KEYS_BLOCK)
+                    .max(3);
                 if self.help.is_empty() {
                     lines.push("Type a command, then press F1 for its help.".to_owned());
+                } else if self.help.len() > room {
+                    lines.extend(self.help.iter().take(room - 1).cloned());
+                    lines.push("… the whole page: `help <command>` at the prompt".to_owned());
                 } else {
                     lines.extend(self.help.iter().cloned());
                 }

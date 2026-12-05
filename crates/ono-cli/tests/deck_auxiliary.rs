@@ -318,3 +318,24 @@ fn should_show_the_side_view_on_a_narrow_terminal_without_taking_the_keys() {
     );
     terminal.send("\x15exit\r");
 }
+
+#[test]
+fn should_keep_the_keys_in_view_however_long_the_help() {
+    // The order's §3.2: help, navigation and the way out stay visible — a help page longer than
+    // the side view is cut above the key list, and says where the whole page is.
+    let home = ono_testkit::scratch();
+    fixture(home.path());
+    let mut terminal = deck(home.path(), 30, 140);
+    terminal.send("get");
+    terminal.send("\x1bOP");
+    wait(
+        &mut terminal,
+        |text| {
+            text.contains("get  —  Obtain")
+                && text.contains("the whole page")
+                && text.contains("leave the Deck")
+        },
+        "the long `get` page is cut and the keys are still shown",
+    );
+    terminal.send("\x15exit\r");
+}
