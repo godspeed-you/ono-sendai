@@ -769,6 +769,18 @@ impl Host {
         // Step 4: host actions the surface did not take.
         if !consumed && let Some(binding) = binding {
             self.action(binding.action);
+            return;
+        }
+        // A character a view has no use for is not typed anywhere: say where the keys are, rather
+        // than drop it silently (the order's §3.1: what the next key will do).
+        if !consumed && self.focus.current() != Surface::Command && key.insertable().is_some() {
+            self.notice = Some(format!(
+                "Keys go to the {} · Esc or Ctrl-G returns to the command line",
+                match self.focus.current() {
+                    Surface::Auxiliary => "side view",
+                    _ => "result",
+                }
+            ));
         }
     }
 

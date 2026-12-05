@@ -300,3 +300,23 @@ fn should_list_completion_candidates_as_the_prompt_does() {
     );
     terminal.send("\x15exit\r");
 }
+
+#[test]
+fn should_say_where_the_keys_go_when_a_view_ignores_them() {
+    // The order's §3.1: a character typed while a view has the focus, which the view does not
+    // use, is not dropped without a word — the status line says where the keys are and the way
+    // back.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), &[]);
+    terminal.send(RECORDS);
+    terminal.send("\r");
+    wait(&mut terminal, |text| text.contains("2 results"), "a result");
+    terminal.send("\x1bo");
+    terminal.send("x");
+    wait(
+        &mut terminal,
+        |text| text.contains("Keys go to the result"),
+        "the status line says where the keys go",
+    );
+    terminal.send("\x07exit\r");
+}
