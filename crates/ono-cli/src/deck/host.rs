@@ -266,7 +266,9 @@ impl Host {
                 Ok(ToHost::TakeBack(back, stopped)) => {
                     // A stopped job left the terminal as it stood; `fg` brings it back. Only a
                     // program that ended and printed on the main screen is waited for.
-                    let after = self.lease.main_screen_cursor();
+                    // A terminal that did not answer before is not asked again: each question
+                    // waits up to two seconds for an answer that will not come.
+                    let after = before.and_then(|_| self.lease.main_screen_cursor());
                     if !stopped && before.is_some() && after.is_some() && before != after {
                         let _ = self.lease.wait_for_key_on_main_screen(
                             "\r\n-- press any key to go back to the Deck --",

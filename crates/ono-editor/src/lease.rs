@@ -186,6 +186,9 @@ static FAULTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 static PANIC_HOOK: Once = Once::new();
 
+/// Whether the terminal left a cursor-position question unanswered (§16.4).
+static SILENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 thread_local! {
     /// Whether this thread is inside [`contain_panics`].
     static CONTAINED: Cell<bool> = const { Cell::new(false) };
@@ -300,10 +303,16 @@ impl Lease {
     /// when the terminal does not answer.
     #[must_use]
     pub fn main_screen_cursor(&self) -> Option<(u16, u16)> {
-        if STATE.load(Ordering::SeqCst) != 2 {
+        // A terminal that once left the question unanswered is not asked again this session:
+        // every question waits up to two seconds for an answer that does not come.
+        if STATE.load(Ordering::SeqCst) != 2 || SILENT.load(Ordering::SeqCst) {
             return None;
         }
-        crossterm::cursor::position().ok()
+        let answered = crossterm::cursor::position().ok();
+        if answered.is_none() {
+            SILENT.store(true, Ordering::SeqCst);
+        }
+        answered
     }
 
     /// Prepares the main screen for a program while the lease is handed off: what it shows goes up
