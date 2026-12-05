@@ -285,3 +285,18 @@ fn should_offer_no_local_value_inside_a_link_frame() {
     );
     terminal.send("\x15exit\r");
 }
+
+#[test]
+fn should_list_completion_candidates_as_the_prompt_does() {
+    // §10.4, v0.7 §12: Tab on an ambiguous word lists the candidates under the command line in
+    // the Deck as at the prompt.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), &[]);
+    terminal.send("get p\t\t");
+    wait(
+        &mut terminal,
+        |text| text.contains("package") && text.contains("plan"),
+        "the candidates are listed",
+    );
+    terminal.send("\x15exit\r");
+}

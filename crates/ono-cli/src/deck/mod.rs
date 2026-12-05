@@ -172,6 +172,8 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
     let presentation = profile.stdout();
     let unicode = profile.unicode();
     let guidance = profile.guidance();
+    // The guidance surface — Tab's candidates — is bounded by the terminal, as at the prompt.
+    let height = profile.height();
     let host_port = Arc::clone(&port);
     let host_thread = std::thread::Builder::new()
         .name("deck-host".to_owned())
@@ -181,6 +183,7 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
                 .with_completer(completer);
             editor.set_history(recalled);
             editor.set_guidance(guidance);
+            editor.set_height(height);
             host::run(host::Setup {
                 editor,
                 terminal,

@@ -1043,7 +1043,20 @@ impl Host {
         Want {
             auxiliary: self.auxiliary.kind() != Kind::Hidden,
             auxiliary_in_front: self.auxiliary_in_front,
-            draft_lines: u16::try_from(self.editor.line().lines().count().max(1)).unwrap_or(1),
+            // The editor's whole frame: the draft and, under it, what Tab lists — the layout
+            // bounds it (§10.4).
+            draft_lines: u16::try_from(
+                self.editor
+                    .frame(
+                        usize::from(self.screen.width()),
+                        self.presentation,
+                        &self.theme,
+                    )
+                    .lines
+                    .len()
+                    .max(1),
+            )
+            .unwrap_or(1),
             diagnostics: u16::try_from(self.diagnostics.len().min(3)).unwrap_or(3),
         }
     }
@@ -1266,7 +1279,11 @@ impl Host {
             .editor
             .frame(usize::from(area.width), self.presentation, &self.theme);
         let height = usize::from(area.height);
-        let first = frame.cursor_row.saturating_sub(height.saturating_sub(1));
+        // The cursor's row stays in view; the rows under it — a candidate list — fill what is left.
+        let first = frame
+            .cursor_row
+            .saturating_sub(height.saturating_sub(1))
+            .min(frame.lines.len().saturating_sub(height));
         let shown: Vec<String> = frame
             .lines
             .iter()
