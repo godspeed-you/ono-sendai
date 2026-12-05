@@ -347,6 +347,17 @@ gh issue list --label class-c    # the large ones, a tranche each
   budgets, so this run does not raise it. Exit: the owner raises the budget by an ADR saying what
   the bytes buy (the Deck), or funds a size reduction of at least 40 KB elsewhere in the full build.
   The core build is under its budget (7,998,048 bytes, #343).
+- **The Deck's `i` inserts `@N`, a row of the current result only.** After one more command the
+  inserted `@3` names a row of the new result or fails (`no item 3 in the current result`); the
+  usability review (U8) found it confusing, and `@-1` (a result) and `@3` (a row) look alike.
+  The language has no reference to a row of a numbered result that stays stable; ADR-1455's form
+  for an older result (`@-K | skip i | take 1`) shifts as well. Exit: a stable spelling for a row
+  of result N (language work), or `i` inserting the row's values.
+- **Error texts carry specification references** (`(spec §6.4)`, `ADR-1192`, `at 5..7`), in the
+  Deck as at the prompt (usability review U9); older than v0.8.
+- **Under `LANG=C` the Deck still writes `·` and `›`** in its own lines (usability review U13):
+  borders and rules turn to ASCII, these separators do not. Exit: the host's own separators from
+  the ASCII set when Unicode is off, with a deck_security assertion.
 - **A late chunk of a background job's output is shown under the next command.** The capture
   carries no command generation (ADR-1455 decision 7 asks for one), so text a job writes after
   the next command started is shown as that command's output. Its header and values are not
