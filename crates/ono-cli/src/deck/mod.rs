@@ -51,16 +51,28 @@ pub(crate) fn abandoned() -> bool {
     ABANDONED.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// Installs, once, the Deck's part of a panic on the shell's thread: the host stops drawing and
-/// the standard streams point at the terminal again before the lease's hook restores the modes
-/// and the message is printed (§33.2). A panic on another thread is the host's own to contain.
-fn install_panic_path() {
+/// Held by the host while it draws a frame, so the panic path never restores the terminal under
+/// a frame being written.
+pub(crate) static DRAWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Installs, once, the Deck's part of a panic on the shell's thread: the host stops drawing — a
+/// frame in progress is waited for, briefly — and the standard streams point at the terminal again
+/// before the lease's hook restores the modes and the message is printed (§33.2). The host calls
+/// it once it holds the lease, so this hook runs before the lease's. A panic on another thread is
+/// the host's own to contain.
+pub(crate) fn install_panic_path() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             if output::active() && std::thread::current().name() == Some("main") {
                 ABANDONED.store(true, std::sync::atomic::Ordering::SeqCst);
+                for _ in 0..200 {
+                    if DRAWING.try_lock().is_ok() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
                 port::give_back_on_panic();
             }
             previous(info);
@@ -192,7 +204,6 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
         }
     };
 
-    install_panic_path();
     ono_core::trace::event("deck.enter", &[]);
     let _ = to_host.send(ToHost::Prompt(crate::repl::prompt_of(session)));
     let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, turns))));

@@ -156,6 +156,8 @@ pub fn run(setup: Setup) -> Ended {
         Ok(lease) => lease,
         Err(error) => return Ended::Failed(error.to_string()),
     };
+    // After the lease's own hook, so the Deck's runs first on a panic of the shell's thread.
+    super::install_panic_path();
     if super::fault("first-draw") {
         return Ended::Failed("a fault injected before the first frame".to_owned());
     }
@@ -1028,6 +1030,9 @@ impl Host {
             "a host panic injected while drawing (ONO_TEST_DECK_FAULT)"
         );
         self.dirty = false;
+        let _drawing = super::DRAWING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if super::abandoned() {
             return Ok(());
         }
