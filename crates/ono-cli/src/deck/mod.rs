@@ -432,16 +432,27 @@ fn snapshot(session: &mut Session, turns: &crate::repl::Turns) -> Snapshot {
     }
 }
 
-/// Help for `word` from the command registry, as `help` renders it, without asking a provider
-/// (§8.4, §31.3).
-fn help_lines(word: &str) -> Vec<String> {
+/// Help for the command a pipeline `stage` names, from the command registry as `help` renders it,
+/// without asking a provider (§8.4, §31.3): the command with its target noun where the registry
+/// knows one (`get process`), else its first word, else the overview.
+fn help_lines(stage: &str) -> Vec<String> {
     let Ok(registry) = crate::eval::native::registry() else {
         return vec!["Help is not available in this build.".to_owned()];
     };
-    match ono_command::help(registry, None, word) {
-        Ok(page) => page.render().lines().map(ono_render::sanitise).collect(),
-        Err(error) => vec![ono_render::sanitise(error.message())],
+    let words: Vec<&str> = stage.split_whitespace().take(2).collect();
+    let mut topics = Vec::new();
+    if let [command, noun] = words.as_slice() {
+        topics.push(format!("{command} {noun}"));
     }
+    topics.push(words.first().copied().unwrap_or_default().to_owned());
+    let mut refused = Vec::new();
+    for topic in &topics {
+        match ono_command::help(registry, None, topic) {
+            Ok(page) => return page.render().lines().map(ono_render::sanitise).collect(),
+            Err(error) => refused = vec![ono_render::sanitise(error.message())],
+        }
+    }
+    refused
 }
 
 /// A historical result reopened from history: its values from the result store, never a rerun

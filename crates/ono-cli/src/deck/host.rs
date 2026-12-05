@@ -596,7 +596,8 @@ impl Host {
 
     fn visible(&self) -> Visible {
         Visible {
-            primary: !matches!(self.primary, Primary::Empty),
+            // A program's note holds nothing to navigate, so the focus passes it by (§10.2).
+            primary: !matches!(self.primary, Primary::Empty | Primary::Terminal { .. }),
             auxiliary: self.auxiliary.kind() != Kind::Hidden,
             transient: self.transient.is_some(),
         }
@@ -859,15 +860,10 @@ impl Host {
     fn action(&mut self, action: Action) {
         match action {
             Action::Help => {
-                let word = self
-                    .editor
-                    .line()
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned();
+                // Help for the command being typed: the pipeline stage under the cursor.
+                let stage = stage_at(self.editor.line(), self.editor.cursor()).to_owned();
                 self.auxiliary.show(Kind::Help);
-                let _ = self.shell.send(ToShell::Help(word));
+                let _ = self.shell.send(ToShell::Help(stage));
                 self.reveal_auxiliary();
             }
             Action::NextAuxiliary => {
@@ -1487,6 +1483,28 @@ fn clock_of(at: std::time::SystemTime) -> String {
         .unwrap_or_default()
 }
 
+/// The pipeline stage of `line` the byte offset `cursor` stands in: the text between the
+/// separators (`|`, `;`, a newline) around it, outside quotes.
+fn stage_at(line: &str, cursor: usize) -> &str {
+    let mut start = 0;
+    let mut quote: Option<char> = None;
+    for (at, character) in line.char_indices() {
+        match (quote, character) {
+            (Some(open), c) if c == open => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(character),
+            (None, '|' | ';' | '\n') => {
+                if at >= cursor {
+                    return line[start..at].trim();
+                }
+                start = at + character.len_utf8();
+            }
+            (None, _) => {}
+        }
+    }
+    line[start..].trim()
+}
+
 fn short(line: &str) -> String {
     ono_render::truncate(line.trim(), 40)
 }
@@ -1503,6 +1521,16 @@ fn seconds(elapsed: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_find_the_stage_the_cursor_stands_in() {
+        let line = "get process | where name == \"a|b\" | sort cpu; ls";
+        assert_eq!(stage_at(line, 3), "get process");
+        assert_eq!(stage_at(line, 20), "where name == \"a|b\"");
+        assert_eq!(stage_at(line, line.find("sort").unwrap_or(0)), "sort cpu");
+        assert_eq!(stage_at(line, line.len()), "ls");
+        assert_eq!(stage_at("", 0), "");
+    }
 
     /// A host with no terminal: a released lease, the screen written to `/dev/null`.
     fn host() -> Host {

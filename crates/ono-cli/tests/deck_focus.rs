@@ -213,3 +213,35 @@ fn should_change_no_context_whatever_the_focus_does() {
     );
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_mark_the_focus_wherever_it_lands() {
+    // §10.2, §29.6: every surface the focus can reach says so; after a program ran in the
+    // terminal, the primary view holds nothing to navigate and the focus passes it by.
+    let home = ono_testkit::scratch();
+    deck_support::script(home.path(), "plain", "echo printed-by-a-program");
+    let mut terminal = deck(home.path(), &[]);
+    terminal.send("./plain\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("press any key"),
+        "the program's output waits for a key",
+    );
+    terminal.send("\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("plain ran in the terminal"),
+        "the primary view says the program ran",
+    );
+    for step in 1..=3 {
+        terminal.send("\x1bo");
+        terminal.settle(Duration::from_millis(400));
+        assert_eq!(
+            focus_line(&terminal).len(),
+            1,
+            "after {step} Alt-O exactly one surface carries the mark:\n{}",
+            terminal.screen().text()
+        );
+    }
+    terminal.send("\x07exit\r");
+}

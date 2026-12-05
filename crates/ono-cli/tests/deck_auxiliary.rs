@@ -247,3 +247,27 @@ fn should_show_history_under_its_own_retention_rules() {
     );
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_show_help_for_the_command_being_typed() {
+    // §8.4, the order's mockup A: help names the command under the cursor — the pipeline stage
+    // being typed, with its target noun — not the first word of the line.
+    let home = ono_testkit::scratch();
+    fixture(home.path());
+    let mut terminal = deck(home.path(), 40, 140);
+    terminal.send("get process | where name == ");
+    terminal.send("\x1bOP");
+    wait(
+        &mut terminal,
+        |text| text.contains("where  —  Filter a stream"),
+        "F1 in the second stage shows `where`",
+    );
+    terminal.send("\x15get process");
+    terminal.send("\x1bOP");
+    wait(
+        &mut terminal,
+        |text| text.contains("get process  —  Enumerate"),
+        "F1 on `get process` shows the command with its noun",
+    );
+    terminal.send("\x15exit\r");
+}
