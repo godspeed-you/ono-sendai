@@ -170,3 +170,10 @@ path = "fuzz_targets/rendered-values.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "deck-input"
+path = "fuzz_targets/deck-input.rs"
+test = false
+doc = false
+bench = false

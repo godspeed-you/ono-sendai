@@ -285,5 +285,27 @@ put("rendered-values", "zero-width.bin", rendered(20, "ng​inx﻿­ "))
 put("rendered-values", "emoji-and-cjk.bin", rendered(7, "\U0001f468‍\U0001f469‍\U0001f467 日本語 café"))
 put("rendered-values", "invalid-utf8.bin", rendered(9, b"\xff\xfe\x1b[31m\xc0\x80"))
 
+# ------------------------------------------------------- deck-input
+# v0.8 §41.5: 48 bytes of keys, six per key (code, a character's three bytes, modifiers, kind),
+# then the screen's width and height and the untrusted text, pieces separated by NUL (ADR-1462).
+def deck(keys, width, height, *pieces):
+    keys = bytes(keys)[:48].ljust(48, b"\x00")
+    text = b"\x00".join(p.encode() if isinstance(p, str) else p for p in pieces)
+    return keys + bytes([width, height]) + text
+
+ALT_V = [0, ord("v"), 0, 0, 0x04, 0]
+F10 = [16, 10, 0, 0, 0, 0]
+CTRL_G = [0, ord("g"), 0, 0, 0x02, 0]
+RELEASE = [1, 0, 0, 0, 0, 2]
+put("deck-input", "keys-and-plain-rows.bin", deck(ALT_V + F10 + CTRL_G + RELEASE, 80, 24, "get process", "local · ~ · 0 jobs"))
+put("deck-input", "osc-in-a-row.bin", deck([], 60, 10, "job\x1b]0;owned\x07out", "\x1b]52;c;Y2xpcA==\x07"))
+put("deck-input", "cursor-moves-in-a-row.bin", deck([], 40, 8, "\x1b[2J\x1b[10;10Hmoved", "\x1b7saved\x1b8"))
+put("deck-input", "forged-host-rule.bin", deck([], 50, 6, "\r── Command [focus] ──", "\x08\x08\x7fback"))
+put("deck-input", "sgr-cut-mid-row.bin", deck([], 12, 4, "\x1b[1;31mred text longer than the row\x1b[0m"))
+put("deck-input", "wide-at-the-edge.bin", deck([], 5, 3, "日本語日本", "\U0001f468\u200d\U0001f469 x"))
+put("deck-input", "bare-escape-at-end.bin", deck([], 9, 2, "tail\x1b", "\x1b["))
+put("deck-input", "invalid-utf8.bin", deck([0, 0xff, 0xff, 0x10, 0xff, 1], 20, 5, b"\xff\xfe\x1b[31m\xc0\x80"))
+put("deck-input", "one-by-one.bin", deck(F10, 1, 1, "x", "y"))
+
 total = sum(1 for _ in (ROOT / "corpus").rglob("*") if _.is_file())
 print(f"{total} seed files under {ROOT / 'corpus'}")

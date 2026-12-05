@@ -153,6 +153,11 @@ pub const TARGETS: &[Target] = &[
         area: "hostile control characters in rendered values",
         run: rendered_values,
     },
+    Target {
+        name: "deck-input",
+        area: "terminal input decoding and untrusted text in the Deck",
+        run: deck_input,
+    },
 ];
 
 /// The target of that name.
@@ -951,6 +956,206 @@ fn rendered_values(data: &[u8]) {
 }
 
 /// The name a failure report gives `view`.
+/// v0.8 §41.5: what the Deck makes of a key the terminal reported, and of untrusted text it puts on
+/// its screen (ADR-1462).
+///
+/// The terminal's bytes become key events in `crossterm`, whose parser is not public; the part
+/// that is Ono's is the step after it, from a reported key to the editor's `KeyPress`, and that is
+/// what the first part drives — every key code, character, function number, modifier set and
+/// event kind the bytes can spell. The second part puts text on the host's screen at sizes and
+/// places the bytes choose, resizes and redraws it, and holds every row and every byte written to
+/// the terminal to the host's promise: a row is exactly its width, carries no control and no
+/// escape other than a complete SGR sequence, and the frame writes nothing but the host's own
+/// cursor, clear and synchronised-update sequences around those rows.
+fn deck_input(data: &[u8]) {
+    let (keys, text) = data.split_at(data.len().min(48));
+    for chunk in keys.chunks(6) {
+        deck_key(chunk);
+    }
+    let [width, height, text @ ..] = text else {
+        return;
+    };
+    let width = u16::from(*width).max(1);
+    let height = u16::from(*height % 48) + 1;
+    let pieces: Vec<String> = text[..text.len().min(4096)]
+        .split(|byte| *byte == 0)
+        .map(|piece| String::from_utf8_lossy(piece).into_owned())
+        .collect();
+
+    for piece in &pieces {
+        for cells in [usize::from(width), 3, 1, 0] {
+            let fitted = ono_view_host::fit(piece, cells);
+            assert_screen_row(&fitted, cells);
+        }
+    }
+
+    let mut screen = ono_view_host::Screen::new(width, height);
+    let frame = |screen: &mut ono_view_host::Screen, width: u16, height: u16| {
+        for (at, piece) in pieces.iter().enumerate() {
+            let at = u16::try_from(at).unwrap_or(u16::MAX);
+            let x = at.wrapping_mul(13) % width;
+            screen.put_line(x, at % height, width - x, piece);
+        }
+        let mut written = Vec::new();
+        // A flush into memory cannot fail; were it to, the assertions below see an empty frame.
+        let _ = screen.flush(&mut written, Some((0, height - 1)));
+        assert_host_output(&String::from_utf8_lossy(&written));
+        let rows = screen.rows();
+        assert_eq!(
+            rows.len(),
+            usize::from(height),
+            "a row for every line of the screen"
+        );
+        for row in &rows {
+            assert_screen_row(row, usize::from(width));
+        }
+    };
+    frame(&mut screen, width, height);
+    let (narrower, shorter) = ((width / 3).max(1), (height / 2).max(1));
+    screen.resize(narrower, shorter);
+    frame(&mut screen, narrower, shorter);
+    screen.invalidate();
+    frame(&mut screen, narrower, shorter);
+}
+
+/// One key the terminal could report, spelt by up to six bytes, through the editor's mapping.
+fn deck_key(chunk: &[u8]) {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+
+    let byte = |at: usize| chunk.get(at).copied().unwrap_or(0);
+    let character =
+        char::from_u32(u32::from_le_bytes([byte(1), byte(2), byte(3), 0])).unwrap_or('\u{fffd}');
+    let code = match byte(0) % 22 {
+        0 => KeyCode::Char(character),
+        1 => KeyCode::Enter,
+        2 => KeyCode::Tab,
+        3 => KeyCode::BackTab,
+        4 => KeyCode::Backspace,
+        5 => KeyCode::Delete,
+        6 => KeyCode::Insert,
+        7 => KeyCode::Left,
+        8 => KeyCode::Right,
+        9 => KeyCode::Up,
+        10 => KeyCode::Down,
+        11 => KeyCode::Home,
+        12 => KeyCode::End,
+        13 => KeyCode::PageUp,
+        14 => KeyCode::PageDown,
+        15 => KeyCode::Esc,
+        16 => KeyCode::F(byte(1)),
+        17 => KeyCode::Null,
+        18 => KeyCode::CapsLock,
+        19 => KeyCode::Menu,
+        20 => KeyCode::KeypadBegin,
+        _ => KeyCode::Char(char::from(byte(1))),
+    };
+    let modifiers = KeyModifiers::from_bits_truncate(byte(4));
+    let kind = match byte(5) % 3 {
+        0 => KeyEventKind::Press,
+        1 => KeyEventKind::Repeat,
+        _ => KeyEventKind::Release,
+    };
+    let event = KeyEvent {
+        code,
+        modifiers,
+        kind,
+        state: KeyEventState::empty(),
+    };
+    let pressed = ono_editor::key_press(event);
+    if kind == KeyEventKind::Release {
+        assert!(
+            pressed.is_none(),
+            "a key release is no key press: {event:?}"
+        );
+    }
+    if let Some(pressed) = pressed {
+        if let (KeyCode::Char(reported), ono_editor::KeyCode::Char(mapped)) = (code, pressed.code())
+        {
+            // A chord is folded to its lower case, so Alt-V and Alt-v are one binding.
+            let chord = modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            let expected = if chord {
+                reported.to_ascii_lowercase()
+            } else {
+                reported
+            };
+            assert_eq!(
+                expected, mapped,
+                "the character the terminal reported is the one typed"
+            );
+        }
+        if let Some(inserted) = pressed.insertable() {
+            assert!(
+                !inserted.is_control(),
+                "a key inserted a control character into the draft: {event:?}"
+            );
+        }
+    }
+}
+
+/// A row of the host's screen: exactly `width` cells, no control, no escape but a complete SGR.
+fn assert_screen_row(row: &str, width: usize) {
+    assert_inert_but_format(row);
+    let cells = ono_render::display_width(&ono_view_host::unpainted(row));
+    assert_eq!(
+        cells, width,
+        "a row of the screen is its width exactly: {row:?}"
+    );
+}
+
+/// [`assert_inert`] without its format-character half, which is the sanitiser's to keep: the
+/// screen draws what the Deck already sanitised, and itself promises only that no text moves the
+/// cursor, sets a title or writes the clipboard.
+fn assert_inert_but_format(line: &str) {
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' {
+            assert_eq!(
+                characters.next(),
+                Some('['),
+                "an escape that is not a CSI: {line:?}"
+            );
+            let mut next = characters.next();
+            while next.is_some_and(|c| c.is_ascii_digit() || c == ';') {
+                next = characters.next();
+            }
+            assert_eq!(next, Some('m'), "a CSI other than SGR in a row: {line:?}");
+            continue;
+        }
+        assert!(
+            !character.is_control(),
+            "a control character in a row: {line:?}"
+        );
+    }
+}
+
+/// Everything a flush wrote: the rows, and only the host's own sequences around them — cursor
+/// placement, clear, show/hide cursor, synchronised update, SGR.
+fn assert_host_output(written: &str) {
+    let mut characters = written.chars();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' {
+            assert_eq!(
+                characters.next(),
+                Some('['),
+                "an escape that is not a CSI: {written:?}"
+            );
+            let mut next = characters.next();
+            while next.is_some_and(|c| c.is_ascii_digit() || c == ';' || c == '?') {
+                next = characters.next();
+            }
+            assert!(
+                matches!(next, Some('m' | 'H' | 'J' | 'h' | 'l')),
+                "the host wrote a sequence it does not own ({next:?}): {written:?}"
+            );
+            continue;
+        }
+        assert!(
+            !character.is_control(),
+            "a control character reached the terminal: {written:?}"
+        );
+    }
+}
+
 fn view_name(view: ono_render::View) -> &'static str {
     match view {
         ono_render::View::Table => "a table",

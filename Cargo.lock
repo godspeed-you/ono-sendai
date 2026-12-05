@@ -1833,12 +1833,14 @@ name = "ono-fuzz"
 version = "0.8.0"
 dependencies = [
  "bytes",
+ "crossterm",
  "jiff",
  "ono-adapter",
  "ono-change-core",
  "ono-change-impact",
  "ono-change-plan",
  "ono-change-protection",
+ "ono-editor",
  "ono-kuang-protocol",
  "ono-kuang-supervisor",
  "ono-parser",
@@ -1856,6 +1858,7 @@ dependencies = [
  "ono-temporal-query",
  "ono-testkit",
  "ono-value",
+ "ono-view-host",
  "serde_json",
  "sha2 0.11.0",
  "tempfile",

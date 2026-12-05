@@ -41,6 +41,8 @@ const AREAS: &[&str] = &[
     "recovery metadata",
     // v0.7 §33.6: what a value's text can do to the terminal it is rendered on.
     "hostile control characters in rendered values",
+    // v0.8 §41.5: the keys a terminal reports, and the untrusted text the Deck puts on its screen.
+    "terminal input decoding and untrusted text in the Deck",
 ];
 
 /// The entry points v0.4.1 §41.2 requires the coverage-guided tier to cover, in its own words,
@@ -87,6 +89,10 @@ const GUIDED: &[(&str, &str)] = &[
     (
         "hostile control characters in rendered values (v0.7 §33.6)",
         "rendered-values",
+    ),
+    (
+        "terminal input decoding and untrusted text sanitization (v0.8 §41.5)",
+        "deck-input",
     ),
 ];
 

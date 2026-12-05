@@ -21,6 +21,10 @@ ono-change-protection.workspace = true
 ono-recovery-files.workspace = true
 # v0.7 §33.6: the renderer a hostile value is drawn by (ADR-1151).
 ono-render.workspace = true
+# v0.8 §41.5: the Deck's key mapping and its screen (ADR-1462).
+crossterm.workspace = true
+ono-editor.workspace = true
+ono-view-host.workspace = true
 ono-recovery-btrfs.workspace = true
 ono-recovery-zfs.workspace = true
 ono-kuang-protocol.workspace = true
