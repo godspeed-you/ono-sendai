@@ -754,6 +754,16 @@ impl Host {
             return;
         }
         let binding = keys::action_of(key);
+        // Ctrl-G inside a Ctrl-R search is the editor's: it cancels the search, as at the prompt
+        // (usability review U10); the command line has the focus already.
+        if self.focus.current() == Surface::Command
+            && self.editor.searching()
+            && key.code() == KeyCode::Char('g')
+            && key.modifiers().has_ctrl()
+        {
+            let _ = self.editor.feed(key);
+            return;
+        }
         // Dispatch step 1: reserved actions no surface can take (§10.6).
         if let Some(binding) = binding
             && binding.reserved

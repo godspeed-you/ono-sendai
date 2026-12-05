@@ -229,6 +229,12 @@ impl Editor {
         self.navigation = None;
     }
 
+    /// Whether an incremental history search (Ctrl-R) is open.
+    #[must_use]
+    pub const fn searching(&self) -> bool {
+        self.search.is_some()
+    }
+
     /// The text being edited, newlines and all.
     #[must_use]
     pub fn line(&self) -> &str {

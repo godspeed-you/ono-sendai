@@ -320,3 +320,30 @@ fn should_say_where_the_keys_go_when_a_view_ignores_them() {
     );
     terminal.send("\x07exit\r");
 }
+
+#[test]
+fn should_cancel_a_history_search_with_ctrl_g() {
+    // ADR-1456 dispatch, usability review U10: inside a Ctrl-R search Ctrl-G cancels the search,
+    // as at the prompt; what is typed next is a fresh command, not more of the search.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), &[]);
+    terminal.send("echo first-command\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("first-command"),
+        "a command in history",
+    );
+    terminal.send("\x12first");
+    wait(
+        &mut terminal,
+        |text| text.contains("reverse-i-search"),
+        "the search opens",
+    );
+    terminal.send("\x07");
+    wait(
+        &mut terminal,
+        |text| !text.contains("reverse-i-search"),
+        "Ctrl-G closes the search",
+    );
+    terminal.send("\x15exit\r");
+}
