@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::signal::{Signal, raise};
-use ono_editor::{KeyCode, KeyPress, RawMode, TerminalEvent, read_event_timeout};
+use ono_editor::lease::{Lease, Mode};
+use ono_editor::{KeyCode, KeyPress, TerminalEvent, read_event_timeout};
 use ono_process::{Command, Executor, PtySession, WindowSize};
 use ono_testkit::SkipReason;
 
@@ -128,7 +129,7 @@ fn acts_as_the_terminal_reader_when_a_role_is_requested() {
 /// That is the moment a loaded machine produces by chance: a resize the view has not collected
 /// yet, and a key typed after it.
 fn resize_then_key() -> i32 {
-    let _raw = RawMode::enter().expect("the pty must accept raw mode");
+    let _lease = Lease::acquire(Mode::inline()).expect("the pty must accept raw mode");
     // The first read is what starts listening for resizes at all; nothing has been typed yet.
     let _ = read_event_timeout(Duration::from_millis(10));
 
@@ -169,7 +170,7 @@ fn resize_then_key() -> i32 {
 /// Has the parent type `Esc`, waits until it is in the terminal, and asks for it once, with no
 /// patience at all — the way the map asks while it is busy (ADR-0424).
 fn key_without_patience() -> i32 {
-    let _raw = RawMode::enter().expect("the pty must accept raw mode");
+    let _lease = Lease::acquire(Mode::inline()).expect("the pty must accept raw mode");
     let _ = read_event_timeout(Duration::from_millis(10));
     if !key_typed() {
         return 1;
