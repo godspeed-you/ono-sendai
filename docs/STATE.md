@@ -34,7 +34,7 @@ request.
 git push origin implementation && git push origin --tags
 ```
 
-**The workspace declares `0.7.1`** (the security release, verified locally on `implementation-v071`, not tagged; see *In progress*). Before it, it declared `0.7.0`. `v0.7.0`, Presentation Consolidation & Rich TTY, is **tagged,
+**The workspace declares `0.7.1`**: `v0.7.1`, Security Fixes, is **tagged and released** (2026-12-05, tag `v0.7.1` = `main` = `5359dfbe`; see *In progress*). Before it, it declared `0.7.0`. `v0.7.0`, Presentation Consolidation & Rich TTY, is **tagged,
 published (2026-12-04) and on `main`** (`b5c9180b`; release run 47303615265), promoted on the
 owner's instruction (AGENTS.md §12.1): `scripts/release-check.sh` printed `the shell is
 release-ready` on `44d21988`, and the milestone is closed with all 15 issues met. Its note is
@@ -198,20 +198,12 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 all 198 boxes of `docs/ACCEPTANCE.md` §4.13 are ticked on named automated proofs, and every blocking
 finding of every review is fixed (the ledger in `docs/runs/v0.7.0-2026-11-30.md`). The next milestone
 is `v0.7.1 — Security Fixes` (#316–#337, the findings of the security audit of 2026-12-04 against
-ono 0.7.0; fixes only, no new capability; #316–#324 carry their details in private draft security
-advisories until the fix is released), and it comes **before** `v0.8.0` in the build order. It is
-implemented and **verified locally** on the unpublished branch `implementation-v071` (the workspace
-declares 0.7.1): every issue's proof fails on the pre-fix code and passes, an independent security
-review's eight findings are fixed, and `scripts/release-check.sh` is green in every step but the
-performance step, which cannot adjudicate the two keystroke rows on a host other than the one that
-recorded them (same-host evidence in the ledger `docs/runs/v0.7.1-2026-12-04.md`). Phase C1
-(2026-12-05) prepared the release candidate: the release note is final and names the nine
-advisories, a disclosure review cleaned the unpublished history, the emergency revocation procedure
-was checked against a real agent and its documentation corrected, and the targeted Miri, sanitizer
-and release-length fuzzing runs were made. Its issues stay open and nothing is pushed until the
-owner authorizes publication: the fixes are under embargo while the private advisories of
-#316–#324 are unpublished. Outstanding: the performance step on the recording host, CI on the
-candidate commit, and the release run. Then
+ono 0.7.0; fixes only, no new capability). **v0.7.1 is released** (2026-12-05): tag `v0.7.1` =
+`main` = `5359dfbe`, CI run 47512042403 green in all 25 jobs on that commit, release run
+47514436541 green, the published assets verified as a reader verifies them, the nine advisories of
+#316–#324 published, the 22 issues and the milestone closed, the Wiki updated. The performance gate
+passed on its recording host (12 held, 0 regressed, 0 not adjudicated). The ledger is
+`docs/runs/v0.7.1-2026-12-04.md`; follow-ups are #338–#345. Next is
 v0.8, Deck Workspace Composition, behind which v0.9 and v0.10 follow.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
@@ -542,9 +534,6 @@ at the end of Phase A.
   apart. Severity cosmetic.
 - **`tail file`'s command contract names `file.watch`** although it delivers content; remotely it
   needs `file.read` since ADR-1416. Severity cosmetic.
-- **Observe still exposes process command lines and the journal** (`get process`, `get journal`),
-  either of which can carry secrets. v0.4.1 §9.4 sanctions it; ADR-1416 narrowed only file content
-  and environment values. An owner decision.
 - **The listening agent's start-up summary** does not print the per-source pending bound and the
   first-byte deadline (ADR-1415). Severity cosmetic.
 - **Environment redaction is by name** (ADR-1416): a secret under another name — a URL holding a
@@ -553,15 +542,12 @@ at the end of Phase A.
   <file>` returns the file's bytes locally. The remote rule covers it (`feb61e2b`); the local
   surface accepting `read` and `tail` on `dir` is a contract oddity. Severity cosmetic.
 
-**Found during the v0.7.1 run's Phase B (2026-12-04 … 2026-12-05).**
+**Found during the v0.7.1 run's Phase B (2026-12-04 … 2026-12-05).** Filed after the release, and so off the
+board: the narrowed grant and the remove-and-add race (#338), observe exposure (#339), rootless
+attribution (#340), the two load-sensitive tests (#341), multi-host performance baselines (#342),
+the core binary's size headroom (#343), the `temporal-events` fuzz memory and the stale fuzz lock
+(#344), core and full builds sharing one binary (#345).
 
-- **The unattended-job report and the line editor's redraw interleave on the terminal.** The report
-  ("ono: job %1 ended with status 1: …") and the editor's redraw of typed input are written without
-  excluding each other, so under load the echo lands inside the report ("job %" <redraw> "1 ended
-  …"). `crates/ono-cli/tests/jobs_attach.rs::should_report_a_job_that_failed_unattended_when_the_prompt_returns`
-  failed once this way in a full parallel release check (2026-12-04 22:40 UTC) and passed 20 of 20
-  times alone and in every later run. Pre-existing. Severity low. Exit: the report is written whole
-  between redraws.
 - **The trails of unloaded instances grow without bound in a session** (`retained_audit`,
   `crates/ono-cli/src/kuang_host.rs`): up to 10,001 records per unloaded instance (ADR-1437 bounds a
   live instance). Severity low.
@@ -572,40 +558,6 @@ at the end of Phase A.
 - **Inside a link frame, `resolve.target_not_found` for a target the agent no longer serves**
   (ADR-1416 amended: the agent's session state) could say that the far side does not serve it.
   Severity cosmetic.
-- **The performance gate cannot adjudicate the keystroke rows on any host but the one that recorded
-  them**: `performance_relative_baseline.json` is one file at a fixed path, so "another host records
-  its own file" (ADR-1386) is not implemented, and a release check on another host exits 4 at the
-  performance step whatever the figures. Severity medium for the harness (AGENTS.md §14); an owner
-  decision whether a host records its own file beside the i7's. The file's descriptive
-  `release_build_flags` says `lto = "thin"`; every measured build used the workspace profile
-  (`lto = "fat"`, `opt-level = "s"`, since `f7c93160`): the description is stale, the figures are not.
-- **Removing a client key and adding it back before the agent's next revocation sweep keeps the
-  open session with the grant it was admitted with** (Phase C1, shown with a real agent and
-  client): the sweep (about once a second) asks only whether a fingerprint is listed. Removing
-  alone ended the session within 0.3 s. v0.7.1's documents now say to wait for the agent's audit
-  record (ADR-1416, `docs/MIGRATION.md` §18); `remove client-key`'s confirmation ("any session it
-  holds is closed") does not mention the wait. Severity low–medium. Exit: the sweep compares the
-  grant a connection was admitted with, which also ends a narrowed connection.
-- **A client's `get link` still says `connected` after the agent ended the session**, until the
-  link is next used (Phase C1). Severity low.
-- **`fuzz/coverage-guided/Cargo.lock` is stale** (cranelift 0.134.4 against the workspace's
-  0.135.x since before v0.7.1): `cargo fuzz` resolves it afresh on every run, the scheduled tier's
-  too, so the committed file is not what is fuzzed. Not shipped, not in `cargo deny`'s graph
-  (ADR-0521). Severity low. Exit: the lock regenerated with the workspace's, or the tier run
-  `--locked`.
-- **`codec_fuzzing.rs::should_refuse_a_nested_yaml_bomb_in_time_proportional_to_its_length` is
-  load-sensitive under AddressSanitizer**: its 250 ms bound timed 270 ms for the 1,000-deep case in
-  the unoptimised sanitizer build on a host at load 6–8, and passed five of five times and in the
-  whole sanitizer job on the quiet host (0.17 s). The timed region can include the first use of
-  the shared schema registry. Severity low (test). Exit: the registry warmed before timing.
-- **The `temporal-events` fuzz target's resident memory creeps over a long run**: in the release-
-  length campaign (18 minutes) it reached libFuzzer's 2,048 MB limit after 4.6 million inputs, with
-  26 MB of live heap and no leak reported; the input it saved runs alone in 2 ms at 73 MB. The other
-  nineteen targets stayed between 0.3 and 1 GB. Pre-existing (the decoder and the target are
-  unchanged since before v0.7.1). A second 18-minute run with a 128 MB per-allocation limit and a
-  4,000 MB ceiling ran 11 million inputs without a failure and ended at 2.2 GB resident: no single
-  input allocates much; something is retained across inputs. Severity low. Exit: find what the
-  allocator retains.
 
 **Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
 issue's scope, found by the three Phase A audits of `9e754878` (the value-to-terminal path, the
