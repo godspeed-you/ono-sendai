@@ -2399,7 +2399,7 @@ const STREAM_HANDLES: [&str; 2] = ["io::stdout()", "io::stderr()"];
 /// boundary is taken out, or a sentence beginning `no value text: ` that says why none can reach it
 /// (ADR-1366). A function missing here, one that stops making its call, and a writer that value
 /// text reaches with no proof named are render paths around the sanitiser.
-const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 40] = [
+const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 42] = [
     // The notes and notices of the shell (ADR-0015 T1).
     (
         "crates/ono-cli/src/report.rs",
@@ -2642,6 +2642,15 @@ const TERMINAL_WRITERS: [(&str, &str, &str, &[&str]); 40] = [
         &[
             "crates/ono-remote/tests/audit.rs::should_write_one_inert_audit_line_for_a_hostile_target_a_peer_asked_for",
         ],
+    ),
+    // The terminal lease's mode switches, and the same switches written from a panicking thread:
+    // constant control sequences, no value text (v0.8 §14, §15.3; ADR-1451).
+    ("crates/ono-editor/src/lease.rs", "with_output", "", &[]),
+    (
+        "crates/ono-editor/src/lease.rs",
+        "restore_after_panic",
+        "",
+        &[],
     ),
     // The terminal's own modes and the alternate screen: control sequences the renderer
     // generates, and frames the view renderers composed, which sanitise every line they accept

@@ -1,0 +1,497 @@
+//! The terminal lease: exclusive, reversible ownership of the terminal's modes (v0.8 §3.8, §14,
+//! §15; ADR-1451).
+//!
+//! One owner at a time holds the terminal's presentation modes — raw input, bracketed paste, the
+//! alternate screen and the hidden cursor — and gives back exactly what it took. The line editor
+//! holds an *inline* lease while a line is read; a full-screen view or the Deck a *full-screen*
+//! one. A job the shell hands the terminal to is not a lease holder: job control keeps the
+//! foreground process group (`ono_process::Terminal`, v0.8 §17.1), and the holder steps aside for
+//! it with [`Lease::hand_off`] and takes the terminal back with [`Lease::reacquire`].
+//!
+//! The rules the module keeps:
+//!
+//! - **One owner.** A second [`Lease::acquire`] while one is held is refused (§5.6, §14.1), never
+//!   nested: an inner release would otherwise switch off the outer owner's raw mode.
+//! - **Unwind what was applied.** Acquisition records every step it applied, and a failing step
+//!   unwinds exactly those, in reverse (§15.1).
+//! - **Release is idempotent.** Releasing twice, or releasing what is handed off, writes nothing
+//!   the second time (§15.2, §41.2).
+//! - **Errors converge towards restoration** (§14.4): a release step that fails does not stop the
+//!   steps after it.
+//! - **A panic restores** (§15.3): the first acquisition installs a panic hook that releases the
+//!   held modes — from atomics and constant bytes, without waiting for a lock the panicking thread
+//!   may hold — before the previous hook runs. A holder that catches panics of code it calls marks
+//!   the call with [`contain_panics`], so a contained panic leaves the terminal alone.
+
+use std::cell::Cell;
+use std::fmt;
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, Once};
+
+use crossterm::QueueableCommand;
+use crossterm::cursor;
+use crossterm::event;
+use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
+
+/// How the holder uses the terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mode {
+    full_screen: bool,
+    bracketed_paste: bool,
+}
+
+impl Mode {
+    /// Raw input on the normal screen, where the line editor and the inline pickers draw.
+    #[must_use]
+    pub const fn inline() -> Self {
+        Self {
+            full_screen: false,
+            bracketed_paste: false,
+        }
+    }
+
+    /// Raw input on the alternate screen with the cursor hidden: a full-screen view.
+    #[must_use]
+    pub const fn full_screen() -> Self {
+        Self {
+            full_screen: true,
+            bracketed_paste: false,
+        }
+    }
+
+    /// The same mode, with the terminal asked to mark pastes (v0.7 §20.5).
+    #[must_use]
+    pub const fn with_bracketed_paste(mut self, on: bool) -> Self {
+        self.bracketed_paste = on;
+        self
+    }
+
+    /// Whether the holder owns the whole screen.
+    #[must_use]
+    pub const fn is_full_screen(self) -> bool {
+        self.full_screen
+    }
+}
+
+/// Where the lease stands (§14.4), for diagnostics and the host-state dump.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Nobody holds the terminal's modes.
+    Unowned,
+    /// A holder has the modes applied.
+    Owned,
+    /// The holder stepped aside for a job the terminal was handed to.
+    ChildOwned,
+}
+
+impl State {
+    /// The state's name as the host-state dump spells it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            State::Unowned => "unowned",
+            State::Owned => "owned",
+            State::ChildOwned => "child",
+        }
+    }
+}
+
+/// Why the lease could not be acquired.
+#[derive(Debug)]
+pub enum LeaseError {
+    /// Another holder has the terminal (§5.6).
+    Held,
+    /// A step failed; every step applied before it has been undone.
+    Step {
+        /// The step that failed.
+        step: Step,
+        /// What the terminal said.
+        error: io::Error,
+    },
+}
+
+impl fmt::Display for LeaseError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LeaseError::Held => formatter.write_str("the terminal is already held by another view"),
+            LeaseError::Step { step, error } => {
+                write!(formatter, "the terminal refused {}: {error}", step.name())
+            }
+        }
+    }
+}
+
+impl std::error::Error for LeaseError {}
+
+impl From<LeaseError> for io::Error {
+    fn from(error: LeaseError) -> Self {
+        match error {
+            LeaseError::Step { error, .. } => error,
+            held @ LeaseError::Held => io::Error::other(held.to_string()),
+        }
+    }
+}
+
+/// One step of acquisition, in the order it is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The line discipline switched off.
+    Raw,
+    /// Pastes marked by the terminal.
+    Paste,
+    /// The alternate screen entered.
+    Screen,
+    /// The cursor hidden.
+    Cursor,
+}
+
+impl Step {
+    const ALL: [Step; 4] = [Step::Raw, Step::Paste, Step::Screen, Step::Cursor];
+
+    const fn bit(self) -> u8 {
+        match self {
+            Step::Raw => 1,
+            Step::Paste => 2,
+            Step::Screen => 4,
+            Step::Cursor => 8,
+        }
+    }
+
+    /// The step's name, as `ONO_TEST_LEASE_FAULT` and the trace spell it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Step::Raw => "raw",
+            Step::Paste => "paste",
+            Step::Screen => "alternate-screen",
+            Step::Cursor => "cursor",
+        }
+    }
+}
+
+/// The steps applied right now, as bits of [`Step::bit`]: what a panic or a signal must undo.
+static APPLIED: AtomicU8 = AtomicU8::new(0);
+
+/// The lease's state as a number: 0 unowned, 1 owned, 2 handed off.
+static STATE: AtomicU8 = AtomicU8::new(0);
+
+/// Where the mode bytes go: standard output unless a holder named the terminal's own descriptor
+/// (the Deck, whose standard output is captured, ADR-1455).
+static OUTPUT: Mutex<Option<std::fs::File>> = Mutex::new(None);
+
+/// Whether faults may be injected from the environment (`ONO_TEST_LEASE_FAULT`), allowed only for
+/// a run that reads its test hooks (ADR-1332).
+static FAULTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+static PANIC_HOOK: Once = Once::new();
+
+thread_local! {
+    /// Whether this thread is inside [`contain_panics`].
+    static CONTAINED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Exclusive ownership of the terminal's modes, released when dropped.
+#[derive(Debug)]
+pub struct Lease {
+    mode: Mode,
+    /// The steps this holder applied and has not undone.
+    applied: u8,
+    released: bool,
+}
+
+impl Lease {
+    /// Takes the terminal for `mode`.
+    ///
+    /// # Errors
+    ///
+    /// [`LeaseError::Held`] while another holder has it; [`LeaseError::Step`] when the terminal
+    /// refuses a step, after every step applied before it has been undone.
+    pub fn acquire(mode: Mode) -> Result<Self, LeaseError> {
+        if STATE
+            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(LeaseError::Held);
+        }
+        install_panic_hook();
+        let mut lease = Self {
+            mode,
+            applied: 0,
+            released: false,
+        };
+        if let Err(error) = lease.apply() {
+            lease.unapply();
+            STATE.store(0, Ordering::SeqCst);
+            lease.released = true;
+            return Err(error);
+        }
+        trace("terminal.acquire", mode);
+        Ok(lease)
+    }
+
+    /// The mode this lease holds the terminal in.
+    #[must_use]
+    pub const fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Steps aside for a job the terminal is about to be handed to (§16.3 steps 1–4): the cursor
+    /// shown, the alternate screen left, pastes unmarked and the line discipline back on, so the
+    /// program finds the terminal as a shell leaves it. The holder keeps the lease.
+    pub fn hand_off(&mut self) {
+        if self.released || STATE.load(Ordering::SeqCst) != 1 {
+            return;
+        }
+        self.unapply();
+        STATE.store(2, Ordering::SeqCst);
+        trace("child.handoff.begin", self.mode);
+    }
+
+    /// Takes the terminal back after the job (§16.3 steps 8–9), re-applying the holder's modes;
+    /// also what a holder does after `SIGCONT` (§17.3). The caller redraws in full afterwards.
+    ///
+    /// # Errors
+    ///
+    /// [`LeaseError::Step`] when a step is refused; the steps applied before it are undone and the
+    /// lease stays handed off, so the caller can fall back rather than draw on a half-owned
+    /// terminal.
+    pub fn reacquire(&mut self) -> Result<(), LeaseError> {
+        if self.released {
+            return Ok(());
+        }
+        if let Err(error) = self.apply() {
+            self.unapply();
+            return Err(error);
+        }
+        STATE.store(1, Ordering::SeqCst);
+        trace("child.handoff.end", self.mode);
+        Ok(())
+    }
+
+    /// Re-applies every mode of this holder whether or not the terminal still has it: after the
+    /// process was stopped and continued, another program may have reset them (§17.3).
+    ///
+    /// # Errors
+    ///
+    /// As [`Lease::reacquire`].
+    pub fn reapply(&mut self) -> Result<(), LeaseError> {
+        if self.released {
+            return Ok(());
+        }
+        self.unapply();
+        self.reacquire()
+    }
+
+    /// Gives the terminal back (§15.2). Idempotent: a second call writes nothing.
+    pub fn release(&mut self) {
+        if self.released {
+            return;
+        }
+        self.released = true;
+        self.unapply();
+        STATE.store(0, Ordering::SeqCst);
+        trace("terminal.release", self.mode);
+    }
+
+    fn apply(&mut self) -> Result<(), LeaseError> {
+        for step in Step::ALL {
+            let wanted = match step {
+                Step::Raw => true,
+                Step::Paste => self.mode.bracketed_paste,
+                Step::Screen | Step::Cursor => self.mode.full_screen,
+            };
+            if !wanted || self.applied & step.bit() != 0 {
+                continue;
+            }
+            apply_step(step).map_err(|error| LeaseError::Step { step, error })?;
+            self.applied |= step.bit();
+            APPLIED.fetch_or(step.bit(), Ordering::SeqCst);
+        }
+        // A full-screen holder's switches leave with its first frame, in one write, so nobody — a
+        // person or a test reading the terminal — sees an empty alternate screen between them.
+        if !self.mode.full_screen {
+            flush();
+        }
+        Ok(())
+    }
+
+    /// Undoes the applied steps in reverse; a step that fails does not stop the ones after it.
+    fn unapply(&mut self) {
+        for step in Step::ALL.iter().rev() {
+            if self.applied & step.bit() == 0 {
+                continue;
+            }
+            let _ = unapply_step(*step);
+            self.applied &= !step.bit();
+            APPLIED.fetch_and(!step.bit(), Ordering::SeqCst);
+        }
+        flush();
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+/// Where the lease stands now.
+#[must_use]
+pub fn state() -> State {
+    match STATE.load(Ordering::SeqCst) {
+        1 => State::Owned,
+        2 => State::ChildOwned,
+        _ => State::Unowned,
+    }
+}
+
+/// Sends the mode bytes to `file` from now on, or back to standard output with `None` — for a
+/// holder whose standard output is not the terminal while it holds it (ADR-1455).
+pub fn write_to(file: Option<std::fs::File>) {
+    if let Ok(mut output) = OUTPUT.lock() {
+        *output = file;
+    }
+}
+
+/// Lets this run inject lease faults from `ONO_TEST_LEASE_FAULT` (ADR-1451 decision 10).
+pub fn allow_fault_injection() {
+    FAULTS.store(true, Ordering::SeqCst);
+}
+
+/// Runs `body` with a panic in it treated as contained: the caller catches it and keeps the
+/// terminal, so the panic hook leaves the modes alone (v0.8 §33.1).
+pub fn contain_panics<T>(body: impl FnOnce() -> T) -> T {
+    let was = CONTAINED.with(|contained| contained.replace(true));
+    let result = body();
+    CONTAINED.with(|contained| contained.set(was));
+    result
+}
+
+/// The bytes that undo the presentation modes held right now, for a process about to end without
+/// unwinding (a fatal signal): the cursor shown, the alternate screen left, pastes unmarked. Raw
+/// input is the line discipline's, which the caller restores from its saved attributes.
+#[must_use]
+pub fn release_bytes() -> String {
+    let applied = APPLIED.load(Ordering::SeqCst);
+    let mut bytes = String::new();
+    if applied & Step::Cursor.bit() != 0 {
+        bytes.push_str("\x1b[?25h");
+    }
+    if applied & Step::Screen.bit() != 0 {
+        bytes.push_str("\x1b[?1049l");
+    }
+    if applied & Step::Paste.bit() != 0 {
+        bytes.push_str("\x1b[?2004l");
+    }
+    bytes
+}
+
+fn injected(step: Step, phase: &str) -> io::Result<()> {
+    if !FAULTS.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let Some(fault) = std::env::var_os("ONO_TEST_LEASE_FAULT") else {
+        return Ok(());
+    };
+    let wanted = format!("{phase}:{}", step.name());
+    if fault
+        .to_str()
+        .is_some_and(|fault| fault.split(',').any(|one| one == wanted))
+    {
+        return Err(io::Error::other(format!("fault injected at {wanted}")));
+    }
+    Ok(())
+}
+
+fn apply_step(step: Step) -> io::Result<()> {
+    injected(step, "acquire")?;
+    match step {
+        Step::Raw => crossterm::terminal::enable_raw_mode(),
+        Step::Paste => with_output(|out| out.queue(event::EnableBracketedPaste).map(drop)),
+        Step::Screen => with_output(|out| out.queue(EnterAlternateScreen).map(drop)),
+        Step::Cursor => with_output(|out| out.queue(cursor::Hide).map(drop)),
+    }
+}
+
+fn unapply_step(step: Step) -> io::Result<()> {
+    let injected = injected(step, "release");
+    let undone = match step {
+        Step::Raw => crossterm::terminal::disable_raw_mode(),
+        Step::Paste => with_output(|out| out.queue(event::DisableBracketedPaste).map(drop)),
+        Step::Screen => with_output(|out| out.queue(LeaveAlternateScreen).map(drop)),
+        Step::Cursor => with_output(|out| out.queue(cursor::Show).map(drop)),
+    };
+    // An injected release fault is reported after the step was still undone: a failing release
+    // step must not leave its mode behind (§14.4).
+    injected.and(undone)
+}
+
+fn with_output(body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    let mut guard = OUTPUT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.as_mut() {
+        Some(file) => body(file),
+        None => body(&mut io::stdout()),
+    }
+}
+
+fn flush() {
+    let _ = with_output(|out| out.flush());
+}
+
+fn install_panic_hook() {
+    PANIC_HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !CONTAINED.with(Cell::get) {
+                restore_after_panic();
+            }
+            previous(info);
+        }));
+    });
+}
+
+/// Undoes the held modes from a panicking thread: no waiting on a lock (a `try_lock` on the output,
+/// standard output's own unlocked write otherwise), constant bytes, then cooked input.
+fn restore_after_panic() {
+    if APPLIED.load(Ordering::SeqCst) == 0 {
+        return;
+    }
+    let bytes = release_bytes();
+    if !bytes.is_empty() {
+        match OUTPUT.try_lock() {
+            Ok(mut guard) if guard.is_some() => {
+                if let Some(file) = guard.as_mut() {
+                    let _ = file.write_all(bytes.as_bytes());
+                    let _ = file.flush();
+                }
+            }
+            _ => {
+                let mut out = io::stdout();
+                let _ = out.write_all(bytes.as_bytes());
+                let _ = out.flush();
+            }
+        }
+    }
+    if APPLIED.load(Ordering::SeqCst) & Step::Raw.bit() != 0 {
+        let _ = crossterm::terminal::disable_raw_mode();
+    }
+    APPLIED.store(0, Ordering::SeqCst);
+    STATE.store(0, Ordering::SeqCst);
+}
+
+fn trace(event: &str, mode: Mode) {
+    ono_core::trace::event(
+        event,
+        &[(
+            "mode",
+            ono_core::trace::Field::Word(if mode.full_screen {
+                "full-screen"
+            } else {
+                "inline"
+            }),
+        )],
+    );
+}

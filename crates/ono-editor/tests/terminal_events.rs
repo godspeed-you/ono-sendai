@@ -24,6 +24,8 @@ use ono_editor::{KeyCode, KeyPress, RawMode, TerminalEvent, read_event_timeout};
 use ono_process::{Command, Executor, PtySession, WindowSize};
 use ono_testkit::SkipReason;
 
+mod support;
+
 /// Environment variable naming the role the re-run should play.
 const ROLE: &str = "ONO_EDITOR_TEST_ROLE";
 
@@ -60,7 +62,7 @@ fn under_pty(role: &str) -> String {
         "the {role} re-run must get ready for the key; it printed {seen:?}"
     );
     session.write_all(b"\x1b").expect("write Esc to the pty");
-    seen + &read_to_exit(&mut session)
+    seen + &support::read_to_exit(&mut session, BUDGET)
 }
 
 #[test]
@@ -213,27 +215,4 @@ fn read_until(session: &mut PtySession, needle: &str) -> String {
         }
     }
     seen
-}
-
-/// Reads what the re-run prints until it has exited, or [`BUDGET`] runs out.
-fn read_to_exit(session: &mut PtySession) -> String {
-    let deadline = Instant::now() + BUDGET;
-    let mut seen = String::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        assert!(
-            Instant::now() < deadline,
-            "the re-run never finished; it printed {seen:?}"
-        );
-        match session.read_timeout(&mut buf, Duration::from_millis(100)) {
-            Ok(Some(read)) if read > 0 => seen.push_str(&String::from_utf8_lossy(&buf[..read])),
-            // Silence, end of file or an error on the master is the end only once the re-run has
-            // actually finished; a loaded machine can report it before the re-run was scheduled.
-            _ => {
-                if session.try_wait().is_ok_and(|status| status.is_some()) {
-                    return seen;
-                }
-            }
-        }
-    }
 }

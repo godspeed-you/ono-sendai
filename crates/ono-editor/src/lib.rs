@@ -43,6 +43,7 @@ mod guidance;
 mod highlight;
 mod key;
 mod keymap;
+pub mod lease;
 mod prompt;
 mod terminal;
 

@@ -7,7 +7,7 @@
 //! hides in a pipeline.
 
 use ono_core::{ErrorCode, ExitStatus};
-use ono_editor::{KeyCode, RawMode, read_key};
+use ono_editor::{KeyCode, read_key};
 use ono_render::{Layout, Presentation, Renderer, Token, View};
 use ono_value::{ErrorValue, Value};
 
@@ -109,7 +109,7 @@ fn browse(
     let page = height.saturating_sub(6).max(4);
     let layout = Layout::new(width);
 
-    let raw = RawMode::enter()?;
+    let lease = ono_editor::lease::Lease::acquire(ono_editor::lease::Mode::inline())?;
     let mut out = std::io::stdout().lock();
     let mut cursor = 0usize;
     let mut offset = 0usize;
@@ -194,6 +194,6 @@ fn browse(
             _ => {}
         }
     };
-    drop(raw);
+    drop(lease);
     Ok(outcome)
 }

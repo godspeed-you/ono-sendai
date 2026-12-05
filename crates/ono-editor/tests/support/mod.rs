@@ -139,3 +139,28 @@ pub fn type_text(editor: &mut Editor, text: &str) {
         editor.feed(KeyPress::char(character));
     }
 }
+
+/// Reads what a re-run under a pty prints until it has exited, or `budget` runs out — the PTY
+/// suites' (`terminal_events.rs`, `lease.rs`) way to collect a re-run's whole output.
+pub fn read_to_exit(session: &mut ono_process::PtySession, budget: std::time::Duration) -> String {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + budget;
+    let mut seen = String::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "the re-run never finished; it printed {seen:?}"
+        );
+        match session.read_timeout(&mut buf, Duration::from_millis(100)) {
+            Ok(Some(read)) if read > 0 => seen.push_str(&String::from_utf8_lossy(&buf[..read])),
+            // Silence, end of file or an error on the master is the end only once the re-run has
+            // actually finished; a loaded machine can report it before the re-run was scheduled.
+            _ => {
+                if session.try_wait().is_ok_and(|status| status.is_some()) {
+                    return seen;
+                }
+            }
+        }
+    }
+}

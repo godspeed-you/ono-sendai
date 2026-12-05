@@ -995,14 +995,14 @@ fn read_line(
     bracketed_paste: bool,
     cursor_reports: &mut bool,
 ) -> Option<String> {
-    let raw = ono_editor::RawMode::enter().ok()?;
-    // Held while the line is read and released before anything runs, so a child finds the
-    // terminal as it would under any other shell (v0.7 §20.5, §43.4; ADR-1145).
-    let paste = if bracketed_paste {
-        ono_editor::BracketedPaste::enable().ok()
-    } else {
-        None
-    };
+    // The line is read under an inline terminal lease (v0.8 §14, ADR-1451): raw input, and
+    // bracketed paste where the profile allows it. Held while the line is read and released before
+    // anything runs, so a child finds the terminal as it would under any other shell (v0.7 §20.5,
+    // §43.4; ADR-1145).
+    let mut lease = ono_editor::lease::Lease::acquire(
+        ono_editor::lease::Mode::inline().with_bracketed_paste(bracketed_paste),
+    )
+    .ok()?;
 
     // The first frame of a prompt starts on a line of its own, because a program may have left
     // the cursor after output without a trailing newline (issue #132). Only the first frame
@@ -1052,9 +1052,10 @@ fn read_line(
         };
         match outcome {
             Outcome::Submit(line) => {
-                // Paste mode is switched off before the line is finished, so the request stays in
-                // the editor's own frame and the command's output starts on a clean line.
-                drop(paste);
+                // The lease is given back before the line is finished, so the request to leave
+                // paste mode stays in the editor's own frame and the command's output starts on a
+                // clean line.
+                lease.release();
                 // The commit boundary of v0.7 §10.5: the committed line is drawn once more, whole,
                 // with the cursor after its last row and nothing transient below it — so a listing
                 // is cleared rather than left for the output to overwrite, and the rows of a
@@ -1067,16 +1068,14 @@ fn read_line(
                 let _ = renderer.draw(&frame);
                 let _ = renderer.finish(&frame);
                 editor.reset();
-                drop(raw);
                 return Some(line);
             }
             Outcome::EndOfInput => {
-                drop(paste);
+                lease.release();
                 let frame = editor.frame(terminal_width(), presentation, theme);
                 renderer.set_height(None);
                 let _ = renderer.draw(&frame);
                 let _ = renderer.finish(&frame);
-                drop(raw);
                 return None;
             }
             Outcome::Redraw => {

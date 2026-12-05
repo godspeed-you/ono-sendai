@@ -1061,7 +1061,7 @@ fn translate(press: KeyPress) -> Option<Key> {
 /// was dismissed answered nothing.
 pub fn pick(selector: &str, candidates: &[Candidate]) -> Option<usize> {
     let mut chosen = 0usize;
-    let _raw = RawMode::enter().ok()?;
+    let _lease = ono_editor::lease::Lease::acquire(ono_editor::lease::Mode::inline()).ok()?;
     let mut out = std::io::stdout();
     loop {
         draw_picker(&mut out, selector, candidates, chosen);

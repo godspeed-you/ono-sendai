@@ -221,7 +221,8 @@ static SCREEN_ON: AtomicBool = AtomicBool::new(false);
 /// guards wrote, standard output, without taking its lock.
 #[must_use]
 pub fn modes_to_release() -> String {
-    let mut release = String::new();
+    // What the terminal lease holds, then what a guard of this module still holds.
+    let mut release = crate::lease::release_bytes();
     if PASTE_ON.load(Ordering::SeqCst) {
         release.push_str("\x1b[?2004l");
     }
