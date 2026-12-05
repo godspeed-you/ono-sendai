@@ -666,6 +666,14 @@ static TEST_HOOKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// Lets this run read its test hooks — called for a run that reads no configuration (ADR-1332).
 pub fn allow_test_hooks() {
     TEST_HOOKS.store(true, std::sync::atomic::Ordering::Relaxed);
+    // The terminal lease's fault injection is a test hook of the same kind (ADR-1451).
+    ono_editor::lease::allow_fault_injection();
+}
+
+/// Whether this run reads its test hooks from the environment.
+#[must_use]
+pub fn test_hooks_allowed() -> bool {
+    TEST_HOOKS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Writes text a builtin produced — a help page, a job list, a link report — to standard output, as

@@ -31,6 +31,16 @@ use crate::session::Session;
 
 use message::{HistoryLine, JobLine, Provenance, Snapshot, ToHost, ToShell};
 
+/// Whether `ONO_TEST_DECK_FAULT` names `stage`, in a run that reads its test hooks (ADR-1332):
+/// how the failure containment of v0.8 §33 and §41.6 is proven from outside the binary. Stages:
+/// `first-draw` (the host fails before its first frame), `draw-panic` (the host panics while
+/// drawing), `primary-render` (one view fails to draw).
+pub(crate) fn fault(stage: &str) -> bool {
+    crate::sink::test_hooks_allowed()
+        && std::env::var("ONO_TEST_DECK_FAULT")
+            .is_ok_and(|faults| faults.split(',').any(|fault| fault == stage))
+}
+
 /// How a Deck session ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ended {
@@ -127,6 +137,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> End
         }
     };
 
+    ono_core::trace::event("deck.enter", &[]);
     let _ = to_host.send(ToHost::Prompt(crate::repl::prompt_of(session)));
     let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, &turns))));
     let mut generation = 0u64;
@@ -191,6 +202,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> End
     };
     let _ = to_host.send(ToHost::Shutdown);
     let host_ended = host_thread.join();
+    ono_core::trace::event("deck.leave", &[]);
     close(session, port);
     match (ended, host_ended) {
         (Ended::Failed { reason, draft }, _) => Ended::Failed { reason, draft },

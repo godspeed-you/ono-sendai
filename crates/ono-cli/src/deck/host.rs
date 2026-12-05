@@ -107,6 +107,8 @@ struct Host {
     /// The command whose output the primary view shows: a new command's first output replaces
     /// it, a failure without output does not (§9.5, §9.6).
     primary_generation: u64,
+    /// A line submitted while a command ran: it runs after it, as typeahead does at a prompt.
+    queued: Option<String>,
     /// The command running, and since when.
     running: Option<(u64, String, Instant)>,
     generation: u64,
@@ -148,6 +150,9 @@ pub fn run(setup: Setup) -> Ended {
         Ok(lease) => lease,
         Err(error) => return Ended::Failed(error.to_string()),
     };
+    if super::fault("first-draw") {
+        return Ended::Failed("a fault injected before the first frame".to_owned());
+    }
     let (columns, rows) = size();
     let mut host = Host {
         port,
@@ -160,6 +165,7 @@ pub fn run(setup: Setup) -> Ended {
         auxiliary_in_front: false,
         primary: Primary::Empty,
         primary_generation: 0,
+        queued: None,
         running: None,
         generation: 0,
         captured_out: Vec::new(),
@@ -193,8 +199,11 @@ fn clamp(value: usize) -> u16 {
 
 impl Host {
     fn serve(&mut self, messages: &Receiver<ToHost>) -> Ended {
+        self.trace_state();
         loop {
-            loop {
+            // A bounded batch of messages per round: a flood of captured output must never keep
+            // the keyboard from being read (§31.1).
+            for _ in 0..512 {
                 match messages.try_recv() {
                     Ok(ToHost::Shutdown) | Err(TryRecvError::Disconnected) => {
                         return Ended::Shutdown;
@@ -341,6 +350,7 @@ impl Host {
                     },
                 );
                 self.before_mount = Some(Box::new(previous));
+                ono_core::trace::event("view.mount", &[]);
                 self.focus = self.focus.to(Surface::Primary, self.visible());
                 self.tell_view(ono_view_host::HostEvent::Focus(true));
             }
@@ -350,6 +360,7 @@ impl Host {
                 }
             }
             ToHost::Unmount => {
+                ono_core::trace::event("view.close", &[]);
                 if matches!(self.primary, Primary::Mounted { .. }) {
                     self.primary = self
                         .before_mount
@@ -499,6 +510,12 @@ impl Host {
             self.diagnostics = vec![format!("exit {status}")];
         }
         self.auxiliary.set_provenance(self.provenance_lines());
+        self.trace_state();
+        if let Some(line) = self.queued.take() {
+            self.notice = None;
+            self.running = Some((self.generation + 1, line.clone(), Instant::now()));
+            let _ = self.shell.send(ToShell::Submit(line));
+        }
         // §10.2: the command surface has the focus after a command.
         self.focus = self.focus.command();
     }
@@ -592,6 +609,13 @@ impl Host {
             Input::Resize => {
                 let (columns, rows) = size();
                 self.screen.resize(columns, rows);
+                ono_core::trace::event(
+                    "layout.reflow",
+                    &[
+                        ("columns", ono_core::trace::Field::Count(u64::from(columns))),
+                        ("rows", ono_core::trace::Field::Count(u64::from(rows))),
+                    ],
+                );
                 self.focus = self.focus.revalidated(self.visible());
             }
             Input::Paste(text) => {
@@ -664,11 +688,26 @@ impl Host {
         if host_bound && self.editor_binds(key).is_none() {
             return false;
         }
+        // A line submitted while a command runs waits for it, as typeahead does at a prompt; one
+        // line waits, and the status line says so.
         if key.code() == KeyCode::Enter
             && key.modifiers() == ono_editor::Modifiers::NONE
             && self.running.is_some()
         {
-            self.notice = Some("A command is running. Ctrl-C stops it.".to_owned());
+            if let Outcome::Submit(line) = self.editor.feed(key)
+                && !line.trim().is_empty()
+            {
+                if self.queued.is_some() {
+                    self.editor.set_line(line);
+                    self.notice = Some(
+                        "One line already waits. Ctrl-C stops the running command.".to_owned(),
+                    );
+                } else {
+                    self.editor.push_history(line.clone());
+                    self.notice = Some(format!("Queued: {} runs next", short(&line)));
+                    self.queued = Some(line);
+                }
+            }
             return true;
         }
         match self.editor.feed(key) {
@@ -893,6 +932,10 @@ impl Host {
     }
 
     fn draw(&mut self) -> std::io::Result<()> {
+        assert!(
+            !super::fault("draw-panic"),
+            "a host panic injected while drawing (ONO_TEST_DECK_FAULT)"
+        );
         self.dirty = false;
         let (columns, rows) = (self.screen.width(), self.screen.height());
         self.screen.clear();
@@ -903,8 +946,45 @@ impl Host {
             }
             Layout::Composed(areas) => self.compose(&areas),
         };
-        self.screen.flush(&mut self.out, cursor)?;
+        let bytes = self.screen.flush(&mut self.out, cursor)?;
+        ono_core::trace::event(
+            "screen.redraw",
+            &[("bytes", ono_core::trace::Field::Count(bytes as u64))],
+        );
         Ok(())
+    }
+
+    /// The host's state for a bug report (§36.3): kinds, sizes and numbers, never a value.
+    fn trace_state(&self) {
+        use ono_core::trace::Field;
+        let primary = match &self.primary {
+            Primary::Empty => "empty",
+            Primary::Result { .. } => "result",
+            Primary::Text { .. } => "text",
+            Primary::Live { .. } => "live",
+            Primary::Terminal { .. } => "program",
+            Primary::Expired { .. } => "expired",
+            Primary::Mounted { .. } => "view",
+        };
+        let number = match &self.primary {
+            Primary::Result { provenance, .. } => {
+                provenance.number.map_or(Field::Absent, Field::Count)
+            }
+            _ => Field::Absent,
+        };
+        ono_core::trace::event(
+            "deck.state",
+            &[
+                ("columns", Field::Count(u64::from(self.screen.width()))),
+                ("rows", Field::Count(u64::from(self.screen.height()))),
+                ("owner", Field::Word(ono_editor::lease::state().name())),
+                ("focus", Field::Word(focus_name(self.focus.current()))),
+                ("primary", Field::Word(primary)),
+                ("result", number),
+                ("auxiliary", Field::Word(self.auxiliary.kind().name())),
+                ("running", Field::Flag(self.running.is_some())),
+            ],
+        );
     }
 
     fn too_small(&mut self, columns: u16, rows: u16) {
@@ -948,8 +1028,26 @@ impl Host {
             }
         }
         if !areas.primary.is_empty() {
-            let lines = self.primary_lines(areas.primary);
-            self.screen.put(areas.primary, &lines);
+            // One view that fails to draw is replaced by a notice; the host and the command line
+            // go on (§33.1).
+            let area = areas.primary;
+            let drawn = ono_editor::lease::contain_panics(|| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    assert!(
+                        !super::fault("primary-render"),
+                        "a view failure injected (ONO_TEST_DECK_FAULT)"
+                    );
+                    self.primary_lines(area)
+                }))
+            });
+            let lines = drawn.unwrap_or_else(|_| {
+                vec![
+                    String::new(),
+                    "  ! This view could not be drawn. The command line still works.".to_owned(),
+                    "    Ctrl-L draws again; F10 leaves the Deck.".to_owned(),
+                ]
+            });
+            self.screen.put(area, &lines);
         }
         if !areas.auxiliary.is_empty() {
             let focused = self.focus.current() == Surface::Auxiliary;
@@ -1330,6 +1428,15 @@ fn inert(text: &str) -> String {
         }
     }
     ono_render::sanitise(&out)
+}
+
+fn focus_name(surface: Surface) -> &'static str {
+    match surface {
+        Surface::Command => "command",
+        Surface::Primary => "primary",
+        Surface::Auxiliary => "auxiliary",
+        Surface::Transient => "transient",
+    }
 }
 
 /// Content a value, a program or a view supplied, set two columns in: only the host's own chrome

@@ -492,9 +492,12 @@ fn install_panic_hook() {
     PANIC_HOOK.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            if !CONTAINED.with(Cell::get) {
-                restore_after_panic();
+            // A panic a holder contains is expected and handled where it is caught: it neither
+            // restores the terminal nor writes a message onto a screen the holder still draws.
+            if CONTAINED.with(Cell::get) {
+                return;
             }
+            restore_after_panic();
             previous(info);
         }));
     });

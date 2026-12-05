@@ -1,0 +1,289 @@
+//! Failure containment, diagnostics and resource lifetime of the Deck, at a real pseudo-terminal
+//! (v0.8 §2 invariant 19, §15.3, §32.6, §33, §36, §39.13, §40.6, §41.6).
+//!
+//! Faults are injected through `ONO_TEST_DECK_FAULT` and `ONO_TEST_LEASE_FAULT`, which only a run
+//! without configuration reads (ADR-1332, ADR-1451).
+#![cfg(feature = "deck")]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test states its preconditions directly (AGENTS.md section 16)"
+)]
+
+#[path = "support/deck.rs"]
+mod deck_support;
+mod support;
+#[path = "support/terminal.rs"]
+mod terminal;
+
+use std::path::Path;
+use std::time::Duration;
+
+use deck_support::{script, wait};
+use terminal::Terminal;
+
+/// `ono --no-config deck` under a shell that records the terminal's attributes before and after.
+fn under_sh(home: &Path, environment: &[(&str, &str)]) -> Terminal {
+    let ono = ono_testkit::ono_binary();
+    let command = format!(
+        "stty -g > before; '{}' --no-config deck; stty -g > after; echo PARENT-DONE",
+        ono.display()
+    );
+    Terminal::start_program(
+        home,
+        40,
+        120,
+        Path::new("/bin/sh"),
+        &["-c", &command],
+        environment,
+    )
+}
+
+#[test]
+fn should_restore_and_continue_after_a_host_failure() {
+    // §33.2, §39.13, §41.6: a failure at the Deck's entry — the lease refusing a step, the host
+    // failing before its first frame, the host panicking while it draws — restores the terminal,
+    // says so in ordinary terminal flow, and the same session goes on in the normal shell.
+    for (variable, fault) in [
+        ("ONO_TEST_LEASE_FAULT", "acquire:alternate-screen"),
+        ("ONO_TEST_LEASE_FAULT", "acquire:paste"),
+        ("ONO_TEST_DECK_FAULT", "first-draw"),
+        ("ONO_TEST_DECK_FAULT", "draw-panic"),
+    ] {
+        let home = ono_testkit::scratch();
+        let mut terminal = under_sh(home.path(), &[(variable, fault)]);
+        assert!(
+            terminal.wait_for(Duration::from_secs(20), |screen| screen
+                .text()
+                .contains("the Deck stopped")
+                && !screen.alternate()),
+            "{fault}: the failure is reported on the main screen:\n{}",
+            terminal.screen().text()
+        );
+        terminal.send("echo STILL-A-SHELL\r");
+        wait(
+            &mut terminal,
+            |text| text.contains("STILL-A-SHELL"),
+            &format!("{fault}: the normal shell runs"),
+        );
+        terminal.send("exit\r");
+        wait(
+            &mut terminal,
+            |text| text.contains("PARENT-DONE"),
+            &format!("{fault}: the shell ends"),
+        );
+        let before = std::fs::read_to_string(home.path().join("before")).unwrap();
+        let after = std::fs::read_to_string(home.path().join("after")).unwrap();
+        assert_eq!(
+            before, after,
+            "{fault}: the terminal's attributes are restored"
+        );
+        let raw = terminal.raw();
+        if let Some(on) = raw.rfind("\x1b[?1049h") {
+            assert!(
+                raw.rfind("\x1b[?1049l").is_some_and(|off| off > on),
+                "{fault}: the alternate screen is left"
+            );
+        }
+    }
+}
+
+#[test]
+fn should_replace_a_failing_view_with_a_notice() {
+    // §33.1: one view that fails to draw is replaced by a placeholder; the command line goes on.
+    let home = ono_testkit::scratch();
+    let mut terminal = under_sh(home.path(), &[("ONO_TEST_DECK_FAULT", "primary-render")]);
+    wait(
+        &mut terminal,
+        |text| text.contains("could not be drawn"),
+        "the placeholder stands in",
+    );
+    terminal.send("let r = [{n: 1}, {n: 2}]; $r | count\r");
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen.alternate()
+            && screen.text().contains("Command")),
+        "the Deck keeps the terminal and the command line:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("exit\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("PARENT-DONE"),
+        "the session ends normally",
+    );
+}
+
+fn trace_lines(path: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+#[test]
+fn should_dump_host_state_without_values() {
+    // §36.2, §36.3: the host-state record names kinds, sizes and numbers — never a value.
+    let home = ono_testkit::scratch();
+    let trace = home.path().join("trace.jsonl");
+    let trace_text = trace.display().to_string();
+    let mut terminal = under_sh(home.path(), &[("ONO_PRESENTATION_TRACE", &trace_text)]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    terminal.send("let r = [{secret: \"PAYLOAD-NOT-FOR-TRACES\"}, {secret: \"two\"}]; $r\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("2 results"),
+        "the result is shown",
+    );
+    terminal.send("exit\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("PARENT-DONE"),
+        "the session ends",
+    );
+    let events = trace_lines(&trace);
+    let states: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|event| event["event"] == "deck.state")
+        .collect();
+    let last = states.last().expect("the host recorded its state");
+    for field in [
+        "columns",
+        "rows",
+        "owner",
+        "focus",
+        "primary",
+        "result",
+        "auxiliary",
+    ] {
+        assert!(
+            last.get(field).is_some(),
+            "the state names `{field}`: {last}"
+        );
+    }
+    assert_eq!(last["primary"], "result");
+    let all = std::fs::read_to_string(&trace).unwrap();
+    assert!(
+        !all.contains("PAYLOAD-NOT-FOR-TRACES"),
+        "no value reaches the trace"
+    );
+}
+
+#[test]
+fn should_trace_host_events_without_values() {
+    // §36.1: the host's events are traced as metadata.
+    let home = ono_testkit::scratch();
+    script(home.path(), "tui", "printf '\\033[?1049hTUI\\033[?1049l'");
+    let trace = home.path().join("trace.jsonl");
+    let trace_text = trace.display().to_string();
+    let mut terminal = under_sh(home.path(), &[("ONO_PRESENTATION_TRACE", &trace_text)]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    terminal.send("./tui\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("tui ran in the terminal"),
+        "a program ran",
+    );
+    terminal.resize(30, 100);
+    terminal.settle(Duration::from_millis(500));
+    terminal.send("exit\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("PARENT-DONE"),
+        "the session ends",
+    );
+    let names: Vec<String> = trace_lines(&trace)
+        .iter()
+        .filter_map(|event| event["event"].as_str().map(str::to_owned))
+        .collect();
+    for expected in [
+        "deck.enter",
+        "terminal.acquire",
+        "screen.redraw",
+        "child.handoff.begin",
+        "child.handoff.end",
+        "layout.reflow",
+        "terminal.release",
+        "deck.leave",
+    ] {
+        assert!(
+            names.iter().any(|name| name == expected),
+            "`{expected}` is traced: {names:?}"
+        );
+    }
+}
+
+fn open_descriptors(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/fd")).map_or(0, Iterator::count)
+}
+
+fn threads(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/task")).map_or(0, Iterator::count)
+}
+
+#[test]
+fn should_leak_nothing_over_repeated_entries() {
+    // §32.6, §40.6: repeated handoffs, view switches and mounted views leave no descriptor, thread
+    // or child behind.
+    let home = ono_testkit::scratch();
+    script(home.path(), "tui", "printf '\\033[?1049hTUI\\033[?1049l'");
+    let mut terminal = Terminal::start(home.path(), 40, 130, &["--no-config", "deck"], &[]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    let pid = terminal.pid();
+    let cycle = |terminal: &mut Terminal, round: usize| {
+        terminal.send("./tui\r");
+        wait(
+            terminal,
+            |text| text.contains("tui ran in the terminal"),
+            &format!("round {round}"),
+        );
+        terminal.send("let r = [{n: 1}, {n: 2}]; $r\r");
+        wait(
+            terminal,
+            |text| text.contains("2 results"),
+            &format!("round {round} result"),
+        );
+        for _ in 0..6 {
+            terminal.send("\x1bv");
+        }
+    };
+    for round in 0..3 {
+        cycle(&mut terminal, round);
+    }
+    terminal.settle(Duration::from_millis(500));
+    let (descriptors, tasks) = (open_descriptors(pid), threads(pid));
+    for round in 3..40 {
+        cycle(&mut terminal, round);
+    }
+    terminal.settle(Duration::from_millis(800));
+    assert!(
+        open_descriptors(pid) <= descriptors,
+        "descriptors after 37 more rounds: {} (were {descriptors})",
+        open_descriptors(pid)
+    );
+    assert!(
+        threads(pid) <= tasks,
+        "threads after 37 more rounds: {} (were {tasks})",
+        threads(pid)
+    );
+    let children =
+        std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap_or_default();
+    assert!(
+        children.trim().is_empty(),
+        "no child is left running: {children:?}"
+    );
+    terminal.send("exit\r");
+}
