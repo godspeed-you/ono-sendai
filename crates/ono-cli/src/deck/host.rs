@@ -76,7 +76,7 @@ enum Primary {
     },
     Live {
         lines: Vec<String>,
-        updated: Instant,
+        updated: std::time::SystemTime,
     },
     Terminal {
         program: String,
@@ -293,7 +293,7 @@ impl Host {
                 self.primary_generation = generation;
                 self.primary = Primary::Live {
                     lines,
-                    updated: Instant::now(),
+                    updated: std::time::SystemTime::now(),
                 };
             }
             ToHost::Output { stream, text } => self.captured(stream, &text),
@@ -1064,7 +1064,9 @@ impl Host {
             self.snapshot.link.clone()
         }];
         if !self.snapshot.place.is_empty() {
-            parts.push(self.snapshot.place.clone());
+            // A long directory is shortened in its middle, so the key hints keep their room.
+            let room = (usize::from(width) / 4).max(16);
+            parts.push(ono_render::truncate_middle(&self.snapshot.place, room));
         }
         if self.snapshot.privileged {
             parts.push("root!".to_owned());
@@ -1161,9 +1163,11 @@ impl Host {
                 ),
             ],
             Primary::Live { lines, updated } => {
+                // The time of the last frame the stream delivered, never "fresh" because the
+                // screen was redrawn (§27.3, §27.6).
                 let mut out = vec![format!(
-                    "Live view{focus_mark} · updated {} ago · Ctrl-C stops it",
-                    seconds(updated.elapsed())
+                    "Live view{focus_mark} · updated {} · Ctrl-C stops it",
+                    clock_of(*updated)
                 )];
                 out.extend(
                     lines
@@ -1344,6 +1348,18 @@ fn transient_area(primary: Rect, lines: usize) -> Rect {
         primary.width,
         height,
     )
+}
+
+/// A wall-clock time as the header shows it, in the local time zone.
+fn clock_of(at: std::time::SystemTime) -> String {
+    jiff::Timestamp::try_from(at)
+        .map(|stamp| {
+            stamp
+                .to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_default()
 }
 
 fn short(line: &str) -> String {

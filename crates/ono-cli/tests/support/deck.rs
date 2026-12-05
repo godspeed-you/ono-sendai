@@ -34,3 +34,11 @@ pub fn wait(terminal: &mut Terminal, ready: impl Fn(&str) -> bool, what: &str) {
         terminal.screen().text()
     );
 }
+
+/// Writes `body` as an executable shell script `name` in `home` — a fixture program.
+pub fn script(home: &Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = home.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}

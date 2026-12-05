@@ -13,21 +13,17 @@
     reason = "a test states its preconditions directly (AGENTS.md section 16)"
 )]
 
+#[path = "support/deck.rs"]
+mod deck_support;
 mod support;
 #[path = "support/terminal.rs"]
 mod terminal;
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
+use deck_support::script;
 use terminal::Terminal;
-
-fn script(home: &Path, name: &str, body: &str) {
-    let path = home.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
 
 /// A program like `vim` or `top`: alternate screen, raw-ish input, a frame, everything restored.
 fn tui(home: &Path) {

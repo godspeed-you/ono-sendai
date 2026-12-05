@@ -1,0 +1,215 @@
+//! Focus and input routing in the Deck at a real pseudo-terminal (v0.8 §3.7, §10, §11, §29.6;
+//! ADR-1456, ADR-1460).
+#![cfg(feature = "deck")]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test states its preconditions directly (AGENTS.md section 16)"
+)]
+
+#[path = "support/deck.rs"]
+mod deck_support;
+mod support;
+#[path = "support/terminal.rs"]
+mod terminal;
+
+use std::path::Path;
+use std::time::Duration;
+
+use deck_support::{history_entries, wait};
+use terminal::Terminal;
+
+const RECORDS: &str = "let r = [{name: \"alpha\"}, {name: \"beta\"}]; $r";
+
+fn deck(home: &Path, environment: &[(&str, &str)]) -> Terminal {
+    std::fs::create_dir_all(home.join("xdg/ono")).unwrap();
+    std::fs::write(home.join("xdg/ono/config.ono"), "").unwrap();
+    let mut terminal = Terminal::start(home, 40, 130, &["deck"], environment);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    terminal
+}
+
+fn focus_line(terminal: &Terminal) -> Vec<String> {
+    terminal
+        .screen()
+        .lines()
+        .into_iter()
+        .filter(|line| line.contains("[focus]"))
+        .collect()
+}
+
+#[test]
+fn should_complete_on_tab_and_return_to_command_on_escape() {
+    // §10.4: Tab completes while the command line has the focus; §10.5: Esc (and Ctrl-G) return
+    // to the command line from the primary and the side view.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), &[]);
+    terminal.send("expla\t");
+    wait(
+        &mut terminal,
+        |text| text.contains("explain"),
+        "Tab completes the command name",
+    );
+    terminal.send("\x15");
+    terminal.send(RECORDS);
+    terminal.send("\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("2 results"),
+        "a result to move in",
+    );
+    for (focus, back, what) in [
+        ("\x1bo", "\x1b", "Esc from the primary view"),
+        ("\x1bo\x1bo", "\x1b", "Esc from the side view"),
+        ("\x1bo", "\x07", "Ctrl-G from the primary view"),
+        ("\x1bo\x1bo", "\x07", "Ctrl-G from the side view"),
+    ] {
+        terminal.send(focus);
+        assert!(
+            terminal.wait_for(Duration::from_secs(20), |screen| !screen
+                .lines()
+                .iter()
+                .any(|line| line.starts_with("── Command [focus]"))),
+            "{what}: the focus left the command line first:\n{}",
+            terminal.screen().text()
+        );
+        terminal.send(back);
+        assert!(
+            terminal.wait_for(Duration::from_secs(20), |screen| screen
+                .lines()
+                .iter()
+                .any(|line| line.starts_with("── Command [focus]"))),
+            "{what} returns to the command line:\n{}",
+            terminal.screen().text()
+        );
+    }
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_run_nothing_pasted_into_a_view() {
+    // §10.7: text pasted into a data view never runs as shell input.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), &[]);
+    terminal.send(RECORDS);
+    terminal.send("\r");
+    wait(&mut terminal, |text| text.contains("2 results"), "a result");
+    let entries = history_entries(home.path());
+    terminal.send("\x1bo");
+    terminal.send("\x1b[200~touch pasted-file\r\x1b[201~");
+    wait(
+        &mut terminal,
+        |text| text.contains("Paste goes to the command line"),
+        "the paste is refused with a note",
+    );
+    terminal.settle(Duration::from_millis(500));
+    assert!(
+        !home.path().join("pasted-file").exists(),
+        "nothing pasted into the view ran"
+    );
+    assert_eq!(
+        history_entries(home.path()),
+        entries,
+        "no history entry from the paste"
+    );
+    terminal.send("\x07exit\r");
+}
+
+#[test]
+fn should_mark_the_focus_without_colour() {
+    // §29.6: the focused surface is distinguishable without colour — by the words `[focus]`.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), &[("NO_COLOR", "1")]);
+    terminal.send(RECORDS);
+    terminal.send("\r");
+    wait(&mut terminal, |text| text.contains("2 results"), "a result");
+    assert!(
+        focus_line(&terminal)
+            .iter()
+            .any(|line| line.starts_with("── Command [focus]")),
+        "the command line carries the mark: {:?}",
+        focus_line(&terminal)
+    );
+    terminal.send("\x1bo");
+    wait(
+        &mut terminal,
+        |text| text.contains("2 results [focus]"),
+        "the result view carries the mark",
+    );
+    assert_eq!(
+        focus_line(&terminal).len(),
+        1,
+        "exactly one surface is marked: {:?}",
+        focus_line(&terminal)
+    );
+    // A colour is an SGR sequence naming one: `ESC[3Nm`, `ESC[9Nm`, or `38;`/`48;` inside one.
+    let coloured = terminal.raw().split('\x1b').any(|sequence| {
+        sequence.strip_prefix('[').is_some_and(|body| {
+            body.find('m').is_some_and(|end| {
+                let parameters = &body[..end];
+                parameters.chars().all(|c| c.is_ascii_digit() || c == ';')
+                    && parameters.split(';').any(|p| {
+                        (p.len() == 2 && (p.starts_with('3') || p.starts_with('9')) && p != "39")
+                            || p == "38"
+                            || p == "48"
+                    })
+            })
+        })
+    });
+    assert!(!coloured, "no colour was written under NO_COLOR");
+    terminal.send("\x07exit\r");
+}
+
+#[test]
+fn should_change_no_context_whatever_the_focus_does() {
+    // §3.7, §41.2: no sequence of focus and navigation keys changes the context stack, the
+    // directory, the link or history.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), &[]);
+    terminal.send(RECORDS);
+    terminal.send("\r");
+    wait(&mut terminal, |text| text.contains("2 results"), "a result");
+    let entries = history_entries(home.path());
+    let context = |terminal: &Terminal| -> String {
+        terminal
+            .screen()
+            .lines()
+            .into_iter()
+            .filter(|line| line.contains("Directory") || line.contains("Runs on"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let before = context(&terminal);
+    let mut state: u64 = 11;
+    let keys = [
+        "\x1bo", "\x1b", "\x07", "\x1b[B", "\x1b[A", "\x1bv", "\x1b[6~", "\x1b[5~", "\x1b[H",
+        "\x1b[F",
+    ];
+    for _ in 0..120 {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        terminal.send(keys[usize::try_from(state >> 60).unwrap() % keys.len()]);
+    }
+    terminal.send("\x07");
+    while !terminal.screen().text().contains("Current location") {
+        terminal.send("\x1bv");
+        terminal.settle(Duration::from_millis(100));
+    }
+    assert_eq!(
+        context(&terminal),
+        before,
+        "the context the side view projects is unchanged"
+    );
+    assert_eq!(
+        history_entries(home.path()),
+        entries,
+        "no history entry from moving the focus"
+    );
+    terminal.send("exit\r");
+}
