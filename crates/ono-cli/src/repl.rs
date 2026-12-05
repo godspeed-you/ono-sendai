@@ -667,35 +667,55 @@ fn path_candidates_in(root: &Path, prefix: &str, skipped: &mut bool) -> Vec<Stri
 
 /// Runs the interactive loop until the user leaves.
 pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> ExitStatus {
-    let theme = Theme::clone(session.theme());
-    // Every presentation decision of the loop comes from the session's profile (ADR-1141): how
-    // the prompt is painted, whether the editor may move the cursor at all, and whether the
-    // terminal may be asked where its cursor stands.
-    let profile = crate::terminal::profile();
-    let presentation = profile.stdout();
-    // Without cursor movement — `TERM=dumb`, `--plain`, standard output redirected — the line is
-    // read the way the terminal's own line discipline reads it, and nothing but the prompt's text
-    // is written (v0.7 §4.8, ADR-1144); the loop below asks at every prompt.
-
-    let mut turns = match Turns::open(session, options, reporter) {
+    let turns = match Turns::open(session, options, reporter) {
         Ok(turns) => turns,
         Err(status) => return status,
     };
+    serve(session, turns, reporter, None)
+}
+
+/// The prompt after the Deck was left (v0.8 §5.4, ADR-1454 decision 6): the same turns — the same
+/// history session, recall and result references — with what was being typed in the editor.
+#[cfg(feature = "deck")]
+pub(crate) fn continue_after_deck(
+    session: &mut Session,
+    turns: Turns,
+    reporter: &Reporter,
+    draft: String,
+) -> ExitStatus {
+    serve(session, turns, reporter, Some(draft))
+}
+
+/// The prompt's loop over `turns`; `draft` is the line it starts with when it continues a session
+/// the Deck began, which has shown where it runs already. A build without the Deck has one caller
+/// and no draft, so the loop is folded into it (the core size budget, #127).
+#[cfg_attr(not(feature = "deck"), inline(always))]
+fn serve(
+    session: &mut Session,
+    mut turns: Turns,
+    reporter: &Reporter,
+    draft: Option<String>,
+) -> ExitStatus {
+    let theme = Theme::clone(session.theme());
+    // Every presentation decision of the loop comes from the session's profile (ADR-1141): how
+    // the prompt is painted, whether the editor may move the cursor at all, and whether the
+    // terminal may be asked where its cursor stands. Without cursor movement — `TERM=dumb`,
+    // `--plain`, standard output redirected — the line is read the way the terminal's own line
+    // discipline reads it, and nothing but the prompt's text is written (v0.7 §4.8, ADR-1144); the
+    // loop below asks at every prompt.
+    let presentation = crate::terminal::profile().stdout();
+    let continuing = draft.is_some();
     let completer = ShellCompleter::for_session(session);
     let link_frame = completer.link_frame();
     let mut editor = Editor::new()
         .with_highlighter(ParserHighlighter)
         .with_completer(completer);
     editor.set_history(turns.recalled());
-    if let Some(draft) = PENDING_DRAFT
-        .lock()
-        .ok()
-        .and_then(|mut pending| pending.take())
-    {
+    if let Some(draft) = draft {
         editor.set_line(draft);
     }
 
-    if crate::terminal::capabilities().facts().stdout_is_tty {
+    if !continuing && crate::terminal::capabilities().facts().stdout_is_tty {
         print_identity_line(session, &theme, presentation);
     }
 
@@ -705,7 +725,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     // The horizon is the spatial tier's `look`; a build without that tier starts at the prompt
     // (ADR-0911).
     #[cfg(feature = "spatial")]
-    if crate::terminal::capabilities().facts().stdin_is_tty {
+    if !continuing && crate::terminal::capabilities().facts().stdin_is_tty {
         print_startup_horizon(session, reporter);
     }
 
@@ -789,17 +809,6 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Exi
     }
 
     session.status()
-}
-
-/// The draft the next prompt starts with: what was being typed when the Deck was left (v0.8 §5.4,
-/// ADR-1454 decision 6).
-static PENDING_DRAFT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-/// Hands `draft` to the next prompt.
-pub fn set_pending_draft(draft: String) {
-    if let Ok(mut pending) = PENDING_DRAFT.lock() {
-        *pending = (!draft.is_empty()).then_some(draft);
-    }
 }
 
 /// What a session does once it becomes interactive, at the prompt or in the Deck: the signals a

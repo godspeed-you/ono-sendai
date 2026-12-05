@@ -288,16 +288,24 @@ fn main() -> ExitCode {
 /// the status a compiled-out command gets.
 #[cfg(not(feature = "remote"))]
 fn not_in_build(flag: &str) -> ExitStatus {
-    let error = ono_cli::absent::not_in_build(flag, ono_cli::absent::Tier::Remote);
+    ono_cli::eval::status_for(&refuse_absent(flag, ono_cli::absent::Tier::Remote))
+}
+
+/// Reports that `what` belongs to a tier this build left out, and returns the refusal: the one
+/// path every compiled-out invocation shares, kept out of line so the core build carries it once.
+#[cfg(any(not(feature = "remote"), not(feature = "deck")))]
+#[inline(never)]
+fn refuse_absent(what: &str, tier: ono_cli::absent::Tier) -> ono_value::ErrorValue {
+    let error = ono_cli::absent::not_in_build(what, tier);
     ono_cli::terminal::reporter().error(&error);
-    ono_cli::eval::status_for(&error)
+    error
 }
 
 /// `ono deck` (v0.8 §5, ADR-1454): the interactive session presented as the Deck where it can be,
 /// the normal shell or status 2 where it cannot, and the normal shell after the Deck is left.
 #[cfg(feature = "deck")]
 fn deck(options: &Options) -> ExitStatus {
-    use ono_cli::deck::{self, Ended, entry};
+    use ono_cli::deck::{self, entry};
     if !std::io::stdin().is_terminal() {
         ono_core::diagnostic!(
             "{}: {}; nothing to fall back to",
@@ -323,30 +331,14 @@ fn deck(options: &Options) -> ExitStatus {
         );
         return repl::run(&mut session, options, &reporter);
     }
-    match deck::run(&mut session, options, &reporter) {
-        Ended::Exit(status) => status,
-        Ended::Leave(draft) => {
-            repl::set_pending_draft(draft);
-            repl::run(&mut session, options, &reporter)
-        }
-        Ended::Failed { reason, draft } => {
-            ono_core::diagnostic!(
-                "{}: the Deck stopped: {}; continuing in the normal shell",
-                ono_core::SHORT_NAME,
-                ono_render::sanitise(&reason)
-            );
-            repl::set_pending_draft(draft);
-            repl::run(&mut session, options, &reporter)
-        }
-    }
+    deck::run(&mut session, options, &reporter)
 }
 
 /// `ono deck` in a build without the Deck tier refuses as every compiled-out surface does
 /// (ADR-0911, ADR-1453), writing no terminal mode.
 #[cfg(not(feature = "deck"))]
 fn deck(_options: &Options) -> ExitStatus {
-    let error = ono_cli::absent::not_in_build("deck", ono_cli::absent::Tier::Deck);
-    ono_cli::terminal::reporter().error(&error);
+    refuse_absent("deck", ono_cli::absent::Tier::Deck);
     ExitStatus::USAGE
 }
 

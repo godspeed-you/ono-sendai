@@ -164,8 +164,17 @@ fn should_keep_the_result_when_a_command_fails_to_parse() {
 #[test]
 fn should_continue_the_session_in_the_normal_shell_after_leaving() {
     // §5.4: leaving the Deck is not exiting the shell; the same session — its bindings — goes on.
+    // History needs a configuration layer, so the Deck reads an empty file, not `--no-config`.
     let home = ono_testkit::scratch();
-    let mut terminal = deck(home.path(), 40, 120);
+    std::fs::create_dir_all(home.path().join("xdg/ono")).unwrap();
+    std::fs::write(home.path().join("xdg/ono/config.ono"), "").unwrap();
+    let mut terminal = Terminal::start(home.path(), 40, 120, &["deck"], &[]);
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .text()
+            .contains("No result yet")),
+        "the Deck opens"
+    );
     terminal.send("let kept = \"SESSION-KEPT\"\r");
     assert!(terminal.wait_for(Duration::from_secs(20), |screen| {
         !screen.text().contains("Running")
@@ -178,6 +187,28 @@ fn should_continue_the_session_in_the_normal_shell_after_leaving() {
     );
     terminal.send("echo $kept\r");
     wait_text(&mut terminal, "SESSION-KEPT");
+    // §5.4, ADR-1454 decision 6: the same history session — the commands of the Deck and of the
+    // prompt after it carry one session id.
+    let history_file = home.path().join("state/ono/history.jsonl");
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |_| std::fs::read_to_string(
+            &history_file
+        )
+        .is_ok_and(|text| text.contains("echo $kept"))),
+        "the prompt's command is recorded"
+    );
+    let history = std::fs::read_to_string(&history_file).unwrap();
+    let sessions: Vec<String> = history
+        .lines()
+        .filter_map(|line| {
+            let at = line.find("\"session\":\"")? + "\"session\":\"".len();
+            Some(line[at..].split('"').next()?.to_owned())
+        })
+        .collect();
+    assert!(
+        sessions.len() >= 2 && sessions.windows(2).all(|pair| pair[0] == pair[1]),
+        "one history session across the Deck and the prompt after it: {sessions:?}\n{history}"
+    );
     terminal.send("exit\r");
 }
 

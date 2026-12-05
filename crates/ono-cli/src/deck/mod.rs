@@ -85,12 +85,31 @@ pub enum Ended {
     },
 }
 
-/// Runs the session in the Deck until it ends or is left.
-pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> Ended {
+/// Runs the session in the Deck until it ends, and at the normal prompt once it is left or
+/// fails: the same turns throughout — one history session, one recall, one set of result
+/// references (§5.4, ADR-1454 decision 6).
+pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> ExitStatus {
     let mut turns = match crate::repl::Turns::open(session, options, reporter) {
         Ok(turns) => turns,
-        Err(status) => return Ended::Exit(status),
+        Err(status) => return status,
     };
+    let draft = match present(session, &mut turns, reporter) {
+        Ended::Exit(status) => return status,
+        Ended::Leave(draft) => draft,
+        Ended::Failed { reason, draft } => {
+            ono_core::diagnostic!(
+                "{}: the Deck stopped: {}; continuing in the normal shell",
+                ono_core::SHORT_NAME,
+                ono_render::sanitise(&reason)
+            );
+            draft
+        }
+    };
+    crate::repl::continue_after_deck(session, turns, reporter, draft)
+}
+
+/// The session in the Deck until it ends or is left.
+fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Reporter) -> Ended {
     crate::repl::prepare_interactive(session, reporter);
     // An interactive session: a full-screen view or a picker may open — in the primary slot
     // (v0.4 §29.1, v0.8 §21.2).
@@ -167,7 +186,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> End
     install_panic_path();
     ono_core::trace::event("deck.enter", &[]);
     let _ = to_host.send(ToHost::Prompt(crate::repl::prompt_of(session)));
-    let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, &turns))));
+    let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, turns))));
     let mut generation = 0u64;
     let ended = loop {
         let Ok(message) = shell_messages.recv() else {
@@ -208,7 +227,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> End
                     program,
                 });
                 let _ = to_host.send(ToHost::Prompt(crate::repl::prompt_of(session)));
-                let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, &turns))));
+                let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, turns))));
                 if let Some(status) = session.leaving() {
                     break Ended::Exit(status);
                 }
