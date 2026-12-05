@@ -42,6 +42,7 @@ pub fn key_press(key: KeyEvent) -> Option<KeyPress> {
         event::KeyCode::PageUp => KeyCode::PageUp,
         event::KeyCode::PageDown => KeyCode::PageDown,
         event::KeyCode::Esc => KeyCode::Esc,
+        event::KeyCode::F(number) => KeyCode::Function(number),
         _ => return None,
     };
     let mut modifiers = Modifiers::NONE;

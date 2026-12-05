@@ -1049,7 +1049,7 @@ fn translate(press: KeyPress) -> Option<Key> {
         KeyCode::End => Key::End,
         KeyCode::PageUp => Key::PageUp,
         KeyCode::PageDown => Key::PageDown,
-        KeyCode::Delete | KeyCode::Insert => return None,
+        KeyCode::Delete | KeyCode::Insert | KeyCode::Function(_) => return None,
     };
     Some(key)
 }

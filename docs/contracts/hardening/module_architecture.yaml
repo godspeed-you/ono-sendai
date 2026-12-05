@@ -264,6 +264,7 @@ layering:
       crates:
         - ono-provider-api
         - ono-editor
+        - ono-view-host
         - ono-kuang-supervisor
         - ono-graph
         - ono-protocol

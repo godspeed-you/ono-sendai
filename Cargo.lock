@@ -2377,6 +2377,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ono-view-host"
+version = "0.8.0"
+dependencies = [
+ "crossterm",
+ "ono-core",
+ "ono-editor",
+ "ono-render",
+ "ono-testkit",
+]
+
+[[package]]
 name = "ordered-stream"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

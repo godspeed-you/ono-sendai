@@ -1,0 +1,21 @@
+[package]
+name = "ono-view-host"
+description = "The Ono-Sendai full-screen host: one screen, one writer, the view lifecycle (v0.8 §4, §18)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+crossterm.workspace = true
+ono-core.workspace = true
+ono-editor.workspace = true
+ono-render.workspace = true
+
+[dev-dependencies]
+ono-testkit.workspace = true
+
+[lints]
+workspace = true

@@ -306,7 +306,8 @@ fn key_name(key: KeyPress) -> Option<String> {
         KeyCode::End => "end".to_owned(),
         KeyCode::PageUp => "pageup".to_owned(),
         KeyCode::PageDown => "pagedown".to_owned(),
-        KeyCode::Esc => return None,
+        // A function key belongs to the host that binds it (ADR-1456), never to a plugin view.
+        KeyCode::Esc | KeyCode::Function(_) => return None,
     };
     let modifiers = key.modifiers();
     Some(if modifiers.has_ctrl() {

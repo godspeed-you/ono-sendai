@@ -39,6 +39,9 @@ pub enum KeyCode {
     PageDown,
     /// Escape.
     Esc,
+    /// A function key, `F1` … `F12`: no editing meaning, for a host that binds them (v0.8
+    /// ADR-1456).
+    Function(u8),
 }
 
 /// The modifier keys held while a key was pressed.
