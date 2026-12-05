@@ -1,6 +1,6 @@
 # ADR-1455: The Deck runs commands through the unchanged evaluator; a host thread owns the screen
 
-- Status: accepted
+- Status: accepted; decision 3 amended and decision 6 superseded by ADR-1465 (ADR-1461)
 - Date: 2026-12-05
 - Spec refs: v0.8 §1.2, §2 invariants 1–3, 8, 11, 18, §4.1, §4.6, §7.1, §7.3, §9.5, §9.6, §16, §17.4, §20.2, §28, §31.1, §34, §46.1; v0.3 boundary; ADR-0958, ADR-1132, ADR-1189, ADR-1451, ADR-1452
 - Decided by: agent (autonomous)

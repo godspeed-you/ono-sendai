@@ -1,6 +1,6 @@
 # ADR-1454: `ono deck` — entry, fallback, minimum geometry, nesting and leaving
 
-- Status: accepted
+- Status: accepted; decision 4 amended by ADR-1465
 - Date: 2026-12-05
 - Spec refs: v0.8 §1.4, §5, §6.5, §13.2–§13.4, §19.3, §33.2, §35, §37, §45 items 1, 2, 24; ADR-0008, ADR-1141, ADR-1165
 - Decided by: agent (autonomous)

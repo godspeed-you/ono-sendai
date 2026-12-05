@@ -1,6 +1,6 @@
 # ADR-1456: Deck focus, keys and host actions
 
-- Status: accepted
+- Status: accepted; decision 4's Left/Right superseded by ADR-1465
 - Date: 2026-12-05
 - Spec refs: v0.8 §2 invariants 4, 16, 18, §3.7, §7.4, §9.3, §10, §11, §12.3, §25.3, §29.1, §29.6, §35.3; v0.7 §21.3; ADR-1129, ADR-1455
 - Decided by: agent (autonomous)
