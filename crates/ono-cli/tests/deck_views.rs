@@ -582,16 +582,10 @@ fn should_open_the_ambiguity_picker_inside_the_deck() {
     wait(
         &mut terminal,
         |text| {
-            text.lines().any(|line| {
-                line.split('│')
-                    .nth(1)
-                    // The side view's column cuts the name; its start is the twins' own.
-                    .is_some_and(|side| {
-                        side.starts_with("Place") && side.contains("process/onoamb")
-                    })
-            })
+            text.lines()
+                .any(|line| line.starts_with(&format!("local/process/{name}")))
         },
-        "the chosen place is current, as the side view's Place says",
+        "the chosen place is current, as the prompt says",
     );
     for mut twin in twins {
         let group = nix::unistd::Pid::from_raw(-i32::try_from(twin.id()).unwrap());
