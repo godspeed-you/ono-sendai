@@ -70,7 +70,7 @@ pub fn refusal(session: &Session) -> Option<Refusal> {
     if session.settings().text("render.tty") == Some("plain") {
         return Some(Refusal::Plain);
     }
-    if std::env::var_os(NESTED).is_some() {
+    if std::env::var_os(NESTED).is_some_and(|deck| inside(&deck)) {
         return Some(Refusal::Nested);
     }
     let (columns, rows) = crate::terminal::current_size().unwrap_or((0, 0));
@@ -78,6 +78,38 @@ pub fn refusal(session: &Session) -> Option<Refusal> {
         return Some(Refusal::TooSmall { columns, rows });
     }
     None
+}
+
+/// Whether this process runs inside the Deck `ONO_DECK` names: the variable holds the Deck's
+/// process id, and the Deck is ours when it is one of our ancestors. A multiplexer server started
+/// from a Deck inherits the variable but not the ancestry, so `ono deck` in its panes is not
+/// refused (ADR-1454 decision 4, amended by ADR-1465). A value that is no process id counts as
+/// inside, as the variable did before it held one.
+fn inside(deck: &std::ffi::OsStr) -> bool {
+    let Some(deck) = deck
+        .to_str()
+        .and_then(|deck| deck.trim().parse::<u32>().ok())
+    else {
+        return true;
+    };
+    let mut pid = std::process::id();
+    for _ in 0..64 {
+        if pid == deck {
+            return true;
+        }
+        match parent_of(pid) {
+            Some(parent) if parent != 0 && parent != pid => pid = parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The parent of process `pid`, from `/proc/<pid>/stat` (the field after the parenthesised name).
+fn parent_of(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after_name = &stat[stat.rfind(')')? + 1..];
+    after_name.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// What `deck.fallback` says to do when the Deck cannot start.
@@ -95,5 +127,36 @@ pub fn fallback(session: &Session) -> Fallback {
     match session.settings().text("deck.fallback") {
         Some("exit") => Fallback::Exit,
         _ => Fallback::Shell,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_count_only_an_ancestor_deck_as_the_one_we_are_inside() {
+        let own = std::process::id();
+        let parent = parent_of(own).expect("this process has a parent");
+        assert!(
+            inside(std::ffi::OsStr::new(&own.to_string())),
+            "the Deck is this process"
+        );
+        assert!(
+            inside(std::ffi::OsStr::new(&parent.to_string())),
+            "the Deck is an ancestor"
+        );
+        assert!(
+            inside(std::ffi::OsStr::new("1")),
+            "init is everyone's ancestor"
+        );
+        assert!(
+            inside(std::ffi::OsStr::new("yes")),
+            "no process id: inside, as before"
+        );
+        assert!(
+            !inside(std::ffi::OsStr::new("4194303")),
+            "a process that is not an ancestor is another Deck's"
+        );
     }
 }

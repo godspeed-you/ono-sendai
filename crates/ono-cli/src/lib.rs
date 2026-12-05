@@ -130,6 +130,18 @@ pub mod theme;
 pub mod trust;
 pub mod view;
 
+/// The Deck's lines of the usage text, offered only by a build that has it (ADR-1453), as the
+/// remote flags are. Constants, not formatted, so the core build pays nothing for them.
+#[cfg(feature = "deck")]
+const DECK_USAGE: &str = "       ono [options] deck\n";
+#[cfg(not(feature = "deck"))]
+const DECK_USAGE: &str = "";
+#[cfg(feature = "deck")]
+const DECK_TEXT: &str = "`ono deck` reads them in the Deck: the result, a side view and the command line\n\
+     on one full screen. A script named deck runs as `ono ./deck`.\n";
+#[cfg(not(feature = "deck"))]
+const DECK_TEXT: &str = "";
+
 /// The usage text, shown by `--help` and by the `help` builtin.
 #[must_use]
 pub fn usage_text() -> String {
@@ -137,7 +149,7 @@ pub fn usage_text() -> String {
         "{product} - a typed, structured Unix shell\n\
          \n\
          usage: {name} [options] [script [arguments...]]\n\
-         \x20      {name} [options] deck\n\
+         {deck_usage}\
          \n\
          options:\n\
          \x20 -c <source>      run <source>, then exit with its status\n\
@@ -157,13 +169,14 @@ pub fn usage_text() -> String {
          \x20 -h, --help       print this help and exit\n\
          \n\
          With no script and no -c, {name} reads commands from the terminal.\n\
-         `{name} deck` reads them in the Deck: the result, a side view and the command line\n\
-         on one full screen. A script named deck runs as `{name} ./deck`.\n\
+         {deck_text}\
          \n\
          The command reference lives in docs/reference/, generated from the contracts in\n\
          docs/contracts/. `explain <command>` reports how a name resolves.",
         product = ono_core::PRODUCT_NAME,
         name = ono_core::SHORT_NAME,
+        deck_usage = DECK_USAGE,
+        deck_text = DECK_TEXT,
         // A flag of the remote tier is offered only by a build that has it (ADR-0911).
         peer_key = if cfg!(feature = "remote") {
             "  --print-peer-key print this shell's own link fingerprint and exit\n  \

@@ -141,7 +141,7 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
     // §17.3: a continued Deck puts its modes back and redraws.
     let _ = ono_process::install_continue_watch();
     // Every program the Deck starts is told it runs inside one (ADR-1454 decision 4).
-    session.set_env(entry::NESTED, "1");
+    session.set_env(entry::NESTED, std::process::id().to_string());
 
     let completer = crate::repl::ShellCompleter::for_session(session);
     // Completion offers values only from the context the next command runs in (ADR-1230): the
