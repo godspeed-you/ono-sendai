@@ -168,11 +168,9 @@ pub fn on_termination(interactive: bool) -> Result<(), ono_value::ErrorValue> {
         // The modes the editor or a view switched on are switched off by their guards' `Drop`,
         // which a death by signal never runs: bracketed paste or the alternate screen would
         // outlive the shell in the terminal it goes back to (ADR-1145 decision 2). Written to
-        // the descriptor directly, as the guards wrote, without the lock a stopped writer holds.
-        let release = ono_editor::modes_to_release();
-        if !release.is_empty() {
-            let _ = nix::unistd::write(std::io::stdout(), release.as_bytes());
-        }
+        // the terminal the lease writes to — not standard output, which the Deck captures — and
+        // without the lock a stopped writer holds.
+        ono_editor::lease::restore_now();
         if let Some(saved) = &saved {
             ono_process::restore_if_foreground(saved);
         }

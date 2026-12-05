@@ -287,3 +287,41 @@ fn should_leak_nothing_over_repeated_entries() {
     );
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_restore_the_terminal_when_the_deck_is_terminated() {
+    // §14.3, §15.3, ADR-1451 decision 7: SIGTERM or SIGHUP ends the Deck with the terminal's
+    // modes switched off on the terminal itself — the alternate screen left, the cursor shown,
+    // bracketed paste off — although its standard output is a capture pipe while it runs.
+    for signal in [
+        nix::sys::signal::Signal::SIGTERM,
+        nix::sys::signal::Signal::SIGHUP,
+    ] {
+        let home = ono_testkit::scratch();
+        let mut terminal = Terminal::start(home.path(), 40, 120, &["--no-config", "deck"], &[]);
+        wait(
+            &mut terminal,
+            |text| text.contains("No result yet"),
+            "the Deck opens",
+        );
+        let mark = terminal.mark();
+        let pid = nix::unistd::Pid::from_raw(i32::try_from(terminal.pid()).unwrap());
+        nix::sys::signal::kill(pid, signal).unwrap();
+        terminal.settle(Duration::from_millis(1500));
+        let after = terminal.since(mark).to_owned();
+        for (mode, off) in [
+            ("the alternate screen", "\x1b[?1049l"),
+            ("the hidden cursor", "\x1b[?25h"),
+            ("bracketed paste", "\x1b[?2004l"),
+        ] {
+            assert!(
+                after.contains(off),
+                "{signal}: {mode} is switched off on the terminal; it received {after:?}"
+            );
+        }
+        assert!(
+            !terminal.screen().alternate(),
+            "{signal}: the main screen is back"
+        );
+    }
+}
