@@ -250,3 +250,87 @@ fn should_suspend_and_resume_keeping_the_draft() {
     assert!(terminal.screen().alternate(), "the Deck is on its screen");
     terminal.send("\x15exit\r");
 }
+
+#[test]
+fn should_leak_no_descriptor_of_the_deck_into_a_program() {
+    // §17.4, §32.6: a program the Deck starts inherits nothing of the Deck's own — not the
+    // capture pipes, not the saved terminal — whether it has the terminal or runs in the
+    // background. The yardstick is the same program started by the normal shell: the Deck adds
+    // no descriptor to what it inherits (two older inherited descriptors are on the state board).
+    let home = ono_testkit::scratch();
+    script(
+        home.path(),
+        "fds",
+        // `ls` reads the shell's table from a child, so no redirection of the shell's own
+        // streams adds a descriptor to what is listed.
+        "ls -l /proc/$$/fd | awk '$9 ~ /^[0-9]+$/ && $9 > 2 { print $11 }' > \"$HOME/$1\"",
+    );
+    std::fs::create_dir_all(home.path().join("xdg/ono")).unwrap();
+    std::fs::write(home.path().join("xdg/ono/config.ono"), "").unwrap();
+    // What a program inherits, by kind: a pipe, a terminal (each test has its own), a file.
+    let kinds = |place: &str| -> Vec<String> {
+        let listed = std::fs::read_to_string(home.path().join(place)).unwrap_or_default();
+        let mut kinds: Vec<String> = listed
+            .lines()
+            .filter(|line| !line.ends_with("/fds"))
+            .map(|line| {
+                if line.starts_with("pipe:") {
+                    "pipe".to_owned()
+                } else if line.starts_with("/dev/pts/") {
+                    "a terminal".to_owned()
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect();
+        kinds.sort();
+        kinds
+    };
+    let mut shell = Terminal::start(home.path(), 40, 120, &[], &[]);
+    shell.send("./fds normal\r");
+    assert!(
+        shell.wait_for(Duration::from_secs(20), |_| home
+            .path()
+            .join("normal")
+            .exists()),
+        "the normal shell ran the probe"
+    );
+    shell.send("exit\r");
+    let mut terminal = Terminal::start(home.path(), 40, 120, &["deck"], &[]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    terminal.send("./fds foreground\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("fds ran in the terminal"),
+        "the program ran",
+    );
+    terminal.send("./fds background &\r");
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |_| home
+            .path()
+            .join("background")
+            .exists()),
+        "the background probe ran"
+    );
+    terminal.settle(Duration::from_millis(300));
+    let normal = kinds("normal");
+    for place in ["foreground", "background"] {
+        let inherited = kinds(place);
+        let mut extra = inherited.clone();
+        for kind in &normal {
+            if let Some(at) = extra.iter().position(|seen| seen == kind) {
+                extra.remove(at);
+            }
+        }
+        assert!(
+            extra.is_empty(),
+            "a {place} program in the Deck inherited {extra:?} beyond what the normal shell \
+             passes on ({normal:?})"
+        );
+    }
+    terminal.send("exit\r");
+}

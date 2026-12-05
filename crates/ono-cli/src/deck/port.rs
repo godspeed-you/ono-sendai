@@ -43,11 +43,14 @@ impl Port {
     pub fn open(host: &Sender<ToHost>) -> std::io::Result<(Self, File)> {
         let stdout = std::io::stdout();
         let stderr = std::io::stderr();
-        let saved_out = nix::unistd::dup(stdout.as_fd()).map_err(std::io::Error::from)?;
-        let saved_err = nix::unistd::dup(stderr.as_fd()).map_err(std::io::Error::from)?;
-        let terminal = File::from(nix::unistd::dup(stdout.as_fd()).map_err(std::io::Error::from)?);
-        let (read_out, capture_out) = nix::unistd::pipe().map_err(std::io::Error::from)?;
-        let (read_err, capture_err) = nix::unistd::pipe().map_err(std::io::Error::from)?;
+        // Every descriptor the Deck keeps for itself is close-on-exec: a program it starts gets
+        // its standard streams and nothing else — not a capture pipe it could drain or hold open,
+        // not the saved terminal (§17.4, §32.6).
+        let saved_out = stdout.as_fd().try_clone_to_owned()?;
+        let saved_err = stderr.as_fd().try_clone_to_owned()?;
+        let terminal = File::from(stdout.as_fd().try_clone_to_owned()?);
+        let (read_out, capture_out) = private_pipe()?;
+        let (read_err, capture_err) = private_pipe()?;
         let readers = vec![
             reader(read_out, Stream::Out, host.clone()),
             reader(read_err, Stream::Err, host.clone()),
@@ -110,6 +113,11 @@ impl Port {
 }
 
 /// A thread that forwards what arrives on `pipe` to the host, a chunk at a time.
+/// A pipe whose two ends close on exec.
+fn private_pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
+    nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC).map_err(std::io::Error::from)
+}
+
 fn reader(pipe: OwnedFd, stream: Stream, host: Sender<ToHost>) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("deck-capture".to_owned())

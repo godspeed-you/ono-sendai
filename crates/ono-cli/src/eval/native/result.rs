@@ -464,7 +464,8 @@ fn watch_reader(
 ) -> (std::sync::Arc<std::sync::atomic::AtomicBool>, Watcher) {
     let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let report = std::sync::Arc::clone(&gone);
-    let Ok((woken, stop)) = nix::unistd::pipe() else {
+    // Close-on-exec: a program started while the watcher runs must not hold its wake-up pipe.
+    let Ok((woken, stop)) = nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC) else {
         return (
             gone,
             Watcher {
