@@ -164,6 +164,11 @@ fn should_claim_no_result_for_terminal_output() {
         |text| text.contains("tui ran in the terminal · exit 0"),
         "the primary view says so",
     );
+    assert!(
+        !terminal.screen().text().contains("F4, Alt-S shows it"),
+        "a program that restored the screen it found left nothing for F4 to show:\n{}",
+        terminal.screen().text()
+    );
     let history = std::fs::read_to_string(home.path().join("state/ono/history.jsonl")).unwrap();
     let last = history.lines().last().unwrap();
     assert!(last.contains("./tui"), "history has the command: {last}");
@@ -192,6 +197,14 @@ fn should_take_the_terminal_back_from_a_stopped_child() {
             && screen.text().contains("1 job ")),
         "the stopped program is a job and the Deck has the terminal again:\n{}",
         terminal.screen().text()
+    );
+    // It says the program is stopped and how to bring it back — not an exit status.
+    wait(
+        &mut terminal,
+        |text| {
+            text.contains("stopper is stopped · `fg` brings it back") && !text.contains("exit 148")
+        },
+        "the note says the program is stopped",
     );
     let mark = terminal.mark();
     terminal.send("fg\r");

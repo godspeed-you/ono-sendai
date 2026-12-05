@@ -84,6 +84,10 @@ enum Primary {
         program: String,
         status: u8,
         elapsed: Duration,
+        /// Whether the program was stopped (Ctrl-Z) rather than ended.
+        stopped: bool,
+        /// Whether it left output on the terminal's normal screen.
+        printed: bool,
     },
     Expired {
         provenance: Provenance,
@@ -132,6 +136,8 @@ struct Host {
     dirty: bool,
     /// Why the terminal could not be taken back, when it could not: the Deck then ends.
     refused: Option<String>,
+    /// What the last program the terminal was handed to did, for its note.
+    handed: Option<Handed>,
     /// A question waiting for its answer, and the draft the command line held before it.
     asking: Option<(std::sync::mpsc::Sender<Option<String>>, String)>,
     /// The shell's prompt, given back after a question.
@@ -192,6 +198,7 @@ pub fn run(setup: Setup) -> Ended {
         shell,
         dirty: true,
         refused: None,
+        handed: None,
         asking: None,
         prompt: ono_editor::Prompt::plain(""),
     };
@@ -273,11 +280,20 @@ impl Host {
                     // A terminal that did not answer before is not asked again: each question
                     // waits up to two seconds for an answer that will not come.
                     let after = before.and_then(|_| self.lease.main_screen_cursor());
-                    if !stopped && before.is_some() && after.is_some() && before != after {
+                    let printed = before.is_some() && after.is_some() && before != after;
+                    let waiting = Instant::now();
+                    if !stopped && printed {
                         let _ = self.lease.wait_for_key_on_main_screen(
                             "\r\n-- press any key to go back to the Deck --",
                         );
                     }
+                    // What the program did, for its note; the time spent reading its output is
+                    // not the program's (usability review U7, U11, U12).
+                    self.handed = Some(Handed {
+                        stopped,
+                        printed,
+                        reading: waiting.elapsed(),
+                    });
                     // Modes a program may have left on — mouse and focus reporting, application
                     // keys — are switched off, as the prompt switches them off (ADR-1189).
                     if !stopped {
@@ -542,10 +558,13 @@ impl Host {
             && !out_text
             && !ours
         {
+            let handed = self.handed.take().unwrap_or_default();
             self.primary = Primary::Terminal {
                 program,
                 status,
-                elapsed,
+                elapsed: elapsed.saturating_sub(handed.reading),
+                stopped: handed.stopped,
+                printed: handed.printed,
             };
         }
         // Errors stand near the command surface and leave the result alone (§9.5); a long error
@@ -1418,17 +1437,28 @@ impl Host {
                 program,
                 status,
                 elapsed,
-            } => vec![
-                String::new(),
-                format!(
-                    "{program} ran in the terminal · exit {status} · {}",
-                    seconds(*elapsed)
-                ),
-                format!(
-                    "Its output is on the terminal's own screen: {} shows it.",
-                    keys::keys_of(Action::ShowTerminal)
-                ),
-            ],
+                stopped,
+                printed,
+            } => {
+                let mut out = vec![String::new()];
+                if *stopped {
+                    out.push(format!(
+                        "{program} is stopped · `fg` brings it back · `jobs` lists it"
+                    ));
+                } else {
+                    out.push(format!(
+                        "{program} ran in the terminal · exit {status} · {}",
+                        seconds(*elapsed)
+                    ));
+                    if *printed {
+                        out.push(format!(
+                            "Its output is on the terminal's own screen: {} shows it.",
+                            keys::keys_of(Action::ShowTerminal)
+                        ));
+                    }
+                }
+                out
+            }
             Primary::Live {
                 lines,
                 updated,
@@ -1766,6 +1796,15 @@ fn append_captured(lines: &mut Vec<String>, text: &str) {
     }
 }
 
+/// What a program the terminal was handed to did.
+#[derive(Debug, Default, Clone, Copy)]
+struct Handed {
+    stopped: bool,
+    printed: bool,
+    /// How long the person read its output before the key that came back.
+    reading: Duration,
+}
+
 fn short(line: &str) -> String {
     ono_render::truncate(line.trim(), 40)
 }
@@ -1826,6 +1865,7 @@ mod tests {
             shell,
             dirty: false,
             refused: None,
+            handed: None,
             asking: None,
             prompt: ono_editor::Prompt::plain(""),
         }
