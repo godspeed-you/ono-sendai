@@ -1644,10 +1644,17 @@ fn append_captured(lines: &mut Vec<String>, text: &str) {
     }
 
     fn extend_line(line: &mut String, piece: &str) {
+        // A carriage return inside a line starts it again, as on a terminal: a progress counter
+        // a job redraws shows its last state (§28.2).
+        let mut piece = piece.trim_end_matches('\r');
+        if let Some(at) = piece.rfind('\r') {
+            line.clear();
+            piece = &piece[at + 1..];
+        }
         if line.ends_with(CUT) {
             return;
         }
-        let piece = inert(piece.trim_end_matches('\r'));
+        let piece = inert(piece);
         let room = MAX_LINE_BYTES.saturating_sub(line.len());
         if piece.len() <= room {
             line.push_str(&piece);

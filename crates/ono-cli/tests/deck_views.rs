@@ -555,7 +555,8 @@ fn should_open_the_ambiguity_picker_inside_the_deck() {
     // Two processes sharing a name nothing else has: a script, whose process takes its name.
     script(home.path(), &name, "sleep 300");
     let twin = home.path().join(&name);
-    let mut twins: Vec<std::process::Child> = (0..2)
+    // Each in a process group of its own, so the script's `sleep` ends with it below.
+    let twins: Vec<std::process::Child> = (0..2)
         .map(|_| {
             std::os::unix::process::CommandExt::process_group(
                 std::process::Command::new(&twin)
@@ -597,5 +598,30 @@ fn should_open_the_ambiguity_picker_inside_the_deck() {
         let _ = nix::sys::signal::kill(group, nix::sys::signal::Signal::SIGKILL);
         let _ = twin.wait();
     }
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_keep_the_last_state_of_a_line_a_program_redraws() {
+    // §28.2: captured text is shown as a terminal would show it — a line a job redraws with a
+    // carriage return (a progress counter) shows its last state, not every state side by side.
+    let home = ono_testkit::scratch();
+    script(
+        home.path(),
+        "progress",
+        "printf 'step 1/3\\rstep 2/3\\rstep 3/3 DONE\\n'",
+    );
+    let mut terminal = deck(home.path(), 120);
+    terminal.send("./progress &\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("step 3/3 DONE"),
+        "the last state is shown",
+    );
+    let text = terminal.screen().text();
+    assert!(
+        !text.contains("step 1/3") && !text.contains("step 2/3"),
+        "earlier states are not kept beside it:\n{text}"
+    );
     terminal.send("exit\r");
 }
