@@ -406,3 +406,35 @@ fn should_stay_bounded_under_a_flood_of_output() {
     );
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_restore_and_report_a_panic_on_the_shells_thread() {
+    // §33.2: a panic on the shell's own thread inside the Deck leaves the terminal restored, its
+    // message on the terminal rather than in the capture, and no frame drawn after the restore.
+    let home = ono_testkit::scratch();
+    let mut terminal = under_sh(home.path(), &[("ONO_TEST_DECK_FAULT", "main-panic")]);
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .text()
+            .contains("No result yet")),
+        "the Deck opens"
+    );
+    terminal.send("echo hi\r");
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .text()
+            .contains("PARENT-DONE")),
+        "the process ended and its parent went on:\n{}",
+        terminal.screen().text()
+    );
+    let text = terminal.screen().text();
+    assert!(!terminal.screen().alternate(), "the main screen is back");
+    assert!(
+        text.contains("panic injected on the Deck's main thread"),
+        "the panic's message reached the terminal:\n{text}"
+    );
+    assert!(
+        !text.contains("F1 Help"),
+        "no frame of the Deck was drawn after the restore:\n{text}"
+    );
+}

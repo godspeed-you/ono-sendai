@@ -541,8 +541,6 @@ fn install_panic_hook() {
     });
 }
 
-/// Undoes the held modes from a panicking thread: no waiting on a lock (a `try_lock` on the output,
-/// standard output's own unlocked write otherwise), constant bytes, then cooked input.
 /// Switches off every mode a lease holds, on the terminal itself — through the descriptor the
 /// lease writes to when standard output is redirected (the Deck's capture) — without waiting for a
 /// lock a stopped writer may hold: the path a death by signal takes, which runs no `Drop`
@@ -551,6 +549,8 @@ pub fn restore_now() {
     restore_after_panic();
 }
 
+/// Undoes the held modes from a panicking thread: no waiting on a lock (a `try_lock` on the output,
+/// standard output's own unlocked write otherwise), constant bytes, then cooked input.
 fn restore_after_panic() {
     if APPLIED.load(Ordering::SeqCst) == 0 {
         return;

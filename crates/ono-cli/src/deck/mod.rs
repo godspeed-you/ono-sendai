@@ -34,11 +34,38 @@ use message::{HistoryLine, JobLine, Provenance, Snapshot, ToHost, ToShell};
 /// Whether `ONO_TEST_DECK_FAULT` names `stage`, in a run that reads its test hooks (ADR-1332):
 /// how the failure containment of v0.8 §33 and §41.6 is proven from outside the binary. Stages:
 /// `first-draw` (the host fails before its first frame), `draw-panic` (the host panics while
-/// drawing), `primary-render` (one view fails to draw).
+/// drawing), `primary-render` (one view fails to draw), `main-panic` (the shell's own thread
+/// panics running a command).
 pub(crate) fn fault(stage: &str) -> bool {
     crate::sink::test_hooks_allowed()
         && std::env::var("ONO_TEST_DECK_FAULT")
             .is_ok_and(|faults| faults.split(',').any(|fault| fault == stage))
+}
+
+/// Whether the shell's thread panicked inside the Deck: the host then draws nothing more onto
+/// the terminal the panic path restored.
+static ABANDONED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the Deck was abandoned by a panic on the shell's thread.
+pub(crate) fn abandoned() -> bool {
+    ABANDONED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Installs, once, the Deck's part of a panic on the shell's thread: the host stops drawing and
+/// the standard streams point at the terminal again before the lease's hook restores the modes
+/// and the message is printed (§33.2). A panic on another thread is the host's own to contain.
+fn install_panic_path() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if output::active() && std::thread::current().name() == Some("main") {
+                ABANDONED.store(true, std::sync::atomic::Ordering::SeqCst);
+                port::give_back_on_panic();
+            }
+            previous(info);
+        }));
+    });
 }
 
 /// How a Deck session ended.
@@ -137,6 +164,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> End
         }
     };
 
+    install_panic_path();
     ono_core::trace::event("deck.enter", &[]);
     let _ = to_host.send(ToHost::Prompt(crate::repl::prompt_of(session)));
     let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, &turns))));
@@ -150,6 +178,10 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> End
         };
         match message {
             ToShell::Submit(line) => {
+                assert!(
+                    !fault("main-panic"),
+                    "a panic injected on the Deck's main thread (ONO_TEST_DECK_FAULT)"
+                );
                 generation += 1;
                 output::begin(generation);
                 let _ = to_host.send(ToHost::Started { generation });

@@ -1019,6 +1019,9 @@ impl Host {
             "a host panic injected while drawing (ONO_TEST_DECK_FAULT)"
         );
         self.dirty = false;
+        if super::abandoned() {
+            return Ok(());
+        }
         let (columns, rows) = (self.screen.width(), self.screen.height());
         self.screen.clear();
         let cursor = match layout::layout(columns, rows, self.want()) {

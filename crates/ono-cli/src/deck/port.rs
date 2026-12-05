@@ -75,6 +75,7 @@ impl Port {
 
     /// Points descriptors 1 and 2 at the pipes.
     pub fn capture(&self) {
+        remember_saved(&self.saved_out, &self.saved_err);
         let Ok(mut captured) = self.captured.lock() else {
             return;
         };
@@ -99,6 +100,9 @@ impl Port {
     /// write end any more — a background job started in the Deck may hold one for as long as it
     /// runs, so they are not waited for.
     pub fn close(self) {
+        if let Ok(mut saved) = SAVED.lock() {
+            *saved = None;
+        }
         self.release();
         let Self {
             capture_out,
@@ -116,6 +120,29 @@ impl Port {
 /// A pipe whose two ends close on exec.
 fn private_pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC).map_err(std::io::Error::from)
+}
+
+/// Duplicates of the saved terminal descriptors, for the panic path: it takes them with
+/// `try_lock` and never waits.
+static SAVED: Mutex<Option<(OwnedFd, OwnedFd)>> = Mutex::new(None);
+
+fn remember_saved(out: &OwnedFd, err: &OwnedFd) {
+    if let (Ok(out), Ok(err), Ok(mut saved)) = (out.try_clone(), err.try_clone(), SAVED.try_lock())
+        && saved.is_none()
+    {
+        *saved = Some((out, err));
+    }
+}
+
+/// Points descriptors 1 and 2 back at the terminal from a panicking main thread, without the
+/// port's lock, so the panic's message reaches the person rather than the capture (§33.2).
+pub fn give_back_on_panic() {
+    if let Ok(saved) = SAVED.try_lock()
+        && let Some((out, err)) = saved.as_ref()
+    {
+        let _ = nix::unistd::dup2_stdout(out.as_fd());
+        let _ = nix::unistd::dup2_stderr(err.as_fd());
+    }
 }
 
 /// How much captured text waits for the host at most, per stream. A writer faster than the host
