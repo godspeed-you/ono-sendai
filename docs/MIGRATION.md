@@ -1183,8 +1183,11 @@ a defect. The first ones can make something that worked before refuse, and say w
   (`Ono-Sendai-E0102 resolve.target_not_found`) — ask them in a shell on that host; `map links`
   still reaches a peer's link table. **A narrower grant applies to a client's next connection**:
   one already open keeps what it was admitted with until it disconnects, so to cut a client off
-  at once, `remove client-key` it (the agent ends its connections) and `add` it again with the
-  narrower grant, or restart the agent.
+  at once, `remove client-key` it and wait until the agent has ended its connections — it reads
+  its store again about once a second (v0.4.1 §12.5 allows five), and its audit records
+  `connection.disconnected … error_code=remote.unauthorized` when it has — and only then `add` it
+  again with the narrower grant; a key added back before the agent noticed it was gone keeps its
+  open session with the grant it had. Restarting the agent ends every session at once.
 - **One source may hold at most four of a listener's pending handshakes, and a peer that sends
   nothing for two seconds is closed** (#321, ADR-1415). The global ceiling
   (`limits.remote_pending_handshakes`, 16) is unchanged; a source is an IPv4 address or an IPv6

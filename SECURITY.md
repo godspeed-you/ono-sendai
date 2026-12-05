@@ -102,7 +102,8 @@ account's shell-session state (its pinned hosts, its authorized clients and thei
 plugins and their audit trail) to any peer. Observing still shows process command lines, journal
 messages and symbolic-link targets, which can carry what a program or a log chose to hold. A
 narrower grant applies to a client's next connection: to cut an open one off, `remove client-key`
-it. One source may hold at most four of a listener's pending handshakes, so a peer that never
+it and wait until the agent's audit records the connection ended (about a second) before adding
+the key back with a narrower grant — a key added back sooner keeps its open session. One source may hold at most four of a listener's pending handshakes, so a peer that never
 completes its handshake cannot keep authorized clients out (ADR-1415).
 
 A refusal at any of these says which one decided, in the ordinary error a user sees — see

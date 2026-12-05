@@ -193,9 +193,14 @@ for a later release. `docs/STATE.md` records it.
 (ADR-0470, ADR-0505) and the revocation sweep ends only the connections of a fingerprint that left
 the store. `set client-key <fingerprint> --allow …` without `file.read`, or `--observe false`,
 therefore applies to the client's *next* connection; one already open keeps what it was admitted
-with until it disconnects. To cut a client off at once, `remove client-key` it — the agent ends its
-connections — and `add` it again with the narrower grant, or restart the agent. `docs/MIGRATION.md`
-§18 and `SECURITY.md` say so; ending a narrowed connection automatically is follow-up work.
+with until it disconnects. To cut a client off at once, `remove client-key` it, wait until the
+agent has ended its connections, and only then `add` it again with the narrower grant; or restart
+the agent. The wait matters: the sweep reads the store about once a second (§12.5 allows five) and
+asks only whether the fingerprint is listed, so a key removed and added back before a sweep ran
+keeps its open session with the grant it was admitted with. The agent's audit records
+`connection.disconnected … error_code=remote.unauthorized` when it has ended them.
+`docs/MIGRATION.md` §18 and `SECURITY.md` say so; ending a narrowed connection automatically is
+follow-up work.
 
 ## Amendment (2026-12-05, Phase B review): the decision under spec v0.10
 
