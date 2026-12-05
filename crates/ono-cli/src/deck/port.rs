@@ -46,6 +46,9 @@ impl Port {
         // Every descriptor the Deck keeps for itself is close-on-exec: a program it starts gets
         // its standard streams and nothing else — not a capture pipe it could drain or hold open,
         // not the saved terminal (§17.4, §32.6).
+        if let Ok(mut after) = AFTER_CLOSE.lock() {
+            *after = None;
+        }
         let saved_out = stdout.as_fd().try_clone_to_owned()?;
         let saved_err = stderr.as_fd().try_clone_to_owned()?;
         let terminal = File::from(stdout.as_fd().try_clone_to_owned()?);
@@ -103,6 +106,13 @@ impl Port {
         if let Ok(mut saved) = SAVED.lock() {
             *saved = None;
         }
+        if let (Ok(out), Ok(err), Ok(mut after)) = (
+            self.saved_out.try_clone(),
+            self.saved_err.try_clone(),
+            AFTER_CLOSE.lock(),
+        ) {
+            *after = Some((File::from(out), File::from(err)));
+        }
         self.release();
         let Self {
             capture_out,
@@ -116,7 +126,6 @@ impl Port {
     }
 }
 
-/// A thread that forwards what arrives on `pipe` to the host, a chunk at a time.
 /// A pipe whose two ends close on exec.
 fn private_pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC).map_err(std::io::Error::from)
@@ -185,6 +194,12 @@ impl Waiting {
     }
 }
 
+/// Where a capture's text goes once the Deck is closed: the terminal, as a background job's output
+/// goes at the prompt. A job started in the Deck keeps its capture pipe as its standard stream and
+/// may write long after the Deck is left (§5.4, §17).
+static AFTER_CLOSE: Mutex<Option<(File, File)>> = Mutex::new(None);
+
+/// A thread that forwards what arrives on `pipe` to the host, a chunk at a time.
 fn reader(pipe: OwnedFd, stream: Stream, host: Sender<ToHost>) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("deck-capture".to_owned())
@@ -200,6 +215,17 @@ fn reader(pipe: OwnedFd, stream: Stream, host: Sender<ToHost>) -> std::thread::J
                     Ok(read) => {
                         carry.extend_from_slice(&buffer[..read]);
                         let text = decoded(&mut carry);
+                        if let Ok(after) = AFTER_CLOSE.lock()
+                            && let Some((out, err)) = after.as_ref()
+                        {
+                            let mut terminal = if matches!(stream, Stream::Out) {
+                                out
+                            } else {
+                                err
+                            };
+                            let _ = std::io::Write::write_all(&mut terminal, text.as_bytes());
+                            continue;
+                        }
                         waiting.put(&text);
                         // One message at a time tells the host there is text; it takes all of
                         // it, so a flood is one message, not one per read.

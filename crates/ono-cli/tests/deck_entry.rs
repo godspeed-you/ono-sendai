@@ -305,3 +305,49 @@ fn should_reflow_on_resize_keeping_state() {
     );
     terminal.send("\x15exit\r");
 }
+
+#[test]
+fn should_keep_a_jobs_output_after_leaving_the_deck() {
+    // §5.4, §17: a background job started in the Deck goes on after the Deck is left, and what it
+    // writes then reaches the terminal, as a job's output does at the prompt.
+    let home = ono_testkit::scratch();
+    let script = home.path().join("late");
+    std::fs::write(&script, "#!/bin/sh\nsleep 2\necho LATE-AFTER-LEAVING\n").unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut terminal = deck(home.path(), 40, 120);
+    terminal.send("./late &\r");
+    terminal.settle(Duration::from_millis(500));
+    terminal.send("\x1bq");
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| !screen.alternate()),
+        "Alt-Q leaves the Deck"
+    );
+    wait_text(&mut terminal, "LATE-AFTER-LEAVING");
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_show_a_job_that_ended_while_nothing_ran() {
+    // §8, §17: the jobs side view follows jobs that end while the person only reads, without a
+    // command to refresh it.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), 40, 140);
+    terminal.send("sleep 1 &\r");
+    terminal.send("\x1bv\x1bv\x1bv");
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .text()
+            .contains("Jobs")
+            && screen.text().contains("1 job")),
+        "the jobs view shows the running job:\n{}",
+        terminal.screen().text()
+    );
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .text()
+            .contains("done (")),
+        "the job's end shows without a command:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("exit\r");
+}

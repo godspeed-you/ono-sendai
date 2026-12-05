@@ -21,7 +21,7 @@ mod surface;
 
 use std::sync::Arc;
 use std::sync::mpsc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ono_core::ExitStatus;
 
@@ -208,12 +208,28 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
     let _ = to_host.send(ToHost::Prompt(crate::repl::prompt_of(session)));
     let _ = to_host.send(ToHost::Snapshot(Box::new(snapshot(session, turns))));
     let mut generation = 0u64;
+    let mut shown_jobs = Vec::new();
     let ended = loop {
-        let Ok(message) = shell_messages.recv() else {
-            break Ended::Failed {
-                reason: "the Deck's screen stopped".to_owned(),
-                draft: String::new(),
-            };
+        // While nothing runs, the jobs are polled every second, as the prompt polls them before
+        // every line: a job that ended is reported and the jobs view follows (§8, §17).
+        let message = match shell_messages.recv_timeout(Duration::from_secs(1)) {
+            Ok(message) => message,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let _ = session.executor().poll_jobs();
+                session.report_failed_jobs(false);
+                let current = snapshot(session, turns);
+                if current.jobs != shown_jobs {
+                    shown_jobs.clone_from(&current.jobs);
+                    let _ = to_host.send(ToHost::Snapshot(Box::new(current)));
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break Ended::Failed {
+                    reason: "the Deck's screen stopped".to_owned(),
+                    draft: String::new(),
+                };
+            }
         };
         match message {
             ToShell::Submit(line) => {
@@ -461,7 +477,7 @@ fn snapshot(session: &mut Session, turns: &crate::repl::Turns) -> Snapshot {
         .map(|job| JobLine {
             id: format!("#{}", job.id),
             command: job.command.clone(),
-            state: format!("{:?}", job.state).to_lowercase(),
+            state: job.state.to_string(),
         })
         .collect();
     let results = session.result_history();
