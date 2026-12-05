@@ -196,3 +196,15 @@ therefore applies to the client's *next* connection; one already open keeps what
 with until it disconnects. To cut a client off at once, `remove client-key` it — the agent ends its
 connections — and `add` it again with the narrower grant, or restart the agent. `docs/MIGRATION.md`
 §18 and `SECURITY.md` say so; ending a narrowed connection automatically is follow-up work.
+
+## Amendment (2026-12-05, Phase B review): the decision under spec v0.10
+
+Spec v0.10 keeps the remote model this ADR narrows. Its rule 37 has an assistant across a link use
+the existing remote capability rules, with restrictions enforced again at the remote boundary: the
+agent's own dispatch check is that second enforcement, so an assistant reads a file's content or an
+environment value on a far host only when the client holds `file.read` or `env.read` there. The
+agent serving no session state leaves nothing v0.10 relies on: an assistant reasons on the local
+side, and the agent account's own assistant and model tables are not part of the far host it
+observes. The wider withheld names include `SSH_AUTH_SOCK`, which v0.10 §10.6 already keeps from an
+assistant's tool processes. No v0.10 text needs the grant §9.4 gave, so the deviation stands
+unchanged under v0.10.
