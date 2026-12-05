@@ -274,6 +274,13 @@ impl Host {
                             "\r\n-- press any key to go back to the Deck --",
                         );
                     }
+                    // Modes a program may have left on — mouse and focus reporting, application
+                    // keys — are switched off, as the prompt switches them off (ADR-1189).
+                    if !stopped {
+                        let _ = self
+                            .out
+                            .write_all(ono_editor::modes_after_child().as_bytes());
+                    }
                     let taken = self.lease.reacquire();
                     let (columns, rows) = size();
                     self.screen.resize(columns, rows);

@@ -376,3 +376,38 @@ fn should_wait_for_a_key_after_output_on_a_full_main_screen() {
     );
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_reset_the_modes_a_program_left_on() {
+    // ADR-1189, §16.3: modes a program switched on and left — mouse reporting, application cursor
+    // keys — are switched off when the Deck takes the terminal back, as the prompt does.
+    let home = ono_testkit::scratch();
+    script(home.path(), "modes", "printf '\\033[?1000h\\033[?1h'");
+    std::fs::create_dir_all(home.path().join("xdg/ono")).unwrap();
+    std::fs::write(home.path().join("xdg/ono/config.ono"), "").unwrap();
+    let mut terminal = Terminal::start(home.path(), 40, 120, &["deck"], &[]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    let mark = terminal.mark();
+    terminal.send("./modes\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("modes ran in the terminal"),
+        "the program ran",
+    );
+    let written = terminal.since(mark).to_owned();
+    for (mode, on, off) in [
+        ("mouse reporting", "\x1b[?1000h", "\x1b[?1000l"),
+        ("application cursor keys", "\x1b[?1h", "\x1b[?1l"),
+    ] {
+        let switched_on = written.rfind(on).expect("the program switched the mode on");
+        assert!(
+            written.rfind(off).is_some_and(|at| at > switched_on),
+            "{mode} is switched off after the program: {written:?}"
+        );
+    }
+    terminal.send("exit\r");
+}
