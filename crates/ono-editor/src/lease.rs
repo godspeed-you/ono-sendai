@@ -230,6 +230,17 @@ impl Lease {
         Ok(lease)
     }
 
+    /// A lease that holds nothing: every operation on it does nothing. For a holder built without
+    /// a terminal — a test of its state, which must not touch the developer's terminal.
+    #[must_use]
+    pub const fn released() -> Self {
+        Self {
+            mode: Mode::inline(),
+            applied: 0,
+            released: true,
+        }
+    }
+
     /// The mode this lease holds the terminal in.
     #[must_use]
     pub const fn mode(&self) -> Mode {
