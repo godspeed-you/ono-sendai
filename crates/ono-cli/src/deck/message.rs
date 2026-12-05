@@ -160,10 +160,17 @@ pub enum ToHost {
     Help(Vec<String>),
     /// A value's fields, for the details view of a selected row.
     Details(Vec<String>),
+    /// A full-screen view opens in the primary slot and takes its events from here (§21.2).
+    Mount(std::sync::mpsc::Sender<ono_view_host::HostEvent>),
+    /// The mounted view's next frame: lines painted and sanitised by its renderer.
+    Frame(Vec<String>),
+    /// The mounted view closed.
+    Unmount,
     /// The terminal is about to be handed to a job: stop writing and answer (§16.3, §34.5).
     HandOff(SyncSender<()>),
-    /// The shell has the terminal back: reacquire, redraw, answer.
-    TakeBack(SyncSender<()>),
+    /// The shell has the terminal back: reacquire, redraw, answer. `stopped` when the job
+    /// stopped rather than ended.
+    TakeBack(SyncSender<()>, bool),
     /// The session is over or the Deck is left: release the terminal and end.
     Shutdown,
 }

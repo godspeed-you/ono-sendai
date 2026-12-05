@@ -17,6 +17,7 @@ mod layout;
 mod message;
 pub mod output;
 mod port;
+mod surface;
 
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -54,6 +55,9 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> End
         Err(status) => return Ended::Exit(status),
     };
     crate::repl::prepare_interactive(session, reporter);
+    // An interactive session: a full-screen view or a picker may open — in the primary slot
+    // (v0.4 §29.1, v0.8 §21.2).
+    crate::spatial::mark_interactive();
 
     let (to_host, host_messages) = mpsc::channel::<ToHost>();
     let (to_shell, shell_messages) = mpsc::channel::<ToShell>();
@@ -72,6 +76,14 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> End
         Arc::clone(&port),
     ))));
     output::install(to_host.clone());
+    // A full-screen view opened in the Deck draws in its primary slot (§21.2, ADR-1452).
+    let provider_host = to_host.clone();
+    ono_view_host::set_provider(Some(Box::new(move || {
+        surface::DeckSurface::mount(provider_host.clone())
+            .map(|surface| Box::new(surface) as Box<dyn ono_view_host::Surface>)
+    })));
+    // §17.3: a continued Deck puts its modes back and redraws.
+    let _ = ono_process::install_continue_watch();
     // Every program the Deck starts is told it runs inside one (ADR-1454 decision 4).
     session.set_env(entry::NESTED, "1");
 
@@ -83,6 +95,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> End
     let presentation = profile.stdout();
     let unicode = profile.unicode();
     let guidance = profile.guidance();
+    let host_port = Arc::clone(&port);
     let host_thread = std::thread::Builder::new()
         .name("deck-host".to_owned())
         .spawn(move || {
@@ -94,6 +107,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> End
             host::run(host::Setup {
                 editor,
                 terminal,
+                port: host_port,
                 messages: host_messages,
                 shell: to_shell,
                 auxiliary,
@@ -195,6 +209,7 @@ pub fn run(session: &mut Session, options: &Options, reporter: &Reporter) -> End
 /// Undoes what [`run`] set up, in reverse.
 fn close(session: &mut Session, port: Arc<port::Port>) {
     ono_process::set_handover(None);
+    ono_view_host::set_provider(None);
     output::uninstall();
     session.remove_env(entry::NESTED);
     if let Ok(port) = Arc::try_unwrap(port) {
@@ -209,14 +224,29 @@ fn retained(
     line: &str,
 ) -> (Option<Provenance>, Option<Arc<[ono_value::Value]>>) {
     let results = session.result_history();
+    let shown = output::take_shown();
+    let link = session.link_host().unwrap_or_else(|| "local".to_owned());
+    // Values shown and not retained say so: nothing can refer to them later (§7.5, ADR-1191).
+    let not_retained = || {
+        (shown > 0).then(|| Provenance {
+            title: format!(
+                "{} · {shown} {}",
+                ono_render::truncate(line.trim(), 48),
+                if shown == 1 { "result" } else { "results" }
+            ),
+            source: format!("Not retained · captured {} · {link}", clock_now()),
+            historical: false,
+            number: None,
+        })
+    };
     let Some(reference) = results
         .newest()
         .filter(|newest| Some(*newest) != newest_before)
     else {
-        return (None, None);
+        return (not_retained(), None);
     };
     let Ok(values) = results.resolve(reference) else {
-        return (None, None);
+        return (not_retained(), None);
     };
     let count = values.len();
     let provenance = Provenance {
@@ -229,7 +259,7 @@ fn retained(
             "Result @-1 (result {}) · captured {} · {}",
             reference.number(),
             clock_now(),
-            session.link_host().unwrap_or_else(|| "local".to_owned())
+            link
         ),
         historical: false,
         number: Some(reference.number()),
@@ -367,7 +397,7 @@ fn drawn_result(session: &Session, number: u64) -> Option<message::Drawn> {
         sink.decisions(values).drawn_as,
         ono_render::ViewFamily::Table
     );
-    let rows = (table && !values.is_empty() && lines.len() >= values.len()).then_some(values.len());
+    let rows = (table && values.len() > 1 && lines.len() >= values.len()).then_some(values.len());
     Some(message::Drawn {
         header_lines: rows.map_or(0, |rows| lines.len() - rows),
         lines,

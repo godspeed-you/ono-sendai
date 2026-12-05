@@ -458,7 +458,7 @@ impl Executor {
             Ok(running) => running,
             Err(error) => {
                 if interactive {
-                    crate::terminal::handover_after();
+                    crate::terminal::handover_after(false);
                 }
                 return Err(error);
             }
@@ -480,7 +480,7 @@ impl Executor {
                 *group = 0;
                 drop(group);
                 if interactive {
-                    crate::terminal::handover_after();
+                    crate::terminal::handover_after(false);
                 }
                 return Err(error);
             }
@@ -540,7 +540,7 @@ impl Executor {
         if foreground.owns_terminal {
             let reclaimed = self.terminal.reclaim();
             if self.terminal.is_interactive() {
-                crate::terminal::handover_after();
+                crate::terminal::handover_after(foreground.running.is_stopped());
             }
             outcome?;
             reclaimed?;
@@ -648,7 +648,7 @@ impl Executor {
             && let Err(error) = self.terminal.give_to(running.pgid)
         {
             if interactive {
-                crate::terminal::handover_after();
+                crate::terminal::handover_after(false);
             }
             return Err(error);
         }
@@ -659,7 +659,7 @@ impl Executor {
         self.foreground.set(0);
         let reclaimed = self.terminal.reclaim();
         if interactive {
-            crate::terminal::handover_after();
+            crate::terminal::handover_after(running.is_stopped());
         }
         outcome?;
         reclaimed?;

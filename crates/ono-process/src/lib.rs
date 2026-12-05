@@ -88,8 +88,9 @@ pub fn effective_uid() -> u32 {
 }
 
 pub use signals::{
-    Signal, die_of, install_child_watch, install_shell_signals, install_termination_watch,
-    take_child_transition, take_interrupt, terminating, termination_signals,
+    Signal, die_of, install_child_watch, install_continue_watch, install_shell_signals,
+    install_termination_watch, take_child_transition, take_continued, take_interrupt, terminating,
+    termination_signals,
 };
 pub use terminal::{
     Handover, Terminal, WindowSize, note_terminal_shared, restore_if_foreground, set_handover,

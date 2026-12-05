@@ -23,6 +23,8 @@ pub enum Action {
     BackToCommand,
     /// Discard the cell cache and draw everything again.
     Redraw,
+    /// Suspend the shell like a job, back to the shell that started it (ADR-1459).
+    Suspend,
 }
 
 impl Action {
@@ -37,6 +39,7 @@ impl Action {
             Action::Leave => "Leave Deck",
             Action::BackToCommand => "Back to command",
             Action::Redraw => "Redraw",
+            Action::Suspend => "Suspend",
         }
     }
 
@@ -55,6 +58,7 @@ impl Action {
             Action::Leave => "leave the Deck and continue in the normal shell",
             Action::BackToCommand => "back to the command line",
             Action::Redraw => "draw the whole screen again",
+            Action::Suspend => "suspend the shell, back to the shell that started it (fg resumes)",
         }
     }
 }
@@ -82,7 +86,7 @@ fn alt(character: char) -> KeyPress {
 
 /// Every binding, in the order hints list them.
 #[must_use]
-pub fn bindings() -> [Binding; 13] {
+pub fn bindings() -> [Binding; 14] {
     [
         Binding {
             action: Action::Help,
@@ -157,6 +161,12 @@ pub fn bindings() -> [Binding; 13] {
             reserved: false,
         },
         Binding {
+            action: Action::Suspend,
+            key: KeyPress::new(KeyCode::Char('z'), Modifiers::CTRL),
+            spelled: "Ctrl-Z",
+            reserved: false,
+        },
+        Binding {
             action: Action::BackToCommand,
             key: KeyPress::new(KeyCode::Char('g'), Modifiers::CTRL),
             spelled: "Ctrl-G",
@@ -206,7 +216,10 @@ mod tests {
         // §10.4: the Deck does not steal an editor key; Ctrl-L means "draw again" in both.
         let editor = ono_editor::Keymap::emacs();
         for binding in bindings() {
-            if binding.action == Action::Redraw || binding.action == Action::BackToCommand {
+            if matches!(
+                binding.action,
+                Action::Redraw | Action::BackToCommand | Action::Suspend
+            ) {
                 continue;
             }
             assert!(

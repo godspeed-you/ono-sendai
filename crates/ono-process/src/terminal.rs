@@ -216,8 +216,9 @@ impl Terminal {
 pub trait Handover: Send + Sync {
     /// The terminal is about to be handed to a job.
     fn before(&self);
-    /// The shell has the terminal back.
-    fn after(&self);
+    /// The shell has the terminal back; `stopped` when the job stopped rather than ended, so it
+    /// is a job now and may get the terminal again with `fg`.
+    fn after(&self, stopped: bool);
 }
 
 static HANDOVER: std::sync::RwLock<Option<std::sync::Arc<dyn Handover>>> =
@@ -239,10 +240,10 @@ pub(crate) fn handover_before() {
 }
 
 /// Runs the registered hook's [`Handover::after`].
-pub(crate) fn handover_after() {
+pub(crate) fn handover_after(stopped: bool) {
     let hook = HANDOVER.read().ok().and_then(|slot| slot.clone());
     if let Some(hook) = hook {
-        hook.after();
+        hook.after(stopped);
     }
 }
 

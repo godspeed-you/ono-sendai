@@ -1,0 +1,249 @@
+//! The Deck's auxiliary views and history reuse at a real pseudo-terminal (v0.8 §7.2, §7.5, §8,
+//! §12, §22.4, §39.3, §39.5; ADR-1456, ADR-1457).
+//!
+//! A command that would be re-executed leaves a trace a test can count: `./mark` appends a line to
+//! `marks` every time it runs and prints two JSON records. Whatever the Deck does with the result
+//! afterwards — browse, reopen, switch views — the number of marks and of history entries says
+//! whether anything ran.
+#![cfg(feature = "deck")]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test states its preconditions directly (AGENTS.md section 16)"
+)]
+
+#[path = "support/deck.rs"]
+mod deck_support;
+mod support;
+#[path = "support/terminal.rs"]
+mod terminal;
+
+use std::path::Path;
+use std::time::Duration;
+
+use deck_support::{history_entries, marks, wait};
+use terminal::Terminal;
+
+const F2: &str = "\x1bOQ";
+const ENTER: &str = "\r";
+const DOWN: &str = "\x1b[B";
+const ESC: &str = "\x1b";
+
+fn fixture(home: &Path) {
+    let script = home.join("mark");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho ran >> \"$HOME/marks\"\necho '[{\"n\": 1, \"word\": \"one\"}, {\"n\": 2, \"word\": \"two\"}]'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+fn deck(home: &Path, rows: u16, columns: u16) -> Terminal {
+    // History and retention need a configuration layer, so the Deck reads an empty file rather
+    // than `--no-config`.
+    std::fs::create_dir_all(home.join("xdg/ono")).unwrap();
+    std::fs::write(home.join("xdg/ono/config.ono"), "").unwrap();
+    let mut terminal = Terminal::start(home, rows, columns, &["deck"], &[]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    terminal
+}
+
+fn run(terminal: &mut Terminal, line: &str, shown: &str) {
+    terminal.send(line);
+    terminal.send(ENTER);
+    wait(
+        terminal,
+        |text| text.contains(shown),
+        &format!("`{line}` shows {shown:?}"),
+    );
+}
+
+#[test]
+fn should_reopen_a_retained_result_without_running_anything() {
+    // §39.3, §44.5 gate: "Execute a command producing a retained result, browse history, reopen
+    // the result. Assert that no command re-execution occurs."
+    let home = ono_testkit::scratch();
+    fixture(home.path());
+    let mut terminal = deck(home.path(), 40, 140);
+    run(&mut terminal, "./mark | from json", "2 results");
+    run(&mut terminal, "let other = [{x: 7}]; $other", "1 result");
+    assert_eq!(marks(home.path()), 1);
+    let entries = history_entries(home.path());
+    terminal.send(F2);
+    wait(
+        &mut terminal,
+        |text| text.contains("Command history"),
+        "F2 shows the history",
+    );
+    terminal.send("\x1bo");
+    terminal.send("\x1bo");
+    terminal.send(DOWN);
+    terminal.send(ENTER);
+    wait(
+        &mut terminal,
+        |text| text.contains("Historical result") && text.contains("two"),
+        "Enter on the older entry reopens its retained result",
+    );
+    assert_eq!(marks(home.path()), 1, "reopening ran nothing");
+    assert_eq!(
+        history_entries(home.path()),
+        entries,
+        "browsing wrote no history entry"
+    );
+    terminal.send(ESC);
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_switch_auxiliary_views_without_effect() {
+    // §8.7, §39.5: switching context → history → help → jobs repeatedly changes no context and
+    // keeps memory bounded.
+    let home = ono_testkit::scratch();
+    fixture(home.path());
+    let mut terminal = deck(home.path(), 40, 140);
+    run(&mut terminal, "./mark | from json", "2 results");
+    let entries = history_entries(home.path());
+    let pid = terminal.pid();
+    let resident = || -> u64 {
+        std::fs::read_to_string(format!("/proc/{pid}/status"))
+            .ok()
+            .and_then(|status| {
+                status
+                    .lines()
+                    .find(|line| line.starts_with("VmRSS:"))
+                    .and_then(|line| line.split_whitespace().nth(1)?.parse().ok())
+            })
+            .unwrap_or(0)
+    };
+    for _ in 0..12 {
+        terminal.send(F2);
+    }
+    terminal.settle(Duration::from_millis(500));
+    let before = resident();
+    for _ in 0..300 {
+        terminal.send(F2);
+    }
+    terminal.settle(Duration::from_millis(800));
+    let after = resident();
+    assert!(
+        after < before + 8 * 1024,
+        "three hundred switches grow resident memory by less than 8 MiB: {before} kB → {after} kB"
+    );
+    assert_eq!(marks(home.path()), 1, "switching views ran nothing");
+    assert_eq!(
+        history_entries(home.path()),
+        entries,
+        "switching views wrote no history"
+    );
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_leave_the_temporal_context_alone_while_browsing() {
+    // §11.2, §22.4: highlighting an old history entry is not entering a historical time.
+    let home = ono_testkit::scratch();
+    fixture(home.path());
+    let mut terminal = deck(home.path(), 40, 140);
+    run(&mut terminal, "./mark | from json", "2 results");
+    terminal.send(F2);
+    wait(
+        &mut terminal,
+        |text| text.contains("Command history"),
+        "the history view",
+    );
+    terminal.send("\x1bo\x1bo");
+    terminal.send(DOWN);
+    terminal.send(ENTER);
+    terminal.send("\x07");
+    terminal.send(F2);
+    terminal.send(F2);
+    terminal.send(F2);
+    terminal.send(F2);
+    terminal.send(F2);
+    wait(
+        &mut terminal,
+        |text| text.contains("Current location"),
+        "back to the context view",
+    );
+    let text = terminal.screen().text();
+    assert!(
+        text.contains("Time       now"),
+        "the session's time is still now:\n{text}"
+    );
+    assert!(
+        !text.contains("[PAST]"),
+        "the prompt shows no past:\n{text}"
+    );
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_show_an_expired_result_without_a_provider_call() {
+    // §7.5, §46.13: an expired reference shows as unavailable and is never rerun.
+    let home = ono_testkit::scratch();
+    fixture(home.path());
+    let mut terminal = deck(home.path(), 40, 140);
+    run(&mut terminal, "./mark | from json", "2 results");
+    terminal.send("set config limits.history_result_age_ms = 1\r");
+    terminal.settle(Duration::from_millis(800));
+    std::thread::sleep(Duration::from_millis(50));
+    run(&mut terminal, "let other = [{x: 7}]; $other", "1 result");
+    terminal.send(F2);
+    wait(
+        &mut terminal,
+        |text| text.contains("Command history"),
+        "the history view",
+    );
+    terminal.send("\x1bo\x1bo");
+    terminal.send(DOWN);
+    terminal.send(DOWN);
+    terminal.send(ENTER);
+    wait(
+        &mut terminal,
+        |text| text.contains("expired"),
+        "the old result says it expired",
+    );
+    assert_eq!(marks(home.path()), 1, "an expired result is not rerun");
+    terminal.send("\x07exit\r");
+}
+
+#[test]
+fn should_show_history_under_its_own_retention_rules() {
+    // §8.3, §12.5: the history view shows what history recorded — a secret-named variable's value
+    // redacted there is redacted here too.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), 40, 140);
+    // `echo` is a program: it prints on the terminal's own screen, and the Deck waits for a key
+    // before it covers that screen again (ADR-1459).
+    run(
+        &mut terminal,
+        "let API_TOKEN = \"hunter2x\"; echo $API_TOKEN",
+        "press any key",
+    );
+    terminal.send(" ");
+    wait(
+        &mut terminal,
+        |text| text.contains("ran in the terminal"),
+        "back in the Deck",
+    );
+    terminal.send(F2);
+    wait(
+        &mut terminal,
+        |text| text.contains("Command history"),
+        "the history view",
+    );
+    let text = terminal.screen().text();
+    let history = std::fs::read_to_string(home.path().join("state/ono/history.jsonl")).unwrap();
+    assert_eq!(
+        history.contains("hunter2x"),
+        text.contains("hunter2x"),
+        "the history view shows a secret exactly when history kept it:\n{text}"
+    );
+    terminal.send("exit\r");
+}

@@ -283,6 +283,53 @@ impl Lease {
         self.reacquire()
     }
 
+    /// Where the cursor stands on the terminal's main screen, read while the lease is handed off
+    /// and the shell has the terminal (before a job gets it, or after it gave it back); `None`
+    /// when the terminal does not answer.
+    #[must_use]
+    pub fn main_screen_cursor(&self) -> Option<(u16, u16)> {
+        if STATE.load(Ordering::SeqCst) != 2 {
+            return None;
+        }
+        crossterm::cursor::position().ok()
+    }
+
+    /// Writes `prompt` on the main screen and waits for one key, with raw input for just that key,
+    /// while the lease is handed off — so what a program printed can be read before the holder
+    /// takes the screen back (v0.8 §16.4, ADR-1459).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the terminal cannot be written to or read.
+    pub fn wait_for_key_on_main_screen(&mut self, prompt: &str) -> io::Result<()> {
+        if STATE.load(Ordering::SeqCst) != 2 {
+            return Ok(());
+        }
+        with_output(|out| {
+            out.write_all(prompt.as_bytes())?;
+            out.flush()
+        })?;
+        crossterm::terminal::enable_raw_mode()?;
+        let read = loop {
+            match crossterm::event::read() {
+                Ok(crossterm::event::Event::Key(key))
+                    if key.kind != crossterm::event::KeyEventKind::Release =>
+                {
+                    break Ok(());
+                }
+                Ok(_) => {}
+                Err(error) => break Err(error),
+            }
+        };
+        let _ = crossterm::terminal::disable_raw_mode();
+        // The prompt line goes again, so the main screen keeps only what the program printed.
+        let _ = with_output(|out| {
+            out.write_all(b"\r\x1b[2K")?;
+            out.flush()
+        });
+        read
+    }
+
     /// Gives the terminal back (§15.2). Idempotent: a second call writes nothing.
     pub fn release(&mut self) {
         if self.released {

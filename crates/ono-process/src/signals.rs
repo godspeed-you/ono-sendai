@@ -109,6 +109,41 @@ extern "C" fn note_child_transition(_signal: libc::c_int) {
     CHILD_TRANSITION.store(true, Ordering::Relaxed);
 }
 
+/// Set by the `SIGCONT` handler of [`install_continue_watch`]; read and cleared by
+/// [`take_continued`].
+static CONTINUED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn note_continued(_signal: libc::c_int) {
+    CONTINUED.store(true, Ordering::Relaxed);
+}
+
+/// Notes every `SIGCONT` this process receives, so a presentation that owns the terminal can put
+/// its modes back and redraw after the process was stopped and continued (v0.8 §17.3). The
+/// default action — continuing — is unchanged; a child starts with the default disposition
+/// because `exec` resets a handled signal.
+///
+/// # Errors
+///
+/// Returns an error if the operating system refuses to install the handler.
+pub fn install_continue_watch() -> Result<()> {
+    let action = SigAction::new(
+        SigHandler::Handler(note_continued),
+        SaFlags::SA_RESTART,
+        SigSet::empty(),
+    );
+    // SAFETY: the handler stores a `bool` into a `static AtomicBool` with a relaxed ordering and
+    // returns: no library call, no allocation, no lock, no panic — ADR-0007's rule.
+    unsafe { sigaction(NixSignal::SIGCONT, &action) }
+        .map_err(|errno| Error::from_errno("watching SIGCONT", errno))?;
+    Ok(())
+}
+
+/// Whether the process was continued since this was last asked, and forgets it.
+#[must_use]
+pub fn take_continued() -> bool {
+    CONTINUED.swap(false, Ordering::Relaxed)
+}
+
 /// Set by the shell's `SIGINT` handler; read and cleared by [`take_interrupt`].
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 

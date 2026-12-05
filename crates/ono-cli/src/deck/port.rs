@@ -159,12 +159,13 @@ impl ono_process::Handover for Handover {
         self.port
             .handed
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        self.ask(ToHost::HandOff);
+        // The real terminal first, so the host can ask it where its cursor stands.
         self.port.release();
+        self.ask(ToHost::HandOff);
     }
 
-    fn after(&self) {
+    fn after(&self, stopped: bool) {
+        self.ask(|done| ToHost::TakeBack(done, stopped));
         self.port.capture();
-        self.ask(ToHost::TakeBack);
     }
 }

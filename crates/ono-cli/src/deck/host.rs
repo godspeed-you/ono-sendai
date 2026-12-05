@@ -35,6 +35,8 @@ pub struct Setup {
     pub editor: Editor,
     /// Where the screen is written: the terminal's own descriptor.
     pub terminal: File,
+    /// The capture, released while the Deck is suspended.
+    pub port: std::sync::Arc<super::port::Port>,
     /// From the main thread.
     pub messages: Receiver<ToHost>,
     /// To the main thread.
@@ -84,9 +86,15 @@ enum Primary {
     Expired {
         provenance: Provenance,
     },
+    /// A full-screen view drawing in the slot (§21.2): its frame and where its events go.
+    Mounted {
+        lines: Vec<String>,
+        events: std::sync::mpsc::Sender<ono_view_host::HostEvent>,
+    },
 }
 
 struct Host {
+    port: std::sync::Arc<super::port::Port>,
     screen: Screen,
     out: File,
     lease: Lease,
@@ -108,7 +116,11 @@ struct Host {
     diagnostics: Vec<String>,
     notice: Option<String>,
     snapshot: Snapshot,
+    /// What the primary slot showed before a full-screen view was mounted in it.
+    before_mount: Option<Box<Primary>>,
     transient: Option<Vec<String>>,
+    /// The first line of the transient view shown.
+    transient_scroll: usize,
     unicode: bool,
     presentation: Presentation,
     theme: Theme,
@@ -121,6 +133,7 @@ pub fn run(setup: Setup) -> Ended {
     let Setup {
         editor,
         terminal,
+        port,
         messages,
         shell,
         auxiliary,
@@ -137,6 +150,7 @@ pub fn run(setup: Setup) -> Ended {
     };
     let (columns, rows) = size();
     let mut host = Host {
+        port,
         screen: Screen::new(columns, rows),
         out: terminal,
         lease,
@@ -153,7 +167,9 @@ pub fn run(setup: Setup) -> Ended {
         diagnostics: Vec::new(),
         notice: None,
         snapshot: Snapshot::default(),
+        before_mount: None,
         transient: None,
+        transient_scroll: 0,
         unicode,
         presentation,
         theme,
@@ -192,6 +208,9 @@ impl Host {
                     Err(TryRecvError::Empty) => break,
                 }
             }
+            if ono_process::take_continued() {
+                self.continued();
+            }
             if self.dirty
                 && let Err(error) = self.draw()
             {
@@ -214,11 +233,22 @@ impl Host {
     ) -> Option<Ended> {
         let _ = self.out.flush();
         self.lease.hand_off();
+        // Where the main screen's cursor stands before the program runs: if it stands elsewhere
+        // afterwards, the program printed there (ADR-1459).
+        let before = self.lease.main_screen_cursor();
         let _ = done.send(());
         let mut kept = Vec::new();
         loop {
             match messages.recv() {
-                Ok(ToHost::TakeBack(back)) => {
+                Ok(ToHost::TakeBack(back, stopped)) => {
+                    // A stopped job left the terminal as it stood; `fg` brings it back. Only a
+                    // program that ended and printed on the main screen is waited for.
+                    let after = self.lease.main_screen_cursor();
+                    if !stopped && before.is_some() && after.is_some() && before != after {
+                        let _ = self.lease.wait_for_key_on_main_screen(
+                            "\r\n-- press any key to go back to the Deck --",
+                        );
+                    }
                     let taken = self.lease.reacquire();
                     let (columns, rows) = size();
                     self.screen.resize(columns, rows);
@@ -302,14 +332,41 @@ impl Host {
                     *shown = drawn;
                 }
             }
+            ToHost::Mount(events) => {
+                let previous = std::mem::replace(
+                    &mut self.primary,
+                    Primary::Mounted {
+                        lines: Vec::new(),
+                        events,
+                    },
+                );
+                self.before_mount = Some(Box::new(previous));
+                self.focus = self.focus.to(Surface::Primary, self.visible());
+                self.tell_view(ono_view_host::HostEvent::Focus(true));
+            }
+            ToHost::Frame(lines) => {
+                if let Primary::Mounted { lines: shown, .. } = &mut self.primary {
+                    *shown = lines;
+                }
+            }
+            ToHost::Unmount => {
+                if matches!(self.primary, Primary::Mounted { .. }) {
+                    self.primary = self
+                        .before_mount
+                        .take()
+                        .map_or(Primary::Empty, |previous| *previous);
+                    self.focus = self.focus.revalidated(self.visible());
+                }
+            }
             ToHost::Help(lines) => self.auxiliary.set_help(lines),
             ToHost::Details(lines) => {
                 self.transient = Some(lines);
+                self.transient_scroll = 0;
                 self.focus = self.focus.open_transient();
             }
             // A late message of an earlier generation is dropped (§34.3).
             ToHost::Values { .. } | ToHost::Live { .. } | ToHost::Finished { .. } => {}
-            ToHost::HandOff(done) | ToHost::TakeBack(done) => {
+            ToHost::HandOff(done) | ToHost::TakeBack(done, _) => {
                 let _ = done.send(());
             }
             ToHost::Shutdown => {}
@@ -408,8 +465,12 @@ impl Host {
             }
             _ => {}
         }
+        // A program that had the terminal is the primary view only when the command showed
+        // nothing of its own — a pipeline that handed the terminal to its first stage and drew
+        // values from its last shows the values (§16.4).
         if let Some(program) = program
             && !out_text
+            && !ours
         {
             self.primary = Primary::Terminal {
                 program,
@@ -465,8 +526,55 @@ impl Host {
                 provenance.title.clone(),
                 "Expired: no longer retained.".to_owned(),
             ],
+            Primary::Mounted { .. } => {
+                vec!["A full-screen view runs in this slot; what it shows is its own.".to_owned()]
+            }
             Primary::Empty => Vec::new(),
         }
+    }
+
+    /// Tells a mounted view about its lifecycle or a key (§4.3, §24.4).
+    fn tell_view(&self, event: ono_view_host::HostEvent) {
+        if let Primary::Mounted { events, .. } = &self.primary {
+            let _ = events.send(event);
+        }
+    }
+
+    /// After `SIGCONT` (§17.3): the size may have changed and another program may have reset the
+    /// terminal's modes; everything is re-applied and drawn whole.
+    fn continued(&mut self) {
+        let _ = self.lease.reapply();
+        let (columns, rows) = size();
+        self.screen.resize(columns, rows);
+        self.screen.invalidate();
+        self.dirty = true;
+    }
+
+    /// Ctrl-Z (ADR-1459): step aside as for a job and stop the process, so the shell that started
+    /// it has it; when it is continued, take the terminal back and redraw.
+    fn suspend(&mut self) {
+        if self.running.is_some() {
+            return;
+        }
+        let pid = nix::unistd::getpid();
+        if nix::unistd::getsid(None).is_ok_and(|session| session == pid) {
+            self.notice = Some(
+                "This shell started the session; there is no shell to suspend it to.".to_owned(),
+            );
+            return;
+        }
+        let _ = self.out.flush();
+        self.lease.hand_off();
+        self.port.release();
+        let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGSTOP);
+        // Continued.
+        self.port.capture();
+        let _ = self.lease.reacquire();
+        let _ = ono_process::take_continued();
+        let (columns, rows) = size();
+        self.screen.resize(columns, rows);
+        self.screen.invalidate();
+        self.dirty = true;
     }
 
     fn visible(&self) -> Visible {
@@ -501,7 +609,14 @@ impl Host {
 
     fn key(&mut self, key: KeyPress) {
         // Ctrl-C while a command runs is the interrupt the terminal would have sent (§20.2).
-        if self.running.is_some() && key.code() == KeyCode::Char('c') && key.modifiers().has_ctrl()
+        // A mounted full-screen view that has the focus takes Ctrl-C as its own key, as it does
+        // outside the Deck (§39.7).
+        let view_has_keys = matches!(self.primary, Primary::Mounted { .. })
+            && self.focus.current() == Surface::Primary;
+        if self.running.is_some()
+            && !view_has_keys
+            && key.code() == KeyCode::Char('c')
+            && key.modifiers().has_ctrl()
         {
             let _ = nix::sys::signal::raise(nix::sys::signal::Signal::SIGINT);
             return;
@@ -515,13 +630,18 @@ impl Host {
             return;
         }
         // Step 2: an open transient view.
-        if self.transient.is_some() {
-            if matches!(
-                key.code(),
-                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')
-            ) {
-                self.transient = None;
-                self.focus = self.focus.close_transient(self.visible());
+        if let Some(lines) = &self.transient {
+            let last = lines.len().saturating_sub(1);
+            match key.code() {
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => {
+                    self.transient = None;
+                    self.focus = self.focus.close_transient(self.visible());
+                }
+                KeyCode::Down => self.transient_scroll = (self.transient_scroll + 1).min(last),
+                KeyCode::Up => self.transient_scroll = self.transient_scroll.saturating_sub(1),
+                KeyCode::PageDown => self.transient_scroll = (self.transient_scroll + 10).min(last),
+                KeyCode::PageUp => self.transient_scroll = self.transient_scroll.saturating_sub(10),
+                _ => {}
             }
             return;
         }
@@ -574,6 +694,14 @@ impl Host {
     }
 
     fn primary_key(&mut self, key: KeyPress) -> bool {
+        // A mounted view takes every key but the host's reserved ones and Esc, which is the way
+        // back to the command line (§10.5, ADR-1456).
+        if matches!(self.primary, Primary::Mounted { .. }) {
+            // Esc included: the view's own keys mean what they mean outside the Deck (§39.7);
+            // Ctrl-G and F6 are the way back to the command line (ADR-1460).
+            self.tell_view(ono_view_host::HostEvent::Key(key));
+            return true;
+        }
         let page = usize::from(self.screen.height() / 2).max(1);
         match &mut self.primary {
             Primary::Result {
@@ -636,14 +764,15 @@ impl Host {
     }
 
     /// Puts a reference to the selected row into the draft; the user still runs it (§11.4). The
-    /// language's own spelling (ADR-0033, ADR-1196): `@N` is item N of the current result, and an
-    /// older result is reached by its relative reference `@-K`.
+    /// language's own spelling (ADR-0033, ADR-1196): `@N` is row N of the current result, counted
+    /// from 1, and an older result is reached by its relative reference `@-K`.
     fn insert_reference(&mut self, index: usize) {
         let Primary::Result { provenance, .. } = &self.primary else {
             return;
         };
         let reference = match (provenance.number, self.snapshot.newest_result) {
-            (Some(number), Some(newest)) if number == newest => format!("@{index}"),
+            // `@N` counts from 1, as the rows a table shows are numbered (ADR-0033).
+            (Some(number), Some(newest)) if number == newest => format!("@{}", index + 1),
             (Some(number), Some(newest)) if number < newest => {
                 format!("@-{} | skip {index} | take 1", newest - number + 1)
             }
@@ -708,15 +837,20 @@ impl Host {
             }
             Action::NextFocus => {
                 self.focus = self.focus.next(self.visible());
+                self.tell_view(ono_view_host::HostEvent::Focus(
+                    self.focus.current() == Surface::Primary,
+                ));
                 self.auxiliary_in_front = self.focus.current() == Surface::Auxiliary;
             }
             Action::BackToCommand => {
+                self.tell_view(ono_view_host::HostEvent::Focus(false));
                 self.transient = None;
                 self.auxiliary_in_front = false;
                 self.focus = self.focus.command();
             }
             Action::Redraw => self.screen.invalidate(),
             Action::ShowTerminal => self.show_terminal(),
+            Action::Suspend => self.suspend(),
             Action::Leave => {
                 let _ = self
                     .shell
@@ -794,6 +928,16 @@ impl Host {
             .width
             .max(areas.auxiliary.width)
             .saturating_sub(2);
+        let mounted_size = (areas.primary.width.saturating_sub(2), areas.primary.height);
+        if super::output::primary_size().1 != areas.primary.height
+            || width != super::output::width()
+        {
+            super::output::set_height(areas.primary.height);
+            self.tell_view(ono_view_host::HostEvent::Resize(
+                mounted_size.0,
+                mounted_size.1,
+            ));
+        }
         if width != super::output::width() {
             super::output::set_width(width);
             if let Primary::Result { provenance, .. } = &self.primary
@@ -835,9 +979,36 @@ impl Host {
         let status = self.status_line(areas.status.width, areas.collapsed);
         self.screen.put(areas.status, &[status]);
         if let Some(lines) = &self.transient {
-            let area = transient_area(areas.primary, lines.len());
-            let mut framed = vec![self.paint("Details · Esc closes", Token::TableHeader)];
-            framed.extend(lines.iter().cloned());
+            // A transient view stands at the bottom of the primary view; one too tall for that
+            // takes the primary view's whole height and scrolls, rather than clipping what it says
+            // (§25.5).
+            let host_area = if areas.primary.is_empty() {
+                areas.auxiliary
+            } else {
+                areas.primary
+            };
+            let area = transient_area(host_area, lines.len());
+            let room = usize::from(area.height).saturating_sub(2);
+            let start = self.transient_scroll.min(lines.len().saturating_sub(1));
+            let shown: Vec<String> = lines.iter().skip(start).take(room).cloned().collect();
+            let below = lines.len().saturating_sub(start + shown.len());
+            let rule = if self.unicode { "━" } else { "=" };
+            let mut framed = vec![self.paint(
+                &format!(
+                    "{rule}{rule} Details [focus] · Esc closes · Up/Down scroll {}",
+                    rule.repeat(8)
+                ),
+                Token::Accent,
+            )];
+            framed.extend(shown);
+            framed.push(self.paint(
+                &if below > 0 {
+                    format!("… {below} more lines below · Down shows them")
+                } else {
+                    "(end)".to_owned()
+                },
+                Token::Dim,
+            ));
             self.screen.put(area, &framed);
         }
         cursor
@@ -898,7 +1069,10 @@ impl Host {
         if self.snapshot.privileged {
             parts.push("root!".to_owned());
         }
-        parts.push(format!("{} jobs", self.snapshot.jobs.len()));
+        parts.push(match self.snapshot.jobs.len() {
+            1 => "1 job".to_owned(),
+            count => format!("{count} jobs"),
+        });
         if let Some((_, line, started)) = &self.running {
             parts.push(format!(
                 "Running {} · {} · Ctrl-C stops it",
@@ -917,6 +1091,10 @@ impl Host {
         let facts = parts.join(" · ");
         let hints = match &self.notice {
             Some(notice) => notice.clone(),
+            None if matches!(self.primary, Primary::Mounted { .. }) => {
+                "the view has its own keys · Ctrl-G back to command · F6 back to the view"
+                    .to_owned()
+            }
             None => keys::hints(&[
                 Action::Help,
                 Action::NextAuxiliary,
@@ -953,6 +1131,14 @@ impl Host {
                     keys::keys_of(Action::Leave)
                 ),
             ],
+            Primary::Mounted { lines, .. } => {
+                // The view draws its whole frame; the host adds only where the focus is.
+                let mut out: Vec<String> = lines.iter().map(|line| gutter(line)).collect();
+                if focused && out.is_empty() {
+                    out.push("Opening…".to_owned());
+                }
+                out
+            }
             Primary::Expired { provenance } => vec![
                 format!("{}{focus_mark}", provenance.title),
                 provenance.source.clone(),
@@ -979,7 +1165,12 @@ impl Host {
                     "Live view{focus_mark} · updated {} ago · Ctrl-C stops it",
                     seconds(updated.elapsed())
                 )];
-                out.extend(lines.iter().take(height.saturating_sub(1)).cloned());
+                out.extend(
+                    lines
+                        .iter()
+                        .take(height.saturating_sub(1))
+                        .map(|line| gutter(line)),
+                );
                 out
             }
             Primary::Text {
@@ -1010,7 +1201,7 @@ impl Host {
                     (*scroll).min(last)
                 };
                 let start = (end + 1).saturating_sub(room);
-                out.extend(lines.iter().skip(start).take(room).cloned());
+                out.extend(lines.iter().skip(start).take(room).map(|line| gutter(line)));
                 out
             }
             Primary::Result {
@@ -1065,7 +1256,12 @@ impl Host {
                             });
                         header.chain(rows_shown).collect()
                     }
-                    _ => drawn.lines.iter().take(room).cloned().collect(),
+                    _ => drawn
+                        .lines
+                        .iter()
+                        .take(room)
+                        .map(|line| gutter(line))
+                        .collect(),
                 };
                 out.extend(body);
                 if let Some(rows) = drawn.rows.filter(|rows| *rows > 0) {
@@ -1132,8 +1328,14 @@ fn inert(text: &str) -> String {
     ono_render::sanitise(&out)
 }
 
+/// Content a value, a program or a view supplied, set two columns in: only the host's own chrome
+/// starts a row, so no value can draw text indistinguishable from it (§30.2).
+fn gutter(line: &str) -> String {
+    format!("  {line}")
+}
+
 fn transient_area(primary: Rect, lines: usize) -> Rect {
-    let height = u16::try_from(lines + 1)
+    let height = u16::try_from(lines + 2)
         .unwrap_or(u16::MAX)
         .min(primary.height.max(1));
     Rect::new(

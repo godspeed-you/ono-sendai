@@ -24,6 +24,17 @@ static PORT: Mutex<Option<Port>> = Mutex::new(None);
 /// The primary view's width, set by the host whenever its layout changes.
 static PRIMARY_WIDTH: AtomicU16 = AtomicU16::new(80);
 
+/// How many values the running command last handed to the Deck.
+static SHOWN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many values the running command handed to the Deck, and forgets it.
+pub(super) fn take_shown() -> usize {
+    SHOWN.swap(0, Ordering::Relaxed)
+}
+
+/// The primary view's height, beside its width.
+static PRIMARY_HEIGHT: AtomicU16 = AtomicU16::new(24);
+
 /// Opens the port to `host`.
 pub(super) fn install(host: Sender<ToHost>) {
     if let Ok(mut port) = PORT.lock() {
@@ -55,6 +66,19 @@ pub(super) fn set_width(width: u16) {
     PRIMARY_WIDTH.store(width, Ordering::Relaxed);
 }
 
+/// The primary view is now `height` rows high.
+pub(super) fn set_height(height: u16) {
+    PRIMARY_HEIGHT.store(height, Ordering::Relaxed);
+}
+
+/// The primary view's size, columns by rows, for a view mounted in it.
+pub(super) fn primary_size() -> (u16, u16) {
+    (
+        PRIMARY_WIDTH.load(Ordering::Relaxed),
+        PRIMARY_HEIGHT.load(Ordering::Relaxed),
+    )
+}
+
 /// The primary view's width.
 pub(super) fn width() -> u16 {
     PRIMARY_WIDTH.load(Ordering::Relaxed)
@@ -75,6 +99,11 @@ pub fn values(sink: &crate::sink::Sink, values: &[Value]) -> bool {
     let Some(port) = port.as_ref() else {
         return false;
     };
+    // An empty result prints nothing at the prompt; in the Deck it leaves the primary view alone.
+    if values.is_empty() {
+        return true;
+    }
+    SHOWN.fetch_add(values.len(), Ordering::Relaxed);
     let width = width();
     let sink = sink.clone().with_width(usize::from(width));
     let lines = sink.render(values);
@@ -82,7 +111,7 @@ pub fn values(sink: &crate::sink::Sink, values: &[Value]) -> bool {
         sink.decisions(values).drawn_as,
         ono_render::ViewFamily::Table
     );
-    let rows = (table && !values.is_empty() && lines.len() >= values.len()).then_some(values.len());
+    let rows = (table && values.len() > 1 && lines.len() >= values.len()).then_some(values.len());
     let header_lines = rows.map_or(0, |rows| lines.len() - rows);
     let _ = port.host.send(ToHost::Values {
         generation: port.generation,
