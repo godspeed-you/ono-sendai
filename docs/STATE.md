@@ -204,9 +204,14 @@ implemented and **verified locally** on the unpublished branch `implementation-v
 declares 0.7.1): every issue's proof fails on the pre-fix code and passes, an independent security
 review's eight findings are fixed, and `scripts/release-check.sh` is green in every step but the
 performance step, which cannot adjudicate the two keystroke rows on a host other than the one that
-recorded them (same-host evidence in the ledger `docs/runs/v0.7.1-2026-12-04.md`). Its issues stay
-open and nothing is pushed until the owner authorizes publication: the fixes are under embargo
-while the private advisories of #316–#324 are unpublished. CI and the release run are outstanding. Then
+recorded them (same-host evidence in the ledger `docs/runs/v0.7.1-2026-12-04.md`). Phase C1
+(2026-12-05) prepared the release candidate: the release note is final and names the nine
+advisories, a disclosure review cleaned the unpublished history, the emergency revocation procedure
+was checked against a real agent and its documentation corrected, and the targeted Miri, sanitizer
+and release-length fuzzing runs were made. Its issues stay open and nothing is pushed until the
+owner authorizes publication: the fixes are under embargo while the private advisories of
+#316–#324 are unpublished. Outstanding: the performance step on the recording host, CI on the
+candidate commit, and the release run. Then
 v0.8, Deck Workspace Composition, behind which v0.9 and v0.10 follow.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
@@ -571,7 +576,36 @@ at the end of Phase A.
   them**: `performance_relative_baseline.json` is one file at a fixed path, so "another host records
   its own file" (ADR-1386) is not implemented, and a release check on another host exits 4 at the
   performance step whatever the figures. Severity medium for the harness (AGENTS.md §14); an owner
-  decision whether a host records its own file beside the i7's.
+  decision whether a host records its own file beside the i7's. The file's descriptive
+  `release_build_flags` says `lto = "thin"`; every measured build used the workspace profile
+  (`lto = "fat"`, `opt-level = "s"`, since `f7c93160`): the description is stale, the figures are not.
+- **Removing a client key and adding it back before the agent's next revocation sweep keeps the
+  open session with the grant it was admitted with** (Phase C1, shown with a real agent and
+  client): the sweep (about once a second) asks only whether a fingerprint is listed. Removing
+  alone ended the session within 0.3 s. v0.7.1's documents now say to wait for the agent's audit
+  record (ADR-1416, `docs/MIGRATION.md` §18); `remove client-key`'s confirmation ("any session it
+  holds is closed") does not mention the wait. Severity low–medium. Exit: the sweep compares the
+  grant a connection was admitted with, which also ends a narrowed connection.
+- **A client's `get link` still says `connected` after the agent ended the session**, until the
+  link is next used (Phase C1). Severity low.
+- **`fuzz/coverage-guided/Cargo.lock` is stale** (cranelift 0.134.4 against the workspace's
+  0.135.x since before v0.7.1): `cargo fuzz` resolves it afresh on every run, the scheduled tier's
+  too, so the committed file is not what is fuzzed. Not shipped, not in `cargo deny`'s graph
+  (ADR-0521). Severity low. Exit: the lock regenerated with the workspace's, or the tier run
+  `--locked`.
+- **`codec_fuzzing.rs::should_refuse_a_nested_yaml_bomb_in_time_proportional_to_its_length` is
+  load-sensitive under AddressSanitizer**: its 250 ms bound timed 270 ms for the 1,000-deep case in
+  the unoptimised sanitizer build on a host at load 6–8, and passed five of five times and in the
+  whole sanitizer job on the quiet host (0.17 s). The timed region can include the first use of
+  the shared schema registry. Severity low (test). Exit: the registry warmed before timing.
+- **The `temporal-events` fuzz target's resident memory creeps over a long run**: in the release-
+  length campaign (18 minutes) it reached libFuzzer's 2,048 MB limit after 4.6 million inputs, with
+  26 MB of live heap and no leak reported; the input it saved runs alone in 2 ms at 73 MB. The other
+  nineteen targets stayed between 0.3 and 1 GB. Pre-existing (the decoder and the target are
+  unchanged since before v0.7.1). A second 18-minute run with a 128 MB per-allocation limit and a
+  4,000 MB ceiling ran 11 million inputs without a failure and ended at 2.2 GB resident: no single
+  input allocates much; something is retained across inputs. Severity low. Exit: find what the
+  allocator retains.
 
 **Found during the v0.7 Phase A audit (2026-11-30).** Pre-existing defects outside every v0.7
 issue's scope, found by the three Phase A audits of `9e754878` (the value-to-terminal path, the
