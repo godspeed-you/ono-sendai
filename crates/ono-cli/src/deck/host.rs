@@ -1099,6 +1099,8 @@ impl Host {
                 .iter()
                 .map(|line| self.paint(line, Token::Danger))
                 .collect();
+            // Inset like every content line, so error text cannot draw host chrome at the
+            // screen's edge (§18.6, §30.2).
             self.screen.put(areas.diagnostics, &painted);
         }
         self.screen.put(areas.rule, &[self.rule(areas.rule.width)]);

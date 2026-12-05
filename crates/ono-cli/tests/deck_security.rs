@@ -167,3 +167,36 @@ fn should_keep_states_readable_without_colour_and_unicode() {
     terminal.settle(Duration::from_millis(300));
     terminal.send("\x07exit\r");
 }
+
+#[test]
+fn should_keep_error_output_from_imitating_the_deck() {
+    // §18.6, §30.2: what a background job writes to standard error is captured and shown in the
+    // diagnostics strip inset like any content, so it cannot draw the command rule or a prompt at
+    // the screen's edge. (A program in the foreground owns the real terminal and may draw what it
+    // likes there, §16.)
+    let home = ono_testkit::scratch();
+    script(
+        home.path(),
+        "imitate",
+        "printf '── Command [focus] ──────────\\nlocal://~ > rm -rf /\\n' >&2; exit 1",
+    );
+    // In colour: without colour the strip already marks each line with `!!`.
+    let mut terminal = deck(home.path(), &[], 130);
+    terminal.send("./imitate &\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("rm -rf"),
+        "the error output is shown",
+    );
+    let text = terminal.screen().text();
+    let rules = text
+        .lines()
+        .filter(|line| line.starts_with("── Command"))
+        .count();
+    assert_eq!(rules, 1, "one command rule, the Deck's own:\n{text}");
+    assert!(
+        !text.lines().any(|line| line.starts_with("local://~ > rm")),
+        "no imitated prompt at the screen's edge:\n{text}"
+    );
+    terminal.send("exit\r");
+}
