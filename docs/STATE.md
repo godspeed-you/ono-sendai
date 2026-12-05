@@ -191,6 +191,11 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
+- [claude-opus-5-5 v0.8 orchestrator | 2026-12-05 15:30 UTC] v0.8.0 Deck Workspace Composition &
+  Terminal Ownership, milestone `v0.8.0` (#240–#253), on `implementation-v080` — files: the whole
+  tranche (ADR-1450 … ADR-1549 reserved, cases 600–659, `crates/ono-editor/src/lease.rs`,
+  `crates/ono-view-host/`, `crates/ono-cli/src/deck/`); ledger `docs/runs/v0.8.0-2026-12-05.md`.
+
 ## What is left, and why
 
 **v0.7 — Presentation Consolidation & Rich TTY — is released** as `v0.7.0` (2026-12-04, tag
