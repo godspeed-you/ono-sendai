@@ -828,10 +828,25 @@ impl Host {
                 drawn,
                 selected,
                 provenance,
-                ..
+                scroll,
             } => {
                 let number = provenance.number;
                 let rows = drawn.rows.unwrap_or(0);
+                // A result that is not a table scrolls its lines (§19.2).
+                if rows == 0 {
+                    let last = drawn.lines.len().saturating_sub(1);
+                    match key.code() {
+                        KeyCode::Down => *scroll = (*scroll + 1).min(last),
+                        KeyCode::Up => *scroll = scroll.saturating_sub(1),
+                        KeyCode::PageDown => *scroll = (*scroll + page).min(last),
+                        KeyCode::PageUp => *scroll = scroll.saturating_sub(page),
+                        KeyCode::Home => *scroll = 0,
+                        KeyCode::End => *scroll = last,
+                        KeyCode::Esc => self.focus = self.focus.command(),
+                        _ => return false,
+                    }
+                    return true;
+                }
                 match key.code() {
                     KeyCode::Down if rows > 0 => *selected = (*selected + 1).min(rows - 1),
                     KeyCode::Up => *selected = selected.saturating_sub(1),
@@ -1356,7 +1371,7 @@ impl Host {
                 out
             }
             Primary::Expired { provenance } => vec![
-                format!("{}{focus_mark}", provenance.title),
+                titled(&provenance.title, focus_mark, width),
                 provenance.source.clone(),
                 String::new(),
                 "Result expired. Run the command again for current data.".to_owned(),
@@ -1398,13 +1413,14 @@ impl Host {
                 scroll,
             } => {
                 let mut out = vec![
-                    format!(
-                        "{}{focus_mark}",
+                    titled(
                         if provenance.title.is_empty() {
                             "Output"
                         } else {
                             &provenance.title
-                        }
+                        },
+                        focus_mark,
+                        width,
                     ),
                     provenance.source.clone(),
                 ];
@@ -1429,13 +1445,14 @@ impl Host {
                 scroll,
             } => {
                 let mut out = vec![
-                    format!(
-                        "{}{focus_mark}",
+                    titled(
                         if provenance.title.is_empty() {
                             "Result"
                         } else {
                             &provenance.title
-                        }
+                        },
+                        focus_mark,
+                        width,
                     ),
                     if provenance.source.is_empty() {
                         "Result".to_owned()
@@ -1474,12 +1491,37 @@ impl Host {
                             });
                         header.chain(rows_shown).collect()
                     }
-                    _ => drawn
-                        .lines
-                        .iter()
-                        .take(room)
-                        .map(|line| gutter(line))
-                        .collect(),
+                    _ => {
+                        // A result longer than the view scrolls when it has the focus, and says
+                        // how much more there is (§19.2).
+                        let fits = drawn.lines.len() <= room;
+                        let shown = if fits {
+                            room
+                        } else {
+                            room.saturating_sub(1).max(1)
+                        };
+                        *scroll = (*scroll).min(drawn.lines.len().saturating_sub(shown));
+                        let mut body: Vec<String> = drawn
+                            .lines
+                            .iter()
+                            .skip(*scroll)
+                            .take(shown)
+                            .map(|line| gutter(line))
+                            .collect();
+                        if !fits {
+                            let below = drawn.lines.len().saturating_sub(*scroll + shown);
+                            body.push(format!(
+                                "  ({} more lines above, {below} below · {})",
+                                *scroll,
+                                if focused {
+                                    "Up/Down, PageUp/PageDown scroll"
+                                } else {
+                                    "F6 to scroll"
+                                }
+                            ));
+                        }
+                        body
+                    }
                 };
                 out.extend(body);
                 if let Some(rows) = drawn.rows.filter(|rows| *rows > 0) {
@@ -1560,6 +1602,12 @@ fn focus_name(surface: Surface) -> &'static str {
 
 /// Content a value, a program or a view supplied, set two columns in: only the host's own chrome
 /// starts a row, so no value can draw text indistinguishable from it (§30.2).
+/// A view's title with its focus mark, the title cut so the mark always fits (§29.6).
+fn titled(title: &str, focus_mark: &str, width: usize) -> String {
+    let room = width.saturating_sub(ono_render::display_width(focus_mark) + 1);
+    format!("{}{focus_mark}", ono_render::truncate(title, room))
+}
+
 fn gutter(line: &str) -> String {
     format!("  {line}")
 }

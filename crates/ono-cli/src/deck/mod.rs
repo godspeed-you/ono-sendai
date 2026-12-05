@@ -361,14 +361,15 @@ fn retained(
     // A v0.6 plan says, in its header, that it is a proposal and whether anything of it ran —
     // from the plan's own state, never from the Deck (§23.5, §27.5, ADR-1457 decision 3).
     let title = match plan_state(values) {
-        Some((intent, applied)) => format!(
-            "Proposed change: {} · {}",
-            ono_render::truncate(&intent, 40),
+        // What must stay visible comes first; the intent, which can be long, last.
+        Some((intent, applied, facts)) => format!(
+            "Proposed change · {}{facts} · {}",
             if applied {
                 "applied (see its state)"
             } else {
                 "NOT APPLIED"
-            }
+            },
+            ono_render::truncate(&intent, 40)
         ),
         None => format!(
             "{} · {count} {}{kept_note}",
@@ -393,7 +394,7 @@ fn retained(
 /// The intent of a v0.6 change plan shown alone, and whether its state says any action ran
 /// (`docs/contracts/schemas/change-plan.v1.yaml`, §4.1): a draft, resolved, sealed, expired,
 /// preparing, prepare-failed or protected plan has changed nothing.
-fn plan_state(values: &[ono_value::Value]) -> Option<(String, bool)> {
+fn plan_state(values: &[ono_value::Value]) -> Option<(String, bool, String)> {
     let [value] = values else {
         return None;
     };
@@ -418,11 +419,27 @@ fn plan_state(values: &[ono_value::Value]) -> Option<(String, bool)> {
         "prepare-failed",
         "protected",
     ];
+    // Its risk and its protection, from the plan's own fields, stay in the header — visible on a
+    // narrow terminal however little of the body fits (the order's mockup B, §23.5).
+    let word = |field: &str| {
+        record
+            .get(field)
+            .and_then(|value| value.as_str().ok())
+            .map(|text| ono_render::sanitise(&text.replace('-', " ").to_uppercase()))
+    };
+    let mut facts = String::new();
+    if let Some(risk) = word("risk") {
+        facts.push_str(&format!(" · risk {risk}"));
+    }
+    if let Some(protection) = word("protection_level") {
+        facts.push_str(&format!(" · {protection}"));
+    }
     Some((
         intent.to_owned(),
         !unapplied
             .iter()
             .any(|word| state.trim_matches('"') == *word),
+        facts,
     ))
 }
 

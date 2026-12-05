@@ -161,7 +161,10 @@ fn should_keep_states_readable_without_colour_and_unicode() {
     terminal.send("\x1bo");
     wait(
         &mut terminal,
-        |text| text.contains("NOT APPLIED [focus]"),
+        |text| {
+            text.lines()
+                .any(|line| line.contains("NOT APPLIED") && line.contains("[focus]"))
+        },
         "the focus moves, marked in words",
     );
     terminal.settle(Duration::from_millis(300));

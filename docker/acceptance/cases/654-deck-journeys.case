@@ -60,7 +60,7 @@ run: |
   run_line "cat $work/plan.json | from json"; await 'MODERATE' || true
   key F2; key F2; key F2; sleep 0.8
   frame journey-b "130x40, cat plan.json | from json; F2 x3 (provenance)"
-  prove b-not-applied "the header says the change is proposed and NOT APPLIED" "text | grep -q 'Proposed change: restart service nginx · NOT APPLIED'"
+  prove b-not-applied "the header says the change is proposed and NOT APPLIED" "text | grep -q 'Proposed change · NOT APPLIED · risk MODERATE · PARTIALLY PROTECTED · restart service nginx'"
   prove b-facts "risk, partial protection and the unknown boundary are in the primary view" "text | grep -q MODERATE && text | grep -q PARTIALLY_PROTECTED && text | grep -q '1 unknown boundary'"
 
   # After a program: ls printed on the terminal's own screen, a key brings the Deck back.

@@ -625,3 +625,44 @@ fn should_keep_the_last_state_of_a_line_a_program_redraws() {
     );
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_scroll_a_long_result_and_keep_a_plans_facts_in_its_header() {
+    // §19.2, the order's mockup B: a result longer than the primary view says how much more there
+    // is and scrolls when it has the focus; a plan keeps NOT APPLIED, its risk and its protection
+    // in the header line, visible however little of the body fits.
+    let home = ono_testkit::scratch();
+    std::fs::write(home.path().join("plan.json"), PLAN).unwrap();
+    home_with_config(home.path());
+    let mut terminal = Terminal::start(home.path(), 20, 80, &["deck"], &[]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens at 80×20",
+    );
+    terminal.send("cat plan.json | from json\r");
+    wait(
+        &mut terminal,
+        |text| {
+            text.lines().any(|line| {
+                line.contains("NOT APPLIED")
+                    && line.contains("MODERATE")
+                    && line.contains("PARTIALLY PROTECTED")
+            })
+        },
+        "the header carries the plan's facts",
+    );
+    wait(
+        &mut terminal,
+        |text| text.contains("more lines"),
+        "the view says there is more",
+    );
+    terminal.send("\x1bo");
+    terminal.send("\x1b[F");
+    wait(
+        &mut terminal,
+        |text| text.contains("NOT EXECUTED"),
+        "End scrolls to the plan's last line",
+    );
+    terminal.send("\x07exit\r");
+}
