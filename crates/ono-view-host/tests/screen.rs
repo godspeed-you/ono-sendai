@@ -258,3 +258,45 @@ fn should_keep_the_uncovered_ends_of_a_partly_covered_line() {
     screen.put_line(5, 0, 4, "XYZ");
     assert_eq!(screen.text(), ["abcdeXYZ jklmnopqrst"]);
 }
+
+/// Whether `bytes` hold an SGR sequence (`ESC [ digits ; … m`).
+fn holds_sgr(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    text.split('\u{1b}').skip(1).any(|rest| {
+        rest.strip_prefix('[').is_some_and(|rest| {
+            rest.split_once('m')
+                .is_some_and(|(codes, _)| codes.chars().all(|c| c.is_ascii_digit() || c == ';'))
+        })
+    })
+}
+
+#[test]
+fn should_write_no_colour_switch_when_no_line_is_painted() {
+    // v0.7 §29.1: where colour is off — `NO_COLOR`, a profile without colour — no SGR sequence is
+    // written at all, and a view drawn on the screen is drawn in such a profile with unpainted
+    // lines. The screen adds no reset of its own to them: not on the first frame, not on a
+    // changed row, not where a line partly covers another, not after a full redraw.
+    let mut screen = Screen::new(20, 3);
+    screen.put(
+        screen.area(),
+        &["first".to_owned(), "second".to_owned(), "third".to_owned()],
+    );
+    let mut bytes = Vec::new();
+    screen.flush(&mut bytes, None).unwrap();
+    screen.put_line(0, 1, 20, "changed");
+    screen.put_line(4, 2, 3, "XYZ");
+    screen.flush(&mut bytes, None).unwrap();
+    screen.invalidate();
+    screen.flush(&mut bytes, None).unwrap();
+    assert!(
+        !holds_sgr(&bytes),
+        "unpainted lines reach the terminal without a colour switch: {:?}",
+        String::from_utf8_lossy(&bytes)
+    );
+
+    // Paint the view chose is still written, and switched off behind it.
+    screen.put_line(0, 0, 20, "\x1b[31mred\x1b[0m");
+    let mut painted = Vec::new();
+    screen.flush(&mut painted, None).unwrap();
+    assert!(holds_sgr(&painted), "paint is kept as paint");
+}
