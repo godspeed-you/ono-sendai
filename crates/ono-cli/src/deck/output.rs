@@ -139,6 +139,23 @@ pub(super) fn drawn(
     }
 }
 
+/// Asks `question` in the Deck's own chrome and waits for the answer line: `None` outside the
+/// Deck, where the caller asks at the terminal as always; `Some(None)` when it is declined
+/// (§14.5, §30.2).
+pub fn ask(question: &str) -> Option<Option<String>> {
+    let host = {
+        let port = PORT.lock().ok()?;
+        port.as_ref()?.host.clone()
+    };
+    let (answer, answered) = std::sync::mpsc::channel();
+    host.send(ToHost::Ask {
+        question: ono_render::sanitise(question),
+        answer,
+    })
+    .ok()?;
+    Some(answered.recv().ok().flatten())
+}
+
 /// Hands a live region's frame to the Deck (§20.2); `false` outside it.
 pub fn live(lines: &[String]) -> bool {
     let Ok(port) = PORT.lock() else {

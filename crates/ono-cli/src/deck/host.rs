@@ -130,6 +130,10 @@ struct Host {
     dirty: bool,
     /// Why the terminal could not be taken back, when it could not: the Deck then ends.
     refused: Option<String>,
+    /// A question waiting for its answer, and the draft the command line held before it.
+    asking: Option<(std::sync::mpsc::Sender<Option<String>>, String)>,
+    /// The shell's prompt, given back after a question.
+    prompt: ono_editor::Prompt,
 }
 
 /// Runs the host until the main thread shuts it down or the terminal fails.
@@ -184,6 +188,8 @@ pub fn run(setup: Setup) -> Ended {
         shell,
         dirty: true,
         refused: None,
+        asking: None,
+        prompt: ono_editor::Prompt::plain(""),
     };
     let ended = host.serve(&messages);
     host.lease.release();
@@ -289,7 +295,28 @@ impl Host {
     fn take(&mut self, message: ToHost) {
         self.dirty = true;
         match message {
-            ToHost::Prompt(prompt) => self.editor.set_prompt(prompt),
+            ToHost::Prompt(prompt) => {
+                if self.asking.is_none() {
+                    self.editor.set_prompt(prompt.clone());
+                }
+                self.prompt = prompt;
+            }
+            ToHost::Ask { question, answer } => {
+                if self.asking.is_some() {
+                    let _ = answer.send(None);
+                } else {
+                    // The command line becomes the answer line; the draft waits (§14.5, §30.2).
+                    let draft = self.editor.line().to_owned();
+                    self.editor.set_line(String::new());
+                    self.editor.set_prompt(ono_editor::Prompt::plain(
+                        question.trim_end().to_owned() + " ",
+                    ));
+                    self.asking = Some((answer, draft));
+                    self.transient = None;
+                    self.focus = self.focus.command();
+                    self.notice = Some("Type the answer, then Enter · Esc answers no".to_owned());
+                }
+            }
             ToHost::Snapshot(snapshot) => self.snapshot = *snapshot,
             ToHost::Started { generation } => {
                 self.generation = generation;
@@ -649,6 +676,22 @@ impl Host {
     }
 
     fn key(&mut self, key: KeyPress) {
+        // A question waits for its answer: Enter gives the line, Esc or Ctrl-C declines, every
+        // other key edits the answer. Nothing typed here is a command or history.
+        if self.asking.is_some() {
+            let declined = key.code() == KeyCode::Esc
+                || (key.code() == KeyCode::Char('c') && key.modifiers().has_ctrl());
+            if declined {
+                self.answer(None);
+            } else if key.code() == KeyCode::Enter {
+                let line = self.editor.line().to_owned();
+                self.answer(Some(line));
+            } else {
+                // Edited; a key that would submit the line is no command here.
+                let _ = self.editor.feed(key);
+            }
+            return;
+        }
         // Ctrl-C while a command runs is the interrupt the terminal would have sent (§20.2).
         // A mounted full-screen view that has the focus takes Ctrl-C as its own key, as it does
         // outside the Deck (§39.7).
@@ -926,6 +969,16 @@ impl Host {
     }
 
     /// On a terminal too narrow for both, the auxiliary is shown in place of the primary view.
+    /// Sends the answer to the waiting question and gives the command line back as it was.
+    fn answer(&mut self, answer: Option<String>) {
+        if let Some((waiting, draft)) = self.asking.take() {
+            let _ = waiting.send(answer);
+            self.editor.set_prompt(self.prompt.clone());
+            self.editor.set_line(draft);
+            self.notice = None;
+        }
+    }
+
     /// Shows the side view — in front of the result on a narrow terminal — without moving the
     /// keys: they stay where they were, unless that was the result it now covers (§10.2).
     fn reveal_auxiliary(&mut self) {
@@ -1149,10 +1202,10 @@ impl Host {
 
     fn rule(&self, width: u16) -> String {
         let focused = self.focus.current() == Surface::Command;
-        let label = if focused {
-            " Command [focus] "
-        } else {
-            " Command "
+        let label = match (self.asking.is_some(), focused) {
+            (true, _) => " Question [focus] ",
+            (false, true) => " Command [focus] ",
+            (false, false) => " Command ",
         };
         let dash = if self.unicode { "─" } else { "-" };
         let tail = usize::from(width).saturating_sub(ono_render::display_width(label) + 2);
@@ -1652,6 +1705,8 @@ mod tests {
             shell,
             dirty: false,
             refused: None,
+            asking: None,
+            prompt: ono_editor::Prompt::plain(""),
         }
     }
 

@@ -1513,6 +1513,12 @@ fn dropped_by_scope(
 
 /// Prints a question on stderr and reads one line of stdin. `None` when stdin is gone.
 pub(crate) fn read_answer(question: &str) -> Option<String> {
+    // In the Deck the terminal is the host's: the question is asked in its chrome, and standard
+    // input is never read behind its back (v0.8 §14.5, §30.2).
+    #[cfg(feature = "deck")]
+    if let Some(answer) = crate::deck::output::ask(question) {
+        return answer.map(|line| line + "\n");
+    }
     let _ = write!(std::io::stderr(), "{}", ono_render::sanitise(question));
     let _ = std::io::stderr().flush();
     let mut answer = String::new();

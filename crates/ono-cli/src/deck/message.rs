@@ -123,6 +123,14 @@ pub enum ToHost {
         /// The text read and not yet taken, unsanitised.
         waiting: std::sync::Arc<super::port::Waiting>,
     },
+    /// A question a command asks the person — a change gate, a permission — answered in the
+    /// Deck's own chrome; `None` when it is declined or the Deck ends (§14.5, §30.2).
+    Ask {
+        /// The question, sanitised.
+        question: String,
+        /// Where the answer goes.
+        answer: std::sync::mpsc::Sender<Option<String>>,
+    },
     /// A live view's latest frame (§20.2).
     Live {
         /// The command's generation.

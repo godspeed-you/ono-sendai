@@ -272,3 +272,58 @@ fn should_select_within_a_display_preview_and_count_what_ran() {
     );
     terminal.send("\x07exit\r");
 }
+
+#[test]
+fn should_ask_a_gate_question_in_the_deck_and_take_the_answer() {
+    // §30.2, §14.5, v0.6 §40.2: a change gate's question is asked in the Deck's own chrome — the
+    // command line becomes the answer line — the answer is not a command and not history, and a
+    // `n` refuses with nothing changed; the Deck goes on.
+    let home = ono_testkit::scratch();
+    std::fs::create_dir_all(home.path().join("xdg/ono")).unwrap();
+    std::fs::write(home.path().join("xdg/ono/config.ono"), "").unwrap();
+    let mut victim = std::process::Command::new("sleep")
+        .arg("600")
+        .spawn()
+        .unwrap();
+    let mut terminal = Terminal::start(home.path(), 40, 120, &["deck"], &[]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    terminal.send(&format!(
+        "plan kill process {} --signal SIGKILL | apply\r",
+        victim.id()
+    ));
+    wait(
+        &mut terminal,
+        |text| text.contains("Apply it?") && text.contains("[y/N]"),
+        "the gate asks in the Deck",
+    );
+    let entries = recorded(home.path(), 0);
+    terminal.send("n\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("risk_not_accepted") || text.contains("not accepted"),
+        "the answer refuses the change",
+    );
+    assert!(
+        victim.try_wait().unwrap().is_none(),
+        "the process was not killed"
+    );
+    terminal.send("echo still-here\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("still-here"),
+        "the Deck runs the next command",
+    );
+    let history = std::fs::read_to_string(home.path().join("state/ono/history.jsonl")).unwrap();
+    assert!(
+        !history.lines().any(|line| line.contains("\"n\"")),
+        "the answer is not history: {history}"
+    );
+    let _ = entries;
+    victim.kill().unwrap();
+    let _ = victim.wait();
+    terminal.send("exit\r");
+}
