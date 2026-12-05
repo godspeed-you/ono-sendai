@@ -16,8 +16,9 @@
 //! * #240's deliverables: ADR-1450's crosswalk names one owner per concept, and its inventory
 //!   routes every terminal owner to an issue;
 //! * and the tree-wide rules the tranche promises: no forbidden workspace concept (§0.2, §46.2),
-//!   no Deck in the evaluator or the providers (§4.1, §42), and no new KUANG/11 manifest field for
-//!   the Deck (§24.3).
+//!   no Deck in the evaluator or the providers (§4.1, §42), no new KUANG/11 manifest field for
+//!   the Deck (§24.3), and no terminal mode taken outside the terminal lease (§3.8, §14.1;
+//!   ADR-1450's inventory, the test-only pty relay T10 its one recorded exception).
 
 #![allow(
     clippy::panic,
@@ -559,5 +560,137 @@ fn should_add_no_manifest_field_for_the_deck() {
         found.is_empty(),
         "§24.3: no Deck field in the KUANG/11 contracts:\n{}",
         found.join("\n")
+    );
+}
+
+/// What takes a terminal mode: the switches of raw input, the alternate screen, the hidden cursor
+/// and bracketed paste, and the guards that used to apply them (ADR-1450's inventory, T1–T6).
+const TERMINAL_MODE_SWITCHES: [&str; 9] = [
+    "enable_raw_mode",
+    "disable_raw_mode",
+    "EnterAlternateScreen",
+    "LeaveAlternateScreen",
+    "?1049h",
+    "cursor::Hide",
+    "EnableBracketedPaste",
+    "RawMode::enter",
+    "AlternateScreen::enter",
+];
+
+/// The terminal lease and the editor's terminal layer under it: the one owner of the modes
+/// (ADR-1451).
+const LEASE_SOURCES: [&str; 2] = [
+    "crates/ono-editor/src/lease.rs",
+    "crates/ono-editor/src/terminal.rs",
+];
+
+/// The one owner outside the lease ADR-1450 names: the test-only pty relay (T10), which puts the
+/// shell's own terminal into raw mode while a test drives a program on a pty.
+const RECORDED_OWNERS: [&str; 1] = ["crates/ono-process/src/pty.rs"];
+
+/// `text` without its comments and its `#[cfg(test)]` modules: the code that ships.
+fn shipped_code(text: &str) -> String {
+    let mut code = String::with_capacity(text.len());
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.trim() == "#[cfg(test)]" {
+            // A test module ends at the closing brace at its own indentation.
+            let module = lines.peek().copied().unwrap_or_default();
+            let declared = module.trim_start();
+            if (declared.starts_with("mod ") || declared.starts_with("pub mod "))
+                && declared.ends_with('{')
+            {
+                let indent = &module[..module.len() - declared.len()];
+                let end = format!("{indent}}}");
+                for skipped in lines.by_ref() {
+                    if skipped == end {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        let without_comment = line.split_once("//").map_or(line, |(before, _)| before);
+        code.push_str(without_comment);
+        code.push('\n');
+    }
+    code
+}
+
+/// Every place outside the lease where a shipped source switches a terminal mode itself.
+fn terminal_owners_outside_the_lease(sources: &[(String, String)]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (file, text) in sources {
+        if LEASE_SOURCES.contains(&file.as_str()) || RECORDED_OWNERS.contains(&file.as_str()) {
+            continue;
+        }
+        for (number, line) in shipped_code(text).lines().enumerate() {
+            for switch in TERMINAL_MODE_SWITCHES {
+                if line.contains(switch) {
+                    found.push(format!("{file}:{}: `{switch}`", number + 1));
+                }
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_find_no_terminal_owner_outside_the_lease() {
+    // ADR-1450, Consequences: after #243 "only the lease acquires raw mode, the alternate screen,
+    // the cursor and bracketed paste (T10 excepted, as stated)" — v0.8 §3.8, §14.1: one owner of
+    // the terminal's modes. A component that writes a mode itself is a second owner nothing can
+    // refuse, release on a panic or step aside for a child.
+    let found = terminal_owners_outside_the_lease(&shipped_sources(&repo()));
+    assert!(
+        found.is_empty(),
+        "these shipped sources take a terminal mode outside `ono_editor::lease` (ADR-1451):\n{}",
+        found.join("\n")
+    );
+
+    let planted = vec![
+        (
+            "crates/ono-cli/src/spatial/interactive.rs".to_owned(),
+            "fn take() {\n    let _raw = RawMode::enter();\n    let _screen = AlternateScreen::enter();\n}\n"
+                .to_owned(),
+        ),
+        (
+            "crates/ono-cli/src/live.rs".to_owned(),
+            "fn mode() {\n    crossterm::terminal::enable_raw_mode().ok();\n    print!(\"\\x1b[?1049h\");\n}\n"
+                .to_owned(),
+        ),
+        (
+            "crates/ono-view-host/src/surface.rs".to_owned(),
+            "fn hide(out: &mut W) { out.queue(cursor::Hide); out.queue(EnableBracketedPaste); }\n"
+                .to_owned(),
+        ),
+        // Neither a comment nor a test module ships.
+        (
+            "crates/ono-cli/src/kuang_views.rs".to_owned(),
+            "// RawMode::enter() was here\nfn ok() {}\n\n#[cfg(test)]\nmod tests {\n    fn t() { crossterm::terminal::enable_raw_mode().ok(); }\n}\n"
+                .to_owned(),
+        ),
+        // The lease and the recorded relay are the owners ADR-1450 names.
+        (
+            "crates/ono-editor/src/lease.rs".to_owned(),
+            "fn apply() { crossterm::terminal::enable_raw_mode().ok(); }\n".to_owned(),
+        ),
+        (
+            "crates/ono-process/src/pty.rs".to_owned(),
+            "fn relay() { let _raw = RawMode::enter(input); }\n".to_owned(),
+        ),
+    ];
+    let seen = terminal_owners_outside_the_lease(&planted);
+    assert_eq!(
+        seen,
+        [
+            "crates/ono-cli/src/spatial/interactive.rs:2: `RawMode::enter`",
+            "crates/ono-cli/src/spatial/interactive.rs:3: `AlternateScreen::enter`",
+            "crates/ono-cli/src/live.rs:2: `enable_raw_mode`",
+            "crates/ono-cli/src/live.rs:3: `?1049h`",
+            "crates/ono-view-host/src/surface.rs:1: `cursor::Hide`",
+            "crates/ono-view-host/src/surface.rs:1: `EnableBracketedPaste`",
+        ],
+        "the scan must see every planted owner, and only those"
     );
 }
