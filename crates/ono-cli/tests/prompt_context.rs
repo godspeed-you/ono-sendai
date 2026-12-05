@@ -418,7 +418,11 @@ fn should_commit_a_wrapped_multiline_command_intact() {
     // corrupting prior scrollback", and §10.5: "committed command text becomes stable scrollback".
     // Committing with the cursor on the first row of a command that spans several must leave
     // every row of it where it was, and the output must start below the last one.
-    let home = scratch();
+    //
+    // Outside any checkout: inside one the prompt carries the checkout's git segment, whose
+    // length moves where the command wraps — and a wrap that falls on a space is joined back
+    // without it below, failing the test for the branch's name rather than the shell's behaviour.
+    let home = ono_testkit::scratch_outside_any_checkout();
     let mut terminal = Terminal::start(home.path(), 24, 40, &[], WITHOUT_COLOUR);
     assert!(terminal.wait_for(PATIENCE, |screen| screen.cursor_line().ends_with('>')));
 
