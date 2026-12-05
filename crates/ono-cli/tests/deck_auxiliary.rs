@@ -271,3 +271,50 @@ fn should_show_help_for_the_command_being_typed() {
     );
     terminal.send("\x15exit\r");
 }
+
+#[test]
+fn should_show_the_side_view_on_a_narrow_terminal_without_taking_the_keys() {
+    // §6.3, §8.7, §10.2: below the side-by-side width the status line says the side view is there
+    // and F2 shows it; F2 shows the view it names first, then the next one, and the command line
+    // keeps the keys, so what is typed next is a command.
+    let home = ono_testkit::scratch();
+    fixture(home.path());
+    let mut terminal = deck(home.path(), 24, 80);
+    run(&mut terminal, "./mark | from json", "2 results");
+    assert!(
+        terminal
+            .screen()
+            .text()
+            .contains("side: context (F2 shows it)")
+    );
+    terminal.send(F2);
+    wait(
+        &mut terminal,
+        |text| {
+            text.contains("Current location")
+                && text
+                    .lines()
+                    .any(|line| line.starts_with("── Command [focus]"))
+        },
+        "F2 shows the context it named, and the command line keeps the focus",
+    );
+    terminal.send("echo typed-after-f2");
+    wait(
+        &mut terminal,
+        |text| text.contains("> echo typed-after-f2"),
+        "what is typed goes to the command line",
+    );
+    terminal.send(F2);
+    wait(
+        &mut terminal,
+        |text| text.contains("Command history"),
+        "the next F2 shows the next side view",
+    );
+    terminal.send(ESC);
+    wait(
+        &mut terminal,
+        |text| text.contains("2 results") && !text.contains("Command history"),
+        "Esc puts the result back in front",
+    );
+    terminal.send("\x15exit\r");
+}

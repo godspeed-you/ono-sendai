@@ -682,6 +682,16 @@ impl Host {
             }
             return;
         }
+        // On a narrow terminal Esc at the command line puts the result back in front of the side
+        // view F2 showed (§6.3).
+        if self.focus.current() == Surface::Command
+            && self.auxiliary_in_front
+            && key.code() == KeyCode::Esc
+            && key.modifiers() == ono_editor::Modifiers::NONE
+        {
+            self.auxiliary_in_front = false;
+            return;
+        }
         // Step 3: the focused surface.
         let consumed = match self.focus.current() {
             Surface::Command => self.command_key(key, binding.is_some()),
@@ -879,7 +889,12 @@ impl Host {
                 self.reveal_auxiliary();
             }
             Action::NextAuxiliary => {
-                self.auxiliary.next();
+                // On a narrow terminal the first F2 shows the side view the status line names;
+                // the next ones move on, and `none` puts the result back in front (§6.3).
+                let narrow = self.screen.width() < layout::SIDE_BY_SIDE;
+                if !(narrow && !self.auxiliary_in_front && self.auxiliary.kind() != Kind::Hidden) {
+                    self.auxiliary.next();
+                }
                 self.reveal_auxiliary();
             }
             Action::NextFocus => {
@@ -907,11 +922,13 @@ impl Host {
     }
 
     /// On a terminal too narrow for both, the auxiliary is shown in place of the primary view.
+    /// Shows the side view — in front of the result on a narrow terminal — without moving the
+    /// keys: they stay where they were, unless that was the result it now covers (§10.2).
     fn reveal_auxiliary(&mut self) {
         let narrow = self.screen.width() < layout::SIDE_BY_SIDE;
         self.auxiliary_in_front = narrow && self.auxiliary.kind() != Kind::Hidden;
-        if self.auxiliary_in_front {
-            self.focus = self.focus.to(Surface::Auxiliary, self.visible());
+        if self.auxiliary_in_front && self.focus.current() == Surface::Primary {
+            self.focus = self.focus.command();
         }
     }
 
