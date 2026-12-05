@@ -190,11 +190,13 @@ impl Auxiliary {
                     .map(|(label, _)| ono_render::display_width(label))
                     .max()
                     .unwrap_or(0);
+                // A long value — a deep directory — keeps its start and its end (§8.2).
+                let room = width.saturating_sub(label + 2).max(8);
                 for (name, value) in &snapshot.context {
                     lines.push(format!(
                         "{}  {}",
                         ono_render::pad(name, label),
-                        ono_render::sanitise(value)
+                        ono_render::truncate_middle(&ono_render::sanitise(value), room)
                     ));
                 }
             }
@@ -232,21 +234,8 @@ impl Auxiliary {
             Kind::Help => {
                 // The keys below always fit: a long help page is cut to the room above them and
                 // says where the rest is (the order's §3.2: help, navigation and exit stay
-                // discoverable).
-                const KEYS_BLOCK: usize = 10;
-                let room = usize::from(area.height)
-                    .saturating_sub(lines.len() + KEYS_BLOCK)
-                    .max(3);
-                if self.help.is_empty() {
-                    lines.push("Type a command, then press F1 for its help.".to_owned());
-                } else if self.help.len() > room {
-                    lines.extend(self.help.iter().take(room - 1).cloned());
-                    lines.push("… the whole page: `help <command>` at the prompt".to_owned());
-                } else {
-                    lines.extend(self.help.iter().cloned());
-                }
-                lines.push(String::new());
-                lines.push("Keys".to_owned());
+                // discoverable). Lines wider than the slot wrap rather than end mid-word.
+                let mut keys = vec![String::new(), "Keys".to_owned()];
                 for action in [
                     Action::Help,
                     Action::NextAuxiliary,
@@ -256,11 +245,28 @@ impl Auxiliary {
                     Action::Redraw,
                     Action::Leave,
                 ] {
-                    lines.push(format!("{}  {}", keys::keys_of(action), action.describe()));
+                    keys.push(format!("{}  {}", keys::keys_of(action), action.describe()));
                 }
-                lines.push(
+                keys.push(
                     "Tab  complete · Ctrl-C  stop a command · exit  end the shell".to_owned(),
                 );
+                let keys = wrap_all(&keys, width);
+                let room = usize::from(area.height)
+                    .saturating_sub(lines.len() + keys.len())
+                    .max(3);
+                let help = wrap_all(&self.help, width);
+                if help.is_empty() {
+                    lines.extend(wrap_all(
+                        &["Type a command, then press F1 for its help.".to_owned()],
+                        width,
+                    ));
+                } else if help.len() > room {
+                    lines.extend(help.into_iter().take(room - 1));
+                    lines.push("… the whole page: `help <command>` at the prompt".to_owned());
+                } else {
+                    lines.extend(help);
+                }
+                lines.extend(keys);
             }
             Kind::Jobs => {
                 if snapshot.jobs.is_empty() {
@@ -279,14 +285,45 @@ impl Auxiliary {
                 if self.provenance.is_empty() {
                     lines.push("Nothing shown states where it comes from.".to_owned());
                 } else {
-                    lines.extend(self.provenance.iter().cloned());
+                    lines.extend(wrap_all(&self.provenance, width));
                 }
             }
             Kind::Hidden => {}
         }
-        let _ = width;
         lines
     }
+}
+
+/// `lines`, each wider than `width` cells broken at spaces, the continuation indented two cells
+/// further than the line it continues; a word longer than a line is cut.
+fn wrap_all(lines: &[String], width: usize) -> Vec<String> {
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        if width < 12 || ono_render::display_width(line) <= width {
+            out.push(line.clone());
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        let continuation = " ".repeat(indent + 2);
+        let mut current = line[..indent].to_owned();
+        let mut started = false;
+        for word in line[indent..].split(' ') {
+            let candidate = if started {
+                format!("{current} {word}")
+            } else {
+                format!("{current}{word}")
+            };
+            if started && ono_render::display_width(&candidate) > width {
+                out.push(current);
+                current = format!("{continuation}{word}");
+            } else {
+                current = candidate;
+            }
+            started = true;
+        }
+        out.push(ono_render::truncate(&current, width));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -303,6 +340,28 @@ mod tests {
         }
         assert_eq!(seen, Kind::CYCLE);
         assert_eq!(slot.kind(), Kind::Context);
+    }
+
+    #[test]
+    fn should_wrap_at_spaces_and_keep_every_word() {
+        let lines = wrap_all(
+            &["  where  —  Filter a stream by a predicate, keeping what holds".to_owned()],
+            24,
+        );
+        assert!(lines.len() > 1, "a long line wraps: {lines:?}");
+        assert!(
+            lines
+                .iter()
+                .all(|line| ono_render::display_width(line) <= 24)
+        );
+        let joined: Vec<&str> = lines
+            .iter()
+            .flat_map(|line| line.split_whitespace())
+            .collect();
+        assert_eq!(
+            joined.join(" "),
+            "where — Filter a stream by a predicate, keeping what holds"
+        );
     }
 
     #[test]
