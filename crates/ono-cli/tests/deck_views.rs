@@ -557,11 +557,15 @@ fn should_open_the_ambiguity_picker_inside_the_deck() {
     let twin = home.path().join(&name);
     let mut twins: Vec<std::process::Child> = (0..2)
         .map(|_| {
-            std::process::Command::new(&twin)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .unwrap()
+            std::os::unix::process::CommandExt::process_group(
+                std::process::Command::new(&twin)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null()),
+                0,
+            )
+            .spawn()
+            .unwrap()
         })
         .collect();
     let mut terminal = deck(home.path(), 120);
@@ -588,8 +592,9 @@ fn should_open_the_ambiguity_picker_inside_the_deck() {
         },
         "the chosen place is current, as the side view's Place says",
     );
-    for twin in &mut twins {
-        let _ = twin.kill();
+    for mut twin in twins {
+        let group = nix::unistd::Pid::from_raw(-i32::try_from(twin.id()).unwrap());
+        let _ = nix::sys::signal::kill(group, nix::sys::signal::Signal::SIGKILL);
         let _ = twin.wait();
     }
     terminal.send("exit\r");
