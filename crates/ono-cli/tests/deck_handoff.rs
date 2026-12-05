@@ -334,3 +334,45 @@ fn should_leak_no_descriptor_of_the_deck_into_a_program() {
     }
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_wait_for_a_key_after_output_on_a_full_main_screen() {
+    // §16.4, ADR-1459: what a program printed is shown until a key, also when the terminal's
+    // main screen is already full and the output scrolls it rather than moving the cursor down.
+    let home = ono_testkit::scratch();
+    script(home.path(), "many", "seq 1 120");
+    script(home.path(), "say", "echo SECOND-OUTPUT");
+    std::fs::create_dir_all(home.path().join("xdg/ono")).unwrap();
+    std::fs::write(home.path().join("xdg/ono/config.ono"), "").unwrap();
+    let mut terminal = Terminal::start(home.path(), 30, 100, &["deck"], &[]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    terminal.send("./many\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("120") && text.contains("press any key"),
+        "the first program's output fills the main screen",
+    );
+    terminal.send("\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("many ran in the terminal"),
+        "back in the Deck",
+    );
+    terminal.send("./say\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("SECOND-OUTPUT") && text.contains("press any key"),
+        "the second program's output is shown until a key",
+    );
+    terminal.send("\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("say ran in the terminal"),
+        "back in the Deck",
+    );
+    terminal.send("exit\r");
+}

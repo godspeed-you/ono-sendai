@@ -271,7 +271,8 @@ impl Lease {
         if self.released {
             return Ok(());
         }
-        if let Err(error) = self.apply() {
+        // `reacquire:<step>` injects a fault into this step alone, not the first acquisition.
+        if let Err(error) = self.apply_as("reacquire") {
             self.unapply();
             return Err(error);
         }
@@ -303,6 +304,27 @@ impl Lease {
             return None;
         }
         crossterm::cursor::position().ok()
+    }
+
+    /// Prepares the main screen for a program while the lease is handed off: what it shows goes up
+    /// into the terminal's scrollback and the cursor stands at its top-left corner, so whatever
+    /// the program prints moves the cursor — on a full screen output would scroll and leave it
+    /// where it stood (v0.8 §16.4, ADR-1459). Returns where the cursor then stands, `None` when
+    /// the terminal does not answer.
+    pub fn clear_main_screen_for_a_program(&mut self) -> Option<(u16, u16)> {
+        let (column, row) = self.main_screen_cursor()?;
+        if (column, row) != (0, 0) {
+            let rows = crossterm::terminal::size().map_or(row + 1, |(_, rows)| rows);
+            // From the last row, one line feed per row in use scrolls them all off the screen.
+            let mut bytes = format!("\x1b[{rows};1H");
+            bytes.push_str(&"\n".repeat(usize::from(row) + 1));
+            bytes.push_str("\x1b[H");
+            let _ = with_output(|out| {
+                out.write_all(bytes.as_bytes())?;
+                out.flush()
+            });
+        }
+        self.main_screen_cursor()
     }
 
     /// Writes `prompt` on the main screen and waits for one key, with raw input for just that key,
@@ -353,6 +375,11 @@ impl Lease {
     }
 
     fn apply(&mut self) -> Result<(), LeaseError> {
+        self.apply_as("acquire")
+    }
+
+    /// [`Lease::apply`], with faults injected under `phase`'s name.
+    fn apply_as(&mut self, phase: &str) -> Result<(), LeaseError> {
         for step in Step::ALL {
             let wanted = match step {
                 Step::Raw => true,
@@ -362,7 +389,7 @@ impl Lease {
             if !wanted || self.applied & step.bit() != 0 {
                 continue;
             }
-            apply_step(step).map_err(|error| LeaseError::Step { step, error })?;
+            apply_step(step, phase).map_err(|error| LeaseError::Step { step, error })?;
             self.applied |= step.bit();
             APPLIED.fetch_or(step.bit(), Ordering::SeqCst);
         }
@@ -462,8 +489,8 @@ fn injected(step: Step, phase: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn apply_step(step: Step) -> io::Result<()> {
-    injected(step, "acquire")?;
+fn apply_step(step: Step, phase: &str) -> io::Result<()> {
+    injected(step, phase)?;
     match step {
         Step::Raw => crossterm::terminal::enable_raw_mode(),
         Step::Paste => with_output(|out| out.queue(event::EnableBracketedPaste).map(drop)),

@@ -128,6 +128,8 @@ struct Host {
     theme: Theme,
     shell: Sender<ToShell>,
     dirty: bool,
+    /// Why the terminal could not be taken back, when it could not: the Deck then ends.
+    refused: Option<String>,
 }
 
 /// Runs the host until the main thread shuts it down or the terminal fails.
@@ -181,6 +183,7 @@ pub fn run(setup: Setup) -> Ended {
         theme,
         shell,
         dirty: true,
+        refused: None,
     };
     let ended = host.serve(&messages);
     host.lease.release();
@@ -220,6 +223,11 @@ impl Host {
             if ono_process::take_continued() {
                 self.continued();
             }
+            // The terminal could not be taken back after F4, Ctrl-Z or a continue: the Deck ends
+            // rather than draw on a terminal it does not hold (§14.4).
+            if let Some(why) = self.refused.take() {
+                return Ended::Failed(why);
+            }
             if self.dirty
                 && let Err(error) = self.draw()
             {
@@ -242,9 +250,9 @@ impl Host {
     ) -> Option<Ended> {
         let _ = self.out.flush();
         self.lease.hand_off();
-        // Where the main screen's cursor stands before the program runs: if it stands elsewhere
+        // The main screen is made ready with the cursor at its top: if it stands elsewhere
         // afterwards, the program printed there (ADR-1459).
-        let before = self.lease.main_screen_cursor();
+        let before = self.lease.clear_main_screen_for_a_program();
         let _ = done.send(());
         let mut kept = Vec::new();
         loop {
@@ -560,7 +568,9 @@ impl Host {
     /// After `SIGCONT` (§17.3): the size may have changed and another program may have reset the
     /// terminal's modes; everything is re-applied and drawn whole.
     fn continued(&mut self) {
-        let _ = self.lease.reapply();
+        if let Err(error) = self.lease.reapply() {
+            self.refused = Some(error.to_string());
+        }
         let (columns, rows) = size();
         self.screen.resize(columns, rows);
         self.screen.invalidate();
@@ -586,7 +596,9 @@ impl Host {
         let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGSTOP);
         // Continued.
         self.port.capture();
-        let _ = self.lease.reacquire();
+        if let Err(error) = self.lease.reacquire() {
+            self.refused = Some(error.to_string());
+        }
         let _ = ono_process::take_continued();
         let (columns, rows) = size();
         self.screen.resize(columns, rows);
@@ -907,14 +919,14 @@ impl Host {
     fn show_terminal(&mut self) {
         let _ = self.out.flush();
         self.lease.hand_off();
-        let _ = writeln!(
-            self.out,
-            "\r\n-- the terminal's own screen; press Enter to go back to the Deck --"
+        // The prompt is erased again once a key is pressed, so the main screen keeps only what
+        // programs printed.
+        let _ = self.lease.wait_for_key_on_main_screen(
+            "\r\n-- the terminal's own screen; press any key to go back to the Deck --",
         );
-        let _ = self.out.flush();
-        let mut line = String::new();
-        let _ = std::io::stdin().read_line(&mut line);
-        let _ = self.lease.reacquire();
+        if let Err(error) = self.lease.reacquire() {
+            self.refused = Some(error.to_string());
+        }
         self.screen.invalidate();
     }
 
@@ -1564,6 +1576,7 @@ mod tests {
             theme: Theme::default(),
             shell,
             dirty: false,
+            refused: None,
         }
     }
 

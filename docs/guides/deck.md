@@ -50,7 +50,7 @@ of them for themselves.
 | F2, Alt-V | Next side view: context, history, help, jobs, provenance, none |
 | F6, Alt-O | Move the focus: command line → result → side view |
 | Esc, Ctrl-G | Back to the command line (Ctrl-G always works, even inside a map) |
-| F4, Alt-S | Show the terminal's own screen — what programs printed — until Enter |
+| F4, Alt-S | Show the terminal's own screen — what programs printed — until a key |
 | F10, Alt-Q | Leave the Deck and continue in the normal shell (same session) |
 | Ctrl-L | Draw the whole screen again |
 | Ctrl-Z | Suspend Ono, back to the shell that started it; `fg` resumes |
@@ -73,9 +73,11 @@ while it stays open.
 A program that needs the terminal — `vim`, `less`, `top`, `ssh`, `python`, or any other external
 command — gets the real terminal. The Deck steps aside while it runs and comes back afterwards.
 
-- A full-screen program (vim, less, top) returns you straight to the Deck.
-- A program that printed something (`ls`, `git status`, `cat`) leaves its output on the terminal's
-  normal screen and the Deck waits for one key, so you can read it. F4 shows it again later.
+- A program starts on a clear screen; what was there before is in your terminal's scrollback.
+- A full-screen program that restores the screen (vim, less) returns you straight to the Deck.
+- A program that leaves output on the screen (`ls`, `git status`, `cat`, and `top`, which draws on
+  the normal screen) is followed by `press any key to go back to the Deck`, so you can read it.
+  F4 shows it again later.
 - The Deck does not turn a program's output into a result: if you want values, use the commands
   that produce them (`get file`, adapters) or `from json`/`from csv`.
 - A line you type while a command runs waits and runs after it, like typeahead in any shell.

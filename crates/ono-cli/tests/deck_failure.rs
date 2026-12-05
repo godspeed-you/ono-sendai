@@ -325,3 +325,34 @@ fn should_restore_the_terminal_when_the_deck_is_terminated() {
         );
     }
 }
+
+#[test]
+fn should_end_the_deck_when_the_terminal_cannot_be_taken_back() {
+    // §14.4, ADR-1451: after F4 the Deck takes the terminal back; where a step is refused it
+    // ends — the terminal restored, the session in the normal shell — rather than draw on a
+    // screen it does not hold.
+    let home = ono_testkit::scratch();
+    let mut terminal = under_sh(
+        home.path(),
+        &[("ONO_TEST_LEASE_FAULT", "reacquire:alternate-screen")],
+    );
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .text()
+            .contains("No result yet")),
+        "the Deck opens"
+    );
+    // The fault names the re-acquisition alone: the Deck opened, and F4 hands the terminal off.
+    terminal.send("\x1bOS");
+    terminal.settle(Duration::from_millis(500));
+    terminal.send("\r");
+    assert!(
+        terminal.wait_for(Duration::from_secs(20), |screen| screen
+            .text()
+            .contains("the Deck stopped")
+            && !screen.alternate()),
+        "the Deck ends on the main screen and says so:\n{}",
+        terminal.screen().text()
+    );
+    terminal.send("exit\r");
+}
