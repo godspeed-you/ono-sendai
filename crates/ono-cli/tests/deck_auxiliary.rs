@@ -90,6 +90,14 @@ fn should_reopen_a_retained_result_without_running_anything() {
         |text| text.contains("Historical result") && text.contains("two"),
         "Enter on the older entry reopens its retained result",
     );
+    // §12.4: the header says when, where and on which host the command ran, from history.
+    let text = terminal.screen().text();
+    assert!(
+        text.lines().any(|line| {
+            line.contains("executed 20") && line.contains("local") && line.contains("cwd ")
+        }),
+        "the reopened result names its execution context:\n{text}"
+    );
     assert_eq!(marks(home.path()), 1, "reopening ran nothing");
     assert_eq!(
         history_entries(home.path()),

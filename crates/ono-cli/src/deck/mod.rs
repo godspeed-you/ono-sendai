@@ -248,7 +248,7 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
                 let _ = to_host.send(ToHost::Help(help_lines(&word)));
             }
             ToShell::Open(number) => {
-                let _ = to_host.send(opened(session, number));
+                let _ = to_host.send(opened(session, turns, number));
             }
             ToShell::Details { number, index } => {
                 let _ = to_host.send(ToHost::Details(details(session, number, index)));
@@ -518,11 +518,49 @@ fn help_lines(stage: &str) -> Vec<String> {
 
 /// A historical result reopened from history: its values from the result store, never a rerun
 /// (§7.2, §7.5, §12.2).
-fn opened(session: &Session, number: u64) -> ToHost {
+fn opened(session: &Session, turns: &crate::repl::Turns, number: u64) -> ToHost {
     let reference = ono_history::ResultRef::from_number(number);
+    // §12.4: when, where and on which host the command ran, from the history entry that made the
+    // result — the existing context snapshot, nothing the Deck keeps itself.
+    let session_id = turns.session_id().unwrap_or_default().to_owned();
+    let entry = turns.entries(usize::MAX).into_iter().rev().find(|entry| {
+        entry
+            .result_ref_in(&session_id)
+            .is_some_and(|made| made.number() == number)
+    });
+    let title = entry.map_or_else(
+        || format!("Historical result {number}"),
+        |entry| {
+            format!(
+                "Historical result {number} · {}",
+                ono_render::truncate(&ono_render::sanitise(entry.command_text()), 48)
+            )
+        },
+    );
+    let source = entry.map_or_else(
+        || format!("result {number} · reopened from history · not current"),
+        |entry| {
+            let host = entry
+                .context()
+                .and_then(|context| context.link())
+                .unwrap_or("local");
+            let cwd = entry
+                .cwd()
+                .map_or_else(|| "unknown".to_owned(), |cwd| cwd.display().to_string());
+            format!(
+                "executed {} · {} · cwd {} · not current",
+                entry
+                    .at()
+                    .to_zoned(jiff::tz::TimeZone::system())
+                    .strftime("%Y-%m-%d %H:%M:%S"),
+                ono_render::sanitise(host),
+                ono_render::truncate_middle(&ono_render::sanitise(&cwd), 40)
+            )
+        },
+    );
     let provenance = Provenance {
-        title: format!("Historical result {number}"),
-        source: format!("result {number} · reopened from history · not current"),
+        title,
+        source,
         historical: true,
         number: Some(number),
     };
