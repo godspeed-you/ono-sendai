@@ -26,6 +26,22 @@ pub fn history_entries(home: &Path) -> usize {
         .map_or(0, |text| text.lines().count())
 }
 
+/// The number of history entries once at least `count` are recorded: a result is drawn while its
+/// command still runs, and history records the command when it ends, so a count taken the moment
+/// the result shows can miss the entry being written.
+pub fn recorded(home: &Path, count: usize) -> usize {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while history_entries(home) < count && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let entries = history_entries(home);
+    assert!(
+        entries >= count,
+        "history recorded {entries} of the {count} commands run"
+    );
+    entries
+}
+
 /// Waits until `ready` holds for the screen's text, or fails naming `what` and the screen.
 pub fn wait(terminal: &mut Terminal, ready: impl Fn(&str) -> bool, what: &str) {
     assert!(

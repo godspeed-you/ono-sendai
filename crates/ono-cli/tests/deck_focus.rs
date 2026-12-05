@@ -17,7 +17,7 @@ mod terminal;
 use std::path::Path;
 use std::time::Duration;
 
-use deck_support::{history_entries, wait};
+use deck_support::{history_entries, recorded, wait};
 use terminal::Terminal;
 
 const RECORDS: &str = "let r = [{name: \"alpha\"}, {name: \"beta\"}]; $r";
@@ -99,7 +99,7 @@ fn should_run_nothing_pasted_into_a_view() {
     terminal.send(RECORDS);
     terminal.send("\r");
     wait(&mut terminal, |text| text.contains("2 results"), "a result");
-    let entries = history_entries(home.path());
+    let entries = recorded(home.path(), 1);
     terminal.send("\x1bo");
     terminal.send("\x1b[200~touch pasted-file\r\x1b[201~");
     wait(
@@ -174,7 +174,7 @@ fn should_change_no_context_whatever_the_focus_does() {
     terminal.send(RECORDS);
     terminal.send("\r");
     wait(&mut terminal, |text| text.contains("2 results"), "a result");
-    let entries = history_entries(home.path());
+    let entries = recorded(home.path(), 1);
     let context = |terminal: &Terminal| -> String {
         terminal
             .screen()

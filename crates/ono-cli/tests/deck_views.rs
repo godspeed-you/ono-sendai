@@ -21,7 +21,7 @@ mod terminal;
 use std::path::Path;
 use std::time::Duration;
 
-use deck_support::{history_entries, marks, script, wait};
+use deck_support::{history_entries, marks, recorded, script, wait};
 use terminal::Terminal;
 
 const PLAN: &str = r#"{"$record":{"schema":"ono.change-plan/1","fields":{"id":"91ab5c0d9e4b7a63","revision":1,"state":"sealed","intent":"restart service nginx","risk":"moderate","protection_level":"partially-protected","targets":[{"label":"service nginx"}],"impact_summary":{"direct_targets":1,"dependents":4,"boundaries":1,"complete":true}}}}"#;
@@ -129,7 +129,7 @@ fn should_show_plan_facts_and_apply_nothing() {
         text.contains("1 unknown boundary"),
         "the unknown boundary is visible:\n{text}"
     );
-    let entries = history_entries(home.path());
+    let entries = recorded(home.path(), 1);
     // Every key a person might try on a plan in the result view: focus, Enter, `i`, the arrows.
     terminal.send("\x1bo");
     for key in ["\r", "\x1b[B", "\x1b[A", "\r", "\x1b", "\x07"] {

@@ -17,7 +17,7 @@ mod terminal;
 use std::path::Path;
 use std::time::Duration;
 
-use deck_support::{history_entries, marks, wait};
+use deck_support::{history_entries, marks, recorded, wait};
 use terminal::Terminal;
 
 const ENTER: &str = "\r";
@@ -61,7 +61,7 @@ fn should_change_nothing_when_the_selection_moves() {
     // nothing and writes no history entry.
     let home = ono_testkit::scratch();
     let mut terminal = deck_with_result(home.path());
-    let entries = history_entries(home.path());
+    let entries = recorded(home.path(), 1);
     let prompt_before = terminal
         .screen()
         .lines()

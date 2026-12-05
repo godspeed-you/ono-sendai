@@ -22,7 +22,7 @@ mod terminal;
 use std::path::Path;
 use std::time::Duration;
 
-use deck_support::{history_entries, marks, wait};
+use deck_support::{history_entries, marks, recorded, wait};
 use terminal::Terminal;
 
 const F2: &str = "\x1bOQ";
@@ -74,7 +74,7 @@ fn should_reopen_a_retained_result_without_running_anything() {
     run(&mut terminal, "./mark | from json", "2 results");
     run(&mut terminal, "let other = [{x: 7}]; $other", "1 result");
     assert_eq!(marks(home.path()), 1);
-    let entries = history_entries(home.path());
+    let entries = recorded(home.path(), 2);
     terminal.send(F2);
     wait(
         &mut terminal,
@@ -108,7 +108,7 @@ fn should_switch_auxiliary_views_without_effect() {
     fixture(home.path());
     let mut terminal = deck(home.path(), 40, 140);
     run(&mut terminal, "./mark | from json", "2 results");
-    let entries = history_entries(home.path());
+    let entries = recorded(home.path(), 1);
     let pid = terminal.pid();
     let resident = || -> u64 {
         std::fs::read_to_string(format!("/proc/{pid}/status"))
