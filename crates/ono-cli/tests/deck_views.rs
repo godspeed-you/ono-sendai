@@ -520,3 +520,77 @@ fn should_keep_a_mounted_view_open_when_a_job_prints() {
     terminal.settle(Duration::from_millis(500));
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_pick_in_view_inside_the_deck_as_at_the_prompt() {
+    // §2 invariant 1, §25.1, §39.2: `view`'s interactive browser opens in the Deck — hosted in the
+    // primary view — and what it picks is `@` afterwards, as at the prompt.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), 120);
+    terminal.send("let r = [{n: 1}, {n: 2}]; $r | view table\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("keep selection and leave"),
+        "the browser opens inside the Deck",
+    );
+    terminal.send("\x1b[B");
+    terminal.settle(Duration::from_millis(400));
+    terminal.send("q");
+    terminal.settle(Duration::from_millis(500));
+    terminal.send("@ | to json\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("\"n\": 2") || text.contains("\"n\":2"),
+        "the picked row is `@`",
+    );
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_open_the_ambiguity_picker_inside_the_deck() {
+    // §25.1, §39.2, v0.4 §27.2: an ambiguous selector opens the picker in the Deck, as at the
+    // prompt, and the choice becomes the current place.
+    let home = ono_testkit::scratch();
+    let name = format!("onoamb{}", std::process::id());
+    // Two processes sharing a name nothing else has: a script, whose process takes its name.
+    script(home.path(), &name, "sleep 300");
+    let twin = home.path().join(&name);
+    let mut twins: Vec<std::process::Child> = (0..2)
+        .map(|_| {
+            std::process::Command::new(&twin)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let mut terminal = deck(home.path(), 120);
+    terminal.send(&format!("enter {name}\r"));
+    wait(
+        &mut terminal,
+        |text| text.contains("Up/Down to choose") && !text.contains("ambiguous_selector"),
+        "the picker opens inside the Deck",
+    );
+    terminal.send("\x1b[B");
+    terminal.settle(Duration::from_millis(300));
+    terminal.send("\r");
+    wait(
+        &mut terminal,
+        |text| {
+            text.lines().any(|line| {
+                line.split('│')
+                    .nth(1)
+                    // The side view's column cuts the name; its start is the twins' own.
+                    .is_some_and(|side| {
+                        side.starts_with("Place") && side.contains("process/onoamb")
+                    })
+            })
+        },
+        "the chosen place is current, as the side view's Place says",
+    );
+    for twin in &mut twins {
+        let _ = twin.kill();
+        let _ = twin.wait();
+    }
+    terminal.send("exit\r");
+}

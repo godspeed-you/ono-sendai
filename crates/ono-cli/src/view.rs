@@ -96,21 +96,81 @@ fn capped(mut lines: Vec<String>, room: usize) -> Vec<String> {
     lines
 }
 
-/// The interactive loop: a cursor, a pane, and three keys' worth of contract.
+/// The interactive loop at the prompt: drawn in place below it, with raw input for the keys.
 fn browse(
     values: &[Value],
     tree: bool,
     presentation: Presentation,
     mut region: crate::live::Region,
 ) -> std::io::Result<Left> {
+    // In the Deck the terminal is the host's: the browser is a view hosted in its primary view,
+    // as the map is (v0.8 §25.1, §39.2).
+    #[cfg(feature = "deck")]
+    if crate::deck::output::active() {
+        return browse_hosted(values, tree, presentation);
+    }
+    let lease = ono_editor::lease::Lease::acquire(ono_editor::lease::Mode::inline())?;
+    let mut out = std::io::stdout().lock();
+    let outcome = browse_with(
+        values,
+        tree,
+        presentation,
+        crate::eval::native::live_geometry(),
+        |lines| region.draw(&mut out, lines),
+        read_key,
+    );
+    drop(lease);
+    outcome
+}
+
+/// The browser as a view the Deck hosts: its frames go to the surface, its keys come from it.
+#[cfg(feature = "deck")]
+fn browse_hosted(
+    values: &[Value],
+    tree: bool,
+    presentation: Presentation,
+) -> std::io::Result<Left> {
+    let mut surface = ono_view_host::open()?;
+    let (columns, rows) = surface.size();
+    let geometry = (usize::from(columns), usize::from(rows));
+    let events = std::cell::RefCell::new(&mut surface);
+    browse_with(
+        values,
+        tree,
+        presentation,
+        geometry,
+        |lines| events.borrow_mut().present(lines),
+        || loop {
+            match events
+                .borrow_mut()
+                .next_event(std::time::Duration::from_millis(200))?
+            {
+                Some(ono_view_host::HostEvent::Key(key)) => return Ok(key),
+                // The host closed the view: the browser leaves as Esc leaves it.
+                Some(ono_view_host::HostEvent::Close) => {
+                    return Ok(ono_editor::KeyPress::key(KeyCode::Esc));
+                }
+                _ => {}
+            }
+        },
+    )
+}
+
+/// The interactive loop: a cursor, a pane, and three keys' worth of contract, drawn by `draw` and
+/// driven by the keys `key` reads.
+fn browse_with(
+    values: &[Value],
+    tree: bool,
+    presentation: Presentation,
+    (width, height): (usize, usize),
+    mut draw: impl FnMut(&[String]) -> std::io::Result<()>,
+    mut key: impl FnMut() -> std::io::Result<ono_editor::KeyPress>,
+) -> std::io::Result<Left> {
     let theme = crate::terminal::theme();
     let renderer = Renderer::new();
-    let (width, height) = crate::eval::native::live_geometry();
     let page = height.saturating_sub(6).max(4);
     let layout = Layout::new(width);
 
-    let lease = ono_editor::lease::Lease::acquire(ono_editor::lease::Mode::inline())?;
-    let mut out = std::io::stdout().lock();
     let mut cursor = 0usize;
     let mut offset = 0usize;
     let mut pane = false;
@@ -171,9 +231,9 @@ fn browse(
             presentation,
         ));
 
-        region.draw(&mut out, &lines)?;
+        draw(&lines)?;
 
-        let press = read_key()?;
+        let press = key()?;
         match press.code() {
             KeyCode::Up => {
                 cursor = cursor.saturating_sub(1);
@@ -194,6 +254,5 @@ fn browse(
             _ => {}
         }
     };
-    drop(lease);
     Ok(outcome)
 }

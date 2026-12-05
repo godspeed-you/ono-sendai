@@ -1121,6 +1121,11 @@ fn translate(press: KeyPress) -> Option<Key> {
 /// raises the same `spatial.ambiguous_selector` a script would have got, because a picker that
 /// was dismissed answered nothing.
 pub fn pick(selector: &str, candidates: &[Candidate]) -> Option<usize> {
+    // In the Deck the terminal is the host's: the picker is a view in its primary view.
+    #[cfg(feature = "deck")]
+    if crate::deck::output::active() {
+        return pick_hosted(selector, candidates);
+    }
     let mut chosen = 0usize;
     let _lease = ono_editor::lease::Lease::acquire(ono_editor::lease::Mode::inline()).ok()?;
     let mut out = std::io::stdout();
@@ -1210,12 +1215,25 @@ fn draw_picker(out: &mut std::io::Stdout, selector: &str, candidates: &[Candidat
 /// above it stay where they are. Where the candidates do not fit, a window of them around the
 /// chosen one is drawn, with a line saying which of how many it shows.
 fn picker_screen(selector: &str, rows: &[String], chosen: usize, height: usize) -> String {
+    let lines = picker_lines(selector, rows, chosen, height);
     let mut screen = String::from(ERASE_FROM_HERE);
-    screen.push_str(&format!(
-        "`{}` names {} places — Up/Down to choose, Enter to go, Esc to stay\r\n",
+    for line in &lines {
+        screen.push_str(line);
+        screen.push_str("\r\n");
+    }
+    // Back to the first line of the drawing, so the next frame paints over this one.
+    screen.push_str(&format!("\x1b[{}A\r", lines.len()));
+    screen
+}
+
+/// The picker's lines: the question, the candidates — windowed around the chosen one when they
+/// do not fit half of `height` — and, when windowed, which of them are shown.
+fn picker_lines(selector: &str, rows: &[String], chosen: usize, height: usize) -> Vec<String> {
+    let mut lines = vec![format!(
+        "`{}` names {} places — Up/Down to choose, Enter to go, Esc to stay",
         ono_render::sanitise(selector),
         rows.len()
-    ));
+    )];
     // The question and, when windowed, the line that says so take two of the frame's lines.
     let frame = (height / 2).max(3);
     let (first, shown) = if rows.len() < frame {
@@ -1230,21 +1248,52 @@ fn picker_screen(selector: &str, rows: &[String], chosen: usize, height: usize) 
     for (index, row) in rows.iter().enumerate().skip(first).take(shown) {
         // §39.1: the focused item must be legible without colour, so the cursor is a character.
         let cursor = if index == chosen { '>' } else { ' ' };
-        screen.push_str(&format!("{cursor} {}\r\n", ono_render::sanitise(row)));
+        lines.push(format!("{cursor} {}", ono_render::sanitise(row)));
     }
-    let mut drawn = shown + 1;
     if shown < rows.len() {
-        screen.push_str(&format!(
-            "  {}-{} of {}\r\n",
+        lines.push(format!(
+            "  {}-{} of {}",
             first + 1,
             first + shown,
             rows.len()
         ));
-        drawn += 1;
     }
-    // Back to the first line of the drawing, so the next frame paints over this one.
-    screen.push_str(&format!("\x1b[{drawn}A\r"));
-    screen
+    lines
+}
+
+/// The picker as a view the Deck hosts in its primary view (v0.8 §25.1, §39.2): the same lines
+/// and keys, drawn on the host's surface instead of below the prompt.
+#[cfg(feature = "deck")]
+fn pick_hosted(selector: &str, candidates: &[Candidate]) -> Option<usize> {
+    let mut surface = ono_view_host::open().ok()?;
+    let rows: Vec<String> = candidates.iter().map(Candidate::row).collect();
+    let mut chosen = 0usize;
+    loop {
+        let height = usize::from(surface.size().1).saturating_mul(2);
+        surface
+            .present(&picker_lines(selector, &rows, chosen, height))
+            .ok()?;
+        let press = match surface
+            .next_event(std::time::Duration::from_millis(200))
+            .ok()?
+        {
+            Some(ono_view_host::HostEvent::Key(press)) => press,
+            Some(ono_view_host::HostEvent::Close) => return None,
+            _ => continue,
+        };
+        match press.code() {
+            KeyCode::Char('c') if press.modifiers().has_ctrl() => return None,
+            KeyCode::Esc => return None,
+            KeyCode::Enter => return Some(chosen),
+            KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => {
+                chosen = (chosen + 1).min(candidates.len().saturating_sub(1));
+            }
+            KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => {
+                chosen = chosen.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Erases the row the cursor stands on and everything below it, and returns to its first column.
