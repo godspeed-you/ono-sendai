@@ -300,3 +300,50 @@ fn should_write_no_colour_switch_when_no_line_is_painted() {
     screen.flush(&mut painted, None).unwrap();
     assert!(holds_sgr(&painted), "paint is kept as paint");
 }
+
+#[test]
+fn should_fill_the_cells_when_a_dropped_control_lets_two_characters_join() {
+    // §18.6, §19.5: what the text becomes once its controls and escapes are gone is what the
+    // terminal draws — `👨`, controls, a zero-width joiner and `👩` join into one two-cell family
+    // there — so that is what is measured, and the row is still its width. Found by the
+    // `deck-input` fuzz target (v0.8 §41.5).
+    for text in [
+        "\u{1f468}\u{1}\u{1}\u{200d}\u{1f469} x",
+        "\u{1f468}\x1b[31m\u{200d}\u{1f469} x",
+        "\u{1f1e9}\u{7}\u{1f1ea}flag",
+        "\u{2764}\x1b]0;t\x07\u{fe0f}heart",
+    ] {
+        for width in [1, 2, 3, 5, 8] {
+            let fitted = fit(text, width);
+            assert_eq!(
+                ono_render::display_width(&unpainted(&fitted)),
+                width,
+                "{text:?} fitted to {width} cells is {fitted:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn should_keep_each_line_to_its_own_cells_where_lines_meet() {
+    // §18.6, §19.5: two lines side by side on a row cannot join into one character at the seam —
+    // a joiner ending the left one, or a mark starting the right one — so the row keeps its
+    // width, and the right line stays where it was put. Found by the `deck-input` fuzz target.
+    for (left, right) in [
+        ("ab\u{1f468}\u{200d}", "\u{1f469}cd"),
+        ("ab\u{1f468}", "\u{200d}\u{1f469}cd"),
+        ("ab\u{2764}", "\u{fe0f}cd"),
+        ("abc", "\u{301}\u{301}d"),
+    ] {
+        let mut screen = Screen::new(12, 1);
+        screen.put_line(0, 0, 4, left);
+        screen.put_line(4, 0, 8, right);
+        screen.put_line(2, 0, 3, "\u{200d}x\u{200d}");
+        let row = &screen.rows()[0];
+        assert_eq!(
+            ono_render::display_width(&unpainted(row)),
+            12,
+            "{left:?} beside {right:?} is the row {row:?}"
+        );
+    }
+}

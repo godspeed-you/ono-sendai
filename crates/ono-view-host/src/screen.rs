@@ -53,32 +53,59 @@ impl Rect {
 /// onto the screen.
 #[must_use]
 pub fn fit(text: &str, width: usize) -> String {
-    let mut out = String::with_capacity(text.len().min(width * 4) + 8);
-    let mut used = 0usize;
-    let mut painted = false;
+    // What the terminal will draw is the text without its controls and escapes, and two
+    // characters a dropped control stood between can join there (a family emoji around a
+    // zero-width joiner, a flag's two halves): so the text is cleaned first and measured whole,
+    // and each SGR sequence is written at the cluster boundary at or after where it stood.
+    let mut visible = String::with_capacity(text.len());
+    let mut paints: Vec<(usize, &str)> = Vec::new();
     let mut rest = text;
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix('\x1b') {
-            let (sequence, remainder) = escape_sequence(after);
+    while let Some(character) = rest.chars().next() {
+        if character == '\x1b' {
+            let (sequence, remainder) = escape_sequence(&rest[1..]);
             if let Some(sgr) = sequence {
-                out.push('\x1b');
-                out.push_str(sgr);
-                painted = !sgr.ends_with("[0m") && sgr != "[m";
+                paints.push((visible.len(), sgr));
             }
             rest = remainder;
             continue;
         }
-        let cluster = ono_render::graphemes(rest).next().unwrap_or(rest);
-        rest = &rest[cluster.len()..];
-        if cluster.chars().any(char::is_control) {
-            continue;
+        rest = &rest[character.len_utf8()..];
+        if !character.is_control() {
+            visible.push(character);
+        }
+    }
+    let mut out = String::with_capacity(visible.len().min(width * 4) + 8);
+    let mut used = 0usize;
+    let mut painted = false;
+    let mut paints = paints.into_iter().peekable();
+    let mut offset = 0usize;
+    let mut cut = false;
+    for cluster in ono_render::graphemes(&visible) {
+        while let Some((_, sgr)) = paints.next_if(|(at, _)| *at <= offset) {
+            out.push('\x1b');
+            out.push_str(sgr);
+            painted = !sgr.ends_with("[0m") && sgr != "[m";
         }
         let cells = ono_render::grapheme_width(cluster);
+        offset += cluster.len();
+        if cells == 0 && used == 0 {
+            // A mark with nothing of this text before it would join whatever the row holds
+            // to the left.
+            continue;
+        }
         if used + cells > width {
+            cut = true;
             break;
         }
-        out.push_str(cluster);
+        out.push_str(standalone(cluster));
         used += cells;
+    }
+    if !cut {
+        for (_, sgr) in paints {
+            out.push('\x1b');
+            out.push_str(sgr);
+            painted = !sgr.ends_with("[0m") && sgr != "[m";
+        }
     }
     if painted {
         out.push_str("\x1b[0m");
@@ -87,6 +114,13 @@ pub fn fit(text: &str, width: usize) -> String {
         out.push(' ');
     }
     out
+}
+
+/// `cluster` without a zero-width joiner at its end: within one text a joiner there joins
+/// nothing (the next character would be in the cluster), but on a row the next segment's first
+/// character could join it, and a family emoji would take two cells where four were counted.
+fn standalone(cluster: &str) -> &str {
+    cluster.trim_end_matches('\u{200d}')
 }
 
 /// After an `ESC`: the SGR sequence it opens (`[…m`, returned without the `ESC`) or `None` for
@@ -329,7 +363,7 @@ fn cells_of(text: &str, from: usize, to: usize) -> String {
         }
         let cluster = ono_render::graphemes(rest).next().unwrap_or(rest);
         rest = &rest[cluster.len()..];
-        let cells = ono_render::grapheme_width(cluster).max(1);
+        let cells = ono_render::grapheme_width(cluster);
         let next = column + cells;
         if next <= from {
             column = next;
@@ -344,8 +378,8 @@ fn cells_of(text: &str, from: usize, to: usize) -> String {
             for _ in column.max(from)..next.min(to) {
                 out.push(' ');
             }
-        } else {
-            out.push_str(cluster);
+        } else if cells > 0 || column > from {
+            out.push_str(standalone(cluster));
         }
         column = next;
     }
