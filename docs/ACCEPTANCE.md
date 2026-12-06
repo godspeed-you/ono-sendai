@@ -5187,22 +5187,22 @@ Conventions this subsection relies on:
 
 #### 4.15.1 Consolidation and the referee (§0.2–§0.7, §3, §36.1, §40 L1, §42, §43; #254)
 
-- [ ] **This subsection is held to the tree.** Every proof a ticked box names resolves; every box
+- [x] **This subsection is held to the tree.** Every proof a ticked box names resolves; every box
       sits at column 0 and cites an issue of #254–#265; the case numbers stay inside 660–719 and
       inside the block of an issue the box cites; §36, §37, §42 and §45 each keep one box per item
-      (#254) — xtask/tests/live_evidence.rs.
-- [ ] **One canonical live path and one owner for every concept v0.9 touches.** ADR-1469 writes the
+      (#254) — `xtask/tests/live_evidence.rs`.
+- [x] **One canonical live path and one owner for every concept v0.9 touches.** ADR-1469 writes the
       path from provider to `Stream<T>` to view to Deck, and its crosswalk names one owner, or
       "absent" with the issue that creates it, for every concept of §3 and §4 (#254) —
-      xtask/tests/live_evidence.rs::should_name_one_owner_for_every_concept_v09_touches.
+      `xtask/tests/live_evidence.rs::should_name_one_owner_for_every_concept_v09_touches`.
 - [ ] **The deletion and migration list exists, and its deletion happened.** ADR-1469 lists what
       v0.9 deletes, migrates or keeps; the Deck's painted-frame path for live streams is gone
       (#254) — xtask/tests/live_evidence.rs::should_keep_one_presentation_path_for_a_live_stream_in_the_deck.
-- [ ] **No forbidden live concept exists.** No shipped source or contract declares `Live<T>`,
+- [x] **No forbidden live concept exists.** No shipped source or contract declares `Live<T>`,
       `Observable<T>`, `StateObservation`, `EventObservation`, `Observation<T>`, `StreamGeneration`,
       `Watermark`, `LiveExecution`, `LiveSessionHistory`, `LiveView` as a type, or a universal
       `stale` field (§0.5, §4.10, §36.1, §42.1–§42.4) (#254) —
-      xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+      `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 - [ ] **Providers and the evaluator do not know how a view is followed or painted.** No provider,
       command or evaluator module refers to follow state, browsing, frames or the Deck's live
       binding; the hooks that report to a feed only report (§2 invariant 17, §5.2, §5.3) (#254) —
@@ -5251,8 +5251,8 @@ Conventions this subsection relies on:
       crates/ono-cli/tests/live_follow.rs::should_leave_the_temporal_context_alone_when_returning_to_latest.
 - [ ] **The unseen indicator says updates, saturates and never takes the focus** (§4.6, §8.4)
       (#256) — crates/ono-cli/src/deck/binding.rs::should_count_unseen_updates_without_overflow.
-- [ ] **No key pauses a stream** (§10.2, §42.10) (#256) —
-      xtask/tests/live_evidence.rs::should_offer_no_key_that_pauses_a_stream.
+- [x] **No key pauses a stream** (§10.2, §42.10) (#256) —
+      `xtask/tests/live_evidence.rs::should_offer_no_key_that_pauses_a_stream`.
 - [ ] **Case 665** — browse and return in a real terminal (#256) — 665-live-follow-and-browse.
 
 #### 4.15.4 Bounded display retention (§4.7, §4.8, §8.6–§8.8, §13.3, §15.3, §16.8, §22, §28.4, §32.4; #257)
@@ -5277,7 +5277,7 @@ Conventions this subsection relies on:
       crates/ono-cli/src/deck/binding.rs::should_keep_the_selected_identity_through_any_reorder.
 - [ ] **Selection never crosses a lifetime, also when a PID is reused** (§36.5, §24.4) (#258) —
       crates/ono-cli/src/deck/binding.rs::should_clear_the_selection_when_its_lifetime_ends.
-- [ ] **A 100,000-row table stays navigable, and only the rows shown are formatted** (§7.10, §29.8)
+- [ ] **A table of 100,000 rows stays navigable, and only the rows shown are formatted** (§7.10, §29.8)
       (#258) — crates/ono-cli/src/deck/binding.rs::should_format_only_the_rows_shown.
 - [ ] **No earlier version of a row is retained** (§17.1, §22.3) (#258) —
       crates/ono-cli/src/deck/binding.rs::should_retain_no_earlier_version_of_a_row.
@@ -5346,8 +5346,8 @@ Conventions this subsection relies on:
       crates/ono-cli/tests/live_security.rs::should_cancel_a_plugin_stream_and_view_through_the_existing_contract.
 - [ ] **A plugin crash closes its view and the Deck goes on** (§31.5) (#262) —
       crates/ono-cli/tests/live_security.rs::should_close_a_crashed_plugin_view_and_keep_the_deck.
-- [ ] **No manifest field and no plugin UI API is added** (§26.6, §42.14) (#262) —
-      xtask/tests/live_evidence.rs::should_add_no_manifest_field_for_live_views.
+- [x] **No manifest field and no plugin UI API is added** (§26.6, §42.14) (#262) —
+      `xtask/tests/live_evidence.rs::should_add_no_manifest_field_for_live_views`.
 - [ ] **Case 695** — hostile live content in a real terminal (#262) — 695-live-hostile-content.
 
 #### 4.15.10 Release proof (§29.6, §29.7, §34, §36, §37, §38, §43, §45; #263)
@@ -5377,7 +5377,7 @@ Conventions this subsection relies on:
 
 #### 4.15.13 §36 acceptance matrix, one box per item (#263)
 
-- [ ] **§36.1 No new live semantic types** (#254) — §4.15.1: xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [x] **§36.1 No new live semantic types** (#254) — §4.15.1: `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 - [ ] **§36.2 Existing `watch` parity** — the same deterministic watch in Rich TTY, the Deck and a pipe carries the same values in the same order (#255) — crates/ono-cli/tests/live_binding.rs::should_carry_the_same_values_in_every_presentation.
 - [ ] **§36.3 Follow/browse** (#256) — §4.15.3: crates/ono-cli/tests/live_follow.rs::should_browse_while_records_arrive_and_return_to_latest.
 - [ ] **§36.4 State selection stability** (#258) — §4.15.5: crates/ono-cli/src/deck/binding.rs::should_keep_the_selected_identity_through_any_reorder.
@@ -5405,7 +5405,7 @@ Conventions this subsection relies on:
 
 #### 4.15.15 §45 release acceptance criteria, one box per item (#263)
 
-- [ ] **§45.1** No new `Live<T>`/parallel observation/gap type (#254) — §4.15.1: xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [x] **§45.1** No new `Live<T>`/parallel observation/gap type (#254) — §4.15.1: `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 - [ ] **§45.2** Existing `watch` semantics unchanged outside presentation (#255) — §4.15.13: crates/ono-cli/tests/live_binding.rs::should_carry_the_same_values_in_every_presentation, `crates/ono-cli/tests/watch_live.rs`.
 - [ ] **§45.3** Live Deck views use existing stream/job/view identities (#255) — §4.15.2: xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution.
 - [ ] **§45.4** A live append/state view can be browsed without stopping its source (#256) — §4.15.3: crates/ono-cli/tests/live_follow.rs::should_browse_while_records_arrive_and_return_to_latest.
@@ -5423,25 +5423,25 @@ Conventions this subsection relies on:
 - [ ] **§45.16** Remote reconnect does not imply unproven continuity (#260) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one.
 - [ ] **§45.17** KUANG/11 live views bounded through existing host/view contracts (#262) — §4.15.9: crates/ono-cli/tests/live_security.rs::should_bound_a_plugin_view_past_its_accounting.
 - [ ] **§45.18** Long-running soak shows no unbounded resource growth (#263) — §4.15.10: xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
-- [ ] **§45.19** No dashboard/layout/pinning subsystem (#254) — xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning.
+- [x] **§45.19** No dashboard/layout/pinning subsystem (#254) — `xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning`.
 - [ ] **§45.20** The architecture is conceptually smaller than the abandoned live-data reinvention (#254) — §4.15.1: xtask/tests/live_evidence.rs::should_keep_one_presentation_path_for_a_live_stream_in_the_deck, xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
 
 #### 4.15.16 §42 anti-requirements, one box per item (#254)
 
-- [ ] **§42.1** No `Live<T>` (#254) — xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
-- [ ] **§42.2** No second Observation model (#254) — xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [x] **§42.1** No `Live<T>` (#254) — `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
+- [x] **§42.2** No second Observation model (#254) — `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 - [ ] **§42.3** No second gap model (#254) — §4.15.4: crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap.
-- [ ] **§42.4** No Watermark/Generation ontology for UI convenience (#254) — xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [x] **§42.4** No Watermark/Generation ontology for UI convenience (#254) — `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 - [ ] **§42.5** No new semantic backpressure policy (#259) — xtask/tests/live_evidence.rs::should_keep_follow_state_and_frames_out_of_the_evaluator_and_the_providers.
 - [ ] **§42.6** No automatic static refresh (#255) — crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes.
 - [ ] **§42.7** No hidden recording (#257) — crates/ono-cli/src/deck/feed.rs::should_release_the_display_buffer_when_the_view_goes.
-- [ ] **§42.8** No dashboard grid (#254) — xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning.
-- [ ] **§42.9** No pinning/layout persistence (#254) — xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning.
-- [ ] **§42.10** No universal pause-stream key (#256) — xtask/tests/live_evidence.rs::should_offer_no_key_that_pauses_a_stream.
-- [ ] **§42.11** No new reconnect protocol (#260) — xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [x] **§42.8** No dashboard grid (#254) — `xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning`.
+- [x] **§42.9** No pinning/layout persistence (#254) — `xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning`.
+- [x] **§42.10** No universal pause-stream key (#256) — `xtask/tests/live_evidence.rs::should_offer_no_key_that_pauses_a_stream`.
+- [x] **§42.11** No new reconnect protocol (#260) — `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 - [ ] **§42.12** No renderer-triggered automation (#254) — xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution.
 - [ ] **§42.13** No second jobs model (#255) — crates/ono-cli/tests/live_binding.rs::should_reopen_a_live_job_from_the_jobs_view.
-- [ ] **§42.14** No plugin raw terminal ownership (#262) — xtask/tests/live_evidence.rs::should_add_no_manifest_field_for_live_views.
+- [x] **§42.14** No plugin raw terminal ownership (#262) — `xtask/tests/live_evidence.rs::should_add_no_manifest_field_for_live_views`.
 - [ ] **§42.15** No fake liveness (#260) — crates/ono-cli/src/deck/binding.rs::should_state_currentness_from_facts_only.
 - [ ] **§42.16** No fake continuity (#260) — crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one.
 - [ ] **§42.17** No infinite scroll promise (#257) — crates/ono-cli/src/deck/retention.rs::should_never_hold_more_than_the_ceilings.
