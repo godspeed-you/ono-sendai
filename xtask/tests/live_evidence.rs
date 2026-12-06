@@ -125,8 +125,14 @@ fn should_find_every_proof_a_ticked_v09_box_names() {
 
 #[test]
 fn should_report_a_ticked_v09_box_whose_proof_nobody_wrote() {
+    // The anchor holds whether the box is still open or already ticked.
+    let anchor = if read("docs/ACCEPTANCE.md").contains("- [x] **Case 715**") {
+        "- [x] **Case 715**"
+    } else {
+        "- [ ] **Case 715**"
+    };
     let tree = mutated(&[(
-        "- [ ] **Case 715**",
+        anchor,
         "- [x] **Case 715** `crates/ono-cli/tests/nobody_wrote_this.rs` —",
     )]);
     let mutated = checklist_of(tree.path(), HEADING, &ENDS).unwrap();
@@ -148,7 +154,9 @@ fn should_keep_the_v09_checklist_in_shape() {
         "§4.15 lost its shape:\n{}",
         report(&problems)
     );
-    let broken = passage().replacen("\n- [ ] **Case 660**", "\n  - [ ] **Case 660**", 1);
+    let broken = passage()
+        .replacen("\n- [ ] **Case 660**", "\n  - [ ] **Case 660**", 1)
+        .replacen("\n- [x] **Case 660**", "\n  - [x] **Case 660**", 1);
     assert_ne!(broken, passage(), "the mutation's anchor is in §4.15");
     assert!(
         !check_checklist_shape_of(&broken, SECTION).is_empty(),
@@ -407,7 +415,7 @@ fn should_keep_one_box_per_item_of_the_matrices_and_anti_requirements() {
 
     let line = passage()
         .lines()
-        .find(|line| line.starts_with("- [ ] **§42.19"))
+        .find(|line| line.starts_with("- [ ] **§42.19") || line.starts_with("- [x] **§42.19"))
         .expect("§4.15.16 has a box for §42.19")
         .to_owned();
     let dropped = passage().replacen(&format!("{line}\n"), "", 1);
