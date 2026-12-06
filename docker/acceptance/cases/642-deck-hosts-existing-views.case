@@ -42,7 +42,7 @@ run: |
   run_line "cat $work/plan.json | from json"; await 'MODERATE' || true
   prove plan "the plan shows risk, partial protection and the unknown boundary" "text | grep -q MODERATE && text | grep -q PARTIALLY_PROTECTED && text | grep -q '1 unknown boundary'"
   key M-o; key Enter; key Down; key Enter; key Escape; sleep 1
-  prove plan-unapplied "no key applied it: the plan is still sealed and shown" "text | grep -qi sealed"
+  prove plan-unapplied "no key applied it: the plan is still shown as not applied" "text | grep -q 'NOT APPLIED'"
   run_line 'map'; await '├─' || true
   prove map "the map mounts in the primary view" "text | grep -q '├─' && text | grep -q 'Command'"
   key Escape; sleep 1

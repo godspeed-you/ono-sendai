@@ -53,7 +53,7 @@ run: |
   key M-q; gone=0; while text | grep -q 'F1 Help' && [ $gone -lt 40 ]; do sleep 0.5; gone=$((gone + 1)); done
   # Then for the normal prompt, which draws the draft a moment after the Deck has gone.
   await 'echo $kept' 20 || true
-  prove leave "Alt-Q leaves the Deck with the draft at the normal prompt" "! text | grep -q 'F1 Help' && text | grep -q 'echo \\$kept'"
+  prove leave "Alt-Q leaves the Deck with the draft at the normal prompt" "! text | grep -q 'F1 Help' && text | grep -qF 'echo \$kept'"
   key Enter; await 'KEPT-FROM-THE-DECK' || true
   prove session "the session goes on: the binding made in the Deck is there" "text | grep -q '^KEPT-FROM-THE-DECK'"
   run_line 'exit'
