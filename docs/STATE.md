@@ -205,8 +205,10 @@ ono 0.7.0; fixes only, no new capability). **v0.7.1 is released** (2026-12-05): 
 passed on its recording host (12 held, 0 regressed, 0 not adjudicated). The ledger is
 `docs/runs/v0.7.1-2026-12-04.md`; follow-ups are #338–#345.
 
-**v0.8 — Deck Workspace Composition & Terminal Ownership — is qualified for release** as `v0.8.0`
-(milestone `v0.8.0`, #240–#252, closed on publication). All 137 boxes of `docs/ACCEPTANCE.md` §4.14
+**v0.8 — Deck Workspace Composition & Terminal Ownership — is released** (2026-12-06): tag `v0.8.0`
+(object `daf2711d`) = `main` = `f31bd7a9`, CI green in all 26 jobs on that commit, release run
+47644351651 green, the published assets verified as a reader verifies them; the milestone `v0.8.0`
+(#240–#252) is closed. All 137 boxes of `docs/ACCEPTANCE.md` §4.14
 are ticked; §45.25 is partly met and partly deferred by the owner (ADR-1467): the sustained-use
 dogfooding §44.10 asks for happens in the owner's rollout after v0.10.0, and #253 stays open
 outside the milestone. The full binary's budget grew by ADR-1466. The ledger is
