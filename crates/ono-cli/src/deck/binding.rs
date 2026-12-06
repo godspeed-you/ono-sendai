@@ -331,6 +331,9 @@ impl Binding {
                     self.follow_latest();
                     return true;
                 }
+                // What changed since the last frame is taken in before the key moves: a selected
+                // row that left meanwhile is a place to move from, not a row to find (§7.7).
+                self.absorb_changes();
                 self.refresh_order(true);
                 let count = self.order.keys.len();
                 if count == 0 {
@@ -1430,6 +1433,33 @@ mod tests {
         assert!(
             !format!("{details:?}").contains("hunter2"),
             "the secret does not reach the details: {details:?}"
+        );
+    }
+
+    #[test]
+    fn should_move_to_a_neighbour_when_the_key_comes_before_the_next_frame() {
+        // §7.7: the selected object leaves and the next key arrives before any frame is drawn —
+        // the key still moves from where the row stood, not to the first row.
+        let theme = Theme::default();
+        let (feed, mut binding) = bound();
+        for pid in 1..=60 {
+            deliver(&feed, &event("snapshot", pid, 1_000, "p", 1.0));
+        }
+        binding.lines(frame(&theme, 14));
+        for _ in 0..4 {
+            binding.key(KeyCode::PageDown);
+            binding.lines(frame(&theme, 14));
+        }
+        let chosen = binding.selected().expect("a selection").to_owned();
+        let pid: i128 = (1..=60)
+            .find(|pid| identity_of(*pid, 1_000) == chosen)
+            .expect("one of the rows");
+        deliver(&feed, &event("removed", pid, 1_000, "p", 1.0));
+        binding.key(KeyCode::Down);
+        assert_eq!(
+            binding.selected(),
+            Some(identity_of(pid + 1, 1_000).as_str()),
+            "Down highlights the row that followed the one that left, frame or no frame"
         );
     }
 
