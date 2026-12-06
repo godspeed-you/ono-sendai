@@ -365,7 +365,13 @@ gh issue list --label class-c    # the large ones, a tranche each
   changed row (+2,595 in ten seconds with nothing visibly new); the gone-row note shows the raw
   identity record (UTC time, no name); the browse keys are named in no help page and `F6 Focus` drops
   off the status line at 80×24; reopening a job while a foreground live command runs drops that
-  command's view (note). The core build's text stands 285 bytes short of its next page (#343).
+  command's view (note); a job started on the same line as another, which no view shows, keeps a
+  display buffer from its start (re-review). The core build's text stands 285 bytes short of its
+  next page (#343).
+- **`ono_testkit::ono_binary` ignores `CARGO_TARGET_DIR`.** `crates/ono-testkit/src/lib.rs` derives
+  `target/` from the manifest directory, so a test run with a separate target directory finds no
+  binary ("not built") — every PTY test of a reviewer's own build failed until a symlink stood in
+  (the re-review of the v0.9 run). Closes by honouring `CARGO_TARGET_DIR` as cargo does.
 
 **Found during the v0.8 run (2026-12-05, `implementation-v080`).**
 
