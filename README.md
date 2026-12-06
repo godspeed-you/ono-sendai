@@ -137,7 +137,7 @@ before you install anything. `cosign` is the one tool you add
 ([sigstore/cosign](https://github.com/sigstore/cosign)); everything else is coreutils.
 
 ```bash
-VERSION=0.8.0; ARCH=amd64
+VERSION=0.9.0; ARCH=amd64
 BASE=https://github.com/godspeed-you/ono-sendai/releases/download/v$VERSION
 curl -fLO $BASE/ono_${VERSION}_${ARCH}.deb
 curl -fLO $BASE/SHA256SUMS
@@ -583,7 +583,7 @@ tests=8869
 tests_that_can_skip=137
 expected_ci_skips=17
 acceptance_cases=409
-adrs=986
+adrs=987
 command_contract_files=16
 commands=229
 stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5591976
