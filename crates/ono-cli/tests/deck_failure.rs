@@ -30,13 +30,17 @@ fn under_sh(home: &Path, environment: &[(&str, &str)]) -> Terminal {
         "stty -g > before; '{}' --no-config deck; stty -g > after; echo PARENT-DONE",
         ono.display()
     );
+    // A backtrace is no part of what these tests assert, and a long one scrolls the panic's
+    // message off the screen — so the run's own RUST_BACKTRACE does not reach the child.
+    let mut environment = environment.to_vec();
+    environment.push(("RUST_BACKTRACE", "0"));
     Terminal::start_program(
         home,
         40,
         120,
         Path::new("/bin/sh"),
         &["-c", &command],
-        environment,
+        &environment,
     )
 }
 
