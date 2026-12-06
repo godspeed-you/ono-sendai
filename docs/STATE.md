@@ -325,6 +325,32 @@ gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
 
+**Found during the v0.9 run (2026-12-06, `implementation-v090`).**
+
+- **The interactive `map --live` re-projects in its own loop instead of following `watch_events`.**
+  `crates/ono-cli/src/spatial/interactive.rs` re-projects the scene every second (`LIVE_INTERVAL`)
+  in the view's key loop, while piped `map --live` uses the watch runtime (`spatial/live.rs`): two
+  cadences and two paths for one live topology (ADR-1469 F1). v0.9 §9.2 keeps v0.4/v0.5 authoritative,
+  so v0.9 hosts it unchanged. Closes by moving the interactive map onto `watch_events` with its
+  temporal cursor, in a release that may change the map's cadence.
+- **KUANG/11 `object.subscribe` ignores the overflow policy a package asks for.**
+  `crates/ono-cli/src/kuang_services.rs` binds the parameter as `_overflow`; `object.watch` takes
+  whole seconds only (ADR-1469 F6). Host policy has final authority (v0.2 §31.15), so no v0.9
+  guarantee breaks; closes by honouring the request within host policy, or refusing it in words.
+- **A background job's per-item failures are kept without a bound.** `drive.rs` pushes every
+  per-item failure of a folded live stream into the job's `failures` (ADR-1469 F3). Not observed on
+  the run's host — 5,338 events of `watch process --every 100ms` produced none — but a provider
+  failing an item on every poll would grow it for as long as the job runs. Closes with a bound and a
+  count of what was not kept.
+- **An editor's recall list grows with every line submitted.** `ono_editor::Editor::push_history`
+  appends without the history policy's 20,000-entry bound; a session submitting lines for days keeps
+  every one in memory. Closes by bounding it to the policy's `max_entries`.
+- **The Deck's ` · ` separator is not ASCII where the terminal draws no Unicode.** Under `LANG=C`
+  frames, rules and markers are ASCII (ADR-1457 decision 6), but the header, the source line, the
+  status line and the side views still join their parts with U+00B7, which an ASCII terminal shows
+  as a replacement glyph; the words stay legible, so §36.16 holds (case 700 says so). Closes by
+  joining with ` - ` (or `|`) where `render.unicode` is off, as ADR-1303 does for the place view.
+
 **Found during the v0.8 run (2026-12-05, `implementation-v080`).**
 
 - **`multiplexer_pty`'s picker test sees fixture processes of another run.**

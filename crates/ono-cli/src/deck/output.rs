@@ -1,9 +1,10 @@
-//! The presentation port: where the sink's values and the live region's frames go while the Deck
-//! owns the terminal (ADR-1455 decision 3).
+//! The presentation port: where the sink's values and a live stream go while the Deck owns the
+//! terminal (ADR-1455 decision 3, ADR-1471).
 //!
-//! The sink and the live region ask [`values`] and [`live`] first; outside the Deck both answer
-//! `false` and the output path is byte for byte what it always was. Inside, the values are drawn by
-//! the same v0.7 path at the primary view's width and handed to the host — the command, the
+//! The sink asks [`values`] first, and the live region asks [`foreground_feed`]; outside the Deck
+//! both answer that nothing is open and the output path is byte for byte what it always was.
+//! Inside, values are drawn by the same v0.7 path at the primary view's width and handed to the
+//! host, and a live stream is drained into a feed the primary view binds — the command, the
 //! evaluator and the values are untouched (§2.1, §46.1).
 
 use std::sync::Mutex;
