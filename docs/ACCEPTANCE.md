@@ -5325,14 +5325,14 @@ Conventions this subsection relies on:
 
 #### 4.15.8 Terminal handoff, suspend and resize under live load (§18, §19, §30.7, §30.8; #261)
 
-- [ ] **Repeated child handoff with a background live job writes no Deck byte while the child owns
+- [x] **Repeated child handoff with a background live job writes no Deck byte while the child owns
       the terminal, and the first frame after return is coherent** (§36.10, §44.3) (#261) —
-      crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load.
-- [ ] **Suspend and resume during a live job restore the terminal, redraw fully and keep follow
+      `crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load`.
+- [x] **Suspend and resume during a live job restore the terminal, redraw fully and keep follow
       state** (§36.11, §19.3, §19.4) (#261) —
-      crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state.
-- [ ] **A resize storm under load ends in the final geometry without a stale cell** (§37.4, §30.7)
-      (#261) — crates/ono-cli/tests/live_handoff.rs::should_converge_after_a_resize_storm_under_load.
+      `crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state`.
+- [x] **A resize storm under load ends in the final geometry without a stale cell** (§37.4, §30.7)
+      (#261) — `crates/ono-cli/tests/live_handoff.rs::should_converge_after_a_resize_storm_under_load`.
 - [ ] **Case 690** — vim while a watch runs, in a real terminal (#261) — 690-live-handoff.
 
 #### 4.15.9 KUANG/11 live views and live-content security (§6.5, §9.4, §13.6, §26, §28, §31.5; #262)
@@ -5386,8 +5386,8 @@ Conventions this subsection relies on:
 - [x] **§36.7 Real gap** (#260) — §4.15.7: `crates/ono-cli/src/deck/binding.rs::should_show_a_coverage_gap_apart_from_view_truncation`.
 - [x] **§36.8 Frame coalescing** (#259) — §4.15.6: `crates/ono-cli/tests/live_scheduler.rs::should_coalesce_a_burst_into_few_frames_ending_on_the_canonical_state`.
 - [ ] **§36.9 Input latency** (#259) — §4.15.6: xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
-- [ ] **§36.10 Child handoff** (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load.
-- [ ] **§36.11 Suspend/resume** (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state.
+- [x] **§36.10 Child handoff** (#261) — §4.15.8: `crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load`.
+- [x] **§36.11 Suspend/resume** (#261) — §4.15.8: `crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state`.
 - [ ] **§36.12 Replace-primary race** (#255) — §4.15.2: crates/ono-cli/src/deck/host.rs::should_drop_updates_of_a_binding_no_longer_shown.
 - [x] **§36.13 Background reopen** (#255) — §4.15.2: `crates/ono-cli/tests/live_binding.rs::should_mount_replace_reopen_and_cancel_a_background_watch_without_running_it_again`.
 - [ ] **§36.14 Static result remains static** (#255) — §4.15.2: crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes.
@@ -5399,7 +5399,7 @@ Conventions this subsection relies on:
 - [ ] **§37.1 State-table burst** — 100,000 objects, 10,000 updates per second, 120×40 (#263) — xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
 - [ ] **§37.2 Append burst** (#263) — xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
 - [ ] **§37.3 Eight-hour soak** — a state watch and an append source for eight hours each, recorded (#263) — xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
-- [ ] **§37.4 Resize storm under load** (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_converge_after_a_resize_storm_under_load.
+- [x] **§37.4 Resize storm under load** (#261) — §4.15.8: `crates/ono-cli/tests/live_handoff.rs::should_converge_after_a_resize_storm_under_load`.
 - [x] **§37.5 Slow SSH simulation** (#259) — §4.15.6: `crates/ono-cli/tests/live_scheduler.rs::should_paint_less_on_a_slow_terminal_with_the_same_values`.
 - [ ] **§37.6 View open/close churn** (#255) — crates/ono-cli/tests/live_binding.rs::should_reopen_a_live_job_a_thousand_times_without_growing.
 
@@ -5418,8 +5418,8 @@ Conventions this subsection relies on:
 - [ ] **§45.11** Static results never auto-refresh (#255) — §4.15.2: crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes.
 - [ ] **§45.12** Background live jobs survive replacement and reopen without duplicate subscriptions (#255) — §4.15.2: crates/ono-cli/tests/live_binding.rs::should_mount_replace_reopen_and_cancel_a_background_watch_without_running_it_again, crates/ono-cli/tests/live_binding.rs::should_reopen_a_live_job_a_thousand_times_without_growing.
 - [x] **§45.13** `map --live` keeps v0.5 pause/rewind/coverage semantics (#260) — §4.15.7: `crates/ono-cli/tests/live_continuity.rs::should_keep_the_live_map_temporal_controls_in_the_deck`.
-- [ ] **§45.14** Child terminal handoff under live jobs is correct (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load.
-- [ ] **§45.15** Suspend/resume: coherent full redraw and honest continuity status (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state.
+- [x] **§45.14** Child terminal handoff under live jobs is correct (#261) — §4.15.8: `crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load`.
+- [x] **§45.15** Suspend/resume: coherent full redraw and honest continuity status (#261) — §4.15.8: `crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state`.
 - [x] **§45.16** Remote reconnect does not imply unproven continuity (#260) — §4.15.7: `crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one`.
 - [ ] **§45.17** KUANG/11 live views bounded through existing host/view contracts (#262) — §4.15.9: crates/ono-cli/tests/live_security.rs::should_bound_a_plugin_view_past_its_accounting.
 - [ ] **§45.18** Long-running soak shows no unbounded resource growth (#263) — §4.15.10: xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
