@@ -151,11 +151,13 @@ fn usage() {
     eprintln!(
         "  perf           run the performance benchmarks of spec section 37.1 \
 [--profile S|M|L] [--iterations N] [--compare <path>] [--write-baseline] \
-[--skip-temporal] [--skip-completion] [--keystrokes] [--deck [--seconds N]]; --compare exits 0 when every row held, 3 \
+[--skip-temporal] [--skip-completion] [--keystrokes] [--deck [--seconds N] [--live] [--binary <ono>]]; --compare exits 0 when every row held, 3 \
 when one regressed, 4 when none regressed and one could not be adjudicated (ADR-0909); \
 --keystrokes reports only v0.7 section 30.2's edit and guidance latency; --deck measures v0.8 \
 section 40's Deck scenarios through the built `ono` at a pseudo-terminal, with N seconds of \
-navigation (30 by default); --against <ono> \
+navigation (30 by default), --live adds v0.9's live scenarios (keystrokes under a heavy live \
+view, a state-table burst, an append burst) and --binary drives that `ono` instead of the built \
+one; --against <ono> \
 [--candidate <ono>] [--write-relative] samples the previous release and this build alternately \
 on this host and holds this build to the relative tolerance of ADR-1386"
     );
@@ -610,6 +612,8 @@ fn perf(args: &[String]) -> ExitCode {
     let mut candidate: Option<PathBuf> = None;
     let mut write_relative = false;
     let mut deck = false;
+    let mut live = false;
+    let mut deck_binary: Option<PathBuf> = None;
     let mut seconds: Option<u64> = None;
 
     let mut rest = args.iter();
@@ -665,6 +669,12 @@ fn perf(args: &[String]) -> ExitCode {
             "--write-relative" => write_relative = true,
             // v0.8 §40's Deck matrix, through the built `ono deck` at a pseudo-terminal.
             "--deck" => deck = true,
+            // v0.9's live scenarios after v0.8's, in the same run.
+            "--live" => live = true,
+            "--binary" => match rest.next() {
+                Some(path) => deck_binary = Some(PathBuf::from(path)),
+                None => return usage_error("perf: --binary needs the `ono` to drive"),
+            },
             "--seconds" => match rest.next().and_then(|count| count.parse::<u64>().ok()) {
                 Some(count) if count > 0 => seconds = Some(count),
                 _ => return usage_error("perf: --seconds needs a positive number"),
@@ -684,10 +694,10 @@ fn perf(args: &[String]) -> ExitCode {
     }
 
     if deck {
-        return deck_perf(seconds);
+        return deck_perf(seconds, live, deck_binary);
     }
-    if seconds.is_some() {
-        return usage_error("perf: --seconds goes with --deck");
+    if seconds.is_some() || live || deck_binary.is_some() {
+        return usage_error("perf: --seconds, --live and --binary go with --deck");
     }
 
     if keystrokes_only {
@@ -1287,19 +1297,37 @@ fn built_binary(root: &Path) -> Option<(PathBuf, String)> {
 
 /// Measures v0.8 §40's Deck scenarios through the built `ono` at a pseudo-terminal and reports
 /// them beside §31.2's targets, which are engineering targets: reported, never gated. §40.3 asks
-/// for 30 seconds of navigation; `--seconds` sets another duration.
-fn deck_perf(seconds: Option<u64>) -> ExitCode {
+/// for 30 seconds of navigation; `--seconds` sets another duration. `--live` adds v0.9's live
+/// scenarios (§29.2, §37.1, §37.2) after them, reported the same way; `--binary` names the `ono`
+/// to drive instead of the built one.
+fn deck_perf(seconds: Option<u64>, live: bool, binary: Option<PathBuf>) -> ExitCode {
     const SECONDS: u64 = 30;
     let root = repo_root();
-    let Some((binary, build)) = built_binary(&root) else {
+    let chosen = match binary {
+        // The Deck runs in a scratch home, so a relative path would name nothing.
+        Some(path) => match path.canonicalize() {
+            Ok(path) if path.is_file() => Some((path, "given".to_owned())),
+            _ => {
+                eprintln!("perf: --binary {} is not a file", path.display());
+                return ExitCode::FAILURE;
+            }
+        },
+        None => built_binary(&root),
+    };
+    let Some((binary, build)) = chosen else {
         eprintln!(
             "perf: no `ono` binary is built; run `cargo build -p ono-cli --all-features` first"
         );
         return ExitCode::FAILURE;
     };
     println!(
-        "perf: v0.8 section 40's Deck scenarios, {} ({build} build), {}x{} pseudo-terminal, load \
-         average {} on {} cores",
+        "perf: v0.8 section 40's Deck scenarios{}, {} ({build} build), {}x{} pseudo-terminal, \
+         load average {} on {} cores",
+        if live {
+            " and v0.9's live scenarios"
+        } else {
+            ""
+        },
         binary.display(),
         perf::deck::COLUMNS,
         perf::deck::ROWS,
@@ -1307,7 +1335,14 @@ fn deck_perf(seconds: Option<u64>) -> ExitCode {
         std::thread::available_parallelism().map_or(0, std::num::NonZeroUsize::get)
     );
     let plan = perf::deck::DeckPlan::recorded(seconds.unwrap_or(SECONDS));
-    match perf::deck::measure_deck(&binary, &plan) {
+    let measured = perf::deck::measure_deck(&binary, &plan).and_then(|mut measured| {
+        if live {
+            let plan = perf::deck::live::LivePlan::recorded();
+            measured.live = Some(perf::deck::live::measure_live(&binary, &plan)?);
+        }
+        Ok(measured)
+    });
+    match measured {
         Ok(measured) => {
             println!("{}", measured.report());
             ExitCode::SUCCESS

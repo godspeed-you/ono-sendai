@@ -1643,3 +1643,99 @@ fn should_measure_the_deck_scenarios() {
     }
     println!("{report}");
 }
+
+// --- v0.9 §29.2, §37.1, §37.2: the live scenarios, through the real binary at a pty -------------
+
+#[test]
+fn should_measure_the_live_deck_scenarios() {
+    // Keystrokes beside a heavy live view, a state-table burst and an append burst, each through
+    // a real live source of the shell at a 120×40 pseudo-terminal. A short run: this asserts that
+    // every scenario produced its figures and the report names each row, never §29.2's targets,
+    // which are reported only.
+    use xtask::perf::deck::DECK_SCRIPT;
+    use xtask::perf::deck::live::{LivePlan, measure_live};
+
+    let plan = LivePlan::short();
+    let measured = measure_live(&ono_testkit::ono_binary(), &plan)
+        .unwrap_or_else(|problem| panic!("the live scenarios could not be measured: {problem}"));
+    let script: Vec<String> = DECK_SCRIPT
+        .iter()
+        .take(plan.lines)
+        .map(|line| (*line).to_owned())
+        .collect();
+    let keys: usize = script.iter().map(|line| line.chars().count()).sum();
+
+    // live.keystroke_heavy: every key timed and every line whole, while the view applied updates.
+    assert_eq!(
+        measured.heavy_keys.len(),
+        keys,
+        "every key typed beside the heavy live view is a sample"
+    );
+    assert_eq!(
+        measured.heavy_typed, script,
+        "the editor row showed each line exactly as typed beside the heavy live view"
+    );
+    assert!(
+        measured.heavy_written > 0 && measured.heavy_updates.is_some_and(|updates| updates > 0),
+        "the writer rewrote files and the view applied updates while the keys were typed: {} \
+         written, {:?} applied",
+        measured.heavy_written,
+        measured.heavy_updates
+    );
+    // live.state_burst: a table of every file, a burst applied, keys and navigation timed.
+    assert!(
+        measured
+            .burst_rows
+            .is_some_and(|rows| rows >= plan.burst_objects as u64),
+        "the view held a row for every file before the burst: {:?}",
+        measured.burst_rows
+    );
+    assert_eq!(measured.burst_written, plan.burst_updates as u64);
+    assert!(
+        measured.burst_updates.is_some_and(|updates| updates > 0),
+        "the view applied updates of the burst: {:?}",
+        measured.burst_updates
+    );
+    assert_eq!(measured.burst_keys.len(), plan.burst_keys);
+    assert_eq!(
+        measured.burst_navigation.len(),
+        plan.burst_pages + 1,
+        "every PageDown and the End were timed"
+    );
+    assert!(measured.burst_rss_before.is_some() && measured.burst_rss_after.is_some());
+    // live.append_burst: every record appended and the newest one shown.
+    assert_eq!(measured.append_records, plan.records as u64);
+    assert!(
+        measured.append_shown_ms.is_some(),
+        "the newest appended record was shown"
+    );
+    assert!(
+        measured.append_painted.is_some_and(|painted| painted > 0),
+        "the trace counted the frames painted: {:?}",
+        measured.append_painted
+    );
+    assert!(
+        measured.append_kept.is_some() && measured.append_limit.is_some(),
+        "the provenance view stated the display records kept against their limit"
+    );
+    assert!(measured.append_rss_before.is_some() && measured.append_rss_after.is_some());
+
+    let report = measured.report();
+    for needed in [
+        "live.keystroke_heavy",
+        "live.state_burst",
+        "live.append_burst",
+        "median",
+        "p95",
+        "p99",
+        "max",
+        "<= 16 ms",
+        "<= 33 ms",
+    ] {
+        assert!(
+            report.contains(needed),
+            "the report names `{needed}`:\n{report}"
+        );
+    }
+    println!("{report}");
+}

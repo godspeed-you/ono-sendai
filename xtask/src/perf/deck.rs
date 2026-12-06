@@ -30,13 +30,16 @@
 //!   a full redraw (Ctrl-L), each counted until the terminal is quiet again.
 //!
 //! §31.2 calls its figures "engineering targets, not protocol guarantees", so every comparison is
-//! reported and none is gated.
+//! reported and none is gated. v0.9's live scenarios, which `perf --deck --live` adds, are in
+//! [`live`].
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ono_process::{Command, Executor, PtySession, WindowSize};
 use ono_testkit::{Guarded, Screen};
+
+pub mod live;
 
 /// The terminal every scenario starts at: §31.2's "typical 120x40".
 pub const ROWS: u16 = 40;
@@ -171,6 +174,8 @@ pub struct DeckMeasurement {
     pub character_bytes: Vec<usize>,
     /// The bytes of each full redraw.
     pub redraw_bytes: Vec<usize>,
+    /// v0.9's live scenarios, when the run measured them ([`live::measure_live`]).
+    pub live: Option<live::LiveMeasurement>,
 }
 
 /// Runs §40's scenarios against `binary` at a pseudo-terminal.
@@ -694,7 +699,10 @@ impl Pty {
                     Ok(())
                 } else {
                     Err(format!(
-                        "the screen never showed {what}; it shows:\n{}",
+                        "the screen never showed {what}; it shows (cursor at row {}, column \
+                         {}):\n{}",
+                        self.screen.cursor_row(),
+                        self.screen.cursor_column(),
                         self.screen.text()
                     ))
                 };
@@ -884,6 +892,9 @@ impl DeckMeasurement {
              `Row N of M`. Targets are §31.2's engineering targets: reported, not gated."
                 .to_owned(),
         ]
+        .into_iter()
+        .chain(self.live.as_ref().map(live::LiveMeasurement::report))
+        .collect::<Vec<_>>()
         .join("\n")
     }
 }
