@@ -186,13 +186,13 @@ static FAULTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 static PANIC_HOOK: Once = Once::new();
 
-/// The thread that acquired the lease, while it is held.
-static HOLDER: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
-
 /// Whether the terminal left a cursor-position question unanswered (§16.4).
 static SILENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 thread_local! {
+    /// Whether this thread acquired the lease. Not cleared at release: a thread that held it and
+    /// panics later finds nothing applied, and the restore is then a no-op.
+    static HOLDS: Cell<bool> = const { Cell::new(false) };
     /// Whether this thread is inside [`contain_panics`].
     static CONTAINED: Cell<bool> = const { Cell::new(false) };
 }
@@ -232,9 +232,7 @@ impl Lease {
             lease.released = true;
             return Err(error);
         }
-        if let Ok(mut holder) = HOLDER.lock() {
-            *holder = Some(std::thread::current().id());
-        }
+        HOLDS.with(|holds| holds.set(true));
         trace("terminal.acquire", mode);
         Ok(lease)
     }
@@ -386,9 +384,6 @@ impl Lease {
         self.released = true;
         self.unapply();
         STATE.store(0, Ordering::SeqCst);
-        if let Ok(mut holder) = HOLDER.lock() {
-            *holder = None;
-        }
         trace("terminal.release", self.mode);
     }
 
@@ -497,7 +492,7 @@ const fn release_sequence(applied: u8) -> &'static str {
     }
 }
 
-#[cfg(feature = "fault-injection")]
+#[cfg(feature = "host-hooks")]
 fn injected(step: Step, phase: &str) -> io::Result<()> {
     if !FAULTS.load(Ordering::SeqCst) {
         return Ok(());
@@ -515,8 +510,8 @@ fn injected(step: Step, phase: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Without the `fault-injection` feature no fault is ever injected.
-#[cfg(not(feature = "fault-injection"))]
+/// Without the `host-hooks` feature no fault is ever injected.
+#[cfg(not(feature = "host-hooks"))]
 #[allow(
     clippy::unnecessary_wraps,
     reason = "the same signature as the injecting build's"
@@ -571,12 +566,11 @@ fn install_panic_hook() {
             if CONTAINED.with(Cell::get) {
                 return;
             }
-            // Only a panic that ends the holder — on the main thread, or on the thread holding
-            // the lease — restores the terminal. A worker's panic that its pool catches (a tokio
-            // task, a plugin's loader thread) leaves a live holder's terminal alone (§33.1).
-            let current = std::thread::current();
-            let holder = HOLDER.try_lock().ok().and_then(|holder| *holder);
-            if current.name() == Some("main") || holder == Some(current.id()) {
+            // Only a panic on the thread holding the lease restores the terminal here. A worker's
+            // panic that its pool catches (a tokio task, a plugin's loader thread) leaves a live
+            // holder's terminal alone (§33.1); a holder on another thread restores for the panics
+            // that end it in its own hook (the Deck's, for the shell's thread).
+            if HOLDS.with(Cell::get) {
                 restore_after_panic();
             }
             previous(info);
@@ -621,7 +615,13 @@ fn restore_after_panic() {
     STATE.store(0, Ordering::SeqCst);
 }
 
+/// A trace event of the lease (v0.8 §36.1), in a build with the `host-hooks` feature.
+#[cfg_attr(
+    not(feature = "host-hooks"),
+    allow(unused_variables, reason = "no trace without the feature")
+)]
 fn trace(event: &str, mode: Mode) {
+    #[cfg(feature = "host-hooks")]
     ono_core::trace::event(
         event,
         &[(

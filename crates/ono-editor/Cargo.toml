@@ -9,10 +9,11 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-# `ONO_TEST_LEASE_FAULT` (ADR-1451 decision 10): the tests' way to fail a lease step from outside
-# the binary. The full build carries it for its PTY suites; the core build, whose size budget is a
-# product requirement (#127), does not.
-fault-injection = []
+# What a full-screen host of the terminal (the Deck) needs of the lease beyond the prompt: the
+# `terminal.acquire`/`terminal.release` trace events of v0.8 §36.1, and `ONO_TEST_LEASE_FAULT`
+# (ADR-1451 decision 10), the tests' way to fail a lease step from outside the binary. The full
+# build carries them; the core build, whose size budget is a product requirement (#127), does not.
+host-hooks = []
 
 [dependencies]
 ono-core.workspace = true
@@ -27,7 +28,7 @@ nix = { workspace = true, features = ["poll", "signal", "term"] }
 ono-process.workspace = true
 ono-testkit.workspace = true
 # The lease's own tests inject faults.
-ono-editor = { path = ".", features = ["fault-injection"] }
+ono-editor = { path = ".", features = ["host-hooks"] }
 unicode-width.workspace = true
 
 [lints]

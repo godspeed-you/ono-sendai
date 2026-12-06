@@ -767,7 +767,7 @@ fn should_document_the_deck_for_users() {
 fn should_keep_the_deck_out_of_the_core_build() {
     // ADR-1453: the Deck, its host crate and its test hooks are not in the core build (#127): the
     // `core` feature enables nothing, every feature that names `ono-view-host` or the hand-over and
-    // fault-injection features is a tier `core` does not reach, and the crate is optional.
+    // host-hooks features is a tier `core` does not reach, and the crate is optional.
     let manifest: toml::Table = toml::from_str(
         &std::fs::read_to_string(repo().join("crates/ono-cli/Cargo.toml"))
             .expect("the ono-cli manifest"),
@@ -778,7 +778,7 @@ fn should_keep_the_deck_out_of_the_core_build() {
     assert!(core.is_empty(), "`core` enables nothing: {core:?}");
     let deck_only = [
         "dep:ono-view-host",
-        "ono-editor/fault-injection",
+        "ono-editor/host-hooks",
         "ono-process/handover",
     ];
     for (name, enables) in features {

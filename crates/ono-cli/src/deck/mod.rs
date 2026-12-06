@@ -75,6 +75,9 @@ pub(crate) fn install_panic_path() {
                     std::thread::sleep(std::time::Duration::from_millis(1));
                 }
                 port::give_back_on_panic();
+                // The lease is the host thread's; a panic of the shell's thread ends the process,
+                // so the modes are switched off here.
+                ono_editor::lease::restore_now();
             }
             previous(info);
         }));
