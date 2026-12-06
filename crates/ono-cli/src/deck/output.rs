@@ -237,7 +237,7 @@ pub fn foreground_job(number: u32, model: &crate::session::LiveModel) -> bool {
 static ORIGIN: Mutex<Option<String>> = Mutex::new(None);
 
 /// The running command starts on `link` (`None`: this machine).
-pub(super) fn set_origin(link: Option<String>) {
+pub(crate) fn set_origin(link: Option<String>) {
     if let Ok(mut origin) = ORIGIN.lock() {
         *origin = link;
     }

@@ -394,3 +394,29 @@ fn should_state_when_the_link_was_lost_not_when_the_view_saw_it() {
     );
     terminal.send("\x07exit\r");
 }
+
+#[test]
+fn should_name_the_link_a_foreground_watch_runs_over() {
+    // §20.3, §28.5: a foreground live view names the source it runs on — the link the line
+    // entered before the watch started, not the machine the line was typed on.
+    let home = ono_testkit::scratch();
+    let watched = home.path().join("watched");
+    std::fs::create_dir_all(&watched).unwrap();
+    let mut terminal = deck_support::deck_with_history(home.path(), 30, 140);
+    terminal.send(&format!(
+        "link host testbox --transport local; enter link testbox; watch file {}\r",
+        watched.display()
+    ));
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("Live view") && text.contains("LIVE") && text.contains("Source "),
+        "the foreground watch is shown",
+    );
+    let text = terminal.screen().text();
+    assert!(
+        text.contains("Source testbox (link up)") && !text.contains("Source local"),
+        "the view names the link it runs over:\n{text}"
+    );
+    terminal.send("\x03");
+    terminal.send("exit\r");
+}
