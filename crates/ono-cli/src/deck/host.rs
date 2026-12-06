@@ -587,10 +587,11 @@ impl Host {
         program: Option<String>,
     ) {
         // A live view of this command keeps its last state and says how the command ended, from
-        // the command's own status (v0.9 §14.6–§14.8).
+        // the command's own status (v0.9 §14.6–§14.8). A job brought back with `fg` is not this
+        // command: it ends by its own status, which the line that waited for it does not decide.
         if self.primary_generation == self.generation
             && let Primary::Bound(binding) = &self.primary
-            && matches!(binding.execution(), super::binding::Execution::Foreground { generation, .. } if generation == self.generation)
+            && matches!(binding.execution(), super::binding::Execution::Foreground { generation, job: None } if generation == self.generation)
         {
             let reason = self
                 .captured_err

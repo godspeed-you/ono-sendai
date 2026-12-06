@@ -214,7 +214,9 @@ pub fn foreground_feed() -> Option<std::sync::Arc<super::feed::Feed>> {
 /// than painting frames of it (ADR-1471 decision 1); `false` outside the Deck or for a job with no
 /// feed, where `fg` draws as always.
 pub fn foreground_job(number: u32, model: &crate::session::LiveModel) -> bool {
-    let Some(feed) = super::feed::of(model) else {
+    // Only a job that is live is a live view; any other is the foreground wait it always was
+    // (v0.9 §6.1, ADR-1472).
+    let Some(feed) = super::feed::of(model).filter(|feed| feed.is_live()) else {
         return false;
     };
     let Ok(port) = PORT.lock() else {

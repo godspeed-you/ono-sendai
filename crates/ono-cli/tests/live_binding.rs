@@ -116,6 +116,26 @@ fn should_never_show_a_backgrounded_static_line_as_live() {
 }
 
 #[test]
+fn should_not_call_a_job_live_when_fg_brings_it_back_and_it_is_not() {
+    // §6.1, ADR-1472: `fg` of a job whose line is finite — a count of what a step at a time produced — is the v0.8
+    // foreground wait, not a live view that waits for values that never come as updates.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), 40, 140);
+    terminal.send("get process | each { sleep 0.3 } | count &\r");
+    terminal.settle(Duration::from_millis(1000));
+    terminal.send("fg %1\r");
+    terminal.settle(Duration::from_millis(2000));
+    let text = terminal.screen().text();
+    assert!(
+        !text.contains("Live view") && !text.contains("LIVE"),
+        "a job that is not live is not shown as live:\n{text}"
+    );
+    terminal.send("\x03");
+    terminal.settle(Duration::from_millis(500));
+    terminal.send("exit\r");
+}
+
+#[test]
 fn should_mount_replace_reopen_and_cancel_a_background_watch_without_running_it_again() {
     // The L2 gate (§40) and §36.12, §36.13, §44.1: one background watch is mounted, replaced by a
     // static result, reopened from the jobs view and cancelled — the job keeps its number, nothing
