@@ -5281,8 +5281,8 @@ Conventions this subsection relies on:
       (#258) — `crates/ono-cli/src/deck/binding.rs::should_format_only_the_rows_shown`.
 - [x] **No earlier version of a row is retained** (§17.1, §22.3) (#258) —
       `crates/ono-cli/src/deck/binding.rs::should_retain_no_earlier_version_of_a_row`.
-- [ ] **Columns keep their widths while values change** (§17.5, §17.6) (#258) —
-      crates/ono-cli/src/deck/binding.rs::should_keep_column_widths_while_values_change.
+- [x] **Columns keep their widths while values change** (§17.5, §17.6) (#258) —
+      `crates/ono-cli/src/deck/binding.rs::should_keep_column_widths_while_values_change`.
 - [ ] **Case 675** — a live process table in a real terminal keeps its selection (#258) —
       675-live-table-keeps-its-selection.
 

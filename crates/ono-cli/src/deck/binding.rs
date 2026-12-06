@@ -107,7 +107,13 @@ pub struct Binding {
     order: Order,
     /// Where the first row shown stood last: where the view stays when its anchor leaves.
     last_top: usize,
+    /// The identities whose rows drew widest, and the width they were drawn at: drawn with the
+    /// rows shown, so the columns keep their widths while the view scrolls (§17.5).
+    widest: (Vec<String>, usize),
 }
+
+/// How many rows hold a table's column widths while it scrolls: at most one a field.
+const WIDTH_SAMPLES: usize = 16;
 
 /// How often at most a table sorted by a changing field is reordered (§7.6).
 const REORDER_AT_MOST: std::time::Duration = std::time::Duration::from_secs(1);
@@ -183,6 +189,7 @@ impl Binding {
             formatted: 0,
             order: Order::default(),
             last_top: 0,
+            widest: (Vec::new(), 0),
         }
     }
 
@@ -698,22 +705,39 @@ impl Binding {
             .take(rows_room)
             .cloned()
             .collect();
-        let values: Vec<Value> = {
+        // The widest rows of earlier frames are drawn with the ones shown and then left out, so
+        // the columns keep the widths the table needed (§17.5); a new width starts them afresh.
+        if self.widest.1 != frame.width {
+            self.widest = (Vec::new(), frame.width);
+        }
+        let samples: Vec<String> = self
+            .widest
+            .0
+            .iter()
+            .filter(|key| !shown.contains(key))
+            .cloned()
+            .collect();
+        let (values, sampled): (Vec<Value>, Vec<(String, Value)>) = {
             let rows = self
                 .feed
                 .rows()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            shown
-                .iter()
-                .filter_map(|key| rows.get(key).cloned())
-                .collect()
+            (
+                shown
+                    .iter()
+                    .filter_map(|key| rows.get(key).cloned())
+                    .collect(),
+                samples
+                    .iter()
+                    .filter_map(|key| rows.get(key).map(|value| (key.clone(), value.clone())))
+                    .collect(),
+            )
         };
         let selected_at = self
             .selected
             .as_ref()
             .and_then(|key| shown.iter().position(|shown| shown == key));
-        self.formatted = self.formatted.saturating_add(values.len() as u64);
         if values.is_empty() {
             return vec![
                 String::new(),
@@ -724,14 +748,48 @@ impl Binding {
                 },
             ];
         }
+        let mut drawn_values = values.clone();
+        drawn_values.extend(sampled.iter().map(|(_, value)| value.clone()));
+        // What is formatted: the rows shown and at most WIDTH_SAMPLES more, whatever the table's
+        // size (§7.10, §29.8).
+        self.formatted = self.formatted.saturating_add(drawn_values.len() as u64);
         let lines = Layout::new(frame.width.saturating_sub(2)).render_view_styled(
             &Renderer::new(),
-            &values,
+            &drawn_values,
             View::Table,
             frame.theme,
             frame.presentation,
         );
-        let header = usize::from(lines.len() > values.len());
+        // For each field, the row whose value is widest among those drawn holds that column's
+        // width for the next frames.
+        let mut widest: Vec<String> = Vec::new();
+        let candidates: Vec<(&String, &Value)> = shown
+            .iter()
+            .zip(values.iter())
+            .chain(sampled.iter().map(|(key, value)| (key, value)))
+            .collect();
+        if let Some(Ok(first)) = candidates.first().map(|(_, value)| value.as_record()) {
+            for field in first.schema().fields() {
+                let width_of = |value: &Value| {
+                    value
+                        .as_record()
+                        .ok()
+                        .and_then(|record| record.get(field.name()))
+                        .map_or(0, |cell| ono_render::display_width(&cell.to_string()))
+                };
+                if let Some((key, _)) = candidates.iter().max_by(|one, two| {
+                    width_of(one.1)
+                        .cmp(&width_of(two.1))
+                        .then_with(|| two.0.cmp(one.0))
+                }) && !widest.contains(key)
+                    && widest.len() < WIDTH_SAMPLES
+                {
+                    widest.push((*key).clone());
+                }
+            }
+        }
+        self.widest.0 = widest;
+        let header = usize::from(lines.len() > drawn_values.len());
         let mut out: Vec<String> = lines
             .iter()
             .take(header)
@@ -1120,6 +1178,50 @@ mod tests {
         );
     }
 
+    /// Where each column of the table's header line starts.
+    fn column_starts(lines: &[String]) -> Vec<usize> {
+        let header = lines
+            .iter()
+            .find(|line| line.contains("PID") && line.contains("NAME"))
+            .expect("the header line");
+        ["PID", "NAME", "CPU"]
+            .iter()
+            .map(|label| header.find(label).expect("the column"))
+            .collect()
+    }
+
+    #[test]
+    fn should_keep_column_widths_while_values_change() {
+        // §17.5, §17.6: scrolling a live table past its widest row, and that row's value
+        // changing, leaves the columns where they were — widths follow the table, not whichever
+        // rows a frame happens to show.
+        let theme = Theme::default();
+        let (feed, mut binding) = bound();
+        for pid in 1..=60 {
+            let name = if pid == 2 {
+                "a-rather-long-process-name"
+            } else {
+                "p"
+            };
+            deliver(&feed, &event("snapshot", pid, 1_000, name, 1.0));
+        }
+        let first = column_starts(&binding.lines(frame(&theme, 20)));
+        for _ in 0..3 {
+            binding.key(KeyCode::PageDown);
+            assert_eq!(
+                column_starts(&binding.lines(frame(&theme, 20))),
+                first,
+                "scrolling past the widest row moves no column"
+            );
+        }
+        deliver(&feed, &event("changed", 30, 1_000, "p", 99.5));
+        assert_eq!(
+            column_starts(&binding.lines(frame(&theme, 20))),
+            first,
+            "a value changing moves no column"
+        );
+    }
+
     #[test]
     fn should_clear_the_selection_when_its_lifetime_ends() {
         // §7.7, §24.3, §24.4, §36.5, §44.6: process 1842 is selected, exits, and a new process
@@ -1184,7 +1286,11 @@ mod tests {
             binding.key(KeyCode::PageDown);
             binding.lines(frame(&theme, 40));
         }
-        assert!(binding.formatted <= 51 * 40, "{}", binding.formatted);
+        assert!(
+            binding.formatted <= 51 * (40 + WIDTH_SAMPLES as u64),
+            "each frame formats the rows it shows and a fixed number of width samples: {}",
+            binding.formatted
+        );
         assert!(!binding.following(), "paging down is browsing");
         let lines = binding.lines(frame(&theme, 40));
         assert!(
