@@ -2168,6 +2168,65 @@ mod tests {
     }
 
     #[test]
+    fn should_drop_updates_of_a_binding_no_longer_shown() {
+        // v0.9 §30.5, §30.6, §36.12: a live view replaced by a static result while its updates
+        // still arrive — a late bind of the old command, a job of the old command going live,
+        // records its execution keeps delivering — never comes back over the new result, and the
+        // replaced view's display buffer is gone.
+        let mut host = host();
+        host.take(ToHost::Started { generation: 1 });
+        let foreground = std::sync::Arc::new(super::super::feed::Feed::for_foreground(None));
+        host.take(ToHost::Bind {
+            generation: 1,
+            feed: std::sync::Arc::clone(&foreground),
+            job: None,
+        });
+        assert!(
+            matches!(host.primary, Primary::Bound(_)),
+            "the live view is shown"
+        );
+        let job_feed = std::sync::Arc::new(super::super::feed::Feed::for_foreground(None));
+        host.take(ToHost::JobStarted {
+            generation: 1,
+            number: 7,
+            command: "tail file log &".to_owned(),
+            feed: std::sync::Arc::clone(&job_feed),
+        });
+
+        host.take(ToHost::Started { generation: 2 });
+        host.take(ToHost::Values {
+            generation: 2,
+            drawn: drawn("the static result"),
+        });
+        assert_eq!(shown(&host), Some("the static result"));
+        assert_eq!(
+            foreground.with_retained(|retained| retained.len()),
+            None,
+            "the replaced view released its display buffer"
+        );
+
+        // Late: a bind of the replaced command, its records, and the old job going live.
+        host.take(ToHost::Bind {
+            generation: 1,
+            feed: std::sync::Arc::clone(&foreground),
+            job: None,
+        });
+        foreground.appended(&ono_value::Value::string("late record"));
+        job_feed.reached_live();
+        host.poll_live();
+        assert_eq!(
+            shown(&host),
+            Some("the static result"),
+            "nothing late overwrites the new primary view"
+        );
+        assert_eq!(
+            foreground.with_retained(|retained| retained.len()),
+            None,
+            "a late record resurrects no buffer"
+        );
+    }
+
+    #[test]
     fn should_drop_a_redrawn_result_that_is_no_longer_shown() {
         // §34.3 for the host's own requests: a redraw answered after another result took the
         // primary view does not bring the old one back.

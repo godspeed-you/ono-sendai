@@ -20,6 +20,7 @@ mod support;
 #[path = "support/terminal.rs"]
 mod terminal;
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use deck_support::{deck_with_history as deck, job_threads, recorded, wait};
@@ -218,5 +219,271 @@ fn should_keep_a_foreground_watch_in_the_foreground() {
     assert_eq!(job_threads(pid), 1, "`fg` ran nothing again");
     terminal.send("\x03");
     wait_threads(pid, 0);
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_say_that_earlier_display_history_is_gone_after_a_reopen() {
+    // §11.7, §22.6: a view that is no longer shown lets its display buffer go; reopened, the view
+    // starts from what arrives now and says that earlier records were not kept for display.
+    let home = ono_testkit::scratch();
+    std::fs::write(home.path().join("log.txt"), "").unwrap();
+    let mut terminal = deck(home.path(), 40, 140);
+    terminal.send("tail file log.txt &\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("LIVE"),
+        "the follower is shown",
+    );
+    std::fs::write(home.path().join("log.txt"), "first 1\nfirst 2\n").unwrap();
+    wait(
+        &mut terminal,
+        |text| text.contains("first 2"),
+        "the first records arrive",
+    );
+    terminal.send("get process | take 1\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("1 result"),
+        "a static result replaces it",
+    );
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(home.path().join("log.txt"))
+        .unwrap();
+    std::io::Write::write_all(&mut file, b"while hidden 3\n").unwrap();
+    show_jobs(&mut terminal);
+    terminal.send(NEXT_FOCUS);
+    terminal.send(NEXT_FOCUS);
+    terminal.send(ENTER);
+    wait(
+        &mut terminal,
+        |text| text.contains("earlier records of the job were not kept for display"),
+        "the reopened view says its earlier display history is gone",
+    );
+    let text = terminal.screen().text();
+    assert!(
+        !text.contains("first 1"),
+        "nothing from before is shown as if kept:\n{text}"
+    );
+    std::io::Write::write_all(&mut file, b"after reopen 4\n").unwrap();
+    wait(
+        &mut terminal,
+        |text| text.contains("after reopen 4"),
+        "new records arrive",
+    );
+    terminal.send(BACK_TO_COMMAND);
+    terminal.send("kill %1\r");
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_keep_a_static_result_unchanged_while_the_system_changes() {
+    // §6.2, §14.10, §36.14: a static result mounted for a while, while the system it describes
+    // changes, stays what it was when it was captured — and says when that was.
+    let home = ono_testkit::scratch();
+    let watched = home.path().join("dir");
+    std::fs::create_dir_all(&watched).unwrap();
+    std::fs::write(watched.join("before.txt"), "x").unwrap();
+    let mut terminal = deck(home.path(), 40, 140);
+    terminal.send(&format!("get file {}/*\r", watched.display()));
+    wait(
+        &mut terminal,
+        |text| text.contains("before.txt") && text.contains("captured"),
+        "the static result is shown with the time it was captured",
+    );
+    let shown = terminal.screen().text();
+    assert!(
+        shown.contains("captured"),
+        "it says when it was captured:\n{shown}"
+    );
+    std::fs::write(watched.join("after.txt"), "y").unwrap();
+    terminal.settle(Duration::from_millis(3_000));
+    let text = terminal.screen().text();
+    assert!(!text.contains("after.txt"), "nothing refreshed it:\n{text}");
+    assert!(
+        !text.contains("Live view"),
+        "a static result is never a live view:\n{text}"
+    );
+    terminal.send("exit\r");
+}
+
+/// The records of a jsonl file with the clock taken out: the semantic values, in their order.
+fn semantic_lines(path: &Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| {
+            let mut value: serde_json::Value = serde_json::from_str(line).unwrap();
+            for clock in ["at", "accessed", "modified", "changed", "created"] {
+                strip(&mut value, clock);
+            }
+            value.to_string()
+        })
+        .collect()
+}
+
+fn strip(value: &mut serde_json::Value, field: &str) {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.remove(field);
+            for inner in map.values_mut() {
+                strip(inner, field);
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|item| strip(item, field)),
+        _ => {}
+    }
+}
+
+#[test]
+fn should_carry_the_same_values_in_every_presentation() {
+    // §2 invariant 25, §36.2, §45.2: the same deterministic watch — three files watched — carries
+    // the same values in the same order whether it runs in the Deck, at the normal prompt or
+    // without a terminal; only presentation differs.
+    let home = ono_testkit::scratch();
+    let watched = home.path().join("watched");
+    std::fs::create_dir_all(&watched).unwrap();
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(watched.join(name), name).unwrap();
+    }
+    let line = |out: &str| {
+        format!(
+            "watch file {} | take 3 | to jsonl > {}",
+            watched.display(),
+            home.path().join(out).display()
+        )
+    };
+
+    let piped = support::ono_at_home(&home, &line("piped.jsonl"));
+    piped.assert_success();
+
+    let mut prompt = Terminal::start(home.path(), 30, 120, &["--no-config"], &[]);
+    wait(&mut prompt, |text| text.contains('>'), "the normal prompt");
+    // A line typed while the shell still probes its terminal can be read as the probe's answer;
+    // an empty line answered with a new prompt shows the editor reads keys.
+    let mark = prompt.mark();
+    prompt.send("\r");
+    assert!(
+        prompt.wait_for_prompt_after(mark, Duration::from_secs(20), |_| true),
+        "the prompt answers a line"
+    );
+    prompt.send(&format!("{}\r", line("prompt.jsonl")));
+    wait_file(&mut prompt, &home.path().join("prompt.jsonl"), 3);
+    prompt.send("exit\r");
+
+    let mut terminal = deck(home.path(), 30, 140);
+    terminal.settle(Duration::from_millis(500));
+    terminal.send(&format!("{}\r", line("deck.jsonl")));
+    wait_file(&mut terminal, &home.path().join("deck.jsonl"), 3);
+    terminal.send("exit\r");
+
+    let reference = semantic_lines(&home.path().join("piped.jsonl"));
+    assert_eq!(reference.len(), 3, "three snapshot events: {reference:?}");
+    assert_eq!(semantic_lines(&home.path().join("prompt.jsonl")), reference);
+    assert_eq!(semantic_lines(&home.path().join("deck.jsonl")), reference);
+}
+
+/// Waits until `path` holds `lines` lines, reading the terminal meanwhile: the shell's questions
+/// to its terminal are answered only while it is read.
+fn wait_file(terminal: &mut Terminal, path: &Path, lines: usize) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while std::fs::read_to_string(path).map_or(0, |text| text.lines().count()) < lines {
+        assert!(
+            Instant::now() < deadline,
+            "{} holds {lines} lines; the screen:\n{}",
+            path.display(),
+            terminal.screen().text()
+        );
+        terminal.settle(Duration::from_millis(50));
+    }
+}
+
+/// The shell's open descriptors.
+fn descriptors(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/fd")).map_or(0, Iterator::count)
+}
+
+#[test]
+fn should_reopen_a_live_job_a_thousand_times_without_growing() {
+    // §30.5, §37.6: a running live job's view closed and reopened a thousand times — by opening a
+    // retained result in its place and the job again, neither of which runs anything — adds no
+    // execution, no thread and no descriptor.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck(home.path(), 40, 140);
+    let pid = terminal.pid();
+    terminal.send("get process | take 1\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("1 result"),
+        "a retained result to open",
+    );
+    terminal.send("watch process --every 500ms &\r");
+    wait(
+        &mut terminal,
+        |text| text.contains("LIVE"),
+        "the watch is shown",
+    );
+    // Side views cycle context → history → help → jobs → provenance → none.
+    terminal.send(F2);
+    wait(
+        &mut terminal,
+        |text| text.contains("Command history"),
+        "the history view",
+    );
+    terminal.send(NEXT_FOCUS);
+    terminal.send(NEXT_FOCUS);
+    terminal.send("\x1b[B");
+    terminal.send(ENTER);
+    wait(
+        &mut terminal,
+        |text| text.contains("Historical result"),
+        "the retained result is opened over the live view",
+    );
+    terminal.settle(Duration::from_millis(500));
+    let (threads, files) = (job_threads(pid), descriptors(pid));
+    let entries = deck_support::history_entries(home.path());
+    for round in 0..1_000 {
+        // The jobs view reopens the job's live view: bound again.
+        terminal.send(BACK_TO_COMMAND);
+        terminal.send(F2);
+        terminal.send(F2);
+        terminal.send(NEXT_FOCUS);
+        terminal.send(NEXT_FOCUS);
+        terminal.send(ENTER);
+        wait(
+            &mut terminal,
+            |text| text.contains("Live view"),
+            &format!("round {round}: the job's live view is shown again"),
+        );
+        // The history view opens the retained result in its place: the live view is closed.
+        terminal.send(BACK_TO_COMMAND);
+        terminal.send(F2);
+        terminal.send(F2);
+        terminal.send(F2);
+        terminal.send(F2);
+        terminal.send(NEXT_FOCUS);
+        terminal.send(NEXT_FOCUS);
+        terminal.send(ENTER);
+        wait(
+            &mut terminal,
+            |text| text.contains("Historical result"),
+            &format!("round {round}: the retained result is shown again"),
+        );
+    }
+    terminal.settle(Duration::from_millis(800));
+    assert_eq!(job_threads(pid), threads, "no execution was added");
+    assert!(
+        descriptors(pid) <= files + 2,
+        "no descriptor stayed behind: {} against {files}",
+        descriptors(pid)
+    );
+    assert_eq!(
+        deck_support::history_entries(home.path()),
+        entries,
+        "reopening ran no command"
+    );
+    terminal.send(BACK_TO_COMMAND);
+    terminal.send("kill %2\r");
     terminal.send("exit\r");
 }

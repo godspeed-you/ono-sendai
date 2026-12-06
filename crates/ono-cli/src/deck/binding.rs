@@ -232,11 +232,9 @@ impl Binding {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .len();
-        let records = self
-            .feed
-            .with_retained(|retained| retained.len())
-            .unwrap_or(0);
-        if rows > 0 || records == 0 {
+        // An execution that delivers records is an append view even while the view holds none —
+        // after a reopen, say (§6.4, §11.7).
+        if rows > 0 || !self.feed.appends() {
             Shape::State
         } else {
             Shape::Append

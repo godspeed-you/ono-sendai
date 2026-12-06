@@ -81,6 +81,9 @@ pub struct Feed {
     retained: Mutex<Option<Retained>>,
     /// Records arrived while no view was bound: a view bound later cannot show them (§11.7).
     missed: AtomicBool,
+    /// The execution delivers records without rows of their own: its view is an append view
+    /// (§6.4), also while none is retained.
+    appends: AtomicBool,
     /// Something changed since the view last painted: the coalescing flag (§13.2).
     dirty: AtomicBool,
     /// A job's handles, read for how it ended.
@@ -121,6 +124,7 @@ impl Feed {
             unread: Mutex::new(Changes::default()),
             retained: Mutex::new(None),
             missed: AtomicBool::new(false),
+            appends: AtomicBool::new(false),
             dirty: AtomicBool::new(false),
             job,
             ended: Mutex::new(None),
@@ -184,6 +188,7 @@ impl Feed {
     /// The execution delivered `value`, a record without a row of its own — a log line, a journal
     /// entry — which the bound view keeps, redacted, within its bounds (#257).
     pub fn appended(&self, value: &Value) {
+        self.appends.store(true, Ordering::Relaxed);
         {
             let mut retained = self.retained.lock().unwrap_or_else(PoisonError::into_inner);
             match retained.as_mut() {
@@ -208,6 +213,12 @@ impl Feed {
     #[cfg(test)]
     pub fn saturate_updates_for_test(&self) {
         self.updates.store(u64::MAX - 1, Ordering::Relaxed);
+    }
+
+    /// Whether the execution delivers records without rows of their own (§6.4 append projection).
+    #[must_use]
+    pub fn appends(&self) -> bool {
+        self.appends.load(Ordering::Relaxed)
     }
 
     /// How many semantic updates the execution applied.
