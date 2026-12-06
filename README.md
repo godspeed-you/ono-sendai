@@ -499,6 +499,7 @@ Inside the shell itself: `help`, `help <command>`, `type <pipeline>`, `inspect` 
 | [`docs/specs/ono_sendai_shell_spec_v0.2.md`](docs/specs/ono_sendai_shell_spec_v0.2.md) | the immutable base specification, plus the `docs/specs/ono_sendai_*spec_v*.md` enhancements layered on it |
 | [`docs/contracts/`](docs/contracts/) | machine-readable contracts: commands, schemas, verbs, errors, providers |
 | [`docs/architecture/`](docs/architecture/) | cross-cutting architecture specifications tied to no numbered release |
+| [`docs/plugins/`](docs/plugins/specification-guidelines.md) | how a KUANG/11 plugin specification is written and reviewed: guidelines, conformance profiles, template and checklist |
 | [`docs/strategy/`](docs/strategy/) | where the project is going, and why — direction rather than contract |
 | [`docs/adr/`](docs/adr/) | architecture decision records, including every deliberate spec deviation |
 | [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md) | what "finished" means, in boxes a script can check |
@@ -583,7 +584,7 @@ tests=8869
 tests_that_can_skip=137
 expected_ci_skips=17
 acceptance_cases=409
-adrs=986
+adrs=987
 command_contract_files=16
 commands=229
 stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5591976

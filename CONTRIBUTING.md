@@ -117,6 +117,7 @@ it: `scripts/demo/make.sh` (see [`scripts/demo/README.md`](scripts/demo/README.m
 | [`docs/specs/`](docs/specs/) | the immutable narrative release specifications |
 | [`docs/contracts/`](docs/contracts/) | the machine-readable public contract |
 | [`docs/architecture/`](docs/architecture/) | architecture specifications tied to no numbered release |
+| [`docs/plugins/`](docs/plugins/specification-guidelines.md) | the KUANG/11 plugin specification guidelines — start here when writing or reviewing a plugin specification |
 | [`docs/strategy/`](docs/strategy/) | where the project is going, and why — direction, not contract |
 | [`docs/adr/`](docs/adr/) | every recorded decision and deliberate spec deviation |
 | [`docs/reference/`](docs/reference/) | generated reference — never hand-edited |

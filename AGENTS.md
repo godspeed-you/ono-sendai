@@ -84,6 +84,10 @@ ono-sendai/
     │   │                         not part of the numbered release sequence
     │   ├── kuang11-plugin-installation-permissions-spec.md
     │   └── kuang11-plugin-package-acquisition-system-distribution.md
+    ├── plugins/                  KUANG/11 plugin specification guidelines (ADR-1500): how a
+    │                             plugin specification is written and reviewed — guidelines,
+    │                             conformance profiles, template, checklist; versioned review
+    │                             guidance, below every specification and contract
     ├── STATE.md                  progress board (§9)
     ├── ACCEPTANCE.md             definition of release-ready + stopping rule (§15)
     ├── MIGRATION.md              what changes for someone upgrading, version by version
@@ -231,7 +235,9 @@ narrative specification. A narrative specification may incorporate one by refere
 carries that specification's authority for the path it names: v0.10 does so with
 `docs/architecture/security-spec-01-governed-execution.md` for assistant tool execution. That
 security specification is checksummed in `docs/specs/spec.sha256` and is as immutable as the
-narrative specifications: the rules of §5.1 apply to it (ADR-1035). `docs/strategy/` is
+narrative specifications: the rules of §5.1 apply to it (ADR-1035). `docs/plugins/` is review
+guidance for plugin specifications and ranks below every level here: where it disagrees with a
+specification or a contract, the guideline is the defect (ADR-1500). `docs/strategy/` is
 outside this order entirely — it is direction, not contract, and no increment is measured
 against it.
 

@@ -1,6 +1,6 @@
 # [Plugin name] — Plugin Specification
 
-> Authoring template. Replace placeholders, retain requirement IDs in the traceability matrix, and explain N/A sections. Do not copy illustrative contract names into production interfaces without verification. Remove authoring instructions from the completed specification.
+> Authoring template for [Plugin Specification Guidelines](specification-guidelines.md) 0.2.0 (adopted 2026-12-06, ADR-1500). Replace placeholders, retain requirement IDs in the traceability matrix, and explain N/A sections. Do not copy illustrative contract names into production interfaces without verification. Remove authoring instructions from the completed specification.
 
 | Metadata | Value |
 |---|---|
@@ -8,11 +8,11 @@
 | Specification version / status | TBD / Draft |
 | Owner / reviewers | TBD |
 | Target plugin release(s) | TBD |
-| Guidelines revision | 0.1.0, immutable source revision TBD |
+| Guidelines revision | 0.2.0, Ono-Sendai commit TBD (full id or tag, never a branch) |
 | Core minimum / tested versions | TBD |
 | Core contract baseline | tag/commit, SDK/protocol, ADRs TBD |
 | Conformance profiles | TBD |
-| Runtime tier(s) / platforms | TBD |
+| Isolation tier (T0–T3) / execution tier / platforms | TBD (e.g. T2 `wasm`, or T1 `native-confined` with rationale) |
 
 ## 1. Product intent (PSG-001)
 
@@ -28,7 +28,7 @@ Supported domain functions, explicitly unsupported functions, upstream systems a
 
 ## 3. Classification and contracts (PSG-004, 005)
 
-Select all applicable profiles in `conformance-profiles.md` and explain exclusions. Enumerate actual contributions, not aspirational host services. Record exact authoritative source references (tag/commit and section/path).
+Select all applicable conformance profiles in `conformance-profiles.md` and explain exclusions. Enumerate actual contributions, not aspirational host services. Name the isolation and execution tier and, for T1 `native-confined`, why the default T2 `wasm` tier does not fit. Record exact authoritative source references (tag/commit and section/path).
 
 | Contribution | Profile | Core contract / revision | Availability at baseline | Required release / fallback |
 |---|---|---|---|---|
@@ -82,7 +82,7 @@ Threat model: subjects, trust boundaries, assets, credentials, attack surfaces, 
 |---|---|---|---|---|---|
 | TBD | TBD | TBD | TBD | TBD | TBD |
 
-| Security claim | Broker / process / OS / upstream | Available on baseline? | Evidence | Residual risk / blocked feature |
+| Security claim | Broker / process / OS / upstream; enforcement level (broker / advisory) | Available on baseline? | Evidence | Residual risk / blocked feature |
 |---|---|---|---|---|
 | TBD | TBD | TBD | TBD | TBD |
 

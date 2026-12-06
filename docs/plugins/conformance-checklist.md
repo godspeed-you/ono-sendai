@@ -1,13 +1,13 @@
 # KUANG/11 Plugin Conformance Checklist
 
-Version: 0.1.0 (proposed). Use with the [guidelines](specification-guidelines.md), [profiles](conformance-profiles.md) and [template](specification-template.md).
+Version: 0.2.0 — adopted 2026-12-06 (ADR-1500). Use with the [guidelines](specification-guidelines.md), [profiles](conformance-profiles.md) and [template](specification-template.md).
 
 Plugin / package ID: TBD  
 Spec revision: TBD  
-Guideline revision: TBD  
+Guideline revision: TBD (version and Ono-Sendai commit)  
 Target release / commit: TBD  
 Core / SDK / protocol baseline: TBD  
-Profiles / runtime tier: TBD  
+Conformance profiles / isolation and execution tier: TBD  
 Reviewer / date: TBD
 
 ## A. Specification readiness (before implementation)
@@ -36,7 +36,7 @@ Use the exact release-candidate commit and clean test environment. Run against s
 
 | Gate | Check | Evidence expected |
 |---|---|---|
-| B01 Contract | Manifest, contribution/schema registration, version negotiation and compatibility | Validation output, tested versions, mismatch refusal |
+| B01 Contract | Manifest, contribution/schema registration, version negotiation (`kuang_api`, negotiation at load, §31.63) and compatibility | Validation output, tested versions, mismatch refusal |
 | B02 UX | Commands, help, completion, inspect/explain, pipeline composition and machine output | Executed examples and collision tests |
 | B03 Truth | Identity, evidence, coverage, unknown/stale data, empty vs denied, partial results | Fixtures and real upstream reads where applicable |
 | B04 Scope | Effective context, cross-instance isolation of data, cache partitioning, explicit target | Cross-scope negative tests |
