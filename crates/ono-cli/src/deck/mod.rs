@@ -10,6 +10,8 @@
 pub mod entry;
 
 mod auxiliary;
+mod binding;
+pub mod feed;
 mod focus;
 mod host;
 mod keys;
@@ -17,6 +19,8 @@ mod layout;
 mod message;
 pub mod output;
 mod port;
+pub mod retention;
+mod schedule;
 mod surface;
 
 use std::sync::Arc;
@@ -186,6 +190,29 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
     let guidance = profile.guidance();
     // The guidance surface — Tab's candidates — is bounded by the terminal, as at the prompt.
     let height = profile.height();
+    let live_fps = session
+        .settings()
+        .int("deck.live.max_fps")
+        .and_then(|fps| u32::try_from(fps).ok())
+        .unwrap_or(schedule::DEFAULT_FPS);
+    let retention = retention::Limits {
+        records: session
+            .settings()
+            .int("deck.live.max_records")
+            .and_then(|records| usize::try_from(records).ok())
+            .unwrap_or(retention::Limits::DEFAULT.records),
+        bytes: match session
+            .settings()
+            .effective("deck.live.max_bytes")
+            .map(|resolved| &resolved.value)
+        {
+            Some(ono_value::Value::ByteSize(bytes)) => {
+                u64::try_from(bytes.bytes()).unwrap_or(u64::MAX)
+            }
+            Some(ono_value::Value::Int(bytes)) => u64::try_from(*bytes).unwrap_or(u64::MAX),
+            _ => retention::Limits::DEFAULT.bytes,
+        },
+    };
     let host_port = Arc::clone(&port);
     let host_thread = std::thread::Builder::new()
         .name("deck-host".to_owned())
@@ -206,6 +233,8 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
                 unicode,
                 presentation,
                 theme,
+                live_fps,
+                retention,
             })
         });
     let host_thread = match host_thread {
@@ -265,6 +294,9 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
                 }
                 generation += 1;
                 output::begin(generation);
+                output::set_origin(session.link_host());
+                let jobs_before: Vec<u32> =
+                    session.native_jobs().iter().map(|job| job.number).collect();
                 let _ = to_host.send(ToHost::Started { generation });
                 let started = Instant::now();
                 let newest_before = session.result_history().newest();
@@ -279,6 +311,20 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
                         .unwrap_or_default()
                         .to_owned()
                 });
+                // A line backgrounded in the Deck may be a live job: its view becomes the primary
+                // one once the job reaches its live drain (v0.9 §11.4, ADR-1471 decision 5).
+                for job in session.native_jobs() {
+                    if !jobs_before.contains(&job.number)
+                        && let Some(feed) = feed::of(&job.model)
+                    {
+                        let _ = to_host.send(ToHost::JobStarted {
+                            generation,
+                            number: job.number,
+                            command: job.command.clone(),
+                            feed,
+                        });
+                    }
+                }
                 let (provenance, values) = retained(session, newest_before, &line);
                 let _ = to_host.send(ToHost::Finished {
                     generation,
@@ -348,9 +394,11 @@ fn close(session: &mut Session, port: Arc<port::Port>) {
     }
 }
 
-/// The session's jobs as the jobs side view and the status line show them.
+/// The session's jobs as the jobs side view and the status line show them: the programs the
+/// executor runs and the shell's own background lines, each with the state its owner knows
+/// (§8.5; v0.9 §21.4, §21.5; `ono.job/1`).
 fn jobs_of(session: &mut Session) -> Vec<JobLine> {
-    session
+    let mut jobs: Vec<JobLine> = session
         .executor()
         .jobs()
         .into_iter()
@@ -358,8 +406,27 @@ fn jobs_of(session: &mut Session) -> Vec<JobLine> {
             id: format!("#{}", job.id),
             command: job.command.clone(),
             state: job.state.to_string(),
+            number: None,
+            feed: None,
         })
-        .collect()
+        .collect();
+    for job in session.native_jobs() {
+        let state = match job.handle.status() {
+            None => "running",
+            Some(_) if job.handle.cancel.load(std::sync::atomic::Ordering::SeqCst) => "cancelled",
+            Some(status) if status.code() == 0 => "done",
+            Some(_) => "failed",
+        };
+        jobs.push(JobLine {
+            id: format!("#{}", job.number),
+            command: job.command.clone(),
+            state: state.to_owned(),
+            number: Some(job.number),
+            feed: feed::of(&job.model),
+        });
+    }
+    jobs.sort_by_key(|job| job.id[1..].parse::<u32>().unwrap_or(u32::MAX));
+    jobs
 }
 
 /// The header facts and shared values of the result the command retained, if it retained one.

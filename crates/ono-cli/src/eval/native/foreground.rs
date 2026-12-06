@@ -448,10 +448,10 @@ pub(super) fn run_native_segment(
                 .filter(|_| session.capturing_for_a_job())
                 .cloned();
             if let Some(model) = job_model {
-                fold = Some(JobFold {
+                fold = Some(JobFold::new(
                     model,
-                    serialised: final_contract.is_some_and(produces_bytes),
-                });
+                    final_contract.is_some_and(produces_bytes),
+                ));
                 draining = Some(stream);
             } else if capturing || !crate::terminal::capabilities().facts().stdout_is_tty {
                 return Err(Flow::Failed(

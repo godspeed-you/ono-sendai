@@ -68,11 +68,6 @@ impl Region {
     /// (v0.7 §2 invariant 8, §9.5; FINAL-ARC S1, ADR-1337). Its first rows are kept, then a line
     /// that counts what is left out, then its last line — a view's own footer.
     pub(crate) fn draw(&mut self, out: &mut impl Write, lines: &[String]) -> std::io::Result<()> {
-        // In the Deck a live frame is the primary view's, drawn by its host (v0.8 §20.2).
-        #[cfg(feature = "deck")]
-        if crate::deck::output::live(lines) {
-            return Ok(());
-        }
         if self.painted > 0 {
             write!(out, "\x1b[{}A\x1b[2K\x1b[2G\x1b[J\x1b[1G", self.painted)?;
         }
@@ -134,6 +129,12 @@ pub async fn show(
     height: usize,
     theme: &Theme,
 ) -> Vec<ErrorValue> {
+    // In the Deck the stream is drained into a feed the primary view binds, rather than painted
+    // here (v0.9 §4.2, ADR-1471).
+    #[cfg(feature = "deck")]
+    if let Some(feed) = crate::deck::output::foreground_feed() {
+        return crate::deck::feed::drain(feed, stream).await;
+    }
     let mut stream = stream;
     let mut rows: BTreeMap<String, Value> = BTreeMap::new();
     let mut failures = Vec::new();
@@ -355,6 +356,48 @@ fn absorb(rows: &mut BTreeMap<String, Value>, value: &Value, limit: usize) -> bo
         rows.remove(&oldest);
     }
     changed
+}
+
+/// What a background job's drain tells whoever presents its live state (v0.9 §4.2; ADR-1471): a
+/// passive observer of what the job's own fold already does. The evaluator reports to it and
+/// never learns who listens, what is shown, or how it is followed or painted (v0.9 §5.2, §5.3).
+#[cfg(feature = "deck")]
+pub(crate) trait Watcher: Send + Sync + std::fmt::Debug {
+    /// The job reached its live drain.
+    fn reached_live(&self);
+    /// The job folded `event` into its rows, changing them.
+    fn applied_event(&self, event: &Value);
+    /// The job kept `value`, a value with no row of its own.
+    fn appended(&self, value: &Value);
+}
+
+/// The watcher of the job whose rows are `model`, if its live state is presented.
+#[cfg(feature = "deck")]
+pub(crate) fn watcher_of(model: &crate::session::LiveModel) -> Option<std::sync::Arc<dyn Watcher>> {
+    crate::deck::feed::of(model).map(|feed| feed as std::sync::Arc<dyn Watcher>)
+}
+
+/// A background job is being spawned over `model` and its own handles (ADR-0958): where its live
+/// state is presented, the presentation gets a view of them, and nothing else changes.
+#[cfg(feature = "deck")]
+pub(crate) fn job_spawned(
+    model: &crate::session::LiveModel,
+    link: Option<String>,
+    status: &std::sync::Arc<std::sync::Mutex<Option<ono_core::ExitStatus>>>,
+    failures: &std::sync::Arc<std::sync::Mutex<Vec<ErrorValue>>>,
+    cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    if crate::deck::output::active() {
+        crate::deck::feed::register(&std::sync::Arc::new(crate::deck::feed::Feed::for_job(
+            std::sync::Arc::clone(model),
+            link,
+            crate::deck::feed::JobHandles {
+                status: std::sync::Arc::clone(status),
+                failures: std::sync::Arc::clone(failures),
+                cancel: std::sync::Arc::clone(cancel),
+            },
+        )));
+    }
 }
 
 /// Whether `value` is an event record — of a `*-event` schema — rather than an object or a

@@ -664,7 +664,8 @@ fn should_scroll_a_long_result_and_keep_a_plans_facts_in_its_header() {
 #[test]
 fn should_say_a_live_view_stopped_once_it_has() {
     // §20.2, §27.3, §27.6: a live view that ended keeps its last frame and says it stopped and
-    // when it last updated — never "live" or "Ctrl-C stops it" once nothing updates it.
+    // when it last updated — never "live" or "Ctrl-C stops it" once nothing updates it. v0.9 §10.7
+    // and §14.8 name the stop by the execution's own outcome: Ctrl-C is CANCELLED (ADR-1471).
     let home = ono_testkit::scratch();
     let mut terminal = deck(home.path(), 120);
     terminal.send("watch process --every 300ms\r");
@@ -676,7 +677,11 @@ fn should_say_a_live_view_stopped_once_it_has() {
     terminal.send("\x03");
     wait(
         &mut terminal,
-        |text| text.contains("Live view stopped") && !text.contains("Ctrl-C stops it"),
+        |text| {
+            text.contains("CANCELLED")
+                && !text.contains("LIVE")
+                && !text.contains("Ctrl-C stops it")
+        },
         "it says it stopped",
     );
     terminal.send("exit\r");

@@ -170,17 +170,59 @@ pub fn ask(question: &str) -> Option<Option<String>> {
     Some(answered.recv().ok().flatten())
 }
 
-/// Hands a live region's frame to the Deck (§20.2); `false` outside it.
-pub fn live(lines: &[String]) -> bool {
+/// The Deck shows the running command's live stream: a feed for it, bound by the primary view
+/// (v0.9 §4.2, ADR-1471); `None` outside the Deck, where the live region draws it as always.
+pub fn foreground_feed() -> Option<std::sync::Arc<super::feed::Feed>> {
+    let (host, generation) = {
+        let port = PORT.lock().ok()?;
+        let port = port.as_ref()?;
+        (port.host.clone(), port.generation)
+    };
+    let feed = std::sync::Arc::new(super::feed::Feed::for_foreground(origin()));
+    feed.reached_live();
+    host.send(ToHost::Bind {
+        generation,
+        feed: std::sync::Arc::clone(&feed),
+        job: None,
+    })
+    .ok()?;
+    Some(feed)
+}
+
+/// `fg` brought job `number` to the foreground: the primary view binds the job's own feed rather
+/// than painting frames of it (ADR-1471 decision 1); `false` outside the Deck or for a job with no
+/// feed, where `fg` draws as always.
+pub fn foreground_job(number: u32, model: &crate::session::LiveModel) -> bool {
+    let Some(feed) = super::feed::of(model) else {
+        return false;
+    };
     let Ok(port) = PORT.lock() else {
         return false;
     };
     let Some(port) = port.as_ref() else {
         return false;
     };
-    let _ = port.host.send(ToHost::Live {
-        generation: port.generation,
-        lines: lines.to_vec(),
-    });
-    true
+    port.host
+        .send(ToHost::Bind {
+            generation: port.generation,
+            feed,
+            job: Some(number),
+        })
+        .is_ok()
+}
+
+/// The link the running command was started on, set by the Deck before it runs: what a live
+/// view of it names as its source (v0.9 §20.3).
+static ORIGIN: Mutex<Option<String>> = Mutex::new(None);
+
+/// The running command starts on `link` (`None`: this machine).
+pub(super) fn set_origin(link: Option<String>) {
+    if let Ok(mut origin) = ORIGIN.lock() {
+        *origin = link;
+    }
+}
+
+/// The link the running command was started on.
+pub(crate) fn origin() -> Option<String> {
+    ORIGIN.lock().ok().and_then(|origin| origin.clone())
 }

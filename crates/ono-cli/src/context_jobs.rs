@@ -58,8 +58,19 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
     // profile hands out the region, or none. A terminal without one gets the frames appended
     // (ADR-1166, ADR-1188); a standard output that is no terminal gets the job's values once.
     let profile = crate::terminal::profile();
-    let mut region = crate::live::Region::at(&profile);
-    let appending = region.is_none() && profile.stdout() != ono_render::Presentation::Pipe;
+    // In the Deck the job's own live state is bound by the primary view rather than painted here
+    // (v0.9 §11.7, ADR-1471).
+    #[cfg(feature = "deck")]
+    let bound = crate::deck::output::foreground_job(number, &job.model);
+    #[cfg(not(feature = "deck"))]
+    let bound = false;
+    let mut region = if bound {
+        None
+    } else {
+        crate::live::Region::at(&profile)
+    };
+    let appending =
+        !bound && region.is_none() && profile.stdout() != ono_render::Presentation::Pipe;
     let mut appended = std::collections::BTreeMap::new();
     let mut frame = crate::live::Frame::default();
     let renderer = Renderer::new();

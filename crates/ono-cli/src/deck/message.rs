@@ -66,16 +66,36 @@ pub struct HistoryLine {
     pub host: String,
 }
 
-/// One job as the jobs view lists it (§8.5).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One job as the jobs view lists it (§8.5; v0.9 §21.4, §21.5).
+#[derive(Debug, Clone)]
 pub struct JobLine {
     /// `#4`.
     pub id: String,
     /// The command.
     pub command: String,
-    /// `running`, `stopped`, `exited 0`.
+    /// `running`, `stopped`, `exited 0`, `done`, `failed`, `cancelled`.
     pub state: String,
+    /// The job's number, for one of the shell's own jobs, which a live view can show (ADR-1471).
+    pub number: Option<u32>,
+    /// That job's feed: what reopening it binds — the job's own state, never a rerun (§11.7).
+    pub feed: Option<Arc<super::feed::Feed>>,
 }
+
+impl PartialEq for JobLine {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.command == other.command
+            && self.state == other.state
+            && self.number == other.number
+            && match (&self.feed, &other.feed) {
+                (Some(one), Some(two)) => Arc::ptr_eq(one, two),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for JobLine {}
 
 /// The state the auxiliary views and the status line project, read from the session's own owners
 /// after each command (§8.2–§8.5): copies of presentation facts, never a second store.
@@ -131,12 +151,28 @@ pub enum ToHost {
         /// Where the answer goes.
         answer: std::sync::mpsc::Sender<Option<String>>,
     },
-    /// A live view's latest frame (§20.2).
-    Live {
+    /// The running command's live stream is drained into `feed`: the primary view binds it
+    /// (v0.9 §4.2, ADR-1471).
+    Bind {
         /// The command's generation.
         generation: u64,
-        /// The frame's lines, painted and sanitised by the live region's renderer.
-        lines: Vec<String>,
+        /// The feed the command's drain reports to.
+        feed: Arc<super::feed::Feed>,
+        /// The job `fg` brought forward, when the command is one.
+        job: Option<u32>,
+    },
+    /// A line of command `generation` became background job `number`; once its feed reaches a
+    /// live drain it is the primary view, unless another command's output took that place first
+    /// (v0.9 §11.4, §35.1).
+    JobStarted {
+        /// The command's generation.
+        generation: u64,
+        /// The job's number.
+        number: u32,
+        /// The line as it was typed.
+        command: String,
+        /// The job's feed.
+        feed: Arc<super::feed::Feed>,
     },
     /// A command ended.
     Finished {

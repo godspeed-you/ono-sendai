@@ -438,6 +438,14 @@ fn group_rows(
     lines
 }
 
+/// §11.7's gap as a live view outside the timeline draws it (v0.9 §15.2, §36.7): the same two
+/// lines the timeline writes, so a coverage gap reads the same wherever it is shown and is never
+/// worded like a view's own truncation.
+#[must_use]
+pub fn coverage_gap(gap: &Value, width: usize, options: &RenderOptions) -> Vec<String> {
+    gap_rows(gap, width, options, false)
+}
+
 /// §11.7's gap, in the two lines the specification writes it in.
 ///
 /// ```text

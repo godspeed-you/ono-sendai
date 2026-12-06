@@ -277,6 +277,36 @@ pub const CATALOGUE: &[SettingSpec] = &[
         default: DefaultValue::Str("context"),
         range: None,
     },
+    #[cfg(feature = "deck")]
+    SettingSpec {
+        key: "deck.live.max_fps",
+        ty: SettingType::Int,
+        description: "How many frames a second a live view in the Deck is painted at most (v0.9 §12.3, §32.3; ADR-1475): lower it for a slow or remote terminal. A presentation ceiling, never a sampling rate: the source and the pipeline go on at their own pace, and a view that is not focused is painted at half this rate. From 1 to the safe ceiling of 60.",
+        default: DefaultValue::Int(30),
+        range: Some(Range { min: 1, max: 60 }),
+    },
+    #[cfg(feature = "deck")]
+    SettingSpec {
+        key: "deck.live.max_records",
+        ty: SettingType::Int,
+        description: "How many records a live append view in the Deck keeps for scrolling back (v0.9 §8.6, §22.2, §32.4; ADR-1473). Older records are let go and the view says so; that is the view's own truncation, never a gap in the source. Changes no provider, recorder or result history. From 10 to the hard ceiling of 100000.",
+        default: DefaultValue::Int(10_000),
+        range: Some(Range {
+            min: 10,
+            max: 100_000,
+        }),
+    },
+    #[cfg(feature = "deck")]
+    SettingSpec {
+        key: "deck.live.max_bytes",
+        ty: SettingType::ByteSize,
+        description: "How many bytes, estimated, a live append view in the Deck keeps for scrolling back (v0.9 §8.6, §22.2, §32.4; ADR-1473); with `deck.live.max_records`, the first reached wins. From 64 KiB to the hard ceiling of 256 MiB.",
+        default: DefaultValue::Bytes(16_777_216),
+        range: Some(Range {
+            min: 65_536,
+            max: 268_435_456,
+        }),
+    },
     SettingSpec {
         key: "render.reduced_motion",
         ty: SettingType::Bool,

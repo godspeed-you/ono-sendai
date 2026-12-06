@@ -49,6 +49,10 @@ pub struct Setup {
     pub presentation: Presentation,
     /// The theme.
     pub theme: Theme,
+    /// `deck.live.max_fps` (ADR-1475).
+    pub live_fps: u32,
+    /// `deck.live.max_records` and `deck.live.max_bytes` (ADR-1473).
+    pub retention: super::retention::Limits,
 }
 
 /// How the host ended.
@@ -81,12 +85,8 @@ enum Primary {
         dropped: usize,
         scroll: usize,
     },
-    Live {
-        lines: Vec<String>,
-        updated: std::time::SystemTime,
-        /// Whether its command ended: the frame is the last one, and nothing updates it any more.
-        stopped: bool,
-    },
+    /// A live view bound to an execution's feed (v0.9 §4.2, ADR-1471).
+    Bound(Box<super::binding::Binding>),
     Terminal {
         program: String,
         status: u8,
@@ -155,6 +155,21 @@ struct Host {
     asking: Option<(std::sync::mpsc::Sender<Option<String>>, String)>,
     /// The shell's prompt, given back after a question.
     prompt: ono_editor::Prompt,
+    /// A background live job of command `generation` waiting to reach its live drain before it
+    /// becomes the primary view (v0.9 §11.4).
+    pending_job: Option<PendingJob>,
+    /// The live view's frame scheduling (v0.9 §12, ADR-1475).
+    schedule: super::schedule::Schedule,
+    /// The display-retention bounds live views bind with (v0.9 §22, ADR-1473).
+    retention: super::retention::Limits,
+}
+
+/// A job started by a command, not yet live.
+struct PendingJob {
+    generation: u64,
+    number: u32,
+    command: String,
+    feed: std::sync::Arc<super::feed::Feed>,
 }
 
 /// Runs the host until the main thread shuts it down or the terminal fails.
@@ -169,6 +184,8 @@ pub fn run(setup: Setup) -> Ended {
         unicode,
         presentation,
         theme,
+        live_fps,
+        retention,
     } = setup;
     if let Ok(clone) = terminal.try_clone() {
         ono_editor::lease::write_to(Some(clone));
@@ -217,6 +234,9 @@ pub fn run(setup: Setup) -> Ended {
         ticked: Instant::now(),
         asking: None,
         prompt: ono_editor::Prompt::plain(""),
+        pending_job: None,
+        schedule: super::schedule::Schedule::new(live_fps),
+        retention,
     };
     let ended = host.serve(&messages);
     host.lease.release();
@@ -263,6 +283,7 @@ impl Host {
             if ono_process::take_continued() {
                 self.continued();
             }
+            self.poll_live();
             // A running command's clock on the status line moves once a second (§26.4).
             if self.running.is_some() && self.ticked.elapsed() >= Duration::from_secs(1) {
                 self.ticked = Instant::now();
@@ -391,13 +412,35 @@ impl Host {
                     scroll: 0,
                 };
             }
-            ToHost::Live { generation, lines } if generation == self.generation => {
+            ToHost::Bind {
+                generation,
+                feed,
+                job,
+            } if generation == self.generation => {
+                let command = self
+                    .running
+                    .as_ref()
+                    .map(|(_, line, _)| line.clone())
+                    .unwrap_or_default();
                 self.primary_generation = generation;
-                self.primary = Primary::Live {
-                    lines,
-                    updated: std::time::SystemTime::now(),
-                    stopped: false,
-                };
+                self.mount_live(
+                    feed,
+                    super::binding::Execution::Foreground { generation, job },
+                    &command,
+                );
+            }
+            ToHost::JobStarted {
+                generation,
+                number,
+                command,
+                feed,
+            } => {
+                self.pending_job = Some(PendingJob {
+                    generation,
+                    number,
+                    command,
+                    feed,
+                });
             }
             ToHost::Output { stream, waiting } => {
                 let (text, dropped) = waiting.take();
@@ -482,7 +525,7 @@ impl Host {
                 self.focus = self.focus.open_transient();
             }
             // A late message of an earlier generation is dropped (§34.3).
-            ToHost::Values { .. } | ToHost::Live { .. } | ToHost::Finished { .. } => {}
+            ToHost::Values { .. } | ToHost::Bind { .. } | ToHost::Finished { .. } => {}
             ToHost::HandOff(done) | ToHost::TakeBack(done, _) => {
                 let _ = done.send(());
             }
@@ -519,7 +562,7 @@ impl Host {
             Primary::Text { lines, .. } if self.primary_generation == self.generation => {
                 append_captured(lines, text);
             }
-            Primary::Result { .. } | Primary::Live { .. }
+            Primary::Result { .. } | Primary::Bound(_)
                 if self.primary_generation == self.generation => {}
             _ => {
                 self.primary_generation = self.generation;
@@ -541,11 +584,18 @@ impl Host {
         values: Option<std::sync::Arc<[ono_value::Value]>>,
         program: Option<String>,
     ) {
-        // A live view of this command keeps its last frame and says it stopped (§27.6).
+        // A live view of this command keeps its last state and says how the command ended, from
+        // the command's own status (v0.9 §14.6–§14.8).
         if self.primary_generation == self.generation
-            && let Primary::Live { stopped, .. } = &mut self.primary
+            && let Primary::Bound(binding) = &self.primary
+            && matches!(binding.execution(), super::binding::Execution::Foreground { generation, .. } if generation == self.generation)
         {
-            *stopped = true;
+            let reason = self
+                .captured_err
+                .iter()
+                .find(|line| !line.trim().is_empty())
+                .map(|line| line.trim().to_owned());
+            binding.feed().finished(status, reason);
         }
         if std::mem::take(&mut self.redraw_later)
             && let Primary::Result { provenance, .. } = &self.primary
@@ -655,9 +705,7 @@ impl Host {
                 });
                 lines
             }
-            Primary::Live { .. } => {
-                vec!["Live: updated as the command delivers values.".to_owned()]
-            }
+            Primary::Bound(binding) => binding.provenance(),
             Primary::Terminal { program, .. } => vec![format!(
                 "{program} wrote to the terminal directly; Ono captured no result from it."
             )],
@@ -741,6 +789,7 @@ impl Host {
     fn input(&mut self, input: Input) {
         self.dirty = true;
         self.notice = None;
+        self.schedule.input(Instant::now());
         match input {
             Input::Resize => {
                 let (columns, rows) = size();
@@ -991,12 +1040,80 @@ impl Host {
                 }
                 true
             }
+            Primary::Bound(binding) => {
+                match key.code() {
+                    KeyCode::Esc => self.focus = self.focus.command(),
+                    KeyCode::Enter => {
+                        if let Some(value) = binding.selected_value() {
+                            // The selected object's fields as the view holds them now — from the
+                            // execution's own row, nothing asked again (§7.3, §24.1).
+                            self.transient = Some(
+                                crate::sink::Sink::for_stdout()
+                                    .with_width(usize::from(super::output::width()))
+                                    .render(std::slice::from_ref(&value)),
+                            );
+                            self.transient_scroll = 0;
+                            self.focus = self.focus.open_transient();
+                        }
+                    }
+                    code => return binding.key(code),
+                }
+                true
+            }
             _ => {
                 if key.code() == KeyCode::Esc {
                     self.focus = self.focus.command();
                     return true;
                 }
                 false
+            }
+        }
+    }
+
+    /// Binds a live view of `feed` as the primary view (v0.9 §4.2, ADR-1471). The view shown
+    /// before goes first, so a view of the same feed releases its buffer before the new one binds.
+    fn mount_live(
+        &mut self,
+        feed: std::sync::Arc<super::feed::Feed>,
+        execution: super::binding::Execution,
+        command: &str,
+    ) {
+        self.primary = Primary::Empty;
+        let binding = super::binding::Binding::new(feed, execution, command, self.retention);
+        self.primary = Primary::Bound(Box::new(binding));
+        self.schedule.invalidate();
+        self.auxiliary.set_provenance(self.provenance_lines());
+        self.dirty = true;
+    }
+
+    /// Once a round: a job waiting to go live becomes the primary view when it does, unless a
+    /// newer command's output took that place (§11.4); a bound view's changes are painted when
+    /// the schedule says a frame is due (§12).
+    fn poll_live(&mut self) {
+        if let Some(pending) = &self.pending_job {
+            if pending.feed.is_live() {
+                let pending = self.pending_job.take();
+                if let Some(pending) = pending
+                    && self.primary_generation <= pending.generation
+                    && !matches!(self.primary, Primary::Mounted { .. })
+                {
+                    self.mount_live(
+                        pending.feed,
+                        super::binding::Execution::Job(pending.number),
+                        &pending.command,
+                    );
+                }
+            } else if pending.feed.ending().is_some() {
+                self.pending_job = None;
+            }
+        }
+        if let Primary::Bound(binding) = &mut self.primary {
+            if binding.feed().take_dirty() || binding.ended_now() {
+                self.schedule.invalidate();
+            }
+            let focused = self.focus.current() == Surface::Primary;
+            if self.schedule.due(Instant::now(), focused) {
+                self.dirty = true;
             }
         }
     }
@@ -1039,7 +1156,9 @@ impl Host {
             KeyCode::Up => self.auxiliary.up(),
             KeyCode::Down => self.auxiliary.down(&self.snapshot),
             KeyCode::Enter => {
-                if let Some(number) = self.auxiliary.selected_result(&self.snapshot) {
+                if let Some(job) = self.auxiliary.selected_job(&self.snapshot).cloned() {
+                    self.reopen(&job);
+                } else if let Some(number) = self.auxiliary.selected_result(&self.snapshot) {
                     let _ = self.shell.send(ToShell::Open(number));
                 }
                 true
@@ -1053,6 +1172,34 @@ impl Host {
             }
             _ => false,
         }
+    }
+
+    /// Reopens a job from the jobs view (v0.9 §11.7, §21.4): a live job's view binds the job's own
+    /// feed — nothing runs again, nothing subscribes — and a job without one says how to get its
+    /// result.
+    fn reopen(&mut self, job: &super::message::JobLine) {
+        let (Some(number), Some(feed)) = (job.number, job.feed.clone()) else {
+            self.notice = Some(format!(
+                "Job {} has no view here. `fg` waits for it; `jobs` lists it.",
+                job.id
+            ));
+            return;
+        };
+        if !feed.is_live() {
+            self.notice = Some(format!(
+                "Job #{number} is not a live job. `fg %{number}` waits for it and shows what it produced."
+            ));
+            return;
+        }
+        if let Primary::Bound(binding) = &self.primary
+            && std::sync::Arc::ptr_eq(binding.feed(), &feed)
+        {
+            self.focus = self.focus.to(Surface::Primary, self.visible());
+            return;
+        }
+        self.primary_generation = self.generation;
+        self.mount_live(feed, super::binding::Execution::Job(number), &job.command);
+        self.focus = self.focus.to(Surface::Primary, self.visible());
     }
 
     fn action(&mut self, action: Action) {
@@ -1176,11 +1323,38 @@ impl Host {
             }
             Layout::Composed(areas) => self.compose(&areas),
         };
+        let writing = Instant::now();
         let bytes = self.screen.flush(&mut self.out, cursor)?;
+        let now = Instant::now();
+        let live = matches!(self.primary, Primary::Bound(_));
+        if live {
+            self.schedule
+                .painted(now, bytes, now.saturating_duration_since(writing));
+        }
         ono_core::trace::event(
             "screen.redraw",
             &[("bytes", ono_core::trace::Field::Count(bytes as u64))],
         );
+        if live && ono_core::trace::enabled() {
+            // §33.4, §33.5: frames painted and frames coalesced — never "dropped".
+            ono_core::trace::event(
+                "live.render",
+                &[
+                    (
+                        "frames_painted",
+                        ono_core::trace::Field::Count(self.schedule.painted),
+                    ),
+                    (
+                        "frames_coalesced",
+                        ono_core::trace::Field::Count(self.schedule.coalesced),
+                    ),
+                    (
+                        "bytes_written",
+                        ono_core::trace::Field::Count(self.schedule.bytes),
+                    ),
+                ],
+            );
+        }
         Ok(())
     }
 
@@ -1191,7 +1365,7 @@ impl Host {
             Primary::Empty => "empty",
             Primary::Result { .. } => "result",
             Primary::Text { .. } => "text",
-            Primary::Live { .. } => "live",
+            Primary::Bound(_) => "live",
             Primary::Terminal { .. } => "program",
             Primary::Expired { .. } => "expired",
             Primary::Mounted { .. } => "view",
@@ -1551,32 +1725,14 @@ impl Host {
                 }
                 out
             }
-            Primary::Live {
-                lines,
-                updated,
-                stopped,
-            } => {
-                // The time of the last frame the stream delivered, never "fresh" because the
-                // screen was redrawn; once the command ended, it says it stopped (§27.3, §27.6).
-                let mut out = vec![if *stopped {
-                    format!(
-                        "Live view stopped{focus_mark} · last updated {}",
-                        clock_of(*updated)
-                    )
-                } else {
-                    format!(
-                        "Live view{focus_mark} · updated {} · Ctrl-C stops it",
-                        clock_of(*updated)
-                    )
-                }];
-                out.extend(
-                    lines
-                        .iter()
-                        .take(height.saturating_sub(1))
-                        .map(|line| gutter(line)),
-                );
-                out
-            }
+            Primary::Bound(binding) => binding.lines(super::binding::Frame {
+                width,
+                height,
+                focused,
+                unicode: self.unicode,
+                presentation: self.presentation,
+                theme: &self.theme,
+            }),
             Primary::Text {
                 provenance,
                 lines,
@@ -1795,18 +1951,6 @@ fn transient_area(primary: Rect, lines: usize) -> Rect {
     )
 }
 
-/// A wall-clock time as the header shows it, in the local time zone.
-fn clock_of(at: std::time::SystemTime) -> String {
-    jiff::Timestamp::try_from(at)
-        .map(|stamp| {
-            stamp
-                .to_zoned(jiff::tz::TimeZone::system())
-                .strftime("%H:%M:%S")
-                .to_string()
-        })
-        .unwrap_or_default()
-}
-
 /// The pipeline stage of `line` the byte offset `cursor` stands in: the text between the
 /// separators (`|`, `;`, a newline) around it, outside quotes.
 fn stage_at(line: &str, cursor: usize) -> &str {
@@ -1963,6 +2107,9 @@ mod tests {
             ticked: Instant::now(),
             asking: None,
             prompt: ono_editor::Prompt::plain(""),
+            pending_job: None,
+            schedule: super::super::schedule::Schedule::new(30),
+            retention: super::super::retention::Limits::DEFAULT,
         }
     }
 
@@ -2002,9 +2149,10 @@ mod tests {
             generation: 1,
             drawn: drawn("late from the first"),
         });
-        host.take(ToHost::Live {
+        host.take(ToHost::Bind {
             generation: 1,
-            lines: vec!["late live frame".to_owned()],
+            feed: std::sync::Arc::new(super::super::feed::Feed::for_foreground(None)),
+            job: None,
         });
         assert_eq!(
             shown(&host),

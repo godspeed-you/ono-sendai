@@ -79,6 +79,8 @@ pub struct Auxiliary {
     kind: Kind,
     /// The history entry the cursor is on, counted from the newest.
     cursor: usize,
+    /// The job the cursor is on in the jobs view.
+    job: usize,
     help: Vec<String>,
     provenance: Vec<String>,
 }
@@ -90,6 +92,7 @@ impl Auxiliary {
         Self {
             kind,
             cursor: 0,
+            job: 0,
             help: Vec::new(),
             provenance: Vec::new(),
         }
@@ -125,22 +128,37 @@ impl Auxiliary {
         self.provenance = lines;
     }
 
-    /// Moves the history cursor towards newer entries.
+    /// Moves the history cursor towards newer entries, or the jobs cursor up.
     pub fn up(&mut self) -> bool {
-        if self.kind != Kind::History {
-            return false;
+        match self.kind {
+            Kind::History => self.cursor = self.cursor.saturating_sub(1),
+            Kind::Jobs => self.job = self.job.saturating_sub(1),
+            _ => return false,
         }
-        self.cursor = self.cursor.saturating_sub(1);
         true
     }
 
-    /// Moves the history cursor towards older entries.
+    /// Moves the history cursor towards older entries, or the jobs cursor down.
     pub fn down(&mut self, snapshot: &Snapshot) -> bool {
-        if self.kind != Kind::History {
-            return false;
+        match self.kind {
+            Kind::History => {
+                self.cursor = (self.cursor + 1).min(snapshot.history.len().saturating_sub(1));
+            }
+            Kind::Jobs => self.job = (self.job + 1).min(snapshot.jobs.len().saturating_sub(1)),
+            _ => return false,
         }
-        self.cursor = (self.cursor + 1).min(snapshot.history.len().saturating_sub(1));
         true
+    }
+
+    /// The job under the cursor of the jobs view (v0.9 §11.7, §21.4).
+    #[must_use]
+    pub fn selected_job<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a super::message::JobLine> {
+        if self.kind != Kind::Jobs {
+            return None;
+        }
+        snapshot
+            .jobs
+            .get(self.job.min(snapshot.jobs.len().saturating_sub(1)))
     }
 
     /// The retained result of the history entry under the cursor, when it can still be opened.
@@ -272,13 +290,24 @@ impl Auxiliary {
                 if snapshot.jobs.is_empty() {
                     lines.push("No jobs.".to_owned());
                 }
-                for job in &snapshot.jobs {
+                let at = self.job.min(snapshot.jobs.len().saturating_sub(1));
+                for (index, job) in snapshot.jobs.iter().enumerate() {
+                    let marker = if index == at && focused { ">" } else { " " };
+                    let live = if job.feed.as_ref().is_some_and(|feed| feed.is_live()) {
+                        " · live"
+                    } else {
+                        ""
+                    };
                     lines.push(format!(
-                        "{} {} {}",
+                        "{marker} {} {} {}{live}",
                         job.id,
                         ono_render::sanitise(&job.command),
                         job.state
                     ));
+                }
+                if focused && !snapshot.jobs.is_empty() {
+                    lines.push(String::new());
+                    lines.push("Enter: show a live job · kill %N stops one".to_owned());
                 }
             }
             Kind::Provenance => {

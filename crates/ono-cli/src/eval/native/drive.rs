@@ -247,6 +247,27 @@ pub(super) struct JobFold {
     pub(super) model: crate::session::LiveModel,
     /// Whether the values are a serializer's text, kept as the bytes it wrote.
     pub(super) serialised: bool,
+    /// Whoever presents the job's live state, told what the fold kept (ADR-1471 decision 1).
+    #[cfg(feature = "deck")]
+    pub(super) watcher: Option<std::sync::Arc<dyn crate::live::Watcher>>,
+}
+
+impl JobFold {
+    /// The fold of a job whose line ends in a live stream into `model`.
+    pub(super) fn new(model: crate::session::LiveModel, serialised: bool) -> Self {
+        #[cfg(feature = "deck")]
+        let watcher = crate::live::watcher_of(&model);
+        #[cfg(feature = "deck")]
+        if let Some(watcher) = &watcher {
+            watcher.reached_live();
+        }
+        Self {
+            model,
+            serialised,
+            #[cfg(feature = "deck")]
+            watcher,
+        }
+    }
 }
 
 impl JobFold {
@@ -259,14 +280,23 @@ impl JobFold {
     /// charged to §23.4's ceiling as it arrives, with the structured refusal past it (review R7).
     fn keep(&self, session: &mut Session, value: Value) -> Eval<bool> {
         if !self.serialised && crate::live::is_event_record(&value) {
-            crate::live::apply(
+            let changed = crate::live::apply(
                 &mut self
                     .model
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner),
                 &value,
             );
+            #[cfg(feature = "deck")]
+            if changed && let Some(watcher) = &self.watcher {
+                watcher.applied_event(&value);
+            }
+            let _ = changed;
             return Ok(false);
+        }
+        #[cfg(feature = "deck")]
+        if let Some(watcher) = &self.watcher {
+            watcher.appended(&value);
         }
         let kept = if self.serialised {
             session.capture_text(&super::result::bytes_of(std::slice::from_ref(&value)))
@@ -611,6 +641,10 @@ pub(crate) fn run_evaluated_job(
     let status: std::sync::Arc<std::sync::Mutex<Option<ExitStatus>>> = std::sync::Arc::default();
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     crate::shutdown::register_job(&cancel);
+    // Where the job's live state is presented, its presentation gets a view of its own model and
+    // handles (ADR-1471 decision 1).
+    #[cfg(feature = "deck")]
+    crate::live::job_spawned(&model, session.link_host(), &status, &failures, &cancel);
     let canceller = snapshot.canceller();
 
     let number = session.executor().reserve_job_number();
