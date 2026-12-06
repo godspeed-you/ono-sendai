@@ -27,7 +27,8 @@ it cannot read, refusals that say why over the wire, links that are probed when 
 a ledger that says what happened and bounds its work, and package names held to one package.
 Section 17 is v0.7: no recompile and no required step, and what the presentation tranche changes
 for a script, a file and a person at a terminal. Section 19 is v0.8: no recompile and no required
-step; `ono deck` and two settings are new.
+step; `ono deck` and two settings are new. Section 20 is v0.9: no recompile and no required step;
+a remote `watch` whose link is lost now fails, and three Deck settings are new.
 
 ## 1. Ordinary local use — nothing to do
 
@@ -1301,6 +1302,48 @@ nothing switches to the Deck by itself.
 - **A KUANG/11 view hears `focus` and `blur`** in the Deck when the keyboard moves to it and away,
   events the protocol always named (`view.event`). A package that ignores unknown event kinds, as
   the protocol asks, needs no change.
+
+## 20. What changes with v0.9
+
+*(the milestone `v0.9.0`, #254–#265; ADR-1469 … ADR-1478; `docs/guides/deck.md`, "Live views", is
+the user guide)*
+
+What v0.9 changes for someone upgrading from v0.8.0. **Nothing is required**: the WebAssembly
+engine is unchanged, so no component needs `kuang-compile` again; no manifest field is added; no
+configuration, script or pipeline that ran under v0.8.0 needs a change. One behaviour of the plain
+shell changes, on purpose:
+
+- **A remote `watch` whose link is lost now fails.** In v0.8 a `watch` running over a link ended as
+  if its source had finished when the link went down, and a script saw status 0. It now ends with an
+  error that names the link, and a non-zero status — continuity after the link was lost is
+  unknown, and Ono does not report it as an ending (v0.9 §14.9, §20.2; ADR-1476). A script that
+  restarts a remote watch when it ends now sees why it ended. A failure of one item on a running
+  subscription still leaves the subscription running, as before.
+
+In the Deck:
+
+- **A live command keeps its execution.** `watch …`, `tail file …` and `map --live` in the Deck are
+  live views bound to the execution that produces them: a background job (`… &`) is shown, named
+  by its job number, and the command line stays free; another result replaces the view while the
+  job runs on; the jobs side view lists the shell's own jobs and Enter shows a live one again,
+  without running it again.
+- **The header of a live view changed.** v0.8 read `Live view · updated 14:03:19`; v0.9 reads
+  `Live view · LIVE · watch process`, with the source, the job and the time of the last update
+  applied on the line below (`Source local · job #1 · by polling · updated 14:03:19`). A tool that
+  reads the Deck's screen should look for the state words: `LIVE`, `BROWSING`, `ENDED`,
+  `CANCELLED`, `FAILED`, `LINK LOST`.
+- **Three settings are new**: `deck.live.max_records` (10,000), `deck.live.max_bytes` (16 MiB) —
+  how much of an append view the Deck keeps for scrolling back — and `deck.live.max_fps` (30). What
+  a view lets go is display history only: the job, its stream and the temporal recorder are
+  unaffected, and the view says where it let records go.
+- **What a live view keeps passes the history policy first**: a secret the policy redacts is not
+  shown in a live view either, now or scrolled back.
+- **A KUANG/11 view that redraws faster than the screen paints** has its frames coalesced by the
+  host: the newest frame is drawn, the ones between are not. A package needs no change; one that
+  relied on every frame being drawn never had that guarantee (v0.2 §31.28, v0.9 §26.3).
+
+Outside the Deck nothing else changes: the Rich TTY live region, plain output, pipes and scripts
+write what v0.8.0 wrote.
 
 ## What to read next
 
