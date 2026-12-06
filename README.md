@@ -555,9 +555,12 @@ stabilization milestones are done. **v0.7.0,
 Presentation Consolidation & Rich TTY, is released (2026-12-04)**: a rich terminal profile with tables fitted to the width, a prompt that shows the
 context in words, a guidance region on the second Tab, reusable results that expire explicitly,
 and one diagnostic format (`docs/guides/output.md`, `docs/MIGRATION.md` §17,
-`docs/releases/v0.7.0.md`). Three further enhancement specifications follow it — Deck Workspace
-Composition (v0.8), Live View Integration (v0.9) and Native AI Assistance (v0.10) — and are
-specified but not yet implemented. v0.10 builds on [Security Specification
+`docs/releases/v0.7.0.md`). **v0.8.0, Deck Workspace Composition, is released (2026-12-06)**:
+`ono deck`, an optional full-screen workspace that keeps a result, one side view and the shell's
+own command line on screen together, and hands the real terminal to the programs you start
+(`docs/guides/deck.md`, `docs/MIGRATION.md` §19, `docs/releases/v0.8.0.md`). Two further
+enhancement specifications follow it — Live View Integration (v0.9) and Native AI Assistance
+(v0.10) — and are specified but not yet implemented. v0.10 builds on [Security Specification
 01](docs/architecture/security-spec-01-governed-execution.md), Governed Execution: a Core sandbox,
 Credential Broker and operation policy that shells, plugins, automation and the assistant are all
 held to — specified as well, and not yet implemented.
@@ -580,7 +583,7 @@ tests=8869
 tests_that_can_skip=137
 expected_ci_skips=17
 acceptance_cases=409
-adrs=984
+adrs=985
 command_contract_files=16
 commands=229
 stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5591976

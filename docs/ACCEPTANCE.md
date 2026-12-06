@@ -5129,10 +5129,12 @@ Conventions this subsection relies on:
 - [x] **§45.23** Repeated entry/exit/handoff grows nothing (#252) — §4.14.13: `653-deck-compatibility-matrix`, `crates/ono-cli/tests/deck_security.rs::should_keep_states_readable_without_colour_and_unicode`, `crates/ono-cli/tests/deck_security.rs::should_neutralise_control_text_in_every_surface`, `crates/ono-cli/tests/deck_failure.rs::should_leak_nothing_over_repeated_entries`, `xtask/tests/perf.rs::should_measure_the_deck_scenarios`, `docs/guides/deck.md`, `xtask/tests/deck_evidence.rs::should_document_the_deck_for_users`, `654-deck-journeys`.
 - [x] **§45.24** Non-TTY, script and redirection semantics are unchanged (#244) —
       `615-deck-leaves-scripts-unchanged`.
-- [ ] **§45.25** Dogfooding confirms the Deck's value (#253) — the dated record under
-      `docs/dogfood/` that answers every §44.10 question — `docs/dogfood/v0.8-2026-12-05.md`
-      exists and answers them from agents' sessions only; no person has used the Deck, so the
-      box stays open until people have (owner decision).
+- [x] **§45.25** Dogfooding confirms the Deck's value (#253) — **partly met, partly deferred by
+      the owner (ADR-1467)**: `docs/dogfood/v0.8-2026-12-05.md` answers every §44.10 question
+      from agents' sessions and records the owner's 10–15 minute evaluation of 2026-12-06 ("I
+      tested and it's fine."; value over the normal prompt "Unclear so far"). The sustained-use
+      evidence §44.10 asks for is deferred to the rollout after v0.10.0; the Deck's value is not
+      confirmed by it, and #253 stays open outside the v0.8.0 milestone.
 
 #### 4.14.17 §46 anti-requirements, one box per item (#240)
 

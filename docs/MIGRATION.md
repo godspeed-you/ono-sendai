@@ -1274,8 +1274,8 @@ a defect. The first ones can make something that worked before refuse, and say w
 
 ## 19. What changes with v0.8
 
-*(the milestone `v0.8.0`, #240–#253, built on `implementation-v080` and not yet released;
-ADR-1450 … ADR-1464; `docs/guides/deck.md` is the user guide)*
+*(released as v0.8.0 on 2026-12-06, the milestone `v0.8.0`, #240–#252; ADR-1450 … ADR-1467;
+`docs/guides/deck.md` is the user guide)*
 
 What v0.8 changes for someone upgrading from v0.7.1. **Nothing is required**: wasmtime is
 unchanged, so no KUANG/11 component needs `kuang-compile` again; configuration files, history and

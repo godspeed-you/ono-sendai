@@ -191,11 +191,6 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
-- [claude-opus-5-5 v0.8 orchestrator | 2026-12-05 15:30 UTC] v0.8.0 Deck Workspace Composition &
-  Terminal Ownership, milestone `v0.8.0` (#240–#253), on `implementation-v080` — files: the whole
-  tranche (ADR-1450 … ADR-1549 reserved, cases 600–659, `crates/ono-editor/src/lease.rs`,
-  `crates/ono-view-host/`, `crates/ono-cli/src/deck/`); ledger `docs/runs/v0.8.0-2026-12-05.md`.
-
 ## What is left, and why
 
 **v0.7 — Presentation Consolidation & Rich TTY — is released** as `v0.7.0` (2026-12-04, tag
@@ -208,8 +203,15 @@ ono 0.7.0; fixes only, no new capability). **v0.7.1 is released** (2026-12-05): 
 47514436541 green, the published assets verified as a reader verifies them, the nine advisories of
 #316–#324 published, the 22 issues and the milestone closed, the Wiki updated. The performance gate
 passed on its recording host (12 held, 0 regressed, 0 not adjudicated). The ledger is
-`docs/runs/v0.7.1-2026-12-04.md`; follow-ups are #338–#345. Next is
-v0.8, Deck Workspace Composition, behind which v0.9 and v0.10 follow.
+`docs/runs/v0.7.1-2026-12-04.md`; follow-ups are #338–#345.
+
+**v0.8 — Deck Workspace Composition & Terminal Ownership — is qualified for release** as `v0.8.0`
+(milestone `v0.8.0`, #240–#252, closed on publication). All 137 boxes of `docs/ACCEPTANCE.md` §4.14
+are ticked; §45.25 is partly met and partly deferred by the owner (ADR-1467): the sustained-use
+dogfooding §44.10 asks for happens in the owner's rollout after v0.10.0, and #253 stays open
+outside the milestone. The full binary's budget grew by ADR-1466. The ledger is
+`docs/runs/v0.8.0-2026-12-05.md`; what the run found and left is under *Found during the v0.8
+run*. Next is v0.9, Live View Integration, then v0.10.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
 met, and released. The known problems are in the tracker,
@@ -336,17 +338,6 @@ gh issue list --label class-c    # the large ones, a tranche each
   `dup`/`pipe` calls, which are close-on-exec — likely a dependency's (the terminal event source or
   a signal pipe). A program can read from or hold open what they point at. Exit: a test that a
   program started from the prompt inherits only 0–2, and close-on-exec on the two.
-- **The full `ono` binary is over its size budget with the Deck — an owner decision.** The
-  release build of `implementation-v080` (x86_64-unknown-linux-gnu, `cargo build --release
-  --locked -p ono-cli`) is 24,386,688 bytes against `build.ono_stripped_bytes` = 24,350,304
-  (36,384 over; CI's packages job failed at 24,358,272 on `5d3568f8`). The budget is ADR-0864's
-  release size plus ten percent; v0.7.1 stood at 24,023,432. The Deck adds about 350 KB — its own
-  code about 73 KB, the rest generic instantiations (channels, its threads) and code shared by the
-  prompt and the Deck moved out of line; no single part is waste worth the overrun (symbol
-  comparison against v0.7.1 in the run's records). The run's order says to preserve the existing
-  budgets, so this run does not raise it. Exit: the owner raises the budget by an ADR saying what
-  the bytes buy (the Deck), or funds a size reduction of at least 40 KB elsewhere in the full build.
-  The core build is under its budget (7,998,048 bytes, #343).
 - **The Deck's `i` inserts `@N`, a row of the current result only.** After one more command the
   inserted `@3` names a row of the new result or fails (`no item 3 in the current result`); the
   usability review (U8) found it confusing, and `@-1` (a result) and `@3` (a row) look alike.
@@ -1274,6 +1265,10 @@ issue.
   are **two runners** per architecture, so there the binary is compiled twice and the comparison
   covers the whole chain — same script, both places. **Exit test:** a machine with the disk runs
   `rebuild-check.sh` over two independent compiles.
+- **The Deck's sustained-use dogfooding (v0.8 §44.10, §45.25).** ADR-1467: deferred by the owner
+  to the infrastructure rollout after v0.10.0. v0.8.0 rests on the agents' record and the owner's
+  short evaluation (`docs/dogfood/v0.8-2026-12-05.md`). **Exit test:** a dated record of sustained
+  real use answering every §44.10 question (#253).
 
 ---
 
