@@ -135,6 +135,16 @@ pub async fn show(
     if let Some(feed) = crate::deck::output::foreground_feed() {
         return crate::deck::feed::drain(feed, stream).await;
     }
+    // A Deck that could not take the stream still holds the terminal: it is read to its end, as
+    // the view would have read it, and nothing is painted over the Deck (v0.9 §30.1).
+    #[cfg(feature = "deck")]
+    if crate::deck::output::active() {
+        return crate::deck::feed::drain(
+            std::sync::Arc::new(crate::deck::feed::Feed::for_foreground(None)),
+            stream,
+        )
+        .await;
+    }
     let mut stream = stream;
     let mut rows: BTreeMap<String, Value> = BTreeMap::new();
     let mut failures = Vec::new();

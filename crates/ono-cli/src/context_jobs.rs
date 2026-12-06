@@ -60,8 +60,11 @@ pub fn attach(session: &mut Session, number: u32) -> Eval<ExitStatus> {
     let profile = crate::terminal::profile();
     // In the Deck the job's own live state is bound by the primary view rather than painted here
     // (v0.9 §11.7, ADR-1471).
+    // A job the Deck does not bind is not painted either: the host is the terminal's one writer
+    // while the Deck runs (v0.8 §20.2, v0.9 §30.1), and the line waits for the job as it did.
     #[cfg(feature = "deck")]
-    let bound = crate::deck::output::foreground_job(number, &job.model);
+    let bound =
+        crate::deck::output::foreground_job(number, &job.model) || crate::deck::output::active();
     #[cfg(not(feature = "deck"))]
     let bound = false;
     let mut region = if bound {
