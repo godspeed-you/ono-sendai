@@ -89,6 +89,55 @@ async fn should_begin_a_watch_with_the_current_state_and_then_the_changes() {
 }
 
 #[tokio::test]
+async fn should_poll_when_a_subscription_is_refused_after_it_was_accepted() {
+    // §18.2, ADR-0034, ADR-1476: a remote agent accepts a subscription and then refuses it — its
+    // target cannot be watched for changes. That refusal is the same answer as a provider's
+    // immediate one, and `watch` goes on by polling from the state it already showed: the change
+    // after the snapshot arrives, said to be polled, and the watch does not fail.
+    let provider = FixtureProvider::live_refusing_subscription();
+    let handle = provider.handle();
+    let registry = providers(provider);
+
+    let task = tokio::spawn(async move {
+        fixture::run("watch process --every 30ms | take 4", &registry).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    handle.set_size(1, 999);
+
+    let ran = tokio::time::timeout(std::time::Duration::from_secs(10), task)
+        .await
+        .expect("the watch goes on after the refusal")
+        .expect("the watch task ran")
+        .expect("a refused subscription is no failure of the watch");
+    let kinds: Vec<(String, String)> = ran
+        .values()
+        .iter()
+        .map(|value| {
+            let record = value.as_record().expect("an event record");
+            let field = |name: &str| {
+                record
+                    .get(name)
+                    .and_then(|field| field.as_str().ok().map(str::to_owned))
+                    .unwrap_or_default()
+            };
+            (field("kind"), field("source"))
+        })
+        .collect();
+    assert_eq!(
+        kinds.iter().filter(|(kind, _)| kind == "snapshot").count(),
+        3,
+        "the state is shown once, not again when polling starts: {kinds:?}"
+    );
+    assert_eq!(
+        kinds
+            .last()
+            .map(|(kind, source)| (kind.as_str(), source.as_str())),
+        Some(("changed", "poll")),
+        "the change after the refusal arrives, said to be polled: {kinds:?}"
+    );
+}
+
+#[tokio::test]
 async fn should_emit_an_empty_snapshot_when_the_watched_listing_has_nothing_in_it() {
     // ADR-0024: a subscription always begins with the current state — and when the current
     // state is "nothing", that is still an event, or `watch x | take 1` never returns.

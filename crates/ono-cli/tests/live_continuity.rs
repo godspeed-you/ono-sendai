@@ -420,3 +420,76 @@ fn should_name_the_link_a_foreground_watch_runs_over() {
     terminal.send("\x03");
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_poll_a_remote_target_its_agent_cannot_subscribe_to() {
+    // §18.2, ADR-0034, ADR-1476: over a link, `watch process` — a target the agent answers but
+    // cannot subscribe to — goes on by polling: a process started after the snapshot arrives as
+    // `added`, said to be polled, and the watch ends as `take` asks, without an error.
+    let home = ono_testkit::scratch();
+    // A process the test starts, by a name nothing else has: a script's name is its process name
+    // (within the fifteen characters the kernel keeps).
+    let marker = format!("onopoll{}", std::process::id() % 100_000);
+    let script = home.path().join(&marker);
+    std::fs::write(&script, "#!/bin/sh\nwhile :; do sleep 1; done\n").unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut command = ono_testkit::ono_command();
+    for (name, value) in support::scratch_homes(&home) {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    let shell = command
+        .args([
+            "-c",
+            &format!(
+                "link host testbox --transport local; enter link testbox; \
+                 watch process --every 300ms | where kind == \"added\" | \
+                 where process.name == \"{marker}\" | take 1 | to jsonl"
+            ),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    let sleeper = std::process::Command::new(&script).spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut shell = shell;
+    let status = loop {
+        if let Some(status) = shell.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the remote watch delivered the new process"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let mut sleeper = sleeper;
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    shell
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
+    shell
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(
+        status.success(),
+        "the watch ends without an error: {stderr}"
+    );
+    assert!(
+        stdout.contains("\"kind\":\"added\"") && stdout.contains("\"source\":\"poll\""),
+        "the process started later arrives, polled: {stdout}"
+    );
+}

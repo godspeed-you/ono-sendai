@@ -199,9 +199,13 @@ fn watch_stream(
         PipelineConfig::new(),
         Boundedness::Unbounded,
         move |sink| async move {
-            match providers.subscribe(&query) {
+            // A provider that cannot be told about changes is asked instead — at once, or after a
+            // remote agent's refusal arrived in the subscription (ADR-1479). Its refusal is not an
+            // error the user needs: `watch` works either way, and `source` says which way it
+            // worked (spec §18.2).
+            let (known, first) = match providers.subscribe(&query) {
                 Ok(events) => {
-                    subscribed(
+                    match subscribed(
                         &sink,
                         &providers,
                         &query,
@@ -209,23 +213,25 @@ fn watch_stream(
                         &event_schema,
                         &object_field,
                     )
-                    .await;
+                    .await
+                    {
+                        Some(known) => (known, false),
+                        None => return,
+                    }
                 }
-                // A provider that cannot be told about changes is asked instead. Its refusal is
-                // not an error the user needs: `watch` works either way, and `source` says which
-                // way it worked (spec §18.2).
-                Err(_) => {
-                    polled(
-                        &sink,
-                        &providers,
-                        &query,
-                        &event_schema,
-                        &object_field,
-                        interval,
-                    )
-                    .await;
-                }
-            }
+                Err(_) => (BTreeMap::new(), true),
+            };
+            polled(
+                &sink,
+                &providers,
+                &query,
+                &event_schema,
+                &object_field,
+                interval,
+                known,
+                first,
+            )
+            .await;
         },
     )
 }
@@ -243,20 +249,20 @@ async fn subscribed(
     mut events: EventStream,
     event_schema: &Arc<Schema>,
     object_field: &str,
-) {
+) -> Option<BTreeMap<String, Arc<RecordValue>>> {
     let mut known: BTreeMap<String, Arc<RecordValue>> = BTreeMap::new();
     let collected = match providers.snapshot(query) {
         Ok(stream) => stream.collect().await,
         Err(error) => {
             let _ = sink.fail(error).await;
             events.cancel();
-            return;
+            return None;
         }
     };
     for error in collected.errors() {
         if sink.fail(error.clone()).await.is_err() {
             events.cancel();
-            return;
+            return None;
         }
     }
     for value in collected.into_values() {
@@ -272,7 +278,7 @@ async fn subscribed(
             .is_err()
         {
             events.cancel();
-            return;
+            return None;
         }
     } else {
         for record in known.values() {
@@ -289,12 +295,14 @@ async fn subscribed(
                 .is_err()
             {
                 events.cancel();
-                return;
+                return None;
             }
         }
     }
 
+    let mut observed_any = false;
     while let Some(observed) = events.recv().await {
+        observed_any = true;
         let Some(record) = observed.value().cloned() else {
             continue;
         };
@@ -343,15 +351,34 @@ async fn subscribed(
             break;
         }
     }
-    // A subscription whose source failed — a link lost — did not finish: the watch says so as a
-    // structured failure, never as an ending (v0.9 §14.9, §44.4; ADR-1476).
-    if let Some(error) = events.failure() {
-        let _ = sink.fail(error).await;
-    }
+    // A subscription refused before it reported anything — a remote agent whose target cannot
+    // be watched for changes answers in the stream, after the snapshot was taken — is the same
+    // answer as a provider's immediate refusal: the watch goes on by polling, from the state it
+    // already showed (spec §18.2, ADR-0034, ADR-1479).
+    let failure = events.failure();
     events.cancel();
+    match failure {
+        Some(error) if !observed_any && error.code() == ErrorCode::ProviderUnsupported => {
+            Some(known)
+        }
+        // A subscription whose source failed — a link lost — did not finish: the watch says so as
+        // a structured failure, never as an ending (v0.9 §14.9, §44.4; ADR-1476).
+        Some(error) => {
+            let _ = sink.fail(error).await;
+            None
+        }
+        None => None,
+    }
 }
 
-/// The poll loop: snapshot, diff by identity, emit, sleep, repeat — until nobody listens.
+/// The poll loop: snapshot, diff by identity, emit, sleep, repeat — until nobody listens. It
+/// starts from `known` — nothing for a new watch, which `first` begins with the snapshot
+/// (ADR-0024), or the state a refused subscription's snapshot already showed, from which only
+/// what changed is emitted (ADR-1479).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the loop's starting state is its two last arguments; the rest is the watch it serves"
+)]
 async fn polled(
     sink: &ono_pipeline::StreamSink,
     providers: &ProviderRegistry,
@@ -359,10 +386,9 @@ async fn polled(
     event_schema: &Arc<Schema>,
     object_field: &str,
     interval: Duration,
+    mut known: BTreeMap<String, Arc<RecordValue>>,
+    mut first: bool,
 ) {
-    let mut known: BTreeMap<String, Arc<RecordValue>> = BTreeMap::new();
-    let mut first = true;
-
     loop {
         let collected = match providers.snapshot(query) {
             Ok(stream) => stream.collect().await,

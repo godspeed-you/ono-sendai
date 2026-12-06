@@ -23,8 +23,8 @@ use std::sync::{Arc, OnceLock};
 use ono_core::ErrorCode;
 use ono_pipeline::{Boundedness, PipelineConfig, ValueStream};
 use ono_provider_api::{
-    Action, ActionOutcome, Availability, Capability, ObjectRef, Provider, ProviderRegistry, Query,
-    Risk, Selector,
+    Action, ActionOutcome, Availability, Capability, EventStream, ObjectRef, Provider,
+    ProviderRegistry, Query, Risk, Selector,
 };
 use ono_value::{
     ByteSize, ErrorValue, FieldDef, FieldType, Provenance, RecordBuilder, RecordValue, Schema,
@@ -94,6 +94,9 @@ pub struct FixtureProvider {
     failing: Vec<i128>,
     endless: bool,
     live: Option<LiveWidgets>,
+    /// Accepts a subscription and then refuses it in the stream, as a remote agent whose target
+    /// cannot be subscribed does (ADR-1476).
+    refuses_subscription: bool,
 }
 
 /// A shared, mutable widget population, so a test can change the world between two polls.
@@ -164,6 +167,15 @@ impl FixtureProvider {
         provider
     }
 
+    /// A live provider that accepts a subscription and then refuses it: its refusal arrives in
+    /// the stream, as a remote agent's does, after the watch already took its snapshot.
+    #[must_use]
+    pub fn live_refusing_subscription() -> Self {
+        let mut provider = Self::live();
+        provider.refuses_subscription = true;
+        provider
+    }
+
     /// The handle a test mutates the live population through.
     ///
     /// # Panics
@@ -182,6 +194,7 @@ impl FixtureProvider {
             failing: Vec::new(),
             endless: false,
             live: None,
+            refuses_subscription: false,
         }
     }
 
@@ -193,6 +206,7 @@ impl FixtureProvider {
             failing: Vec::new(),
             endless: false,
             live: None,
+            refuses_subscription: false,
         }
     }
 
@@ -234,6 +248,25 @@ impl Provider for FixtureProvider {
 
     fn availability(&self) -> Availability {
         self.availability.clone()
+    }
+
+    fn subscribe(&self, query: &Query) -> Result<EventStream, ErrorValue> {
+        if !self.refuses_subscription {
+            let _ = query;
+            return Err(ErrorValue::new(
+                ErrorCode::ProviderUnsupported,
+                format!("{} cannot watch for changes", self.id()),
+            ));
+        }
+        Ok(EventStream::spawn(
+            PipelineConfig::new(),
+            |sink| async move {
+                sink.fail(ErrorValue::new(
+                    ErrorCode::ProviderUnsupported,
+                    "the agent cannot watch this target for changes",
+                ));
+            },
+        ))
     }
 
     fn snapshot(&self, query: &Query) -> Result<ValueStream, ErrorValue> {
