@@ -56,11 +56,12 @@ run: |
     "text | grep -qF '$draft'"
 
   run_line ''
-  await 'typed during the burst: alpha bravo charlie delta echo foxtrot' 20 || true
+  # The result's own column header, which the typed line on the editor row does not carry.
+  await 'NOTE' 20 || true
   prove answers "the command typed during the burst runs and answers" \
     "text | grep -q '1 result' && text | grep -q 'typed during the burst: alpha bravo charlie delta echo foxtrot' && ! text | grep -q '^Live view'"
   run_line 'let answer = [{answer: "still-responsive"}]; $answer'
-  await 'still-responsive' 20 || true
+  await 'ANSWER' 20 || true
   prove responsive "the shell answers the next line too, and the job runs on" \
     "text | grep -q 'still-responsive' && text | grep -q '1 result' && ! text | grep -q 'error' && text | grep -q '1 job'"
 
