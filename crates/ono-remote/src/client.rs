@@ -367,18 +367,31 @@ impl Provider for RemoteProvider {
     fn subscribe(&self, query: &Query) -> Result<EventStream, ErrorValue> {
         let remote = self.link.subscribe(&RemoteQuery::from_query(query))?;
         let host = Arc::clone(&self.host);
+        let link = Arc::clone(&self.link);
         Ok(EventStream::spawn(PipelineConfig::new(), move |sink| {
             async move {
                 let mut remote = remote;
+                // A failure on a subscription concerns one item and the stream goes on (spec
+                // §16.5); a subscription that then ends did not finish — its source failed — and
+                // one that ends while the link is down lost its link. Either way the consumer is
+                // told why, never handed an ending (v0.9 §14.9, §20.2; ADR-1476).
+                let mut failed = None;
                 while let Some(message) = remote.recv().await {
-                    // An event stream has no error channel (spec §31.14), so a remote refusal —
-                    // a provider that cannot watch — arrives as an immediately ending stream;
-                    // callers that need the refusal itself use the protocol link directly.
-                    if let RemoteMessage::Event(event) = message
-                        && sink.send(retag_event(event, &host)).await.is_err()
-                    {
-                        break;
+                    match message {
+                        RemoteMessage::Event(event) => {
+                            if sink.send(retag_event(event, &host)).await.is_err() {
+                                return;
+                            }
+                        }
+                        RemoteMessage::Failure(error) => failed = Some(error),
+                        RemoteMessage::Value(_) => {}
                     }
+                }
+                if sink.is_cancelled() {
+                    return;
+                }
+                if let Some(error) = failed.or_else(|| link.failure()) {
+                    sink.fail(error);
                 }
             }
         }))

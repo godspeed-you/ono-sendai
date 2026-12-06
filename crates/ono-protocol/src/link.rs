@@ -752,6 +752,12 @@ impl Link {
         self.inner.status().is_ok()
     }
 
+    /// Why the link is down — the transport failure or hang-up it saw — or `None` while it is up.
+    #[must_use]
+    pub fn failure(&self) -> Option<ErrorValue> {
+        self.inner.status().err()
+    }
+
     /// Says goodbye now, without waiting for the link to be dropped.
     ///
     /// Queued frames are flushed and the transport is shut down, so a peer reading a pipe sees

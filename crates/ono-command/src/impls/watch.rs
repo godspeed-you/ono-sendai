@@ -343,6 +343,11 @@ async fn subscribed(
             break;
         }
     }
+    // A subscription whose source failed — a link lost — did not finish: the watch says so as a
+    // structured failure, never as an ending (v0.9 §14.9, §44.4; ADR-1476).
+    if let Some(error) = events.failure() {
+        let _ = sink.fail(error).await;
+    }
     events.cancel();
 }
 
