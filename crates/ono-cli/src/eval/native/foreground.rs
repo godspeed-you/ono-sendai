@@ -469,7 +469,7 @@ pub(super) fn run_native_segment(
                 // The source a Deck view names is where the stream starts, also after the same
                 // line entered a link (v0.9 §20.3).
                 #[cfg(feature = "deck")]
-                crate::deck::output::set_origin(session.link_host());
+                crate::live::stream_starts_on(session.link_host());
                 showing = Some(Box::pin(crate::live::show(stream, width, height, &theme))
                     as std::pin::Pin<
                         Box<dyn std::future::Future<Output = Vec<ErrorValue>>>,

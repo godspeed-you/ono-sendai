@@ -389,20 +389,22 @@ pub(crate) fn job_spawned(
     failures: &std::sync::Arc<std::sync::Mutex<Vec<ErrorValue>>>,
     cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
-    if crate::deck::output::active() {
-        let feed = std::sync::Arc::new(crate::deck::feed::Feed::for_job(
-            std::sync::Arc::clone(model),
-            link,
-            crate::deck::feed::JobHandles {
-                status: std::sync::Arc::clone(status),
-                failures: std::sync::Arc::clone(failures),
-                cancel: std::sync::Arc::clone(cancel),
-            },
-        ));
-        // A job started in the Deck is its primary view at once (ADR-1471).
-        feed.shown_from_start(crate::deck::output::retention());
-        crate::deck::feed::register(&feed);
-    }
+    crate::deck::feed::spawned(
+        model,
+        link,
+        crate::deck::feed::JobHandles {
+            status: std::sync::Arc::clone(status),
+            failures: std::sync::Arc::clone(failures),
+            cancel: std::sync::Arc::clone(cancel),
+        },
+    );
+}
+
+/// A live stream of the running command starts on `link` (`None`: this machine) — what a view of
+/// it names as its source, also after the same line entered a link (v0.9 §20.3).
+#[cfg(feature = "deck")]
+pub(crate) fn stream_starts_on(link: Option<String>) {
+    crate::deck::output::set_origin(link);
 }
 
 /// Whether `value` is an event record — of a `*-event` schema — rather than an object or a

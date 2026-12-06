@@ -482,6 +482,18 @@ fn event_facts(event: &Value) -> Option<(String, String, Option<String>)> {
 /// still holds — leaves on the next look. Views that hold a feed keep it as long as they show it.
 static JOBS: Mutex<Vec<Arc<Feed>>> = Mutex::new(Vec::new());
 
+/// A job is being spawned over `model` while the Deck runs: its feed is registered, and — a job
+/// started in the Deck being its primary view at once (ADR-1471) — its display buffer exists from
+/// its first live record on.
+pub fn spawned(model: &crate::session::LiveModel, link: Option<String>, job: JobHandles) {
+    if !super::output::active() {
+        return;
+    }
+    let feed = Arc::new(Feed::for_job(Arc::clone(model), link, job));
+    feed.shown_from_start(super::output::retention());
+    register(&feed);
+}
+
 /// Registers the feed of a job being spawned.
 pub fn register(feed: &Arc<Feed>) {
     let mut feeds = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
