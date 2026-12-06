@@ -534,8 +534,10 @@ pub fn register(feed: &Arc<Feed>) {
 /// The feed of the job whose rows are `model`.
 #[must_use]
 pub fn of(model: &crate::session::LiveModel) -> Option<Arc<Feed>> {
-    JOBS.lock()
-        .unwrap_or_else(PoisonError::into_inner)
+    let mut feeds = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
+    // A feed whose job is gone leaves at every look, not only when the next job is spawned.
+    feeds.retain(|feed| Arc::strong_count(&feed.rows) > 1);
+    feeds
         .iter()
         .find(|feed| Arc::ptr_eq(&feed.rows, model))
         .cloned()
@@ -549,6 +551,33 @@ mod tests {
     )]
 
     use super::*;
+
+    #[test]
+    fn should_let_a_finished_jobs_feed_go_at_the_next_look() {
+        // §22.6, §29.6 (job registry artifacts): once its job is gone and no view shows it, a
+        // job's feed — and the rows it holds — leaves the registry at the next lookup, not only
+        // when the next job is spawned.
+        let model: crate::session::LiveModel = Arc::default();
+        let feed = Arc::new(Feed::for_job(
+            Arc::clone(&model),
+            None,
+            JobHandles {
+                status: Arc::default(),
+                failures: Arc::default(),
+                cancel: Arc::default(),
+            },
+        ));
+        register(&feed);
+        let kept = Arc::downgrade(&feed);
+        drop(feed);
+        drop(model);
+        let other: crate::session::LiveModel = Arc::default();
+        assert!(of(&other).is_none());
+        assert!(
+            kept.upgrade().is_none(),
+            "the finished job's feed was let go at the lookup"
+        );
+    }
 
     #[test]
     fn should_keep_no_buffer_for_an_execution_that_never_goes_live() {
