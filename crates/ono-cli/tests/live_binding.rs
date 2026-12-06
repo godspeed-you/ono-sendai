@@ -22,7 +22,7 @@ mod terminal;
 
 use std::time::{Duration, Instant};
 
-use deck_support::{deck_with_history as deck, recorded, wait};
+use deck_support::{deck_with_history as deck, job_threads, recorded, wait};
 use terminal::Terminal;
 
 const F2: &str = "\x1bOQ";
@@ -30,21 +30,6 @@ const ENTER: &str = "\r";
 const ESC: &str = "\x1b";
 const BACK_TO_COMMAND: &str = "\x07";
 const NEXT_FOCUS: &str = "\x1bo";
-
-/// The threads of the shell that run a background job's line.
-fn job_threads(pid: u32) -> usize {
-    std::fs::read_dir(format!("/proc/{pid}/task"))
-        .map(|tasks| {
-            tasks
-                .filter_map(Result::ok)
-                .filter(|task| {
-                    std::fs::read_to_string(task.path().join("comm"))
-                        .is_ok_and(|name| name.starts_with("ono-job-"))
-                })
-                .count()
-        })
-        .unwrap_or(0)
-}
 
 /// Waits until the shell runs `count` job threads.
 fn wait_threads(pid: u32, count: usize) {

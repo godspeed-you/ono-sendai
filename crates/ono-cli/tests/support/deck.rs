@@ -72,3 +72,19 @@ pub fn deck_with_history(home: &Path, rows: u16, columns: u16) -> Terminal {
     );
     terminal
 }
+
+/// The threads of the shell `pid` that run a background job's line: a job runs on a thread named
+/// `ono-job-N` (ADR-0952), so a re-executed watch is one more, a leaked one one too many.
+pub fn job_threads(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/task"))
+        .map(|tasks| {
+            tasks
+                .filter_map(Result::ok)
+                .filter(|task| {
+                    std::fs::read_to_string(task.path().join("comm"))
+                        .is_ok_and(|name| name.starts_with("ono-job-"))
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
