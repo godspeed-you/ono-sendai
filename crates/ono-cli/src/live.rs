@@ -369,6 +369,8 @@ pub(crate) trait Watcher: Send + Sync + std::fmt::Debug {
     fn applied_event(&self, event: &Value);
     /// The job kept `value`, a value with no row of its own.
     fn appended(&self, value: &Value);
+    /// The job's live drain is over — its stream ended, failed or was cancelled — now.
+    fn drained(&self);
 }
 
 /// The watcher of the job whose rows are `model`, if its live state is presented.

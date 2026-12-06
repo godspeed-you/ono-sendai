@@ -270,6 +270,17 @@ impl JobFold {
     }
 }
 
+/// The fold ends with the job's live drain — its stream ended, failed or was cancelled — and
+/// whoever presents it learns when (v0.9 §14.6–§14.9).
+#[cfg(feature = "deck")]
+impl Drop for JobFold {
+    fn drop(&mut self) {
+        if let Some(watcher) = &self.watcher {
+            watcher.drained();
+        }
+    }
+}
+
 impl JobFold {
     /// Folds one event into the job's table, or keeps any other value in the job's capture;
     /// answers whether it was kept.

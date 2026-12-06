@@ -311,3 +311,86 @@ fn should_keep_the_source_of_a_view_when_the_context_changes() {
     );
     terminal.send("\x07exit\r");
 }
+
+/// The `HH:MM:SS` after `word` on the screen, as seconds of the day.
+fn clock_after(text: &str, word: &str) -> Option<u32> {
+    let at = text.find(word)? + word.len();
+    let digits: String = text[at..].trim_start().chars().take(8).collect();
+    let mut parts = digits.split(':').map(|part| part.parse::<u32>().ok());
+    Some(parts.next()?? * 3600 + parts.next()?? * 60 + parts.next()??)
+}
+
+/// The local time of day, in seconds, as the Deck's clock shows it.
+fn local_now() -> u32 {
+    let now = jiff::Zoned::now();
+    u32::from(now.hour().unsigned_abs()) * 3600
+        + u32::from(now.minute().unsigned_abs()) * 60
+        + u32::from(now.second().unsigned_abs())
+}
+
+#[test]
+fn should_state_when_the_link_was_lost_not_when_the_view_saw_it() {
+    // §14.9, §44.4, ADR-1476 decisions 3 and 4: a live view over a link, replaced by another
+    // result, loses its link while it is not shown. Shown again seconds later, it says when the
+    // link was lost — not when it was looked at, which would claim continuity nobody saw.
+    let home = ono_testkit::scratch();
+    let watched = home.path().join("watched");
+    std::fs::create_dir_all(&watched).unwrap();
+    let mut terminal = deck_support::deck_with_history(home.path(), 30, 140);
+    let pid = terminal.pid();
+    terminal.send("link host testbox --transport local\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("testbox"),
+        "the link is made",
+    );
+    terminal.send("enter link testbox\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("testbox://"),
+        "the session stands on the link",
+    );
+    terminal.send(&format!("watch file {} &\r", watched.display()));
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("(link up)") && text.contains("LIVE"),
+        "the remote watch is shown",
+    );
+    terminal.send("let shown = [{instead: 1}]; $shown\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("1 result") && !text.contains("Live view"),
+        "another result replaces the live view",
+    );
+    let lost = local_now();
+    assert_eq!(kill_agents(pid), 1, "the link's agent is killed");
+    std::thread::sleep(Duration::from_secs(5));
+    for _ in 0..6 {
+        if terminal.screen().text().contains("Jobs") {
+            break;
+        }
+        terminal.send("\x1bOQ");
+        terminal.settle(Duration::from_millis(150));
+    }
+    for _ in 0..4 {
+        if terminal.screen().text().contains("Jobs [focus]") {
+            break;
+        }
+        terminal.send("\x1bo");
+        terminal.settle(Duration::from_millis(150));
+    }
+    terminal.send("\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("LINK LOST"),
+        "the job shown again says its link was lost",
+    );
+    let text = terminal.screen().text();
+    let said = clock_after(&text, "LINK LOST").expect("a time after LINK LOST");
+    assert!(
+        said.abs_diff(lost) <= 2,
+        "the view states when the link was lost ({lost} s of the day), not when it was shown \
+         again five seconds later; it said {said}:\n{text}"
+    );
+    terminal.send("\x07exit\r");
+}

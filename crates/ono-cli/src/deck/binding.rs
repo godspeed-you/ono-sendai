@@ -312,7 +312,8 @@ impl Binding {
             }
         }
         if self.ended_at.is_none() && self.feed.ending().is_some() {
-            self.ended_at = Some(SystemTime::now());
+            // When it ended, as the execution recorded it — not when this view looked (§14.9).
+            self.ended_at = Some(self.feed.ended_at().unwrap_or_else(SystemTime::now));
         }
     }
 
@@ -552,7 +553,8 @@ impl Binding {
     /// Whether the execution ended since the view last looked: its state word changes (§14.6).
     pub fn ended_now(&mut self) -> bool {
         if self.ended_at.is_none() && self.feed.ending().is_some() {
-            self.ended_at = Some(SystemTime::now());
+            // When it ended, as the execution recorded it — not when this view looked (§14.9).
+            self.ended_at = Some(self.feed.ended_at().unwrap_or_else(SystemTime::now));
             return true;
         }
         false

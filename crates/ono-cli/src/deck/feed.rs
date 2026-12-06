@@ -97,6 +97,9 @@ pub struct Feed {
     job: Option<JobHandles>,
     /// How a foreground command ended, as the Deck was told.
     ended: Mutex<Option<Ending>>,
+    /// When the execution ended — its stream finished, failed or was cancelled — as it happened,
+    /// whether or not a view was looking (§14.6–§14.9).
+    ended_at: Mutex<Option<SystemTime>>,
 }
 
 impl Feed {
@@ -138,6 +141,7 @@ impl Feed {
             dirty: AtomicBool::new(false),
             job,
             ended: Mutex::new(None),
+            ended_at: Mutex::new(None),
         }
     }
 
@@ -349,7 +353,24 @@ impl Feed {
             status => Ending::Failed { status, reason },
         };
         *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = Some(ending);
+        self.drained();
         self.touch();
+    }
+
+    /// The execution's stream is over: when that happened is recorded once, at the time it did.
+    pub fn drained(&self) {
+        let mut ended_at = self.ended_at.lock().unwrap_or_else(PoisonError::into_inner);
+        if ended_at.is_none() {
+            *ended_at = Some(SystemTime::now());
+        }
+        drop(ended_at);
+        self.touch();
+    }
+
+    /// When the execution ended, if its end was recorded.
+    #[must_use]
+    pub fn ended_at(&self) -> Option<SystemTime> {
+        *self.ended_at.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How the execution ended, or `None` while it runs: a job's from its own status (ADR-0958), a
@@ -396,6 +417,10 @@ impl crate::live::Watcher for Feed {
 
     fn appended(&self, value: &Value) {
         Feed::appended(self, value);
+    }
+
+    fn drained(&self) {
+        Feed::drained(self);
     }
 }
 
