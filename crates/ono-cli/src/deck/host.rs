@@ -1462,6 +1462,12 @@ impl Host {
             self.screen.put(area, &lines);
         }
         if !areas.auxiliary.is_empty() {
+            // A live view's provenance is its current counts, read when it is drawn (v0.9 §22.5).
+            if self.auxiliary.kind() == Kind::Provenance
+                && let Primary::Bound(binding) = &self.primary
+            {
+                self.auxiliary.set_provenance(binding.provenance());
+            }
             let focused = self.focus.current() == Surface::Auxiliary;
             let lines =
                 self.auxiliary

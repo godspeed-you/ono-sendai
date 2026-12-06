@@ -546,7 +546,7 @@ impl Binding {
         let mut lines = vec![
             format!("Live view of `{}`", ono_render::sanitise(&self.command)),
             self.source_line(),
-            "Live: the execution's own state, updated as it delivers values. Browsing never pauses it;              replacing or closing this view never stops it."
+            "Live: the execution's own state, updated as it delivers values. Browsing never pauses it; replacing or closing this view never stops it."
                 .to_owned(),
             format!("Updates applied: {}", self.feed.updates()),
         ];

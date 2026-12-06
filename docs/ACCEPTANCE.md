@@ -5257,17 +5257,17 @@ Conventions this subsection relies on:
 
 #### 4.15.4 Bounded display retention (§4.7, §4.8, §8.6–§8.8, §13.3, §15.3, §16.8, §22, §28.4, §32.4; #257)
 
-- [ ] **A tiny limit evicts older records and shows the truncation landmark; no gap is made**
-      (§36.6) (#257) — crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap.
+- [x] **A tiny limit evicts older records and shows the truncation landmark; no gap is made**
+      (§36.6) (#257) — `crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap`.
 - [x] **Retention never exceeds its record or byte ceiling** beyond the documented slack (property,
       §38.2) (#257) — `crates/ono-cli/src/deck/retention.rs::should_never_hold_more_than_the_ceilings`.
 - [x] **A view that is no longer shown releases its buffer** (§22.6) (#257) —
       `crates/ono-cli/src/deck/feed.rs::should_release_the_display_buffer_when_the_view_goes`.
-- [ ] **What the view retains is already redacted** (§16.8, §28.4) (#257) —
-      crates/ono-cli/tests/live_retention.rs::should_retain_only_redacted_values.
-- [ ] **The limits are settings with a hard ceiling, inspectable in the provenance view, and they
+- [x] **What the view retains is already redacted** (§16.8, §28.4) (#257) —
+      `crates/ono-cli/tests/live_retention.rs::should_retain_only_redacted_values`.
+- [x] **The limits are settings with a hard ceiling, inspectable in the provenance view, and they
       change no provider or recorder** (§8.6, §22.5, §32.4) (#257) —
-      crates/ono-cli/tests/live_retention.rs::should_show_the_retention_limits_and_counts.
+      `crates/ono-cli/tests/live_retention.rs::should_show_the_retention_limits_and_counts`.
 - [ ] **Case 670** — a long append stream in a real terminal stays bounded and says so (#257) —
       670-live-retention-is-bounded.
 
@@ -5382,7 +5382,7 @@ Conventions this subsection relies on:
 - [ ] **§36.3 Follow/browse** (#256) — §4.15.3: crates/ono-cli/tests/live_follow.rs::should_browse_while_records_arrive_and_return_to_latest.
 - [x] **§36.4 State selection stability** (#258) — §4.15.5: `crates/ono-cli/src/deck/binding.rs::should_keep_the_selected_identity_through_any_reorder`.
 - [x] **§36.5 PID reuse** (#258) — §4.15.5: `crates/ono-cli/src/deck/binding.rs::should_clear_the_selection_when_its_lifetime_ends`.
-- [ ] **§36.6 Display truncation** (#257) — §4.15.4: crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap.
+- [x] **§36.6 Display truncation** (#257) — §4.15.4: `crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap`.
 - [ ] **§36.7 Real gap** (#260) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_show_a_coverage_gap_apart_from_view_truncation.
 - [ ] **§36.8 Frame coalescing** (#259) — §4.15.6: crates/ono-cli/tests/live_scheduler.rs::should_coalesce_a_burst_into_few_frames_ending_on_the_canonical_state.
 - [ ] **§36.9 Input latency** (#259) — §4.15.6: xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
@@ -5430,7 +5430,7 @@ Conventions this subsection relies on:
 
 - [x] **§42.1** No `Live<T>` (#254) — `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 - [x] **§42.2** No second Observation model (#254) — `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
-- [ ] **§42.3** No second gap model (#254) — §4.15.4: crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap.
+- [x] **§42.3** No second gap model (#254) — §4.15.4: `crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap`.
 - [x] **§42.4** No Watermark/Generation ontology for UI convenience (#254) — `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 - [ ] **§42.5** No new semantic backpressure policy (#259) — xtask/tests/live_evidence.rs::should_keep_follow_state_and_frames_out_of_the_evaluator_and_the_providers.
 - [ ] **§42.6** No automatic static refresh (#255) — crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes.
