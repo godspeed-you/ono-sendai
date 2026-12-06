@@ -213,6 +213,7 @@ fn present(session: &mut Session, turns: &mut crate::repl::Turns, reporter: &Rep
             _ => retention::Limits::DEFAULT.bytes,
         },
     };
+    output::set_retention(retention);
     let host_port = Arc::clone(&port);
     let host_thread = std::thread::Builder::new()
         .name("deck-host".to_owned())

@@ -172,3 +172,47 @@ fn should_show_the_retention_limits_and_counts() {
     terminal.send("kill %1\r");
     terminal.send("exit\r");
 }
+
+#[test]
+fn should_show_the_records_a_followed_file_already_had() {
+    // §8.2, §35.4, parity with the prompt: `tail file` emits the file's last lines before it
+    // follows it; in the Deck the view shows them — foreground and backgrounded alike — and does
+    // not claim that earlier records were let go.
+    for line in ["tail file app.log", "tail file app.log &"] {
+        let home = ono_testkit::scratch();
+        std::fs::write(
+            home.path().join("app.log"),
+            (1..=10)
+                .map(|n| format!("existing {n:02}\n"))
+                .collect::<String>(),
+        )
+        .unwrap();
+        let mut terminal = Terminal::start(home.path(), 30, 120, &["deck"], &[]);
+        wait(
+            &mut terminal,
+            |text| text.contains("No result yet"),
+            "the Deck opens",
+        );
+        terminal.send(&format!("{line}\r"));
+        wait(
+            &mut terminal,
+            |text| text.contains("Live view") && text.contains("existing 10"),
+            &format!("`{line}` shows the lines the file already had"),
+        );
+        let text = terminal.screen().text();
+        assert!(
+            text.contains("existing 01"),
+            "`{line}`: the first of them too:\n{text}"
+        );
+        assert!(
+            !text.contains("not kept"),
+            "`{line}`: nothing was let go, and the view does not say so:\n{text}"
+        );
+        if line.ends_with('&') {
+            terminal.send("kill %1\r");
+        } else {
+            terminal.send("\x03");
+        }
+        terminal.send("exit\r");
+    }
+}

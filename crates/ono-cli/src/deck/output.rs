@@ -171,6 +171,25 @@ pub fn ask(question: &str) -> Option<Option<String>> {
     Some(answered.recv().ok().flatten())
 }
 
+/// The display limits of the Deck's live views, read from the configuration when it opened.
+static RETENTION: Mutex<Option<super::retention::Limits>> = Mutex::new(None);
+
+/// The Deck's live views keep at most `limits` (v0.9 §8.6).
+pub(super) fn set_retention(limits: super::retention::Limits) {
+    if let Ok(mut retention) = RETENTION.lock() {
+        *retention = Some(limits);
+    }
+}
+
+/// The display limits a live view of the Deck is bound with.
+pub(crate) fn retention() -> super::retention::Limits {
+    RETENTION
+        .lock()
+        .ok()
+        .and_then(|retention| *retention)
+        .unwrap_or(super::retention::Limits::DEFAULT)
+}
+
 /// The Deck shows the running command's live stream: a feed for it, bound by the primary view
 /// (v0.9 §4.2, ADR-1471); `None` outside the Deck, where the live region draws it as always.
 pub fn foreground_feed() -> Option<std::sync::Arc<super::feed::Feed>> {
@@ -181,6 +200,7 @@ pub fn foreground_feed() -> Option<std::sync::Arc<super::feed::Feed>> {
     };
     let feed = std::sync::Arc::new(super::feed::Feed::for_foreground(origin()));
     feed.reached_live();
+    feed.shown_from_start(retention());
     host.send(ToHost::Bind {
         generation,
         feed: std::sync::Arc::clone(&feed),

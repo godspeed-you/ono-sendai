@@ -84,6 +84,8 @@ pub struct Feed {
     members: AtomicUsize,
     /// The display buffer of the bound view, while one is bound (#257).
     retained: Mutex<Option<Retained>>,
+    /// The limits of a view bound as the execution goes live (`Feed::shown_from_start`).
+    shown_from_start: Mutex<Option<Limits>>,
     /// Records arrived while no view was bound: a view bound later cannot show them (§11.7).
     missed: AtomicBool,
     /// The execution delivers records without rows of their own: its view is an append view
@@ -130,6 +132,7 @@ impl Feed {
             membership: AtomicU64::new(0),
             members: AtomicUsize::new(0),
             retained: Mutex::new(None),
+            shown_from_start: Mutex::new(None),
             missed: AtomicBool::new(false),
             appends: AtomicBool::new(false),
             dirty: AtomicBool::new(false),
@@ -141,6 +144,7 @@ impl Feed {
     /// The execution reached a live drain: its view is a live view (§6.1).
     pub fn reached_live(&self) {
         self.live.store(true, Ordering::SeqCst);
+        self.prepare_buffer();
         self.dirty.store(true, Ordering::SeqCst);
     }
 
@@ -272,22 +276,59 @@ impl Feed {
         std::mem::take(&mut *self.unread.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// A view binds: its display buffer exists from now on, bounded by `limits`. Answers whether
+    /// A view will be bound as the execution goes live — a foreground command, a job started in
+    /// the Deck: its display buffer exists from the execution's first live record on, so nothing
+    /// it delivers before the host binds the view is lost (§8.2; the shell drains at once, and the
+    /// host binds when it next reads its messages). An execution that never goes live keeps no
+    /// buffer: no view of it is bound (§6.1).
+    pub fn shown_from_start(&self, limits: Limits) {
+        *self
+            .shown_from_start
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(limits);
+        if self.is_live() {
+            self.prepare_buffer();
+        }
+    }
+
+    /// The buffer of a view bound as the execution goes live, made once.
+    fn prepare_buffer(&self) {
+        let Some(limits) = *self
+            .shown_from_start
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        else {
+            return;
+        };
+        let mut retained = self.retained.lock().unwrap_or_else(PoisonError::into_inner);
+        if retained.is_none() {
+            *retained = Some(Retained::new(limits));
+        }
+    }
+
+    /// A view binds: its display buffer exists from now on, bounded by `limits` — or, prepared by
+    /// [`Self::shown_from_start`], already holds what the execution delivered. Answers whether
     /// records arrived before that no view kept — earlier display history the view cannot show.
     pub fn bind(&self, limits: Limits) -> bool {
         let mut retained = self.retained.lock().unwrap_or_else(PoisonError::into_inner);
-        *retained = Some(Retained::new(limits));
+        if retained.is_none() {
+            *retained = Some(Retained::new(limits));
+        }
         self.dirty.store(true, Ordering::Release);
         self.missed.swap(false, Ordering::Relaxed)
     }
 
-    /// The view goes: its display buffer goes with it, and the execution runs on (§22.6).
+    /// The view goes: its display buffer goes with it, and the execution runs on (§22.6). What it
+    /// held is display history a view shown again cannot show, and that view says so (§11.7).
     pub fn unbind(&self) {
         let released = self
             .retained
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        if released.as_ref().is_some_and(|buffer| !buffer.is_empty()) {
+            self.missed.store(true, Ordering::Relaxed);
+        }
         drop(released);
     }
 
@@ -441,6 +482,42 @@ mod tests {
     )]
 
     use super::*;
+
+    #[test]
+    fn should_keep_no_buffer_for_an_execution_that_never_goes_live() {
+        // §6.1, §22.6: a job started in the Deck that is not live — a count, a search — has no
+        // view bound, and its values fill no display buffer while it runs.
+        let feed = Feed::for_foreground(None);
+        feed.shown_from_start(Limits::DEFAULT);
+        feed.appended(&Value::string("a value of a finite command"));
+        assert_eq!(
+            feed.with_retained(Retained::len),
+            None,
+            "no buffer before it is live"
+        );
+        feed.reached_live();
+        feed.appended(&Value::string("a live record"));
+        assert_eq!(
+            feed.with_retained(Retained::len),
+            Some(1),
+            "once live, its records are kept for the view bound to it"
+        );
+    }
+
+    #[test]
+    fn should_say_a_view_shown_again_does_not_have_what_it_let_go() {
+        // §11.7, §22.6, ADR-1473: a log view replaced by another result lets its buffer go; shown
+        // again it starts empty and says that earlier records were not kept — even when nothing
+        // arrived while it was not shown.
+        let feed = Feed::for_foreground(None);
+        assert!(!feed.bind(Limits::DEFAULT), "a first view misses nothing");
+        feed.appended(&Value::string("a record the view showed"));
+        feed.unbind();
+        assert!(
+            feed.bind(Limits::DEFAULT),
+            "shown again, the view says what it showed before is gone"
+        );
+    }
 
     fn text(line: &str) -> Value {
         Value::string(line)

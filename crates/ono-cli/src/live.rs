@@ -388,7 +388,7 @@ pub(crate) fn job_spawned(
     cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     if crate::deck::output::active() {
-        crate::deck::feed::register(&std::sync::Arc::new(crate::deck::feed::Feed::for_job(
+        let feed = std::sync::Arc::new(crate::deck::feed::Feed::for_job(
             std::sync::Arc::clone(model),
             link,
             crate::deck::feed::JobHandles {
@@ -396,7 +396,10 @@ pub(crate) fn job_spawned(
                 failures: std::sync::Arc::clone(failures),
                 cancel: std::sync::Arc::clone(cancel),
             },
-        )));
+        ));
+        // A job started in the Deck is its primary view at once (ADR-1471).
+        feed.shown_from_start(crate::deck::output::retention());
+        crate::deck::feed::register(&feed);
     }
 }
 
