@@ -164,10 +164,19 @@ fn should_leave_the_temporal_context_alone_while_browsing() {
     terminal.send(F2);
     terminal.send(F2);
     terminal.send(F2);
+    // The view is read once its Time row has a value: a frame read half drawn has the label and
+    // not yet the value, and the value — `now` or an instant — is what the test judges.
     wait(
         &mut terminal,
-        |text| text.contains("Current location"),
-        "back to the context view",
+        |text| {
+            text.contains("Current location")
+                && text.lines().any(|line| {
+                    line.split("│Time")
+                        .nth(1)
+                        .is_some_and(|value| !value.trim().is_empty())
+                })
+        },
+        "back to the context view, its Time row drawn",
     );
     let text = terminal.screen().text();
     assert!(
