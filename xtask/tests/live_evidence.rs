@@ -1255,3 +1255,223 @@ fn should_keep_the_binding_a_view_of_the_execution() {
         "the scan sees a planted one"
     );
 }
+
+/// §39's topics and troubleshooting entries, each with the words the guide answers it in.
+const DOCUMENTED: [(&str, &[&str]); 19] = [
+    (
+        "Stream<T>/watch already carry live data",
+        &["Ono was live before the Deck", "`watch`"],
+    ),
+    (
+        "foreground vs background live commands",
+        &["Foreground and background stay what you typed"],
+    ),
+    (
+        "how follow/browse works",
+        &["### Following and browsing", "**browsing**"],
+    ),
+    (
+        "browsing does not pause the source",
+        &["**Browsing does not pause anything.**"],
+    ),
+    (
+        "how to return to latest",
+        &["End returns to the latest content"],
+    ),
+    (
+        "view truncation vs real gaps",
+        &["older records were not kept by this view", "coverage gap"],
+    ),
+    (
+        "why a static result does not refresh",
+        &["### Static results stay static"],
+    ),
+    (
+        "a live job continuing while another result is primary",
+        &["its result replaces the live view, and the\njob goes on"],
+    ),
+    (
+        "reopening background live jobs",
+        &["Enter on a live job to show it again"],
+    ),
+    (
+        "retention defaults",
+        &[
+            "`deck.live.max_records`",
+            "`deck.live.max_bytes`",
+            "10,000",
+            "16 MiB",
+        ],
+    ),
+    (
+        "map --live pause and rewind",
+        &["### `map --live`", "Space pauses"],
+    ),
+    (
+        "terminal handoff with interactive programs",
+        &["### Programs while a live job runs"],
+    ),
+    (
+        "view seems frozen but says BROWSING",
+        &["**The view seems frozen but says BROWSING.**"],
+    ),
+    (
+        "live source ended/failed",
+        &["**The live source ended or failed.**"],
+    ),
+    ("updates delayed", &["**Updates seem delayed.**"]),
+    (
+        "view history truncated",
+        &["**The view history is truncated.**"],
+    ),
+    (
+        "remote continuity unknown",
+        &["**Remote continuity is unknown.**"],
+    ),
+    (
+        "high CPU from provider vs high CPU from rendering",
+        &["**High CPU: the source or the screen?**"],
+    ),
+    (
+        "background watch still running",
+        &["**A background watch is still running.**"],
+    ),
+];
+
+fn undocumented(guide: &str) -> Vec<&'static str> {
+    DOCUMENTED
+        .iter()
+        .filter(|(_, words)| !words.iter().all(|word| guide.contains(word)))
+        .map(|(topic, _)| *topic)
+        .collect()
+}
+
+/// The commands the guide's Live views chapter offers to copy; each must stand in the guide.
+const GUIDE_COMMANDS: [&str; 13] = [
+    "watch process --every 1s &",
+    "watch process &",
+    "watch process",
+    "get process",
+    "jobs",
+    "kill %1",
+    "map --live",
+    "@-1 | skip 1000 | take 50",
+    "watch file ./etc | take 3 | to jsonl > changes.jsonl",
+    "tail file /var/log/syslog | to jsonl > copy.jsonl",
+    "set config deck.live.max_records = 2000",
+    "set config deck.live.max_bytes = 4MiB",
+    "set config deck.live.max_fps = 10",
+];
+
+/// The commands of `commands` that the guide does not show, or that do not parse as complete lines.
+fn unparsed_commands<'a>(guide: &str, commands: &[&'a str]) -> Vec<&'a str> {
+    commands
+        .iter()
+        .copied()
+        .filter(|command| {
+            let parsed = ono_parser::parse(command);
+            !guide.contains(command) || parsed.has_errors() || !parsed.is_complete()
+        })
+        .collect()
+}
+
+#[test]
+fn should_document_live_views_for_users() {
+    // §39, #264: the Deck guide explains every topic §39 lists and answers every troubleshooting
+    // entry, in a person's words — and the commands it shows are the shell's own (case 715 runs
+    // them).
+    let guide = read("docs/guides/deck.md");
+    let missing = undocumented(&guide);
+    assert!(
+        missing.is_empty(),
+        "docs/guides/deck.md does not cover: {missing:?}"
+    );
+    let cut = guide.replacen("**Updates seem delayed.**", "**Slow?**", 1);
+    assert_eq!(
+        undocumented(&cut),
+        ["updates delayed"],
+        "a missing entry must be reported"
+    );
+    let spec = read(SPEC);
+    let start = spec
+        .find("Troubleshooting MUST include:")
+        .expect("§39's list");
+    let listed = spec[start..]
+        .lines()
+        .skip_while(|line| !line.starts_with("```"))
+        .skip(1)
+        .take_while(|line| !line.starts_with("```"))
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    assert_eq!(
+        listed, 7,
+        "§39 lists seven troubleshooting entries, and each has its row here"
+    );
+    // The commands it offers parse as the shell reads them (§39: tested, copyable examples).
+    assert_eq!(
+        unparsed_commands(&guide, &GUIDE_COMMANDS),
+        Vec::<&str>::new(),
+        "the guide's commands are shown and parse"
+    );
+    let broken = guide.replacen("kill %1", "kill %1 |", 1);
+    assert_eq!(
+        unparsed_commands(&broken, &["kill %1 |"]),
+        ["kill %1 |"],
+        "a command that does not parse must be reported"
+    );
+}
+
+/// The §45 rows of the release note that name no evidence, or evidence its box does not name.
+fn unlinked_criteria(notes: &str, checklist: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for item in 1..=20 {
+        let row = notes
+            .lines()
+            .find(|line| line.starts_with(&format!("| §45.{item} |")));
+        let Some(row) = row else {
+            problems.push(format!("§45.{item} has no row"));
+            continue;
+        };
+        let evidence = row.rsplit('|').nth(1).unwrap_or_default();
+        let named: Vec<&str> = evidence
+            .split(['`', ',', ' '])
+            .filter(|token| {
+                token.starts_with("crates/")
+                    || token.starts_with("xtask/")
+                    || token.starts_with("docs/")
+                    || token.chars().take(3).all(|c| c.is_ascii_digit()) && token.len() > 4
+            })
+            .collect();
+        let item_box = checklist
+            .lines()
+            .find(|line| line.contains(&format!("**§45.{item}**")))
+            .unwrap_or_default();
+        if named.is_empty() {
+            problems.push(format!("§45.{item} names no evidence"));
+        }
+        for token in named {
+            if !item_box.contains(token.trim_end_matches('.')) {
+                problems.push(format!(
+                    "§45.{item} names `{token}`, which its box does not"
+                ));
+            }
+        }
+    }
+    problems
+}
+
+#[test]
+fn should_link_every_release_criterion_to_evidence() {
+    // #263, §45: the release note links each of the twenty criteria to the evidence §4.15.15
+    // names for it, and to nothing else.
+    let notes = read("docs/releases/v0.9.0.md");
+    let checklist = passage();
+    let problems = unlinked_criteria(&notes, &checklist);
+    assert!(
+        problems.is_empty(),
+        "the release note's §45 table:\n{}",
+        problems.join("\n")
+    );
+    let cut = notes.replacen("| §45.7 |", "| §45.7x |", 1);
+    assert_eq!(unlinked_criteria(&cut, &checklist), ["§45.7 has no row"]);
+}

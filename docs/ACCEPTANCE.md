@@ -5359,13 +5359,13 @@ Conventions this subsection relies on:
 - [ ] **The compatibility matrix of §34** — tmux, GNU screen, SSH, `TERM=dumb`, redirected
       output, standard input that is no terminal, no colour, ASCII, a narrow terminal, a slow
       terminal, a child TUI (#263) — 700-live-compatibility-matrix.
-- [ ] **§45 criteria 1–20 each link to evidence** in the release note (#263) —
-      xtask/tests/live_evidence.rs::should_link_every_release_criterion_to_evidence.
+- [x] **§45 criteria 1–20 each link to evidence** in the release note (#263) —
+      `xtask/tests/live_evidence.rs::should_link_every_release_criterion_to_evidence`.
 
 #### 4.15.11 Documentation (§39; #264)
 
-- [ ] **The guide covers every §39 topic and troubleshooting entry, with commands that parse**
-      (#264) — xtask/tests/live_evidence.rs::should_document_live_views_for_users.
+- [x] **The guide covers every §39 topic and troubleshooting entry, with commands that parse**
+      (#264) — `xtask/tests/live_evidence.rs::should_document_live_views_for_users`.
 - [ ] **Case 715** — the guide's examples run (#264) — 715-live-documentation-examples.
 
 #### 4.15.12 Reassessment (§46, §21.6, §47.4; #265)
