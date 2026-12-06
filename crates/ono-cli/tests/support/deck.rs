@@ -58,3 +58,17 @@ pub fn script(home: &Path, name: &str, body: &str) {
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// A Deck at a `rows` × `columns` pseudo-terminal, opened and waiting. History and retention need a
+/// configuration layer, so the Deck reads an empty file rather than `--no-config`.
+pub fn deck_with_history(home: &Path, rows: u16, columns: u16) -> Terminal {
+    std::fs::create_dir_all(home.join("xdg/ono")).unwrap();
+    std::fs::write(home.join("xdg/ono/config.ono"), "").unwrap();
+    let mut terminal = Terminal::start(home, rows, columns, &["deck"], &[]);
+    wait(
+        &mut terminal,
+        |text| text.contains("No result yet"),
+        "the Deck opens",
+    );
+    terminal
+}

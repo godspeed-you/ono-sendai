@@ -41,17 +41,7 @@ fn fixture(home: &Path) {
 }
 
 fn deck(home: &Path, rows: u16, columns: u16) -> Terminal {
-    // History and retention need a configuration layer, so the Deck reads an empty file rather
-    // than `--no-config`.
-    std::fs::create_dir_all(home.join("xdg/ono")).unwrap();
-    std::fs::write(home.join("xdg/ono/config.ono"), "").unwrap();
-    let mut terminal = Terminal::start(home, rows, columns, &["deck"], &[]);
-    wait(
-        &mut terminal,
-        |text| text.contains("No result yet"),
-        "the Deck opens",
-    );
-    terminal
+    deck_support::deck_with_history(home, rows, columns)
 }
 
 fn run(terminal: &mut Terminal, line: &str, shown: &str) {
