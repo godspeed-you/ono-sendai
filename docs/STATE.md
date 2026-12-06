@@ -1328,6 +1328,12 @@ issue.
   to the infrastructure rollout after v0.10.0. v0.8.0 rests on the agents' record and the owner's
   short evaluation (`docs/dogfood/v0.8-2026-12-05.md`). **Exit test:** a dated record of sustained
   real use answering every §44.10 question (#253).
+- **v0.9's reassessment, the part only people can answer (v0.9 §46.2, #265).** The technical
+  reassessment is `docs/dogfood/v0.9-2026-12-06.md`: every §46.2 question answered as far as the
+  run's evidence goes, each marked measured, observed by agents, or waiting for people. It proposes
+  — for the owner's decision, not decided — to defer the human part with v0.8's (ADR-1467) and to
+  approve no further Deck-oriented release before it. **Exit test:** the owner's decision, and then
+  a dated record of sustained use answering the questions marked waiting for people.
 
 ---
 

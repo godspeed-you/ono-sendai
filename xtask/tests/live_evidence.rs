@@ -1476,3 +1476,78 @@ fn should_link_every_release_criterion_to_evidence() {
     let cut = notes.replacen("| §45.7 |", "| §45.7x |", 1);
     assert_eq!(unlinked_criteria(&cut, &checklist), ["§45.7 has no row"]);
 }
+
+/// The record of v0.9's reassessment (#265).
+const REASSESSMENT: &str = "docs/dogfood/v0.9-2026-12-06.md";
+
+/// What the reassessment record lacks: a §46.2 question without a classed answer, §46.3's
+/// comparison or §46.4.
+fn incomplete_reassessment(record: &str, spec: &str) -> Vec<String> {
+    let mut missing = Vec::new();
+    let start = spec.find("## 46.2").expect("§46.2");
+    let questions: Vec<&str> = spec[start..]
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .filter_map(|line| line.strip_prefix("- "))
+        .collect();
+    assert_eq!(questions.len(), 10, "§46.2 asks ten questions");
+    for question in questions {
+        let row = record
+            .lines()
+            .find(|line| line.starts_with(&format!("| {question} |")));
+        match row {
+            None => missing.push(format!("no answer to `{question}`")),
+            Some(row) => {
+                let class = row.rsplit('|').nth(1).unwrap_or_default();
+                if !["measured", "observed by agents", "waits for people"]
+                    .iter()
+                    .any(|word| class.contains(word))
+                {
+                    missing.push(format!(
+                        "`{question}` says neither measured nor who must answer"
+                    ));
+                }
+            }
+        }
+    }
+    for needed in [
+        "## §46.3",
+        "`@selection`",
+        "`ObjectPicker`",
+        "sealed plans",
+        "spatial navigation",
+        "## §46.4",
+        "## What only people can answer",
+    ] {
+        if !record.contains(needed) {
+            missing.push(format!("no `{needed}`"));
+        }
+    }
+    missing
+}
+
+#[test]
+fn should_keep_the_reassessment_complete() {
+    // §46, #265: a dated record answers every §46.2 question and says of each whether it is
+    // measured, observed by agents or waits for people; it carries §46.3's comparison and §46.4;
+    // and the state board links it.
+    let record = read(REASSESSMENT);
+    let spec = read(SPEC);
+    let missing = incomplete_reassessment(&record, &spec);
+    assert!(missing.is_empty(), "{REASSESSMENT}: {missing:?}");
+    assert!(
+        read("docs/STATE.md").contains(REASSESSMENT),
+        "docs/STATE.md links the reassessment"
+    );
+    let cut = record.replacen(
+        "| Is one primary + auxiliary enough? |",
+        "| Is one primary enough? |",
+        1,
+    );
+    assert_eq!(
+        incomplete_reassessment(&cut, &spec),
+        ["no answer to `Is one primary + auxiliary enough?`"],
+        "a missing answer must be reported"
+    );
+}
