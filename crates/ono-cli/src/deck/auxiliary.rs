@@ -293,7 +293,12 @@ impl Auxiliary {
                 let at = self.job.min(snapshot.jobs.len().saturating_sub(1));
                 for (index, job) in snapshot.jobs.iter().enumerate() {
                     let marker = if index == at && focused { ">" } else { " " };
-                    let live = if job.feed.as_ref().is_some_and(|feed| feed.is_live()) {
+                    // Live while it runs: a job that ended is shown as what it is now (§14.6).
+                    let live = if job
+                        .feed
+                        .as_ref()
+                        .is_some_and(|feed| feed.is_live() && feed.ending().is_none())
+                    {
                         " · live"
                     } else {
                         ""
@@ -447,6 +452,48 @@ mod tests {
                 .join(" ")
                 .contains("kill %N stops one"),
             "the key hint is whole: {shown:?}"
+        );
+    }
+
+    #[test]
+    fn should_mark_a_job_live_only_while_it_runs() {
+        // §14.6–§14.8: a job that failed, ended or was cancelled is not live any more, and the
+        // jobs view does not say it is — Enter would show it, but as what it is now.
+        let feed = std::sync::Arc::new(super::super::feed::Feed::for_foreground(None));
+        feed.reached_live();
+        feed.finished(1, Some("remote.unreachable the link is gone".to_owned()));
+        let snapshot = Snapshot {
+            jobs: vec![super::super::message::JobLine {
+                id: "#1".to_owned(),
+                command: "watch file /srv".to_owned(),
+                state: "failed".to_owned(),
+                number: Some(1),
+                feed: Some(feed),
+            }],
+            ..Snapshot::default()
+        };
+        let mut slot = Auxiliary::new(Kind::Jobs);
+        while slot.kind() != Kind::Jobs {
+            slot.next();
+        }
+        let lines = slot.lines(
+            &snapshot,
+            Rect {
+                x: 0,
+                y: 0,
+                width: 60,
+                height: 12,
+            },
+            true,
+            true,
+        );
+        let line = lines
+            .iter()
+            .find(|line| line.contains("#1"))
+            .expect("the job's line");
+        assert!(
+            line.contains("#1 failed") && !line.contains("live"),
+            "a failed job is not marked live: {line}"
         );
     }
 
