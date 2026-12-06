@@ -1,6 +1,6 @@
 # ADR-1466: The full binary's size budget grows by what the Deck costs
 
-- Status: accepted
+- Status: accepted — amended by ADR-1468 (its aarch64 sentence was wrong; the aarch64 budget is raised there)
 - Date: 2026-12-06
 - Spec refs: v0.4.1 §44.2, §50.1; ADR-0863, ADR-0864; v0.8 §42
 - Decided by: owner, 2026-12-06 (proposed by the v0.8 run)

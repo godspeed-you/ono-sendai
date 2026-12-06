@@ -338,6 +338,13 @@ gh issue list --label class-c    # the large ones, a tranche each
   `dup`/`pipe` calls, which are close-on-exec — likely a dependency's (the terminal event source or
   a signal pipe). A program can read from or hold open what they point at. Exit: a test that a
   program started from the prompt inherits only 0–2, and close-on-exec on the two.
+- **`docs/baselines/binary-size.yaml`'s aarch64 figures are stale.** `ono` there reads 19,418,112
+  bytes (ADR-0866's cross build, September); v0.7.1's published arm64 binary is 21,324,648 and
+  v0.8.0's 21,521,384. `cargo xtask metrics --write` keeps a figure no local build refreshes, and no
+  machine of the runs builds aarch64, so the README's metrics block and the release input manifest
+  carry the old figure, and ADR-1466 misjudged aarch64's headroom from it (ADR-1468). Exit: the
+  record refreshed from the release workflow's aarch64 build, or the figure marked with the tree it
+  was measured on so a stale one is visible.
 - **The Deck's `i` inserts `@N`, a row of the current result only.** After one more command the
   inserted `@3` names a row of the new result or fails (`no item 3 in the current result`); the
   usability review (U8) found it confusing, and `@-1` (a result) and `@3` (a row) look alike.

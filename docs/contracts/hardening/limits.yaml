@@ -461,7 +461,7 @@ build_budgets:
     binary: ono
     triple: aarch64-unknown-linux-gnu
     type: bytesize
-    budget: 21359924
+    budget: 21850000
     unit: bytes
     measured: >-
       The release `ono` for aarch64, as `scripts/package.sh --target aarch64-unknown-linux-gnu`
@@ -469,9 +469,10 @@ build_budgets:
     enforced_by: >-
       `scripts/binary-size.sh` from `scripts/package.sh` on the release workflow's native arm64
       runner; `spec-check` holds the recorded figure to it (ADR-0866).
-    spec: "v0.4.1 §44.2, §50.1; ADR-0866"
+    spec: "v0.4.1 §44.2, §50.1; ADR-0866, ADR-1468"
     doc: >-
-      19418112 bytes, built by `scripts/package.sh --target aarch64-unknown-linux-gnu` through
+      Raised by ADR-1468 for the Deck: 21,521,384 bytes measured on the release workflow's native
+      arm64 runner for v0.8.0, plus about 1.5 %. The first budget was 19418112 bytes, built by `scripts/package.sh --target aarch64-unknown-linux-gnu` through
       `cross` on x86_64 at cc2d9a5d plus the fixes of ADR-0866, times 1.1, rounded up. The release
       builds it natively on arm64 in the pinned build image; ADR-0866 says why the two agree.
   - key: build.kuang_compile_stripped_bytes

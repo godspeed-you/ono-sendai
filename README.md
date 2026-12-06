@@ -583,13 +583,13 @@ tests=8869
 tests_that_can_skip=137
 expected_ci_skips=17
 acceptance_cases=409
-adrs=985
+adrs=986
 command_contract_files=16
 commands=229
 stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5591976
-stripped_bytes.kuang-compile.x86_64-unknown-linux-gnu=7430152
+stripped_bytes.kuang-compile.x86_64-unknown-linux-gnu=7440288
 stripped_bytes.ono.aarch64-unknown-linux-gnu=19418112
-stripped_bytes.ono.x86_64-unknown-linux-gnu=24395264
+stripped_bytes.ono.x86_64-unknown-linux-gnu=24379648
 stripped_bytes.ono.x86_64-unknown-linux-musl=7998048
 ```
 
