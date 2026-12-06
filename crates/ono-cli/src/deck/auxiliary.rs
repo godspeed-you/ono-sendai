@@ -298,16 +298,20 @@ impl Auxiliary {
                     } else {
                         ""
                     };
+                    // What the job is doing comes before its command, which the width may cut.
                     lines.push(format!(
-                        "{marker} {} {} {}{live}",
+                        "{marker} {} {}{live} {}",
                         job.id,
-                        ono_render::sanitise(&job.command),
-                        job.state
+                        job.state,
+                        ono_render::sanitise(&job.command)
                     ));
                 }
                 if focused && !snapshot.jobs.is_empty() {
                     lines.push(String::new());
-                    lines.push("Enter: show a live job · kill %N stops one".to_owned());
+                    lines.extend(wrap_all(
+                        &["Enter: show a live job · kill %N stops one".to_owned()],
+                        width,
+                    ));
                 }
             }
             Kind::Provenance => {
@@ -390,6 +394,59 @@ mod tests {
         assert_eq!(
             joined.join(" "),
             "where — Filter a stream by a predicate, keeping what holds"
+        );
+    }
+
+    #[test]
+    fn should_show_a_jobs_state_before_its_command_where_the_side_view_is_narrow() {
+        // §21, §23: at 140 columns the side view is about 34 wide; what a job is doing — running,
+        // live — is what Enter acts on, so it is never what the width cuts off.
+        let feed = std::sync::Arc::new(super::super::feed::Feed::for_foreground(None));
+        feed.reached_live();
+        let snapshot = Snapshot {
+            jobs: vec![super::super::message::JobLine {
+                id: "#1".to_owned(),
+                command: "watch process --every 1s | where process.name == \"postgres\"".to_owned(),
+                state: "running".to_owned(),
+                number: Some(1),
+                feed: Some(feed),
+            }],
+            ..Snapshot::default()
+        };
+        let mut slot = Auxiliary::new(Kind::Jobs);
+        while slot.kind() != Kind::Jobs {
+            slot.next();
+        }
+        let width = 34;
+        let lines = slot.lines(
+            &snapshot,
+            Rect {
+                x: 0,
+                y: 0,
+                width,
+                height: 12,
+            },
+            true,
+            true,
+        );
+        let shown: Vec<String> = lines
+            .iter()
+            .map(|line| line.chars().take(usize::from(width)).collect())
+            .collect();
+        assert!(
+            shown
+                .iter()
+                .any(|line| line.contains("#1 running · live") && line.contains("watch")),
+            "the job's state and its liveness are within the side view's width: {shown:?}"
+        );
+        assert!(
+            shown
+                .iter()
+                .flat_map(|line| line.split_whitespace())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains("kill %N stops one"),
+            "the key hint is whole: {shown:?}"
         );
     }
 

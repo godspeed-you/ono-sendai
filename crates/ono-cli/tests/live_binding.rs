@@ -143,8 +143,8 @@ fn should_mount_replace_reopen_and_cancel_a_background_watch_without_running_it_
     show_jobs(&mut terminal);
     wait(
         &mut terminal,
-        |text| text.contains(&format!("#{number} watch process")),
-        "the jobs view lists the background watch",
+        |text| text.contains(&format!("#{number} running · live watch process")),
+        "the jobs view lists the background watch as running and live",
     );
 
     // Reopened: the same job, not a new execution.
