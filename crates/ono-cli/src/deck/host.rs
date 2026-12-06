@@ -503,8 +503,10 @@ impl Host {
                 self.focus = self.focus.to(Surface::Primary, self.visible());
                 self.tell_view(ono_view_host::HostEvent::Focus(true));
             }
-            ToHost::Frame(lines) => {
-                if let Primary::Mounted { lines: shown, .. } = &mut self.primary {
+            ToHost::Frame(slot) => {
+                if let Some(lines) = slot.take()
+                    && let Primary::Mounted { lines: shown, .. } = &mut self.primary
+                {
                     *shown = lines;
                 }
             }

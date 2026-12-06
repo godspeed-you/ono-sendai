@@ -209,8 +209,9 @@ pub enum ToHost {
     Details(Vec<String>),
     /// A full-screen view opens in the primary slot and takes its events from here (§21.2).
     Mount(std::sync::mpsc::Sender<ono_view_host::HostEvent>),
-    /// The mounted view's next frame: lines painted and sanitised by its renderer.
-    Frame(Vec<String>),
+    /// The mounted view drew a frame: the newest waits in the slot, painted and sanitised by its
+    /// renderer (v0.9 §26.3).
+    Frame(Arc<super::surface::FrameSlot>),
     /// The mounted view closed.
     Unmount,
     /// The terminal is about to be handed to a job: stop writing and answer (§16.3, §34.5).

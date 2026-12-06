@@ -2289,6 +2289,17 @@ fn honest_at_most(at_once: u32) -> Plugin {
             // Whether the host has the view in the foreground: it says so with `focus` and
             // `blur` (spec §31.28's `focused <-> background`), and the status line repeats it.
             let mut focused = true;
+            // `--flood N`: N trees submitted as fast as the package can, the cursor moving down
+            // the items each time, before it waits for its first event — a view that draws far
+            // faster than any screen paints, whose frames the host coalesces (v0.9 §26.3).
+            let flood = int_argument(ctx, "flood", 0).clamp(0, 100_000);
+            for round in 0..flood {
+                selected = usize::try_from(round).unwrap_or(0) % items.len();
+                let tree = items_tree(&label, &items, selected, inspecting, size, focused);
+                if let Err(error) = ctx.submit_view(opened.handle, tree) {
+                    return Outcome::Failed(error);
+                }
+            }
             loop {
                 let tree = if broken {
                     json!({"component": "Marquee", "text": "not a component"})

@@ -5337,15 +5337,15 @@ Conventions this subsection relies on:
 
 #### 4.15.9 KUANG/11 live views and live-content security (§6.5, §9.4, §13.6, §26, §28, §31.5; #262)
 
-- [ ] **A plugin view that exceeds its memory accounting is bounded or degraded** (§26.4, §28.6)
-      (#262) — crates/ono-cli/tests/live_security.rs::should_bound_a_plugin_view_past_its_accounting.
-- [ ] **Hostile content at a high rate never reaches the terminal as a control sequence, and never
+- [x] **A plugin view that exceeds its memory accounting is bounded or degraded** (§26.4, §28.6)
+      (#262) — `crates/ono-cli/tests/live_security.rs::should_bound_a_plugin_view_past_its_accounting`.
+- [x] **Hostile content at a high rate never reaches the terminal as a control sequence, and never
       looks like the Deck's own chrome** (§28.1–§28.3, §28.5) (#262) —
-      crates/ono-cli/tests/live_security.rs::should_neutralise_hostile_live_content_at_any_rate.
-- [ ] **Plugin stream and view cancellation conform** (§26.1, §26.2) (#262) —
-      crates/ono-cli/tests/live_security.rs::should_cancel_a_plugin_stream_and_view_through_the_existing_contract.
-- [ ] **A plugin crash closes its view and the Deck goes on** (§31.5) (#262) —
-      crates/ono-cli/tests/live_security.rs::should_close_a_crashed_plugin_view_and_keep_the_deck.
+      `crates/ono-cli/tests/live_security.rs::should_neutralise_hostile_live_content_at_any_rate`.
+- [x] **Plugin stream and view cancellation conform** (§26.1, §26.2) (#262) —
+      `crates/ono-cli/tests/live_security.rs::should_cancel_a_plugin_stream_and_view_through_the_existing_contract`.
+- [x] **A plugin crash closes its view and the Deck goes on** (§31.5) (#262) —
+      `crates/ono-cli/tests/live_security.rs::should_close_a_crashed_plugin_view_and_keep_the_deck`.
 - [x] **No manifest field and no plugin UI API is added** (§26.6, §42.14) (#262) —
       `xtask/tests/live_evidence.rs::should_add_no_manifest_field_for_live_views`.
 - [ ] **Case 695** — hostile live content in a real terminal (#262) — 695-live-hostile-content.
@@ -5421,7 +5421,7 @@ Conventions this subsection relies on:
 - [x] **§45.14** Child terminal handoff under live jobs is correct (#261) — §4.15.8: `crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load`.
 - [x] **§45.15** Suspend/resume: coherent full redraw and honest continuity status (#261) — §4.15.8: `crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state`.
 - [x] **§45.16** Remote reconnect does not imply unproven continuity (#260) — §4.15.7: `crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one`.
-- [ ] **§45.17** KUANG/11 live views bounded through existing host/view contracts (#262) — §4.15.9: crates/ono-cli/tests/live_security.rs::should_bound_a_plugin_view_past_its_accounting.
+- [x] **§45.17** KUANG/11 live views bounded through existing host/view contracts (#262) — §4.15.9: `crates/ono-cli/tests/live_security.rs::should_bound_a_plugin_view_past_its_accounting`.
 - [ ] **§45.18** Long-running soak shows no unbounded resource growth (#263) — §4.15.10: xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
 - [x] **§45.19** No dashboard/layout/pinning subsystem (#254) — `xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning`.
 - [x] **§45.20** The architecture is conceptually smaller than the abandoned live-data reinvention (#254) — §4.15.1: `xtask/tests/live_evidence.rs::should_keep_one_presentation_path_for_a_live_stream_in_the_deck`, `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
