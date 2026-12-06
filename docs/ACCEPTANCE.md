@@ -5306,18 +5306,18 @@ Conventions this subsection relies on:
 
 #### 4.15.7 Currentness, continuity and gaps (§4.10, §4.11, §9, §14, §15, §19.2, §19.5, §20, §31.2, §31.6; #260)
 
-- [ ] **A real gap from a canonical v0.5 record is shown apart from display truncation** (§36.7,
-      §38.5) (#260) — crates/ono-cli/tests/live_continuity.rs::should_show_a_coverage_gap_apart_from_view_truncation.
-- [ ] **A remote stream whose link stays up and one whose link is lost are told apart; a lost link
+- [x] **A real gap from a canonical v0.5 record is shown apart from display truncation** (§36.7,
+      §38.5) (#260) — `crates/ono-cli/src/deck/binding.rs::should_show_a_coverage_gap_apart_from_view_truncation`.
+- [x] **A remote stream whose link stays up and one whose link is lost are told apart; a lost link
       is a failure with continuity unknown, never a clean end** (§14.9, §20, §36.15, §44.4) (#260) —
-      crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one.
-- [ ] **Ended, failed and cancelled views stop claiming live; cancelled is not failed** (§14.6–§14.8)
-      (#260) — crates/ono-cli/tests/live_continuity.rs::should_stop_claiming_live_when_the_execution_ends.
-- [ ] **A view keeps the link it was started on when the shell's context changes** (§20.3, §20.4,
-      §28.5) (#260) — crates/ono-cli/tests/live_continuity.rs::should_keep_the_source_of_a_view_when_the_context_changes.
-- [ ] **`map --live` in the Deck pauses its temporal cursor, rewinds, shows a gap and returns to
+      `crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one`.
+- [x] **Ended, failed and cancelled views stop claiming live; cancelled is not failed** (§14.6–§14.8)
+      (#260) — `crates/ono-cli/tests/live_continuity.rs::should_stop_claiming_live_when_the_execution_ends`, `crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one`, `crates/ono-cli/src/deck/binding.rs::should_state_currentness_from_facts_only`.
+- [x] **A view keeps the link it was started on when the shell's context changes** (§20.3, §20.4,
+      §28.5) (#260) — `crates/ono-cli/tests/live_continuity.rs::should_keep_the_source_of_a_view_when_the_context_changes`.
+- [x] **`map --live` in the Deck pauses its temporal cursor, rewinds, shows a gap and returns to
       now while providers and the recorder go on** (§9.2, §44.5) (#260) —
-      crates/ono-cli/tests/live_continuity.rs::should_keep_the_live_map_temporal_controls_in_the_deck.
+      `crates/ono-cli/tests/live_continuity.rs::should_keep_the_live_map_temporal_controls_in_the_deck`.
 - [x] **Currentness is stated from facts only**: the last update's time, the source's kind, how the
       execution ended; no universal staleness (§14.2–§14.5) (#260) —
       `crates/ono-cli/src/deck/binding.rs::should_state_currentness_from_facts_only`.
@@ -5383,7 +5383,7 @@ Conventions this subsection relies on:
 - [x] **§36.4 State selection stability** (#258) — §4.15.5: `crates/ono-cli/src/deck/binding.rs::should_keep_the_selected_identity_through_any_reorder`.
 - [x] **§36.5 PID reuse** (#258) — §4.15.5: `crates/ono-cli/src/deck/binding.rs::should_clear_the_selection_when_its_lifetime_ends`.
 - [x] **§36.6 Display truncation** (#257) — §4.15.4: `crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap`.
-- [ ] **§36.7 Real gap** (#260) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_show_a_coverage_gap_apart_from_view_truncation.
+- [x] **§36.7 Real gap** (#260) — §4.15.7: `crates/ono-cli/src/deck/binding.rs::should_show_a_coverage_gap_apart_from_view_truncation`.
 - [x] **§36.8 Frame coalescing** (#259) — §4.15.6: `crates/ono-cli/tests/live_scheduler.rs::should_coalesce_a_burst_into_few_frames_ending_on_the_canonical_state`.
 - [ ] **§36.9 Input latency** (#259) — §4.15.6: xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
 - [ ] **§36.10 Child handoff** (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load.
@@ -5391,7 +5391,7 @@ Conventions this subsection relies on:
 - [ ] **§36.12 Replace-primary race** (#255) — §4.15.2: crates/ono-cli/src/deck/host.rs::should_drop_updates_of_a_binding_no_longer_shown.
 - [x] **§36.13 Background reopen** (#255) — §4.15.2: `crates/ono-cli/tests/live_binding.rs::should_mount_replace_reopen_and_cancel_a_background_watch_without_running_it_again`.
 - [ ] **§36.14 Static result remains static** (#255) — §4.15.2: crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes.
-- [ ] **§36.15 Remote reconnect** (#260) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one.
+- [x] **§36.15 Remote reconnect** (#260) — §4.15.7: `crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one`.
 - [x] **§36.16 No-color/ASCII** (#256) — `crates/ono-cli/tests/live_follow.rs::should_keep_every_live_state_readable_without_colour_and_unicode`.
 
 #### 4.15.14 §37 performance and soak matrix, one box per item (#263)
@@ -5411,16 +5411,16 @@ Conventions this subsection relies on:
 - [x] **§45.4** A live append/state view can be browsed without stopping its source (#256) — §4.15.3: `crates/ono-cli/tests/live_follow.rs::should_browse_while_records_arrive_and_return_to_latest`.
 - [x] **§45.5** Returning to latest does not rerun the command (#256) — §4.15.3: `crates/ono-cli/tests/live_follow.rs::should_browse_while_records_arrive_and_return_to_latest`.
 - [x] **§45.6** Display retention is explicitly bounded (#257) — §4.15.4: `crates/ono-cli/src/deck/retention.rs::should_never_hold_more_than_the_ceilings`.
-- [ ] **§45.7** View truncation is distinguishable from source/temporal gaps (#257) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_show_a_coverage_gap_apart_from_view_truncation.
+- [x] **§45.7** View truncation is distinguishable from source/temporal gaps (#257) — §4.15.7: `crates/ono-cli/src/deck/binding.rs::should_show_a_coverage_gap_apart_from_view_truncation`.
 - [x] **§45.8** Selection survives reorder by identity and never crosses lifetimes (#258) — §4.15.5: `crates/ono-cli/src/deck/binding.rs::should_keep_the_selected_identity_through_any_reorder`, `crates/ono-cli/src/deck/binding.rs::should_clear_the_selection_when_its_lifetime_ends`.
 - [x] **§45.9** Frame rate far below update rate without unbounded frame queues (#259) — §4.15.6: `crates/ono-cli/tests/live_scheduler.rs::should_coalesce_a_burst_into_few_frames_ending_on_the_canonical_state`, `crates/ono-cli/src/deck/schedule.rs::should_hold_at_most_one_pending_frame`.
 - [ ] **§45.10** Command editor responsiveness within target under load (#259) — §4.15.6: xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
 - [ ] **§45.11** Static results never auto-refresh (#255) — §4.15.2: crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes.
 - [ ] **§45.12** Background live jobs survive replacement and reopen without duplicate subscriptions (#255) — §4.15.2: crates/ono-cli/tests/live_binding.rs::should_mount_replace_reopen_and_cancel_a_background_watch_without_running_it_again, crates/ono-cli/tests/live_binding.rs::should_reopen_a_live_job_a_thousand_times_without_growing.
-- [ ] **§45.13** `map --live` keeps v0.5 pause/rewind/coverage semantics (#260) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_keep_the_live_map_temporal_controls_in_the_deck.
+- [x] **§45.13** `map --live` keeps v0.5 pause/rewind/coverage semantics (#260) — §4.15.7: `crates/ono-cli/tests/live_continuity.rs::should_keep_the_live_map_temporal_controls_in_the_deck`.
 - [ ] **§45.14** Child terminal handoff under live jobs is correct (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load.
 - [ ] **§45.15** Suspend/resume: coherent full redraw and honest continuity status (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state.
-- [ ] **§45.16** Remote reconnect does not imply unproven continuity (#260) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one.
+- [x] **§45.16** Remote reconnect does not imply unproven continuity (#260) — §4.15.7: `crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one`.
 - [ ] **§45.17** KUANG/11 live views bounded through existing host/view contracts (#262) — §4.15.9: crates/ono-cli/tests/live_security.rs::should_bound_a_plugin_view_past_its_accounting.
 - [ ] **§45.18** Long-running soak shows no unbounded resource growth (#263) — §4.15.10: xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
 - [x] **§45.19** No dashboard/layout/pinning subsystem (#254) — `xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning`.
@@ -5443,7 +5443,7 @@ Conventions this subsection relies on:
 - [x] **§42.13** No second jobs model (#255) — `crates/ono-cli/tests/live_binding.rs::should_mount_replace_reopen_and_cancel_a_background_watch_without_running_it_again`.
 - [x] **§42.14** No plugin raw terminal ownership (#262) — `xtask/tests/live_evidence.rs::should_add_no_manifest_field_for_live_views`.
 - [x] **§42.15** No fake liveness (#260) — `crates/ono-cli/src/deck/binding.rs::should_state_currentness_from_facts_only`.
-- [ ] **§42.16** No fake continuity (#260) — crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one.
+- [x] **§42.16** No fake continuity (#260) — `crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one`.
 - [x] **§42.17** No infinite scroll promise (#257) — `crates/ono-cli/src/deck/retention.rs::should_never_hold_more_than_the_ceilings`.
 - [x] **§42.18** No semantic use of screen coordinates (#258) — `crates/ono-cli/src/deck/binding.rs::should_clear_the_selection_when_its_lifetime_ends`.
 - [x] **§42.19** No cyberpunk terminology that hides operational truth (#256) — `crates/ono-cli/tests/live_follow.rs::should_keep_every_live_state_readable_without_colour_and_unicode`.

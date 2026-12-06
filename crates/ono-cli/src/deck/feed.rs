@@ -302,7 +302,7 @@ impl Feed {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .first()
-            .map(|failure| failure.message().to_owned());
+            .map(|failure| format!("{} {}", failure.code().name(), failure.message()));
         Some(Ending::Failed {
             status: status.code(),
             reason,

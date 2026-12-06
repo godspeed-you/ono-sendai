@@ -593,6 +593,15 @@ impl Binding {
         match self.feed.ending() {
             Some(Ending::Ended) => format!("ENDED {}", clock(self.ended_at)),
             Some(Ending::Cancelled) => format!("CANCELLED {}", clock(self.ended_at)),
+            // A lost link is not an ending: what the source did after it is unknown (§14.9,
+            // §44.4, §42.16; ADR-1476).
+            Some(Ending::Failed {
+                reason: Some(reason),
+                ..
+            }) if link_lost(&reason) => format!(
+                "LINK LOST {} · continuity after that unknown",
+                clock(self.ended_at)
+            ),
             Some(Ending::Failed { status, reason }) => match reason {
                 Some(reason) => format!(
                     "FAILED (exit {status}): {}",
@@ -614,10 +623,12 @@ impl Binding {
         let focus_mark = if frame.focused { " [focus]" } else { "" };
         let mut out = vec![
             ono_render::truncate(
+                // The state first: a long command is cut, never the word that says whether the view
+                // is current (§10.7, §27.2).
                 &format!(
                     "Live view{focus_mark} · {} · {}",
-                    ono_render::sanitise(&self.command),
-                    self.state()
+                    self.state(),
+                    ono_render::sanitise(&self.command)
                 ),
                 frame.width,
             ),
@@ -638,9 +649,13 @@ impl Binding {
     /// The facts of the source line (§14.3, §20.2, §28.5): where the execution runs, which it is,
     /// how its values arrive and when the last one came — each only where it is known.
     fn source_line(&self) -> String {
-        let source = match self.feed.origin() {
-            Some(link) => format!("Source {} (link)", ono_render::sanitise(link)),
-            None => "Source local".to_owned(),
+        // A live view over a link says whether the link is up: an execution that lost its link
+        // fails at once (ADR-1476), so one still running has an uninterrupted link — the only
+        // continuity Ono can prove, having no reconnect (§14.9, §20.1, §20.2, §28.5).
+        let source = match (self.feed.origin(), self.feed.ending()) {
+            (Some(link), None) => format!("Source {} (link up)", ono_render::sanitise(link)),
+            (Some(link), _) => format!("Source {} (link)", ono_render::sanitise(link)),
+            (None, _) => "Source local".to_owned(),
         };
         // How to stop it is said only while there is something to stop (§11.3, §14.6).
         let stop = if self.feed.ending().is_none() {
@@ -796,6 +811,12 @@ impl Binding {
         out.truncate(room);
         out
     }
+}
+
+/// Whether a failure's words say a link was lost: the `remote.unreachable` error (E0601) a
+/// subscription ends with when its link goes (ADR-1476).
+fn link_lost(reason: &str) -> bool {
+    reason.contains("remote.unreachable") || reason.contains("E0601")
 }
 
 /// `--- older records were not kept by this view ---`: view truncation, never a coverage gap
@@ -1272,6 +1293,84 @@ mod tests {
             feed.updates(),
             updates_before,
             "navigation applied no update"
+        );
+    }
+
+    /// v0.5's own gap (`TemporalGap`) as v0.5 converts it to its record (§15.1, §38.5).
+    #[cfg(feature = "temporal")]
+    fn canonical_gap() -> Value {
+        let boot =
+            ono_spatial_core::BootIdentity::new("testbox", "4d0a1f2b-0000-4000-8000-000000000001");
+        let gap = ono_temporal_core::TemporalGap {
+            scope: ono_spatial_core::SpatialScope::host("testbox", boot),
+            from: "2026-12-06T14:02:21Z".parse().unwrap(),
+            until: "2026-12-06T14:02:25.200Z".parse().unwrap(),
+            capability: "service.state".into(),
+            reason: ono_temporal_core::GapReason::SourceDisconnected,
+            source: ono_temporal_core::EvidenceSource::recorder(),
+            detail: Some("source disconnected".into()),
+        };
+        Value::Record(Arc::new(
+            ono_temporal_core::value::gap_record(&gap).unwrap(),
+        ))
+    }
+
+    #[test]
+    #[cfg(feature = "temporal")]
+    fn should_show_a_coverage_gap_apart_from_view_truncation() {
+        // §8.8, §15.2–§15.4, §36.7, §42.3: the view's own truncation and a real gap the source
+        // reported are both shown, in different words — the landmark never says gap, the gap is
+        // drawn as v0.5 draws it, and a later update does not erase it.
+        let theme = Theme::default();
+        let feed = Arc::new(Feed::for_foreground(None));
+        feed.reached_live();
+        let mut binding = Binding::new(
+            Arc::clone(&feed),
+            Execution::Job(2),
+            "watch log",
+            Limits {
+                records: 10,
+                bytes: Limits::DEFAULT.bytes,
+            },
+        );
+        for index in 0..30 {
+            feed.appended(&Value::string(&format!(
+                "14:01:{index:02} info  record {index}"
+            )));
+        }
+        feed.appended(&canonical_gap());
+        for index in 0..3 {
+            feed.appended(&Value::string(&format!(
+                "14:02:2{} info  after the gap {index}",
+                index + 5
+            )));
+        }
+        binding.key(KeyCode::Home);
+        let lines = binding.lines(frame(&theme, 30));
+        let landmark = lines
+            .iter()
+            .position(|line| line.contains("older records were not kept by this view"))
+            .expect("the truncation landmark is shown");
+        let gap = lines
+            .iter()
+            .position(|line| line.contains("coverage gap: source disconnected"))
+            .expect("the source's gap is shown");
+        assert!(landmark < gap, "{lines:?}");
+        assert!(
+            !lines[landmark].contains("gap"),
+            "truncation is never called a gap"
+        );
+        assert!(
+            lines[gap].contains("4.20s"),
+            "the gap's extent, in v0.5's words: {lines:?}"
+        );
+        assert!(lines.iter().any(|line| line.contains("after the gap 0")));
+        binding.key(KeyCode::End);
+        feed.appended(&Value::string("14:02:40 info  later"));
+        let lines = binding.lines(frame(&theme, 30));
+        assert!(
+            lines.iter().any(|line| line.contains("coverage gap")),
+            "a later update does not erase the gap: {lines:?}"
         );
     }
 

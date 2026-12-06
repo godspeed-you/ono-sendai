@@ -13,7 +13,11 @@
     reason = "a test states its preconditions directly (AGENTS.md section 16)"
 )]
 
+#[path = "support/deck.rs"]
+mod deck_support;
 mod support;
+#[path = "support/terminal.rs"]
+mod terminal;
 
 use std::io::{BufRead, BufReader, Read};
 use std::process::Stdio;
@@ -120,4 +124,190 @@ fn should_end_a_remote_watch_with_a_failure_when_its_link_is_lost() {
         stderr.contains("link"),
         "the failure names the link that was lost: {stderr}"
     );
+}
+
+/// Kills the local agents `parent` runs; answers how many.
+fn kill_agents(parent: u32) -> usize {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let agents = loop {
+        let found = agents_of(parent);
+        if !found.is_empty() || Instant::now() > deadline {
+            break found;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    for agent in &agents {
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(*agent),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+    agents.len()
+}
+
+#[test]
+fn should_tell_an_uninterrupted_link_from_a_lost_one() {
+    // §14.9, §20.2, §36.15, §44.4: a live view over a link says the link is up while it is — the
+    // only continuity Ono can prove, since it has no reconnect (ADR-1476) — and once the link is
+    // lost it says so, and that what followed is unknown; it never says the source ended.
+    let home = ono_testkit::scratch();
+    let watched = home.path().join("watched");
+    std::fs::create_dir_all(&watched).unwrap();
+    let mut terminal = deck_support::deck_with_history(home.path(), 30, 140);
+    let pid = terminal.pid();
+    terminal.send("link host testbox --transport local\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("testbox"),
+        "the link is made",
+    );
+    terminal.send("enter link testbox\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("testbox://"),
+        "the session stands on the link",
+    );
+    terminal.send(&format!("watch file {} &\r", watched.display()));
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("Source testbox (link up)") && text.contains("LIVE"),
+        "the live view names its link and says it is up",
+    );
+    assert_eq!(kill_agents(pid), 1, "the link's agent is killed");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("LINK LOST") && text.contains("unknown"),
+        "the view says the link was lost and what followed is unknown",
+    );
+    let text = terminal.screen().text();
+    assert!(
+        !text.contains("ENDED"),
+        "a lost link is not an ending:\n{text}"
+    );
+    assert!(
+        !text.contains("LIVE ·") && !text.contains("· LIVE"),
+        "nor live:\n{text}"
+    );
+    terminal.send("exit\r");
+}
+
+/// The instant `PAUSED @…` names on the screen.
+fn paused_at(text: &str) -> Option<String> {
+    let at = text.find("PAUSED @")? + "PAUSED @".len();
+    Some(
+        text[at..]
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .collect(),
+    )
+}
+
+#[test]
+fn should_keep_the_live_map_temporal_controls_in_the_deck() {
+    // §9.2, §19.5, §35.9, §44.5: `map --live` in the Deck keeps v0.5's controls — Space freezes
+    // the view's temporal cursor and the HUD names its instant, which time passing does not move;
+    // `N` returns to now. That the providers and the recorder go on while it is paused, that a
+    // cursor in a gap has the gap to show and that now summarises through `changes` are v0.5's
+    // own proofs (`crates/ono-cli/tests/spatial_temporal_view.rs`); here the same view is hosted.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck_support::deck_with_history(home.path(), 40, 140);
+    terminal.send("map --live\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("map SYSTEM"),
+        "the live map opens in the primary view",
+    );
+    terminal.send(" ");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("PAUSED @"),
+        "Space pauses the view's temporal cursor",
+    );
+    let frozen = paused_at(&terminal.screen().text()).expect("the paused instant");
+    terminal.settle(Duration::from_millis(2_500));
+    assert_eq!(
+        paused_at(&terminal.screen().text()).as_deref(),
+        Some(frozen.as_str()),
+        "the paused cursor stays where it was while time passes"
+    );
+    terminal.send("N");
+    deck_support::wait(
+        &mut terminal,
+        |text| !text.contains("PAUSED @"),
+        "N returns the cursor to now",
+    );
+    terminal.send("\x1b");
+    terminal.send("\x07exit\r");
+}
+
+#[test]
+fn should_stop_claiming_live_when_the_execution_ends() {
+    // §14.6–§14.8: a live job that is cancelled says CANCELLED — not FAILED — and no longer LIVE.
+    // (Ending normally: the binding's unit test of currentness; failing: the lost link above. A
+    // line that ends in `take` is not live at all — its result is finite, §6.1.)
+    let home = ono_testkit::scratch();
+    let mut terminal = deck_support::deck_with_history(home.path(), 30, 140);
+    terminal.send("watch process --every 200ms &\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("· LIVE ·") && text.contains("job #"),
+        "a second live job is shown",
+    );
+    let text = terminal.screen().text();
+    let at = text.find("job #").unwrap() + 5;
+    let number: String = text[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    terminal.send(&format!("kill %{number}\r"));
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("CANCELLED") && !text.contains("FAILED") && !text.contains("· LIVE ·"),
+        "a cancelled job says CANCELLED, not FAILED",
+    );
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_keep_the_source_of_a_view_when_the_context_changes() {
+    // §20.3, §20.4, §28.5: a live view started on this machine stays this machine's when the
+    // shell moves onto a link — reopened from the jobs view, it still names its own source.
+    let home = ono_testkit::scratch();
+    let mut terminal = deck_support::deck_with_history(home.path(), 30, 140);
+    terminal.send("watch process --every 300ms &\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("Source local") && text.contains("job #"),
+        "the local watch names its source",
+    );
+    terminal.send("link host testbox --transport local\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("linked testbox"),
+        "the link is made",
+    );
+    terminal.send("enter link testbox\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("testbox://"),
+        "the shell stands on the link",
+    );
+    for _ in 0..6 {
+        if terminal.screen().text().contains("Jobs") {
+            break;
+        }
+        terminal.send("\x1bOQ");
+        terminal.settle(Duration::from_millis(150));
+    }
+    terminal.send("\x1bo\x1bo\r");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("Live view") && text.contains("Source local"),
+        "reopened on the link, the view still names this machine as its source",
+    );
+    assert!(
+        !terminal.screen().text().contains("Source testbox"),
+        "it never adopts the shell's new link"
+    );
+    terminal.send("\x07exit\r");
 }
