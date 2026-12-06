@@ -107,6 +107,9 @@ pub struct Binding {
     order: Order,
     /// Where the first row shown stood last: where the view stays when its anchor leaves.
     last_top: usize,
+    /// Where a selected row stood when its object left: the next Up or Down moves from there
+    /// to a neighbour, not to the first row (§7.7).
+    vacated: Option<usize>,
     /// The identities whose rows drew widest, and the width they were drawn at: drawn with the
     /// rows shown, so the columns keep their widths while the view scrolls (§17.5).
     widest: (Vec<String>, usize),
@@ -191,6 +194,7 @@ impl Binding {
             formatted: 0,
             order: Order::default(),
             last_top: 0,
+            vacated: None,
             widest: (Vec::new(), 0),
         }
     }
@@ -299,6 +303,7 @@ impl Binding {
                 .unwrap_or_else(PoisonError::into_inner)
                 .contains_key(selected);
             if changes.overflowed || changes.removed.contains(selected) || !present {
+                self.vacated = self.order.index.get(selected).copied();
                 self.note = Some(format!(
                     "The selected row is gone: {} ended. Nothing is selected.",
                     ono_render::truncate(&ono_render::sanitise(selected), 40)
@@ -334,10 +339,13 @@ impl Binding {
                     .selected
                     .as_ref()
                     .and_then(|key| self.order.index.get(key).copied());
+                let vacated = self.vacated.take();
                 let position = match (code, at) {
-                    (KeyCode::Down, None) | (KeyCode::Home, _) => 0,
+                    (KeyCode::Home, _) => 0,
+                    // The row that now stands where the one that left stood is the one after it.
+                    (KeyCode::Down, None) => vacated.map_or(0, |at| at.min(count - 1)),
                     (KeyCode::Down, Some(at)) => (at + 1).min(count - 1),
-                    (KeyCode::Up, None) => 0,
+                    (KeyCode::Up, None) => vacated.map_or(0, |at| at.saturating_sub(1)),
                     (KeyCode::Up, Some(at)) => at.saturating_sub(1),
                     (KeyCode::PageDown, at) => (at.unwrap_or(0) + page).min(count - 1),
                     (KeyCode::PageUp, at) => at.unwrap_or(0).saturating_sub(page),
@@ -1295,6 +1303,50 @@ mod tests {
         assert!(
             lines.iter().any(|line| line.contains("Rows 1–3 of 3")),
             "the footer counts the rows there are: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn should_move_to_a_neighbour_of_a_selected_row_that_left() {
+        // §7.7, §10.6: browsing far down a table, the selected process exits; the next Down
+        // highlights the row that followed it and Up the one before — the view stays where the
+        // reader is, browsing, and does not jump to the first row.
+        let theme = Theme::default();
+        let (feed, mut binding) = bound();
+        for pid in 1..=60 {
+            deliver(&feed, &event("snapshot", pid, 1_000, "p", 1.0));
+        }
+        binding.lines(frame(&theme, 14));
+        for _ in 0..4 {
+            binding.key(KeyCode::PageDown);
+            binding.lines(frame(&theme, 14));
+        }
+        let chosen = binding.selected().expect("a selection").to_owned();
+        let pid: i128 = (1..=60)
+            .find(|pid| identity_of(*pid, 1_000) == chosen)
+            .expect("one of the rows");
+        assert!(pid > 20, "far down the table: process {pid}");
+        deliver(&feed, &event("removed", pid, 1_000, "p", 1.0));
+        binding.lines(frame(&theme, 14));
+        assert_eq!(binding.selected(), None, "nothing is selected once it left");
+        binding.key(KeyCode::Down);
+        assert_eq!(
+            binding.selected(),
+            Some(identity_of(pid + 1, 1_000).as_str()),
+            "Down highlights the row that followed the one that left"
+        );
+        let lines = binding.lines(frame(&theme, 14));
+        assert!(
+            lines[0].contains("BROWSING"),
+            "the reader is still browsing there: {lines:?}"
+        );
+        deliver(&feed, &event("removed", pid + 1, 1_000, "p", 1.0));
+        binding.lines(frame(&theme, 14));
+        binding.key(KeyCode::Up);
+        assert_eq!(
+            binding.selected(),
+            Some(identity_of(pid - 1, 1_000).as_str()),
+            "Up highlights the row before"
         );
     }
 
