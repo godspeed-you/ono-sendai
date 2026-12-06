@@ -9,7 +9,7 @@
 //! execution's own drain applies every value as it always did and then tells the feed.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
@@ -77,6 +77,11 @@ pub struct Feed {
     last: Mutex<Option<SystemTime>>,
     /// Removals a view has not looked at yet.
     unread: Mutex<Changes>,
+    /// How many applied events changed which identities the rows hold — one joined or one left —
+    /// so a view knows to order its rows again, even when as many joined as left (§7.4).
+    membership: AtomicU64,
+    /// How many rows there were after the last applied event.
+    members: AtomicUsize,
     /// The display buffer of the bound view, while one is bound (#257).
     retained: Mutex<Option<Retained>>,
     /// Records arrived while no view was bound: a view bound later cannot show them (§11.7).
@@ -122,6 +127,8 @@ impl Feed {
             updates: AtomicU64::new(0),
             last: Mutex::new(None),
             unread: Mutex::new(Changes::default()),
+            membership: AtomicU64::new(0),
+            members: AtomicUsize::new(0),
             retained: Mutex::new(None),
             missed: AtomicBool::new(false),
             appends: AtomicBool::new(false),
@@ -182,7 +189,23 @@ impl Feed {
                 }
             }
         }
+        // One event adds or removes at most one identity, so a change in the count after it is
+        // a change in membership — a departure and an arrival between two frames count twice.
+        let members = self
+            .rows
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len();
+        if self.members.swap(members, Ordering::AcqRel) != members {
+            self.membership.fetch_add(1, Ordering::AcqRel);
+        }
         self.updated();
+    }
+
+    /// How often the rows' membership changed: a view orders its rows again when this moved.
+    #[must_use]
+    pub fn membership(&self) -> u64 {
+        self.membership.load(Ordering::Acquire)
     }
 
     /// The execution delivered `value`, a record without a row of its own — a log line, a journal

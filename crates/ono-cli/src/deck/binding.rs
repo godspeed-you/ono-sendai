@@ -128,6 +128,8 @@ struct Order {
     sort: Option<String>,
     /// When the order was built.
     built: Option<std::time::Instant>,
+    /// The feed's membership count it was built at (`Feed::membership`).
+    membership: u64,
 }
 
 /// What a row is ordered by: `field`'s value, or the object's first identity field.
@@ -457,18 +459,22 @@ impl Binding {
         self.feed.touch();
     }
 
-    /// Builds the display order again when the rows' membership changed, when the order is new,
-    /// or — sorted by a field whose values change — at most once a second, so rows do not jump on
-    /// every update (§7.6). Ties are broken by identity: the same rows give the same order.
+    /// Builds the display order again when the rows' membership changed — an identity joined or
+    /// left, also when as many joined as left (§7.4) — when the order is new, or, sorted by a
+    /// field whose values change, at most once a second, so rows do not jump on every update
+    /// (§7.6). Ties are broken by identity: the same rows give the same order. A frame or a key
+    /// without a change in membership builds nothing (§12.4, §29.8).
     fn refresh_order(&mut self, membership_changed: bool) {
         let now = std::time::Instant::now();
+        // Read before the rows: a change that lands in between is seen again at the next look.
+        let membership = self.feed.membership();
         let rows = self
             .feed
             .rows()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let stale = self.order.built.is_none()
-            || membership_changed && rows.len() != self.order.keys.len()
+            || membership_changed && membership != self.order.membership
             || self.order.sort.is_some()
                 && self
                     .order
@@ -520,6 +526,7 @@ impl Binding {
             .map(|(at, key)| (key.clone(), at))
             .collect();
         self.order.built = Some(now);
+        self.order.membership = membership;
     }
 
     /// The value of the selected row, cloned, for its details.
@@ -717,7 +724,7 @@ impl Binding {
             .filter(|key| !shown.contains(key))
             .cloned()
             .collect();
-        let (values, sampled): (Vec<Value>, Vec<(String, Value)>) = {
+        let (present, sampled): (Vec<(String, Value)>, Vec<(String, Value)>) = {
             let rows = self
                 .feed
                 .rows()
@@ -726,7 +733,7 @@ impl Binding {
             (
                 shown
                     .iter()
-                    .filter_map(|key| rows.get(key).cloned())
+                    .filter_map(|key| rows.get(key).map(|value| (key.clone(), value.clone())))
                     .collect(),
                 samples
                     .iter()
@@ -734,10 +741,12 @@ impl Binding {
                     .collect(),
             )
         };
+        // The mark goes on the row drawn for the selected identity, counted among the rows drawn.
         let selected_at = self
             .selected
             .as_ref()
-            .and_then(|key| shown.iter().position(|shown| shown == key));
+            .and_then(|key| present.iter().position(|(shown, _)| shown == key));
+        let (drawn_keys, values): (Vec<String>, Vec<Value>) = present.into_iter().unzip();
         if values.is_empty() {
             return vec![
                 String::new(),
@@ -763,7 +772,7 @@ impl Binding {
         // For each field, the row whose value is widest among those drawn holds that column's
         // width for the next frames.
         let mut widest: Vec<String> = Vec::new();
-        let candidates: Vec<(&String, &Value)> = shown
+        let candidates: Vec<(&String, &Value)> = drawn_keys
             .iter()
             .zip(values.iter())
             .chain(sampled.iter().map(|(key, value)| (key, value)))
@@ -1260,6 +1269,33 @@ mod tests {
         deliver(&feed, &event("added", 1842, 2_000, "rustc", 70.0));
         binding.lines(frame(&theme, 30));
         assert_ne!(binding.selected(), Some(reused.as_str()));
+    }
+
+    #[test]
+    fn should_show_a_row_that_replaces_another_between_two_frames() {
+        // §7.4, §10.7, §24.4: one process leaves and another arrives before the next frame — the
+        // table has as many rows as before, and it shows the newcomer, not the one that left.
+        let theme = Theme::default();
+        let (feed, mut binding) = bound();
+        deliver(&feed, &event("snapshot", 10, 1_000, "first", 1.0));
+        deliver(&feed, &event("snapshot", 20, 1_000, "leaving", 1.0));
+        deliver(&feed, &event("snapshot", 30, 1_000, "third", 1.0));
+        binding.lines(frame(&theme, 30));
+        deliver(&feed, &event("removed", 20, 1_000, "leaving", 1.0));
+        deliver(&feed, &event("added", 25, 1_000, "newcomer", 1.0));
+        let lines = binding.lines(frame(&theme, 30));
+        assert!(
+            lines.iter().any(|line| line.contains("newcomer")),
+            "the process that arrived is shown: {lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("leaving")),
+            "the process that left is not: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("Rows 1–3 of 3")),
+            "the footer counts the rows there are: {lines:?}"
+        );
     }
 
     #[test]
