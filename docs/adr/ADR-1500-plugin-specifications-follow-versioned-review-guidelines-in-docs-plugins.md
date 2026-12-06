@@ -35,7 +35,11 @@ vocabulary:
   temporal contracts, which define the behavior several PSG IDs ask about;
 - the EXE profile's trigger ("starts processes") would have caught every native plugin, whose own
   process Core spawns;
-- it did not say how a plugin repository pins the guidelines.
+- it did not say how a plugin repository pins the guidelines;
+- PSG-050 ("separate installing from granting authority") contradicted K11P, whose install
+  transaction persists the grants the user consented to; and PSG-043 did not cover the
+  provider-native authentication the External System Provider Specification §8.2 permits.
+  Both surfaced in the Kubernetes baseline review (`docs/plugins/reviews/`).
 
 ## Decision
 
@@ -56,8 +60,9 @@ vocabulary:
    022, 031, 041, 042, 043, 046, 050, 052, 054, 055, 062 and in PVD-06, EXE-02, EXE-05, VIS-01,
    AIM-01, AIM-03, the EXE and AUT triggers, the native-tier statement in the terminology contract's
    words, and the pinning rule. The list is in the guidelines' §11.
-5. Existing plugins are reviewed by a baseline gap report, not re-judged against promises they
-   never made; their released specifications are not edited.
+5. Existing plugins are reviewed by a baseline gap report, kept under `docs/plugins/reviews/`;
+   their released specifications and guarantees stay as published. The first is
+   `ono-sendai-kubernetes-v0.2.3-baseline.md`.
 6. This record is numbered 1500 although the highest ADR on `implementation` is 1468: the v0.9 run
    in flight on `implementation-v090` continues from 1469, and a number from its range would merge
    as a second record with the same number. Numbers stay monotonic; 1471–1499 are left to that run.
