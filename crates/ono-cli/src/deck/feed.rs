@@ -30,6 +30,9 @@ pub enum Ending {
     Ended,
     /// It was cancelled — Ctrl-C, `kill %N` — which is not a failure (§14.8).
     Cancelled,
+    /// Its link was lost — a fact of its failure, `remote.unreachable` — and what its source did
+    /// after that is unknown (§14.9, §44.4; ADR-1476). Not an ending of the source.
+    LinkLost,
     /// It failed (§14.7): the status and the first failure's message.
     Failed {
         /// The status the line ended with.
@@ -97,6 +100,8 @@ pub struct Feed {
     job: Option<JobHandles>,
     /// How a foreground command ended, as the Deck was told.
     ended: Mutex<Option<Ending>>,
+    /// A failure of the execution said its link was lost (`remote.unreachable`).
+    link_lost: AtomicBool,
     /// When the execution ended — its stream finished, failed or was cancelled — as it happened,
     /// whether or not a view was looking (§14.6–§14.9).
     ended_at: Mutex<Option<SystemTime>>,
@@ -142,6 +147,7 @@ impl Feed {
             job,
             ended: Mutex::new(None),
             ended_at: Mutex::new(None),
+            link_lost: AtomicBool::new(false),
         }
     }
 
@@ -350,11 +356,25 @@ impl Feed {
         let ending = match status {
             0 => Ending::Ended,
             130 => Ending::Cancelled,
+            _ if self.lost_its_link() => Ending::LinkLost,
             status => Ending::Failed { status, reason },
         };
         *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = Some(ending);
         self.drained();
         self.touch();
+    }
+
+    /// The execution reported `error`: a lost link is remembered as the fact it is, from the
+    /// error's code — never from a message's words (§28.3).
+    pub fn failed_with(&self, error: &ErrorValue) {
+        if error.code() == ono_core::ErrorCode::RemoteUnreachable {
+            self.link_lost.store(true, Ordering::Release);
+        }
+    }
+
+    /// Whether the execution, which runs over a link, lost it.
+    fn lost_its_link(&self) -> bool {
+        self.origin.is_some() && self.link_lost.load(Ordering::Acquire)
     }
 
     /// The execution's stream is over: when that happened is recorded once, at the time it did.
@@ -393,12 +413,19 @@ impl Feed {
         if status.code() == 0 {
             return Some(Ending::Ended);
         }
-        let reason = job
-            .failures
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        let failures = job.failures.lock().unwrap_or_else(PoisonError::into_inner);
+        // A lost link is the fact that matters, whichever failure came first (ADR-1476).
+        if self.origin.is_some()
+            && failures
+                .iter()
+                .any(|failure| failure.code() == ono_core::ErrorCode::RemoteUnreachable)
+        {
+            return Some(Ending::LinkLost);
+        }
+        let reason = failures
             .first()
             .map(|failure| format!("{} {}", failure.code().name(), failure.message()));
+        drop(failures);
         Some(Ending::Failed {
             status: status.code(),
             reason,
@@ -448,7 +475,10 @@ pub async fn drain(feed: Arc<Feed>, stream: ono_pipeline::ValueStream) -> Vec<Er
                     feed.appended(&value);
                 }
             }
-            ono_pipeline::StreamEvent::Failure(error) => failures.push(error),
+            ono_pipeline::StreamEvent::Failure(error) => {
+                feed.failed_with(&error);
+                failures.push(error);
+            }
         }
     }
     failures

@@ -232,9 +232,11 @@ redraw, still browsing where you were.
   limit was reached; raise `deck.live.max_records` / `deck.live.max_bytes`, or write the stream to a
   file (`tail file /var/log/syslog | to jsonl > copy.jsonl`) when you need all of it. It is not a
   gap in the source.
-- **Remote continuity is unknown.** `LINK LOST HH:MM:SS · continuity after that unknown` means the
-  link to the remote host went away; Ono has no reconnect, and nothing tells it what happened there
-  meanwhile. Link again and run the command again; that is a new execution.
+- **Remote continuity is unknown.** While a live view over a link runs, its source line says
+  `Source NAME (link up)`. `LINK LOST HH:MM:SS · continuity after that unknown`, with
+  `Source NAME (link lost)` below it, means the link to the remote host went away at that time; Ono
+  has no reconnect, and nothing tells it what happened there meanwhile. Link again and run the
+  command again; that is a new execution.
 - **High CPU: the source or the screen?** `ps` the `ono` process's threads: a busy `ono-job-N`
   thread is the command's work (a fast `--every`, a busy provider); painting is bounded by
   `deck.live.max_fps`. Lower `--every` for less source work, `deck.live.max_fps` for less drawing.

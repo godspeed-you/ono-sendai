@@ -568,8 +568,12 @@ impl Binding {
         let mut lines = vec![
             format!("Live view of `{}`", ono_render::sanitise(&self.command)),
             self.source_line(),
-            "Live: the execution's own state, updated as it delivers values. Browsing never pauses it; replacing or closing this view never stops it."
-                .to_owned(),
+            if self.feed.ending().is_none() {
+                "Live: the execution's own state, updated as it delivers values. Browsing never pauses it; replacing or closing this view never stops it."
+            } else {
+                "No longer live: the execution's last state, as it was when it ended. Nothing updates it."
+            }
+            .to_owned(),
             format!("Updates applied: {}", self.feed.updates()),
         ];
         let rows = self
@@ -617,10 +621,7 @@ impl Binding {
             Some(Ending::Cancelled) => format!("CANCELLED {}", clock(self.ended_at)),
             // A lost link is not an ending: what the source did after it is unknown (§14.9,
             // §44.4, §42.16; ADR-1476).
-            Some(Ending::Failed {
-                reason: Some(reason),
-                ..
-            }) if link_lost(&reason) => format!(
+            Some(Ending::LinkLost) => format!(
                 "LINK LOST {} · continuity after that unknown",
                 clock(self.ended_at)
             ),
@@ -676,7 +677,10 @@ impl Binding {
         // continuity Ono can prove, having no reconnect (§14.9, §20.1, §20.2, §28.5).
         let source = match (self.feed.origin(), self.feed.ending()) {
             (Some(link), None) => format!("Source {} (link up)", ono_render::sanitise(link)),
-            (Some(link), _) => format!("Source {} (link)", ono_render::sanitise(link)),
+            (Some(link), Some(Ending::LinkLost)) => {
+                format!("Source {} (link lost)", ono_render::sanitise(link))
+            }
+            (Some(link), _) => format!("Source {}", ono_render::sanitise(link)),
             (None, _) => "Source local".to_owned(),
         };
         // How to stop it is said only while there is something to stop (§11.3, §14.6).
@@ -886,12 +890,6 @@ impl Binding {
         out.truncate(room);
         out
     }
-}
-
-/// Whether a failure's words say a link was lost: the `remote.unreachable` error (E0601) a
-/// subscription ends with when its link goes (ADR-1476).
-fn link_lost(reason: &str) -> bool {
-    reason.contains("remote.unreachable") || reason.contains("E0601")
 }
 
 /// `--- older records were not kept by this view ---`: view truncation, never a coverage gap
@@ -1349,6 +1347,34 @@ mod tests {
             binding.selected(),
             Some(identity_of(pid - 1, 1_000).as_str()),
             "Up highlights the row before"
+        );
+    }
+
+    #[test]
+    fn should_call_a_failure_a_lost_link_only_when_the_link_was_lost() {
+        // §14.9, §28.3, ADR-1476: LINK LOST is a fact of the execution, not of a message's words —
+        // a remote view that failed for another reason, whose message mentions an unreachable
+        // remote, failed; it did not lose its link.
+        let feed = Arc::new(Feed::for_foreground(Some("testbox".to_owned())));
+        feed.reached_live();
+        let binding = Binding::new(
+            Arc::clone(&feed),
+            Execution::Job(4),
+            "watch file /srv",
+            Limits::DEFAULT,
+        );
+        feed.finished(
+            1,
+            Some(
+                "Ono-Sendai-E0402 provider.unsupported the agent answered: remote.unreachable \
+                 is not a target here"
+                    .to_owned(),
+            ),
+        );
+        let state = binding.state();
+        assert!(
+            state.starts_with("FAILED") && !state.contains("LINK LOST"),
+            "a failure whose words mention an unreachable remote is still a failure: {state}"
         );
     }
 

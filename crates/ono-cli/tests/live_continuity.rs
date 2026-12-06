@@ -188,6 +188,42 @@ fn should_tell_an_uninterrupted_link_from_a_lost_one() {
         !text.contains("LIVE ·") && !text.contains("· LIVE"),
         "nor live:\n{text}"
     );
+    assert!(
+        text.contains("Source testbox (link lost)"),
+        "the source line says the link was lost:\n{text}"
+    );
+    terminal.send("exit\r");
+}
+
+#[test]
+fn should_say_a_foreground_watch_lost_its_link() {
+    // §14.9, §20.2, §28.5: the same for a foreground watch over a link — the link's loss is read
+    // from the failure's code, and the view says LINK LOST over the link it ran on.
+    let home = ono_testkit::scratch();
+    let watched = home.path().join("watched");
+    std::fs::create_dir_all(&watched).unwrap();
+    let mut terminal = deck_support::deck_with_history(home.path(), 30, 140);
+    let pid = terminal.pid();
+    terminal.send(&format!(
+        "link host testbox --transport local; enter link testbox; watch file {}\r",
+        watched.display()
+    ));
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("Source testbox (link up)") && text.contains("LIVE"),
+        "the foreground watch runs over the link",
+    );
+    assert_eq!(kill_agents(pid), 1, "the link's agent is killed");
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("LINK LOST") && text.contains("Source testbox (link lost)"),
+        "the view says the link was lost, over the link it ran on",
+    );
+    let text = terminal.screen().text();
+    assert!(
+        !text.contains("ENDED") && !text.contains("FAILED"),
+        "a lost link is neither an ending nor another failure:\n{text}"
+    );
     terminal.send("exit\r");
 }
 
