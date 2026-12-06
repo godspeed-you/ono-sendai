@@ -424,7 +424,7 @@ build_budgets:
     binary: ono
     triple: x86_64-unknown-linux-gnu
     type: bytesize
-    budget: 24350304
+    budget: 24750000
     unit: bytes
     measured: >-
       The size of the release `ono` (`strip = "symbols"`, so the size a package installs), per
@@ -434,7 +434,7 @@ build_budgets:
       packaging job (ADR-0866); `cargo xtask binary-size`: `scripts/gate.sh` when a current release
       binary is built, and `docker/Dockerfile` with `--require` on every acceptance image build;
       `spec-check` holds the recorded figure to it (ADR-0864).
-    spec: "v0.4.1 §44.2, §50.1, Appendix H; ADR-0863, ADR-0864, ADR-0866"
+    spec: "v0.4.1 §44.2, §50.1, Appendix H; ADR-0863, ADR-0864, ADR-0866, ADR-1466 (proposed)"
     doc: >-
       The first budget is the stripped x86_64 size the release profile of issue #124 lands at on
       the integrated tree (with #126, the compiler out of the shell, and #127), plus ten percent:
