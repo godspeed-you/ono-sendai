@@ -59,6 +59,10 @@ const BACK_TO_COMMAND: &str = "\u{7}";
 const PROVENANCE: &str = "Where this result comes from";
 const HEAVY: &str = "heavy";
 const BURST: &str = "burst";
+const CHURN: &str = "churn";
+/// `live.state_churn`'s rate: identities that leave and join the table a second — the membership
+/// changes that make the view order its rows again (ADR-1474).
+pub const CHURN_RATE: u32 = 50;
 const LOG: &str = "burst.log";
 const TRACE: &str = "trace.jsonl";
 /// The bytes of one appended record, its newline included.
@@ -86,6 +90,10 @@ pub struct LivePlan {
     pub burst_pages: usize,
     /// How many records `live.append_burst` appends.
     pub records: usize,
+    /// How many files, one row each, `live.state_churn`'s table holds.
+    pub churn_objects: usize,
+    /// How many keys are typed while its rows come and go.
+    pub churn_keys: usize,
 }
 
 impl LivePlan {
@@ -102,6 +110,8 @@ impl LivePlan {
             burst_keys: 40,
             burst_pages: 3,
             records: 20_000,
+            churn_objects: BURST_OBJECTS,
+            churn_keys: 40,
         }
     }
 
@@ -117,6 +127,8 @@ impl LivePlan {
             burst_keys: 4,
             burst_pages: 2,
             records: 2_000,
+            churn_objects: 10_000,
+            churn_keys: 4,
         }
     }
 }
@@ -167,6 +179,15 @@ pub struct LiveMeasurement {
     /// And after it converged.
     pub burst_rss_after: Option<u64>,
 
+    /// `live.state_churn`: the rows the view held when its rows began to come and go.
+    pub churn_rows: Option<u64>,
+    /// Each key typed while they did.
+    pub churn_keys: Vec<f64>,
+    /// How many identities left or joined meanwhile.
+    pub churn_changes: u64,
+    /// Over how long.
+    pub churn_ms: f64,
+
     /// `live.append_burst`: the records appended.
     pub append_records: u64,
     /// How long appending them took.
@@ -206,6 +227,7 @@ pub fn measure_live(binary: &Path, plan: &LivePlan) -> Result<LiveMeasurement, S
     let mut measured = LiveMeasurement::default();
     keystroke_heavy(binary, plan, &mut measured)?;
     state_burst(binary, plan, &mut measured)?;
+    state_churn(binary, plan, &mut measured)?;
     append_burst(binary, plan, &mut measured)?;
     Ok(measured)
 }
@@ -398,6 +420,81 @@ fn burst_interactions(
         screen.text().contains("Command [focus]")
     })?;
     check(deck);
+    Ok(())
+}
+
+/// `live.state_churn`: keys typed beside a large table whose rows come and go — files removed and
+/// created at [`CHURN_RATE`] a second — so its membership changes between nearly every two frames
+/// and the view orders its rows again for each (ADR-1474; the run's performance review measured this
+/// path apart from §37.1's rewrites, which change no membership).
+fn state_churn(
+    binary: &Path,
+    plan: &LivePlan,
+    measured: &mut LiveMeasurement,
+) -> Result<(), String> {
+    let home = ono_testkit::scratch();
+    let directory = home.path().join(CHURN);
+    let files = populate(&directory, "c", plan.churn_objects)?;
+    let (mut deck, mut prompt) = start(binary, home.path())?;
+    let job = mount_watch(&mut deck, &mut prompt, CHURN, files.len())?;
+    deck.settle(QUIET);
+    measured.churn_rows = provenance(&deck.screen).rows;
+
+    let halt = Arc::new(AtomicBool::new(false));
+    let changes = Arc::new(AtomicU64::new(0));
+    let churner = {
+        let (halt, changes, directory) =
+            (Arc::clone(&halt), Arc::clone(&changes), directory.clone());
+        std::thread::spawn(move || -> Result<f64, String> {
+            let started = Instant::now();
+            let mut number = 0u64;
+            while !halt.load(Ordering::Relaxed) {
+                let due = started.elapsed().as_micros() * u128::from(CHURN_RATE) / 1_000_000;
+                while u128::from(number) < due {
+                    // One leaves, one joins: the table keeps its size, its membership changes.
+                    let gone = directory.join(format!("c{number:06}"));
+                    let new = directory.join(format!("n{number:06}"));
+                    std::fs::remove_file(&gone)
+                        .map_err(|error| format!("cannot remove {}: {error}", gone.display()))?;
+                    std::fs::write(&new, "0\n")
+                        .map_err(|error| format!("cannot write {}: {error}", new.display()))?;
+                    number += 1;
+                    changes.store(number * 2, Ordering::Relaxed);
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Ok(millis(started.elapsed()))
+        })
+    };
+    let typed = (|| -> Result<(), String> {
+        let keys: Vec<char> = DECK_SCRIPT[0].chars().take(plan.churn_keys).collect();
+        let mut draft = String::new();
+        // The table's order is being rebuilt before the first key is timed.
+        deck.pump_for(Duration::from_millis(500));
+        for character in keys {
+            draft.push(character);
+            deck.pump_for(KEY_INTERVAL);
+            let sent = Instant::now();
+            deck.send(&character.to_string())?;
+            deck.wait(&format!("the editor row showing `{draft}`"), |screen| {
+                draft_shown(screen, &prompt, &draft)
+            })?;
+            measured.churn_keys.push(millis(sent.elapsed()));
+        }
+        deck.send(CLEAR_LINE)?;
+        deck.wait("the editor row cleared", |screen| {
+            draft_shown(screen, &prompt, "")
+        })
+    })();
+    halt.store(true, Ordering::Relaxed);
+    measured.churn_ms = churner
+        .join()
+        .map_err(|_| "the churner panicked".to_owned())??;
+    measured.churn_changes = changes.load(Ordering::Relaxed);
+    typed?;
+    cancel(&mut deck, job)?;
+    deck.leave();
+    drop(home);
     Ok(())
 }
 
@@ -1005,9 +1102,24 @@ impl LiveMeasurement {
             count(self.append_let_go),
             rss(self.append_rss_before, self.append_rss_after),
         );
+        let churn = format!(
+            "{}\n  {:<24} the view held {} rows; {} identities left or joined in {:.0} ms ({:.0}/s, \
+             each a change of the table's membership)",
+            latency(
+                "live.state_churn",
+                &self.churn_keys,
+                &format!("keys beside `watch file {CHURN} &` while its rows came and went"),
+            ),
+            "",
+            count(self.churn_rows),
+            self.churn_changes,
+            self.churn_ms,
+            per_second(self.churn_changes as f64, self.churn_ms),
+        );
         [
             heavy,
             burst,
+            churn,
             append,
             "  method (live): real live sources of the shell — `watch file` over a directory the \
              harness rewrites, `tail file` of a log it appends to — with the provenance view as \

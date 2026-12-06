@@ -1703,6 +1703,22 @@ fn should_measure_the_live_deck_scenarios() {
         "every PageDown and the End were timed"
     );
     assert!(measured.burst_rss_before.is_some() && measured.burst_rss_after.is_some());
+    // live.state_churn: keys timed while the table's membership kept changing.
+    assert_eq!(
+        measured.churn_keys.len(),
+        plan.churn_keys,
+        "every key typed beside the churning table is a sample"
+    );
+    assert!(
+        measured.churn_changes > 0 && measured.churn_rows.is_some(),
+        "the table's rows came and went while the keys were typed: {} changes",
+        measured.churn_changes
+    );
+    // The burst converged: the view applied every update it made (§37.1).
+    assert!(
+        measured.burst_converged_ms.is_some(),
+        "the state burst converged: every update applied"
+    );
     // live.append_burst: every record appended and the newest one shown.
     assert_eq!(measured.append_records, plan.records as u64);
     assert!(

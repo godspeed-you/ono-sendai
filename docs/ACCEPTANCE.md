@@ -5396,7 +5396,9 @@ Conventions this subsection relies on:
 
 #### 4.15.14 §37 performance and soak matrix, one box per item (#263)
 
-- [x] **§37.1 State-table burst** — 100,000 objects, 10,000 updates per second, 120×40 (#263) — `xtask/tests/perf.rs::should_measure_the_live_deck_scenarios`.
+- [x] **§37.1 State-table burst** — 100,000 objects, 10,000 updates per second, 120×40, and the
+      same table with rows leaving and joining while keys are typed; the harness runs briefly in
+      the gate and asserts convergence, the dated full-size run is recorded (#263) — `xtask/tests/perf.rs::should_measure_the_live_deck_scenarios`, `docs/runs/v0.9.0-2026-12-06.md`.
 - [x] **§37.2 Append burst** (#263) — `xtask/tests/perf.rs::should_measure_the_live_deck_scenarios`.
 - [ ] **§37.3 Eight-hour soak** — a state watch and an append source for eight hours each, recorded (#263) — xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
 - [x] **§37.4 Resize storm under load** (#261) — §4.15.8: `crates/ono-cli/tests/live_handoff.rs::should_converge_after_a_resize_storm_under_load`.
