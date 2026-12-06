@@ -359,8 +359,28 @@ impl Feed {
             _ if self.lost_its_link() => Ending::LinkLost,
             status => Ending::Failed { status, reason },
         };
-        *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = Some(ending);
+        {
+            let mut ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+            // What the stream itself said — a lost link — stands; the line's status, which may
+            // come much later and even be a success, does not overwrite it (§14.9).
+            if !matches!(*ended, Some(Ending::LinkLost)) {
+                *ended = Some(ending);
+            }
+        }
         self.drained();
+        self.touch();
+    }
+
+    /// A foreground command's live stream is over: when, and — if its link was lost — that, as
+    /// the stream said it, before the line that ran it ends (§14.6, §14.9; ADR-1476).
+    fn stream_ended(&self) {
+        self.drained();
+        if self.lost_its_link() {
+            let mut ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+            if ended.is_none() {
+                *ended = Some(Ending::LinkLost);
+            }
+        }
         self.touch();
     }
 
@@ -406,6 +426,19 @@ impl Feed {
             return Some(ended);
         }
         let job = self.job.as_ref()?;
+        // A job's live stream that ended over a lost link says so at once, also while the rest of
+        // the job's line runs on (§14.9; ADR-1476).
+        if self.origin.is_some()
+            && self.ended_at().is_some()
+            && job
+                .failures
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .any(|failure| failure.code() == ono_core::ErrorCode::RemoteUnreachable)
+        {
+            return Some(Ending::LinkLost);
+        }
         let status = (*job.status.lock().unwrap_or_else(PoisonError::into_inner))?;
         if job.cancel.load(Ordering::SeqCst) {
             return Some(Ending::Cancelled);
@@ -481,6 +514,7 @@ pub async fn drain(feed: Arc<Feed>, stream: ono_pipeline::ValueStream) -> Vec<Er
             }
         }
     }
+    feed.stream_ended();
     failures
 }
 
@@ -576,6 +610,40 @@ mod tests {
         assert!(
             kept.upgrade().is_none(),
             "the finished job's feed was let go at the lookup"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_end_a_foreground_view_as_its_stream_ended() {
+        // §14.6, §14.9, ADR-1476: a foreground watch over a link whose link is lost says LINK LOST
+        // when its stream ends — not when the line that ran it ends, which may go on (`; sleep 5s`)
+        // and may even succeed; and the line's status does not overwrite what the stream said.
+        let feed = Arc::new(Feed::for_foreground(Some("testbox".to_owned())));
+        feed.reached_live();
+        let stream = ono_pipeline::ValueStream::spawn(
+            ono_pipeline::PipelineConfig::new(),
+            ono_pipeline::Boundedness::Unbounded,
+            |sink| async move {
+                let _ = sink
+                    .fail(ErrorValue::new(
+                        ono_core::ErrorCode::RemoteUnreachable,
+                        "the link to testbox is gone",
+                    ))
+                    .await;
+            },
+        );
+        let _ = drain(Arc::clone(&feed), stream).await;
+        assert_eq!(
+            feed.ending(),
+            Some(Ending::LinkLost),
+            "the view says the link was lost as soon as its stream ended"
+        );
+        assert!(feed.ended_at().is_some(), "and when");
+        feed.finished(0, None);
+        assert_eq!(
+            feed.ending(),
+            Some(Ending::LinkLost),
+            "the line's later status does not overwrite it"
         );
     }
 

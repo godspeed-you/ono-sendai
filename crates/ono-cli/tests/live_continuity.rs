@@ -529,3 +529,43 @@ fn should_poll_a_remote_target_its_agent_cannot_subscribe_to() {
         "the process started later arrives, polled: {stdout}"
     );
 }
+
+#[test]
+fn should_say_the_link_was_lost_while_the_line_runs_on() {
+    // §14.6, §14.9, ADR-1476: the line goes on after the watch — eight more seconds of native
+    // work, which keeps the terminal in the Deck — and the view says LINK LOST as soon as the
+    // watch's stream ended over the lost link, not when the line ends, and never ENDED.
+    let home = ono_testkit::scratch();
+    let watched = home.path().join("watched");
+    std::fs::create_dir_all(&watched).unwrap();
+    let mut terminal = deck_support::deck_with_history(home.path(), 30, 140);
+    let pid = terminal.pid();
+    terminal.send(&format!(
+        "link host testbox --transport local; enter link testbox; watch file {}; leave; \
+         watch process --every 1s | take 8 | count\r",
+        watched.display()
+    ));
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("Source testbox (link up)") && text.contains("LIVE"),
+        "the foreground watch runs over the link",
+    );
+    assert_eq!(kill_agents(pid), 1, "the link's agent is killed");
+    let lost = Instant::now();
+    deck_support::wait(
+        &mut terminal,
+        |text| text.contains("LINK LOST") && text.contains("(link lost)"),
+        "the view says the link was lost while the line runs on",
+    );
+    assert!(
+        lost.elapsed() < Duration::from_secs(8),
+        "it said so before the rest of the line ended"
+    );
+    let text = terminal.screen().text();
+    assert!(
+        !text.contains("ENDED"),
+        "a lost link is not an ending:\n{text}"
+    );
+    terminal.send("\x03");
+    terminal.send("exit\r");
+}
