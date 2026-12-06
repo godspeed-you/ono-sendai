@@ -538,16 +538,19 @@ impl Binding {
         self.order.membership = membership;
     }
 
-    /// The value of the selected row, cloned, for its details.
+    /// The value of the selected row, for its details — through the history policy, as every
+    /// value the view hands on or keeps (§16.8, §28.4; ADR-1473).
     #[must_use]
     pub fn selected_value(&self) -> Option<Value> {
         let selected = self.selected.as_ref()?;
-        self.feed
+        let value = self
+            .feed
             .rows()
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(selected)
-            .cloned()
+            .cloned()?;
+        Some(super::retention::redacted(&value))
     }
 
     /// Whether the execution ended since the view last looked: its state word changes (§14.6).
@@ -1375,6 +1378,58 @@ mod tests {
         assert!(
             state.starts_with("FAILED") && !state.contains("LINK LOST"),
             "a failure whose words mention an unreachable remote is still a failure: {state}"
+        );
+    }
+
+    #[test]
+    fn should_show_a_selected_rows_details_through_the_history_policy() {
+        // §16.8, §28.4, ADR-1473: Enter shows the selected object's fields; what the view hands
+        // to the details passed the same policy as everything it keeps — a password in a command
+        // line is not shown, as it is not in a result's details (v0.8).
+        let theme = Theme::default();
+        let (feed, mut binding) = bound();
+        let with_secret = event("snapshot", 77, 1_000, "mysql", 1.0);
+        let with_secret = {
+            let record = with_secret.as_record().unwrap();
+            let process = record.get("process").unwrap().as_record().unwrap().clone();
+            let schema = process.schema().clone();
+            let mut builder = ono_value::RecordValue::builder(schema, process.provenance().clone());
+            for field in process.schema().fields() {
+                if let Some(value) = process.get(field.name()) {
+                    builder = builder.set(field.name(), value.clone()).unwrap();
+                }
+            }
+            let process = builder
+                .set(
+                    "command",
+                    Value::List(
+                        vec![Value::string("mysql"), Value::string("--password=hunter2")].into(),
+                    ),
+                )
+                .unwrap()
+                .build();
+            let event_schema = record.schema().clone();
+            let mut builder =
+                ono_value::RecordValue::builder(event_schema, record.provenance().clone());
+            for field in record.schema().fields() {
+                if let Some(value) = record.get(field.name()) {
+                    builder = builder.set(field.name(), value.clone()).unwrap();
+                }
+            }
+            Value::Record(Arc::new(
+                builder
+                    .set("process", Value::Record(Arc::new(process)))
+                    .unwrap()
+                    .build(),
+            ))
+        };
+        deliver(&feed, &with_secret);
+        binding.lines(frame(&theme, 30));
+        binding.key(KeyCode::Down);
+        let details = binding.selected_value().expect("the selected row");
+        assert!(
+            !format!("{details:?}").contains("hunter2"),
+            "the secret does not reach the details: {details:?}"
         );
     }
 
