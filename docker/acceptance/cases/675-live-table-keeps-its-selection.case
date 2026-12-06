@@ -1,0 +1,79 @@
+# Issue #258, v0.9 §7, §17, §24, §29.8 (ADR-1474): the real binary in a real tmux pane shows a
+# live process table of three processes the case starts itself (a copy of `sleep` named
+# `lvsleeper`, so nothing else in the container matches). The highlighted row is an object, not
+# a row number: when the case kills the highlighted process from outside, the view says the
+# selected row is gone and highlights nothing, and the other two rows remain.
+case: a live process table in a real terminal keeps its selection honest when the object ends
+timeout: 180
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  work="$HOME/live-$$"; mkdir -p "$work/cfg" && cd "$work"
+  export ONO_CONFIG_DIR="$work/cfg"; : > "$ONO_CONFIG_DIR/config.ono"
+  cp /bin/sleep "$work/lvsleeper"
+  "$work/lvsleeper" 901 & one=$!
+  "$work/lvsleeper" 902 & two=$!
+  "$work/lvsleeper" 903 & three=$!
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  PANE=d
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { type_text "$1"; key Enter; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $1: $2"; else echo "FAILED $1: $2"; text | sed "s/^/        /" | grep -v "^ *│ *$"; fi; }
+  deck() {
+    local columns="$1" rows="$2"; shift 2
+    $T kill-server 2>/dev/null; sleep 0.2
+    $T new-session -d -s "$PANE" -x "$columns" -y "$rows" "$* ono deck; echo DECK-ENDED status=\$?; sleep 600"
+    await 'No result yet' 40
+  }
+  rows() { text | grep -c 'lvsleeper'; }
+  # The PID on the highlighted row: the row marked `>`.
+  highlighted() { text | grep '^>' | grep -o '[0-9][0-9]*' | head -1; }
+
+  deck 140 40 || { echo "FAILED start"; text | tail -8; exit 0; }
+  run_line 'watch process --every 1s | where process.name == "lvsleeper" &'
+  await 'job #' || true
+  for _ in $(seq 40); do [ "$(rows)" -ge 3 ] && break; sleep 0.5; done
+  prove table "the live table shows the three processes" \
+    "text | grep -q '· LIVE ·' && text | grep -q ' $one ' && text | grep -q ' $two ' && text | grep -q ' $three '"
+
+  key F6; sleep 0.5; key Down; sleep 1
+  chosen="$(highlighted)"
+  prove highlighted "Down highlights one of the processes" \
+    "[ '$chosen' = '$one' ] || [ '$chosen' = '$two' ] || [ '$chosen' = '$three' ]"
+  # The two that stay.
+  others=""; for p in $one $two $three; do [ "$p" = "$chosen" ] || others="$others $p"; done
+
+  kill "$chosen" 2>/dev/null
+  await 'The selected row is gone' 20 || true
+  sleep 0.5
+  prove gone "the view says the selected row is gone and that nothing is selected" \
+    "text | grep -q 'The selected row is gone: .* ended. Nothing is selected.'"
+  prove nothing-selected "no row is highlighted after the object left" "! text | grep -q '^>'"
+  prove others-remain "the other two rows remain and the killed one is no longer listed" \
+    "( for p in $others; do text | grep -q \" \$p \" || exit 1; done ) && ! text | grep -q ' $chosen .*lvsleeper'"
+
+  key C-g; sleep 0.3
+  run_line 'kill %1'
+  await 'CANCELLED' || true
+  run_line 'exit'
+  await 'DECK-ENDED' 20 || true
+  $T kill-server 2>/dev/null
+  kill $one $two $three 2>/dev/null
+  true
+exit: 0
+stdout-contains: PROVED table
+stdout-contains: PROVED highlighted
+stdout-contains: PROVED gone
+stdout-contains: PROVED nothing-selected
+stdout-contains: PROVED others-remain
+stdout-not-contains: FAILED

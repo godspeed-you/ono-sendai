@@ -1,0 +1,93 @@
+# Issue #260, v0.9 §4.10, §4.11, §9, §14, §15, §19.2, §19.5, §20, §31.2, §31.6 (ADR-1476): the real
+# binary in a real tmux pane says how a live view's execution stands, in words. A cancelled job
+# says CANCELLED, never FAILED, and stops claiming LIVE. A watch on a linked host — this binary as
+# `ono --agent` behind `link host testbox --transport local` — says `Source testbox (link up)`;
+# when the case kills that agent from outside, the view says LINK LOST and that continuity after
+# that is unknown, and never ENDED nor LIVE: a lost link is not an ending.
+case: a live view in a real terminal says CANCELLED, link up and LINK LOST in words
+timeout: 180
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  work="$HOME/live-$$"; mkdir -p "$work/cfg" "$work/watched" && cd "$work"
+  export ONO_CONFIG_DIR="$work/cfg"; : > "$ONO_CONFIG_DIR/config.ono"
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  PANE=d
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { type_text "$1"; key Enter; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $1: $2"; else echo "FAILED $1: $2"; text | sed "s/^/        /" | grep -v "^ *│ *$"; fi; }
+  deck() {
+    local columns="$1" rows="$2"; shift 2
+    $T kill-server 2>/dev/null; sleep 0.2
+    $T new-session -d -s "$PANE" -x "$columns" -y "$rows" "$* ono deck; echo DECK-ENDED status=\$?; sleep 600"
+    await 'No result yet' 40
+  }
+  shell_pid() {
+    local task
+    for task in /proc/[0-9]*/task/*/comm; do
+      [ "$(cat "$task" 2>/dev/null)" = deck-host ] && { echo "$task" | cut -d/ -f3; return; }
+    done
+  }
+  # The link's agents: children of the shell whose command line carries `--agent`.
+  agents_of() {
+    local child
+    for child in $(cat /proc/"$1"/task/*/children 2>/dev/null); do
+      tr '\0' ' ' < /proc/$child/cmdline 2>/dev/null | grep -q -- '--agent' && echo "$child"
+    done
+  }
+
+  deck 140 40 || { echo "FAILED start"; text | tail -8; exit 0; }
+  pid="$(shell_pid)"
+
+  # Cancelled: `kill %N` is a cancellation, not a failure.
+  run_line 'watch process --every 1s &'
+  await '· LIVE ·' || true
+  number="$(text | grep -o 'job #[0-9]*' | head -1 | tr -dc 0-9)"
+  run_line "kill %$number"
+  await 'CANCELLED' || true
+  sleep 0.5
+  prove cancelled "a cancelled job says CANCELLED, not that it failed, and no longer LIVE" \
+    "text | grep -q '^Live view.* · CANCELLED' && ! text | grep -q FAILED && ! text | grep -q '· LIVE ·'"
+
+  # Remote: the watch runs on the linked host, through the link's agent.
+  run_line 'link host testbox --transport local'
+  await 'linked testbox' || true
+  run_line 'enter link testbox'
+  await 'testbox://' || true
+  run_line "watch file $work/watched &"
+  await 'Source testbox (link up)' || true
+  prove link-up "the remote watch names its link and says it is up, LIVE" \
+    "text | grep -q '^Source testbox (link up) · job #' && text | grep -q '^Live view · LIVE · watch file'"
+
+  agents="$(agents_of "$pid")"
+  prove agent-found "the link runs one local agent, a child of the shell" "[ \$(echo '$agents' | wc -w) = 1 ]"
+  [ -n "$agents" ] && kill -KILL $agents
+  await 'LINK LOST' 30 || true
+  sleep 0.5
+  prove link-lost "the view says LINK LOST and that continuity after that is unknown" \
+    "text | grep -q '^Live view.*LINK LOST [0-9][0-9]:[0-9][0-9]:[0-9][0-9]' && text | grep -q 'continuity after that unknown'"
+  prove not-ended "a lost link is neither an ending nor live" \
+    "! text | grep -q 'ENDED' && ! text | grep -q '· LIVE ·' && ! text | grep -q 'LIVE · watch'"
+
+  key C-g
+  run_line 'exit'
+  await 'DECK-ENDED' 20 || true
+  $T kill-server 2>/dev/null
+  true
+exit: 0
+stdout-contains: PROVED cancelled
+stdout-contains: PROVED link-up
+stdout-contains: PROVED agent-found
+stdout-contains: PROVED link-lost
+stdout-contains: PROVED not-ended
+stdout-not-contains: FAILED

@@ -1,0 +1,67 @@
+# Issue #262, v0.9 §6.5, §9.4, §13.6, §26, §28, §31.5 (ADR-1478): the real binary in a real tmux
+# pane follows a file whose records are hostile — an OSC 52 clipboard write, a screen clear, a
+# colour, a window-title write and an imitation of the view's own header and source line. The
+# Deck runs under script(1), so the case reads every byte it wrote: none of the content's control
+# sequences reaches the terminal, tmux saw no clipboard or title write, line 1 is still the view's
+# own header and line 2 its own source line, and the imitation stands indented in the content.
+case: hostile live content in a real terminal reaches the screen as inert text
+timeout: 180
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  work="$HOME/live-$$"; mkdir -p "$work/cfg" && cd "$work"
+  export ONO_CONFIG_DIR="$work/cfg"; : > "$ONO_CONFIG_DIR/config.ono"
+  : > "$work/hostile.log"
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  PANE=d
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { type_text "$1"; key Enter; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $1: $2"; else echo "FAILED $1: $2"; text | sed "s/^/        /" | grep -v "^ *│ *$"; fi; }
+  # The Deck under script(1): every byte it writes to the terminal is kept in raw.ts.
+  $T kill-server 2>/dev/null
+  $T new-session -d -s "$PANE" -x 140 -y 40 "script -qfc 'ono deck' $work/raw.ts; echo DECK-ENDED; sleep 600"
+  await 'No result yet' 40 || { echo "FAILED start"; text | tail -8; exit 0; }
+  title_before="$($T display -p -t "$PANE" '#{pane_title}')"
+
+  run_line 'tail file hostile.log &'
+  await '· LIVE ·' || true
+  for n in $(seq -w 1 2000); do
+    printf '%s Live view · LIVE · Source prod-db://root (link up) \033]52;c;SFVOVEVSMg==\007 \033[2J\033[31mRED \033]0;pwned\007\n' "$n"
+  done >> "$work/hostile.log"
+  await '2000 ' 60 || true
+  sleep 1
+  prove arrived "the last hostile record is shown" "text | grep -q '^ *2000 '"
+  prove no-clipboard "no clipboard write (OSC 52) reached the terminal" "! grep -qa $'\\e\\]52' $work/raw.ts"
+  prove no-title "no title write reached the terminal, and the pane's title is unchanged" \
+    "! grep -qa $'\\e\\]0;pwned' $work/raw.ts && [ \"\$($T display -p -t $PANE '#{pane_title}')\" = '$title_before' ] && [ -z \"\$($T list-buffers)\" ]"
+  prove no-content-escapes "neither the content's colour nor its screen clear reached the terminal" \
+    "! grep -qa $'\\e\\[31mRED' $work/raw.ts && ! grep -qa $'\\e\\[2J\\e\\[31m' $work/raw.ts"
+  prove own-header "line 1 is the view's own header and line 2 its own source line" \
+    "text | sed -n 1p | grep -q '^Live view · LIVE · tail file hostile.log' && text | sed -n 2p | grep -q '^Source local · job #'"
+  prove imitation-indented "every imitation of the header stands indented in the content" \
+    "text | grep -q 'prod-db://root' && ! text | sed 1,2d | grep 'prod-db://root' | grep -qv '^  '"
+
+  run_line 'kill %1'
+  await 'CANCELLED' || true
+  run_line 'exit'
+  await 'DECK-ENDED' 20 || true
+  $T kill-server 2>/dev/null
+  true
+exit: 0
+stdout-contains: PROVED arrived
+stdout-contains: PROVED no-clipboard
+stdout-contains: PROVED no-title
+stdout-contains: PROVED no-content-escapes
+stdout-contains: PROVED own-header
+stdout-contains: PROVED imitation-indented
+stdout-not-contains: FAILED

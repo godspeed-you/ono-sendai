@@ -1,0 +1,114 @@
+# Issue #255, v0.9 §4.2, §5, §6.1, §6.2, §11, §21, §23, §30.5, §30.6 (ADR-1471): the real binary in
+# a real tmux pane — a backgrounded `watch process --every 1s &` becomes the primary view, a live
+# view named by its job; a static command replaces it while the job runs on; the jobs side view
+# lists the job as live; Enter there shows the same job again, by its own number; `kill %N` ends
+# it as CANCELLED. Nothing runs twice: a background job runs on one thread named `ono-job-N`
+# (ADR-0952), so the shell's threads are counted at every step.
+case: a background watch in a real terminal is replaced, reopened and cancelled without running twice
+timeout: 180
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  work="$HOME/live-$$"; mkdir -p "$work/cfg" && cd "$work"
+  # Live views keep their display history in the configuration's layer, so the Deck reads an
+  # empty configuration file rather than running with `--no-config`.
+  export ONO_CONFIG_DIR="$work/cfg"; : > "$ONO_CONFIG_DIR/config.ono"
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  PANE=d
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { type_text "$1"; key Enter; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $1: $2"; else echo "FAILED $1: $2"; text | sed "s/^/        /" | grep -v "^ *│ *$"; fi; }
+  deck() {
+    local columns="$1" rows="$2"; shift 2
+    $T kill-server 2>/dev/null; sleep 0.2
+    $T new-session -d -s "$PANE" -x "$columns" -y "$rows" "$* ono deck; echo DECK-ENDED status=\$?; sleep 600"
+    await 'No result yet' 40
+  }
+  # The Deck's process — `ono deck` runs the Deck in a child `ono`: the one with the host thread.
+  shell_pid() {
+    local task
+    for task in /proc/[0-9]*/task/*/comm; do
+      [ "$(cat "$task" 2>/dev/null)" = deck-host ] && { echo "$task" | cut -d/ -f3; return; }
+    done
+  }
+  job_threads() { cat /proc/"$1"/task/*/comm 2>/dev/null | grep -c '^ono-job-'; }
+  await_threads() {
+    local want="$1" waited=0
+    until [ "$(job_threads "$pid")" = "$want" ]; do
+      sleep 0.5; waited=$((waited + 1)); [ "$waited" -ge 40 ] && return 1
+    done
+  }
+  # Alt-O until the jobs side view has the keys.
+  focus_side() {
+    local round
+    for round in 1 2 3 4; do text | grep -qF 'Jobs [focus]' && return 0; key M-o; sleep 0.4; done
+    text | grep -qF 'Jobs [focus]'
+  }
+  show_side() {
+    local title="$1" round
+    for round in 1 2 3 4 5 6 7; do text | grep -qF -- "$title" && return 0; key F2; sleep 0.6; done
+    text | grep -qF -- "$title"
+  }
+
+  deck 140 40 || { echo "FAILED start"; text | tail -8; exit 0; }
+  pid="$(shell_pid)"
+  [ -n "$pid" ] || echo "FAILED shell-pid: no ono process under the pane"
+
+  run_line 'watch process --every 1s &'
+  await 'job #' || true
+  number="$(text | grep -o 'job #[0-9]*' | head -1 | tr -dc 0-9)"
+  await_threads 1 || true
+  prove mounted "the backgrounded watch is the primary view, LIVE and named by its job" \
+    "[ -n '$number' ] && text | grep -q '^Live view · LIVE · watch process --every 1s' && text | grep -q '^Source local · job #$number · by polling · updated [0-9][0-9]:[0-9][0-9]:[0-9][0-9]'"
+  prove command-line-free "the job is no foreground command: the command line is free" \
+    "! text | grep -q 'Ctrl-C stops it' && [ \"\$(job_threads $pid)\" = 1 ]"
+
+  run_line 'get process | take 1'
+  await '1 result' || true
+  prove replaced "a static result replaces the live view while the job runs on" \
+    "text | grep -q '1 result' && text | grep -q 'captured' && ! text | grep -q '^Live view' && text | grep -q '1 job' && [ \"\$(job_threads $pid)\" = 1 ]"
+
+  show_side 'Jobs' || true
+  await "#$number watch process --every 1s" || true
+  prove listed "the jobs side view lists the job as running and live" \
+    "text | grep -qF '#$number running · live watch process'"
+
+  # Focus the side view; Enter on the highlighted job.
+  focus_side || true; key Enter
+  await "job #$number" || true
+  sleep 1.5
+  prove reopened "Enter shows the same job again, by its own number, LIVE" \
+    "text | grep -q '^Live view.* · LIVE · watch process --every 1s' && text | grep -q '^Source local · job #$number '"
+  prove nothing-ran-twice "reopening started no second execution: still one ono-job thread" \
+    "[ \"\$(job_threads $pid)\" = 1 ]"
+
+  key C-g; sleep 0.3
+  run_line "kill %$number"
+  await 'CANCELLED' || true
+  await_threads 0 || true
+  prove cancelled "kill %N ends the job as CANCELLED and its thread is gone" \
+    "text | grep -q '^Live view.* · CANCELLED' && ! text | grep -q '· LIVE ·' && ! text | grep -q FAILED && [ \"\$(job_threads $pid)\" = 0 ]"
+
+  run_line 'exit'
+  await 'DECK-ENDED' 20 || true
+  $T kill-server 2>/dev/null
+  true
+exit: 0
+stdout-contains: PROVED mounted
+stdout-contains: PROVED command-line-free
+stdout-contains: PROVED replaced
+stdout-contains: PROVED listed
+stdout-contains: PROVED reopened
+stdout-contains: PROVED nothing-ran-twice
+stdout-contains: PROVED cancelled
+stdout-not-contains: FAILED

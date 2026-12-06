@@ -263,9 +263,10 @@ fn should_keep_the_v09_case_block() {
         "§4.15's cases left their issue's block:\n{}",
         problems.join("\n")
     );
+    // The anchor holds whether the case's box is open (a bare name) or ticked (backticked).
     let misfiled = passage().replacen(
-        "— 665-live-follow-and-browse",
-        "— 661-live-follow-and-browse",
+        "665-live-follow-and-browse",
+        "661-live-follow-and-browse",
         1,
     );
     assert_ne!(misfiled, passage(), "the mutation's anchor is in §4.15");

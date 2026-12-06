@@ -1,0 +1,79 @@
+# Issue #259, v0.9 §1.7, §4.9, §5.4, §12, §13, §29, §30, §31.1, §31.4, §32.3, §33.4, §33.5
+# (ADR-1475): the real binary in a real tmux pane follows a file that receives 20,000 records in
+# a burst while the person types a command line, a few keys at a time. The draft arrives intact,
+# in order; the view ends on the newest record (every update applied, painted at a bounded rate);
+# and the command typed during the burst runs and answers.
+case: a high-rate stream in a real terminal keeps the command line usable
+timeout: 240
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  work="$HOME/live-$$"; mkdir -p "$work/cfg" && cd "$work"
+  export ONO_CONFIG_DIR="$work/cfg"; : > "$ONO_CONFIG_DIR/config.ono"
+  : > "$work/log.txt"
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  PANE=d
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { type_text "$1"; key Enter; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $1: $2"; else echo "FAILED $1: $2"; text | sed "s/^/        /" | grep -v "^ *│ *$"; fi; }
+  deck() {
+    local columns="$1" rows="$2"; shift 2
+    $T kill-server 2>/dev/null; sleep 0.2
+    $T new-session -d -s "$PANE" -x "$columns" -y "$rows" "$* ono deck; echo DECK-ENDED status=\$?; sleep 600"
+    await 'No result yet' 40
+  }
+
+  deck 140 40 || { echo "FAILED start"; text | tail -8; exit 0; }
+  run_line 'tail file log.txt &'
+  await 'job #' || true
+  prove live "the follower is the primary view, LIVE" "text | grep -q '^Live view · LIVE · tail file log.txt'"
+
+  # The burst: 40 appends of 500 records each, as fast as the writer goes.
+  ( for batch in $(seq 0 39); do
+      seq -f 'burst %05g payload payload payload payload' $((batch * 500 + 1)) $((batch * 500 + 500)) >> "$work/log.txt"
+    done; touch "$work/burst-done" ) &
+  writer=$!
+  # Meanwhile, the draft, typed a few keys at a time.
+  draft='let typed = [{note: "typed during the burst: alpha bravo charlie delta echo foxtrot"}]; $typed'
+  rest="$draft"
+  while [ -n "$rest" ]; do type_text "${rest:0:4}"; rest="${rest:4}"; sleep 0.05; done
+  wait "$writer"
+  await 'burst 20000' 60 || true
+  sleep 1
+  prove newest "the burst ends on its newest record: every update applied" \
+    "text | grep -q 'burst 20000' && text | grep -q '· LIVE ·'"
+  prove draft "the draft typed during the burst is on the command line, intact and in order" \
+    "text | grep -qF '$draft'"
+
+  run_line ''
+  await 'typed during the burst: alpha bravo charlie delta echo foxtrot' 20 || true
+  prove answers "the command typed during the burst runs and answers" \
+    "text | grep -q '1 result' && text | grep -q 'typed during the burst: alpha bravo charlie delta echo foxtrot' && ! text | grep -q '^Live view'"
+  run_line 'let answer = [{answer: "still-responsive"}]; $answer'
+  await 'still-responsive' 20 || true
+  prove responsive "the shell answers the next line too, and the job runs on" \
+    "text | grep -q 'still-responsive' && text | grep -q '1 result' && ! text | grep -q 'error' && text | grep -q '1 job'"
+
+  run_line 'kill %1'
+  sleep 1
+  run_line 'exit'
+  await 'DECK-ENDED' 20 || true
+  $T kill-server 2>/dev/null
+  true
+exit: 0
+stdout-contains: PROVED live
+stdout-contains: PROVED newest
+stdout-contains: PROVED draft
+stdout-contains: PROVED answers
+stdout-contains: PROVED responsive
+stdout-not-contains: FAILED

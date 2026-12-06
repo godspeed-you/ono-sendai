@@ -1,0 +1,147 @@
+# Issue #264, v0.9 §39: the commands the "Live views" chapter of the Deck guide shows run as
+# written, against the image's own copy of the guide (/opt/ono-docs/guides/deck.md), and do what
+# the chapter says. Every command is first looked up in that copy, so a command the guide no
+# longer shows fails here rather than passing on its own: `watch file ./etc | take 3 | to jsonl >
+# changes.jsonl` writes three JSON lines; the three `set config deck.live.*` lines are accepted in
+# a configuration file and the provenance side view states the record limit; `watch process
+# --every 1s &` is a live view named `job #1`, `jobs` lists it, the jobs side view says `running ·
+# live`, `kill %1` ends it CANCELLED; a foreground `watch process` says `foreground command ·
+# Ctrl-C stops it`; `get process` says `captured`; `tail file … | to jsonl > copy.jsonl` writes
+# what the file holds; and `older records were not kept by this view` is what a bounded view says.
+case: the Live views chapter of the Deck guide runs as written
+timeout: 240
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  guide=/opt/ono-docs/guides/deck.md
+  work="$HOME/live-$$"; mkdir -p "$work/cfg" "$work/etc" && cd "$work"
+  shown() { if grep -qF -- "$1" "$guide"; then return 0; else echo "FAILED guide: the chapter no longer shows \`$1\`"; return 1; fi; }
+
+  # `watch file ./etc | take 3 | to jsonl > changes.jsonl`, with changes made while it watches.
+  example='watch file ./etc | take 3 | to jsonl > changes.jsonl'
+  shown "$example"
+  ( for n in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; echo "$n" > "$work/etc/changed-$n.conf"; done ) &
+  maker=$!
+  timeout 60 ono -c "$example"; status=$?
+  wait "$maker" 2>/dev/null
+  if [ "$status" = 0 ] && [ "$(wc -l < changes.jsonl)" = 3 ] && [ "$(grep -c '^{.*}$' changes.jsonl)" = 3 ]; then
+    echo "PROVED watch-file-to-jsonl: \`$example\` writes three JSON lines and ends"
+  else echo "FAILED watch-file-to-jsonl: status $status"; head -c 600 changes.jsonl | sed 's/^/        /'; fi
+
+  # `tail file … | to jsonl > copy.jsonl`: the guide's syslog stands in for a file made here; `take`
+  # bounds the follower, which otherwise runs until it is stopped.
+  shown 'tail file /var/log/syslog | to jsonl > copy.jsonl'
+  seq -f 'app line %g' 1 5 > "$work/app.log"
+  ( sleep 2; seq -f 'app line %g' 6 10 >> "$work/app.log" ) &
+  timeout 60 ono -c 'tail file ./app.log | take 3 | to jsonl > copy.jsonl'; status=$?
+  wait
+  if [ "$status" = 0 ] && [ "$(wc -l < copy.jsonl)" = 3 ] && grep -q 'app line' copy.jsonl && ! grep -qa $'\e' copy.jsonl; then
+    echo "PROVED tail-file-to-jsonl: \`tail file ./app.log | take 3 | to jsonl > copy.jsonl\` writes the file's records as JSON lines"
+  else echo "FAILED tail-file-to-jsonl: status $status"; head -c 600 copy.jsonl | sed 's/^/        /'; fi
+
+  # The three configuration lines, as the guide writes them, in a configuration file.
+  export ONO_CONFIG_DIR="$work/cfg"; : > "$ONO_CONFIG_DIR/config.ono"
+  for line in 'set config deck.live.max_records = 2000' 'set config deck.live.max_bytes = 4MiB' 'set config deck.live.max_fps = 10'; do
+    shown "$line" && printf '%s\n' "$line" >> "$ONO_CONFIG_DIR/config.ono"
+  done
+  if ono -c 'echo config-read' > "$work/config.out" 2>&1 && [ "$(cat "$work/config.out")" = config-read ]; then
+    echo "PROVED config-lines: the guide's three deck.live settings are accepted from the configuration file without a word"
+  else echo "FAILED config-lines"; sed 's/^/        /' "$work/config.out" | head -8; fi
+
+  # The Deck, reading that configuration.
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  PANE=d
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { type_text "$1"; key Enter; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $1: $2"; else echo "FAILED $1: $2"; text | sed "s/^/        /" | grep -v "^ *│ *$"; fi; }
+  show_side() {
+    local title="$1" round
+    for round in 1 2 3 4 5 6 7; do text | grep -qF -- "$title" && return 0; key F2; sleep 0.6; done
+    text | grep -qF -- "$title"
+  }
+  $T kill-server 2>/dev/null
+  $T new-session -d -s "$PANE" -x 140 -y 40 "ono deck; echo DECK-ENDED status=\$?; sleep 600"
+  await 'No result yet' 40 || { echo "FAILED start"; text | tail -8; exit 0; }
+
+  shown 'watch process --every 1s &'
+  run_line 'watch process --every 1s &'
+  await 'job #1' || true
+  prove background-watch "\`watch process --every 1s &\` is a live view, LIVE, by polling, named job #1" \
+    "text | grep -q '^Live view · LIVE · watch process --every 1s' && text | grep -q '^Source local · job #1 · by polling · updated '"
+  shown '> #1 running · live watch process --every 1s'
+  show_side 'Jobs' || true
+  prove jobs-view "the jobs side view lists it as the guide shows: #1 running · live …" \
+    "text | grep -qF '#1 running · live watch process'"
+  run_line 'jobs'
+  await 'watch process --every 1s' || true
+  sleep 1
+  prove jobs-command "\`jobs\` lists the job while its view is replaced, and the status line counts it" \
+    "text | grep -q 'watch process --every 1s' && ! text | grep -q '^Live view' && text | grep -q '1 job'"
+  shown 'kill %1'
+  run_line 'kill %1'
+  sleep 2
+  run_line 'jobs'
+  sleep 2
+  prove kill "\`kill %1\` ends the job: \`jobs\` and the status line no longer count it" \
+    "text | grep -q '0 jobs'"
+
+  shown 'get process'
+  run_line 'get process'
+  await 'captured' || true
+  prove static "\`get process\` is a snapshot that says when it was captured, not a live view" \
+    "text | grep -q 'captured [0-9][0-9]:[0-9][0-9]:[0-9][0-9]' && ! text | grep -q '^Live view'"
+
+  shown 'foreground command · Ctrl-C stops it'
+  run_line 'watch process'
+  await 'foreground command · Ctrl-C stops it' || true
+  prove foreground "a foreground \`watch process\` holds the command line and says how to stop it" \
+    "text | grep -q 'foreground command · Ctrl-C stops it'"
+  key C-c
+  await 'CANCELLED' || true
+  prove ctrl-c "Ctrl-C stops it: CANCELLED" "text | grep -q '^Live view.*CANCELLED' && ! text | grep -q 'Ctrl-C stops it'"
+
+  # What a bounded view says, with the configured limit of 2000.
+  shown 'older records were not kept by this view'
+  shown 'deck.live.max_records'
+  : > "$work/big.log"
+  run_line 'tail file big.log &'
+  await 'job #' || true
+  seq -f 'big line %05g' 1 2100 >> "$work/big.log"
+  await 'big line 02100' 30 || true
+  show_side 'Where this result comes from' || true
+  await 'Display history: 2000 of 2000 records' 15 || true
+  prove limit "the configured record limit is the one the provenance side view states" \
+    "text | grep -q 'Display history: 2000 of 2000 records' && text | grep -q 'deck.live.max_records'"
+  key F6; sleep 0.3; key Home
+  await 'older records were not kept by this view' 15 || true
+  prove landmark "the view says it let older records go, in the guide's words" \
+    "text | grep -q 'older records were not kept by this view (100 let go)'"
+  key C-g; run_line 'kill %2'; sleep 1
+  run_line 'exit'
+  await 'DECK-ENDED' 20 || true
+  $T kill-server 2>/dev/null
+  true
+exit: 0
+stdout-contains: PROVED watch-file-to-jsonl
+stdout-contains: PROVED tail-file-to-jsonl
+stdout-contains: PROVED config-lines
+stdout-contains: PROVED background-watch
+stdout-contains: PROVED jobs-view
+stdout-contains: PROVED jobs-command
+stdout-contains: PROVED kill
+stdout-contains: PROVED static
+stdout-contains: PROVED foreground
+stdout-contains: PROVED ctrl-c
+stdout-contains: PROVED limit
+stdout-contains: PROVED landmark
+stdout-not-contains: FAILED

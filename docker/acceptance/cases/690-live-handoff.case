@@ -1,0 +1,107 @@
+# Issue #261, v0.9 §18, §19, §30.7, §30.8 (ADR-1477): the real binary in a real tmux pane runs a
+# fast background watch, and a full-screen program — a script that switches to the alternate
+# screen, draws a marker, waits and restores the screen, as vim and less do — takes the terminal
+# three times. Each time the program's own screen is what the pane shows while it runs, the Deck
+# comes back by itself without asking for a key, and the status line still counts the one job;
+# the watch ran on throughout (one `ono-job` thread), and the jobs side view shows its live view
+# again, LIVE.
+case: a full-screen program in a real terminal takes the terminal from a running watch and gives it back
+timeout: 180
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  work="$HOME/live-$$"; mkdir -p "$work/cfg" && cd "$work"
+  export ONO_CONFIG_DIR="$work/cfg"; : > "$ONO_CONFIG_DIR/config.ono"
+  printf '#!/bin/sh\nprintf "\\033[?1049h\\033[H\\033[2JFULLSCREEN-PROGRAM round %%s\\n" "$1"\nsleep 2\nprintf "\\033[?1049l"\n' > "$work/fullscreen"
+  chmod +x "$work/fullscreen"
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  PANE=d
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  await_gone() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    while text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { type_text "$1"; key Enter; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $1: $2"; else echo "FAILED $1: $2"; text | sed "s/^/        /" | grep -v "^ *│ *$"; fi; }
+  deck() {
+    local columns="$1" rows="$2"; shift 2
+    $T kill-server 2>/dev/null; sleep 0.2
+    $T new-session -d -s "$PANE" -x "$columns" -y "$rows" "$* ono deck; echo DECK-ENDED status=\$?; sleep 600"
+    await 'No result yet' 40
+  }
+  shell_pid() {
+    local task
+    for task in /proc/[0-9]*/task/*/comm; do
+      [ "$(cat "$task" 2>/dev/null)" = deck-host ] && { echo "$task" | cut -d/ -f3; return; }
+    done
+  }
+  job_threads() { cat /proc/"$1"/task/*/comm 2>/dev/null | grep -c '^ono-job-'; }
+  # Alt-O until the jobs side view has the keys.
+  focus_side() {
+    local round
+    for round in 1 2 3 4; do text | grep -qF 'Jobs [focus]' && return 0; key M-o; sleep 0.4; done
+    text | grep -qF 'Jobs [focus]'
+  }
+  show_side() {
+    local title="$1" round
+    for round in 1 2 3 4 5 6 7; do text | grep -qF -- "$title" && return 0; key F2; sleep 0.6; done
+    text | grep -qF -- "$title"
+  }
+
+  deck 140 40 || { echo "FAILED start"; text | tail -8; exit 0; }
+  pid="$(shell_pid)"
+  run_line 'watch process --every 200ms &'
+  await '· LIVE ·' || true
+  prove live "the fast watch is the primary view, LIVE" "text | grep -q '^Live view · LIVE · watch process --every 200ms'"
+
+  for round in 1 2 3; do
+    run_line "./fullscreen $round"
+    await "FULLSCREEN-PROGRAM round $round" 20 || true
+    prove "program-$round" "round $round: the program's own screen is what the terminal shows" \
+      "text | grep -q 'FULLSCREEN-PROGRAM round $round' && ! text | grep -q 'F1 Help'"
+    await_gone "FULLSCREEN-PROGRAM round $round" 20 || true
+    await 'fullscreen ran in the terminal' 20 || true
+    sleep 0.5
+    prove "back-$round" "round $round: the Deck is back without a key, still counting its job" \
+      "text | grep -q 'fullscreen ran in the terminal' && text | grep -q '1 job' && ! text | grep -q 'press any key' && [ \"\$(job_threads $pid)\" = 1 ]"
+  done
+
+  show_side 'Jobs' || true
+  focus_side || true; key Enter
+  await '· LIVE ·' 20 || true
+  prove reopened "the job's live view is shown again from the jobs side view, LIVE" \
+    "text | grep -q '^Live view.* · LIVE · watch process --every 200ms' && text | grep -q '^Source local · job #1 '"
+  prove ran-on "the watch ran on through every handoff: one ono-job thread" "[ \"\$(job_threads $pid)\" = 1 ]"
+
+  key C-g; sleep 0.3
+  run_line 'kill %1'
+  await 'CANCELLED' || true
+  run_line 'exit'
+  await 'DECK-ENDED' 20 || true
+  $T kill-server 2>/dev/null
+  true
+exit: 0
+stdout-contains: PROVED live
+stdout-contains: PROVED program-1
+stdout-contains: PROVED back-1
+stdout-contains: PROVED program-2
+stdout-contains: PROVED back-2
+stdout-contains: PROVED program-3
+stdout-contains: PROVED back-3
+stdout-contains: PROVED reopened
+stdout-contains: PROVED ran-on
+stdout-not-contains: FAILED

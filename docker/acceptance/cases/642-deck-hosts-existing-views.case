@@ -36,7 +36,9 @@ run: |
   sed -i 's/^  //' "$work/plan.json"
   deck 120 40 || { echo "FAILED start"; exit 0; }
   run_line 'watch process --every 300ms'; await 'Live view' || true
-  prove live "watch is a live view that says when it last updated" "text | grep -q 'Live view · updated [0-9][0-9]:[0-9][0-9]:[0-9][0-9]'"
+  # v0.9 §10.7, §14.3 (ADR-1472): the state word leads the header; the time of the last update
+  # applied is a fact of the source line below it.
+  prove live "watch is a live view that says when it last updated" "text | grep -q 'Live view · LIVE · watch' && text | grep -q 'updated [0-9][0-9]:[0-9][0-9]:[0-9][0-9]'"
   key C-c; sleep 1.5
   prove live-stops "Ctrl-C stops it" "! text | grep -q 'Running watch'"
   run_line "cat $work/plan.json | from json"; await 'MODERATE' || true

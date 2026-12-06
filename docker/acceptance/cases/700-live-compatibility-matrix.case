@@ -1,0 +1,170 @@
+# Issue #263, v0.9 §34, §29.6, §29.7, §36 (ADR-1479): the live Deck in the environments §34 names.
+# Where the Deck runs — a tmux pane, GNU screen inside it, the far end of a real SSH session (this
+# account's own sshd on a loopback port, keys made here), a narrow 80×24 terminal, and NO_COLOR
+# with LANG=C — a background watch is a readable live view that says LIVE and, once killed,
+# CANCELLED; the narrow one collapses the side view and offers it; NO_COLOR with LANG=C writes no
+# colour and draws the truncation landmark in ASCII. Where the Deck cannot run — TERM=dumb,
+# standard output redirected, standard input not a terminal — the live command still runs as the
+# plain shell runs it, and no terminal mode byte is written. A child full-screen program takes the
+# terminal from the live Deck and gives it back.
+case: the live Deck in tmux, GNU screen, over SSH, narrow, ASCII without colour, and its fallbacks
+timeout: 300
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  work="$HOME/live-$$"; mkdir -p "$work/cfg" && cd "$work"
+  export ONO_CONFIG_DIR="$work/cfg"
+  printf 'set config deck.live.max_records = 40\n' > "$ONO_CONFIG_DIR/config.ono"
+  : > "$work/log.txt"
+  printf '#!/bin/sh\nprintf "\\033[?1049h\\033[H\\033[2JFULLSCREEN-PROGRAM\\n"\nsleep 2\nprintf "\\033[?1049l"\n' > "$work/fullscreen"
+  chmod +x "$work/fullscreen"
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  PANE=d
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { type_text "$1"; key Enter; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $1: $2"; else echo "FAILED $1: $2"; text | sed "s/^/        /" | grep -v "^ *│ *$"; fi; }
+  deck() {
+    local columns="$1" rows="$2"; shift 2
+    $T kill-server 2>/dev/null; sleep 0.2
+    $T new-session -d -s "$PANE" -x "$columns" -y "$rows" "$* ono deck; echo DECK-ENDED status=\$?; sleep 600"
+    await 'No result yet' 40
+  }
+  # One live journey where the Deck runs: a background watch is LIVE, then CANCELLED.
+  live() {
+    local mode="$1"
+    await 'No result yet' 40 || { echo "FAILED $mode-start"; text | tail -8; return; }
+    run_line 'watch process --every 1s &'
+    await 'job #' || true
+    sleep 1
+    prove "$mode-live" "a background watch is a live view that says LIVE" \
+      "text | grep -q '^Live view.*LIVE.*watch process --every 1s' && text | grep -q 'job #'"
+    run_line 'kill %1'
+    await 'CANCELLED' || true
+    prove "$mode-cancelled" "killed, it says CANCELLED" "text | grep -q '^Live view.*CANCELLED'"
+    run_line 'exit'; sleep 2
+  }
+
+  # tmux.
+  deck 120 40 && true; live tmux
+
+  # GNU screen in a tmux pane: screen's own hardcopy is what it shows.
+  $T kill-server 2>/dev/null; sleep 0.2
+  export SCREENDIR="$work/screens" SYSSCREENRC=/dev/null; mkdir -m 700 "$SCREENDIR"
+  $T new-session -d -s "$PANE" -x 120 -y 40 "screen -c /dev/null -S ono700 sh -c 'ono deck; echo DECK-ENDED status=\$?; sleep 600'"
+  # screen writes its hardcopy in its own encoding; the proofs read only the ASCII words in it.
+  text() { rm -f "$work/hc"; screen -S ono700 -X hardcopy "$work/hc" 2>/dev/null; sleep 0.2; LC_ALL=C tr -cd '\11\12\40-\176' < "$work/hc" 2>/dev/null; }
+  live screen
+  screen -S ono700 -X quit 2>/dev/null
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+
+  # SSH to this account's own sshd; the login shell is ono, which starts the Deck.
+  mkdir -m 700 ssh
+  ssh-keygen -q -t ed25519 -N '' -f ssh/host && ssh-keygen -q -t ed25519 -N '' -f ssh/client
+  cp ssh/client.pub ssh/authorized_keys
+  port=42700
+  printf '%s\n' "Port $port" "ListenAddress 127.0.0.1" "HostKey $work/ssh/host" \
+    "AuthorizedKeysFile $work/ssh/authorized_keys" "PidFile none" "UsePAM no" "StrictModes no" \
+    "PasswordAuthentication no" "KbdInteractiveAuthentication no" "LogLevel ERROR" > ssh/sshd_config
+  /usr/sbin/sshd -D -e -f "$work/ssh/sshd_config" 2> "$work/sshd.log" &
+  daemon=$!
+  for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.2; done
+  $T kill-server 2>/dev/null; sleep 0.2
+  $T new-session -d -s "$PANE" -x 120 -y 40 \
+    "ssh -tt -F /dev/null -i $work/ssh/client -p $port -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o LogLevel=ERROR case@127.0.0.1"
+  await '://' 40 || true
+  run_line 'ono deck'
+  live ssh
+  kill "$daemon" 2>/dev/null
+
+  # Narrow, 80×24: the live view stays readable, the side view collapses and is offered.
+  deck 80 24 || true
+  run_line 'watch process --every 1s &'
+  await 'job #' || true
+  sleep 1
+  prove narrow "at 80x24 the live view says LIVE and its job, the side view is collapsed and offered" \
+    "text | grep -q '^Live view · LIVE · watch process' && text | grep -q '^Source local · job #' && text | grep -q 'F2 shows it' && ! text | grep -q 'Current location'"
+  run_line 'kill %1'; await 'CANCELLED' || true
+  prove narrow-cancelled "at 80x24 the cancelled view says CANCELLED" "text | grep -q '^Live view.*CANCELLED'"
+  run_line 'exit'
+
+  # NO_COLOR and LANG=C: no colour, ASCII only, the truncation landmark in ASCII.
+  deck 120 30 NO_COLOR=1 LANG=C LC_ALL=C || true
+  run_line 'tail file log.txt &'
+  await 'job #' || true
+  seq -f 'ascii record %04g' 1 100 >> "$work/log.txt"
+  await 'ascii record 0100' || true
+  key F6; sleep 0.3; key Home
+  await 'older records were not kept by this view' 15 || true
+  sleep 0.5
+  prove ascii-landmark "under LANG=C the view says BROWSING and draws its landmark in ASCII" \
+    "text | grep -q BROWSING && text | grep -qF -- '--- older records were not kept by this view (60 let go) ---'"
+  # The Deck's ` · ` separator is v0.8's in either mode (ADR-1457 makes frames and markers ASCII,
+  # not separators); every other cell — frames, rules, the landmark, the state words — is ASCII.
+  prove ascii-only "under LANG=C every frame, rule, marker and word on the screen is ASCII" \
+    "! text | sed 's/·/./g' | LC_ALL=C grep -q '[^ -~]'"
+  prove no-colour "under NO_COLOR nothing is coloured" \
+    "! $T capture-pane -e -p -t $PANE | grep -qE $'\\e\\[[0-9;]*(3[0-8]|4[0-8]|9[0-7]|10[0-7])(;[0-9;]*)?m'"
+  key C-g; run_line 'kill %1'; await 'CANCELLED' || true
+  run_line 'exit'
+
+  # A child full-screen program takes the terminal from the live Deck and gives it back.
+  deck 120 40 || true
+  run_line 'watch process --every 200ms &'
+  await 'job #' || true
+  run_line './fullscreen'
+  await 'FULLSCREEN-PROGRAM' 20 || true
+  prove child-owns "the child program's own screen is what the terminal shows" "text | grep -q FULLSCREEN-PROGRAM && ! text | grep -q 'F1 Help'"
+  await 'fullscreen ran in the terminal' 20 || true
+  sleep 0.5
+  prove child-returns "the Deck is back without a key, still counting its live job" \
+    "text | grep -q 'fullscreen ran in the terminal' && text | grep -q '1 job' && ! text | grep -q FULLSCREEN-PROGRAM"
+  run_line 'kill %1'; sleep 1
+  run_line 'exit'
+  $T kill-server 2>/dev/null
+
+  # TERM=dumb: the Deck declines, and the plain shell runs the live command.
+  printf 'watch process --every 1s | take 2 | to jsonl\nexit\n' | TERM=dumb script -qec 'ono deck' "$work/dumb.ts" > /dev/null 2>&1
+  if grep -qa 'cursor addressing' "$work/dumb.ts" && [ "$(grep -ao '{"kind":"snapshot"' "$work/dumb.ts" | wc -l)" -ge 2 ] && ! grep -qaE $'\e\\[\\?(1049|2004|25)[hl]' "$work/dumb.ts"; then
+    echo "PROVED dumb: under TERM=dumb the Deck declines in words and the plain shell prints the live command's two records"
+  else echo "FAILED dumb"; sed 's/^/        /' "$work/dumb.ts" | tail -8; fi
+
+  # Standard output redirected: two JSON lines, not one escape.
+  ono -c 'watch process --every 1s | take 2 | to jsonl' > "$work/redirected.jsonl" 2> "$work/redirected.err"
+  if [ "$(wc -l < "$work/redirected.jsonl")" = 2 ] && [ "$(grep -c '^{.*}$' "$work/redirected.jsonl")" = 2 ] && ! grep -qa $'\e' "$work/redirected.jsonl"; then
+    echo "PROVED redirected: with standard output redirected the live command writes two JSON lines and no escape"
+  else echo "FAILED redirected"; head -c 600 "$work/redirected.jsonl" "$work/redirected.err" | sed 's/^/        /'; fi
+
+  # Standard input not a terminal: the lines run as a script, no Deck.
+  echo 'watch process --every 1s | take 1 | to json' | ono > "$work/piped.out" 2>&1
+  if grep -qa '"pid"' "$work/piped.out" && ! grep -qa $'\e' "$work/piped.out" && ! grep -qa 'Live view' "$work/piped.out"; then
+    echo "PROVED stdin-not-a-terminal: with standard input not a terminal the line runs as a script and prints JSON, no Deck"
+  else echo "FAILED stdin-not-a-terminal"; head -c 600 "$work/piped.out" | sed 's/^/        /'; fi
+  true
+exit: 0
+stdout-contains: PROVED tmux-live
+stdout-contains: PROVED tmux-cancelled
+stdout-contains: PROVED screen-live
+stdout-contains: PROVED screen-cancelled
+stdout-contains: PROVED ssh-live
+stdout-contains: PROVED ssh-cancelled
+stdout-contains: PROVED narrow
+stdout-contains: PROVED narrow-cancelled
+stdout-contains: PROVED ascii-landmark
+stdout-contains: PROVED ascii-only
+stdout-contains: PROVED no-colour
+stdout-contains: PROVED child-owns
+stdout-contains: PROVED child-returns
+stdout-contains: PROVED dumb
+stdout-contains: PROVED redirected
+stdout-contains: PROVED stdin-not-a-terminal
+stdout-not-contains: FAILED

@@ -5234,8 +5234,8 @@ Conventions this subsection relies on:
 - [x] **The binding is a Deck view of the job's own state**: it starts no provider call, keeps no
       copy of the job's rows and is not serialisable (§4.2, §5.5–§5.7) (#255) —
       `xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution`.
-- [ ] **Case 660** — a background watch in a real terminal, replaced and reopened (#255) —
-      660-live-job-replaced-and-reopened.
+- [x] **Case 660** — a background watch in a real terminal, replaced and reopened (#255) —
+      `660-live-job-replaced-and-reopened`.
 
 #### 4.15.3 Follow and browse (§1.6, §4.3–§4.6, §8.2–§8.5, §10, §16.3–§16.7, §27.6; #256)
 
@@ -5253,7 +5253,7 @@ Conventions this subsection relies on:
       (#256) — `crates/ono-cli/src/deck/binding.rs::should_count_unseen_updates_without_overflow`.
 - [x] **No key pauses a stream** (§10.2, §42.10) (#256) —
       `xtask/tests/live_evidence.rs::should_offer_no_key_that_pauses_a_stream`.
-- [ ] **Case 665** — browse and return in a real terminal (#256) — 665-live-follow-and-browse.
+- [x] **Case 665** — browse and return in a real terminal (#256) — `665-live-follow-and-browse`.
 
 #### 4.15.4 Bounded display retention (§4.7, §4.8, §8.6–§8.8, §13.3, §15.3, §16.8, §22, §28.4, §32.4; #257)
 
@@ -5268,8 +5268,8 @@ Conventions this subsection relies on:
 - [x] **The limits are settings with a hard ceiling, inspectable in the provenance view, and they
       change no provider or recorder** (§8.6, §22.5, §32.4) (#257) —
       `crates/ono-cli/tests/live_retention.rs::should_show_the_retention_limits_and_counts`.
-- [ ] **Case 670** — a long append stream in a real terminal stays bounded and says so (#257) —
-      670-live-retention-is-bounded.
+- [x] **Case 670** — a long append stream in a real terminal stays bounded and says so (#257) —
+      `670-live-retention-is-bounded`.
 
 #### 4.15.5 Identity-stable live state tables (§7, §17, §24, §29.8; #258)
 
@@ -5283,8 +5283,8 @@ Conventions this subsection relies on:
       `crates/ono-cli/src/deck/binding.rs::should_retain_no_earlier_version_of_a_row`.
 - [x] **Columns keep their widths while values change** (§17.5, §17.6) (#258) —
       `crates/ono-cli/src/deck/binding.rs::should_keep_column_widths_while_values_change`.
-- [ ] **Case 675** — a live process table in a real terminal keeps its selection (#258) —
-      675-live-table-keeps-its-selection.
+- [x] **Case 675** — a live process table in a real terminal keeps its selection (#258) —
+      `675-live-table-keeps-its-selection`.
 
 #### 4.15.6 Render scheduler (§1.7, §4.9, §5.4, §12, §13, §29, §30, §31.1, §31.4, §32.3, §33.4, §33.5; #259)
 
@@ -5301,8 +5301,8 @@ Conventions this subsection relies on:
       `crates/ono-cli/src/deck/schedule.rs::should_keep_the_frame_rate_within_its_ceiling`.
 - [ ] **Typing outranks repainting**: p95 and p99 of the echo of a typed key under a heavy live
       view are measured and reported (§12.4, §29.2, §36.9) (#259) — xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
-- [ ] **Case 680** — a high-rate stream in a real terminal keeps the command line usable (#259) —
-      680-live-burst-keeps-typing.
+- [x] **Case 680** — a high-rate stream in a real terminal keeps the command line usable (#259) —
+      `680-live-burst-keeps-typing`.
 
 #### 4.15.7 Currentness, continuity and gaps (§4.10, §4.11, §9, §14, §15, §19.2, §19.5, §20, §31.2, §31.6; #260)
 
@@ -5321,7 +5321,7 @@ Conventions this subsection relies on:
 - [x] **Currentness is stated from facts only**: the last update's time, the source's kind, how the
       execution ended; no universal staleness (§14.2–§14.5) (#260) —
       `crates/ono-cli/src/deck/binding.rs::should_state_currentness_from_facts_only`.
-- [ ] **Case 685** — an ended and a failed live job in a real terminal (#260) — 685-live-currentness.
+- [x] **Case 685** — an ended and a failed live job in a real terminal (#260) — `685-live-currentness`.
 
 #### 4.15.8 Terminal handoff, suspend and resize under live load (§18, §19, §30.7, §30.8; #261)
 
@@ -5333,7 +5333,7 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state`.
 - [x] **A resize storm under load ends in the final geometry without a stale cell** (§37.4, §30.7)
       (#261) — `crates/ono-cli/tests/live_handoff.rs::should_converge_after_a_resize_storm_under_load`.
-- [ ] **Case 690** — vim while a watch runs, in a real terminal (#261) — 690-live-handoff.
+- [x] **Case 690** — vim while a watch runs, in a real terminal (#261) — `690-live-handoff`.
 
 #### 4.15.9 KUANG/11 live views and live-content security (§6.5, §9.4, §13.6, §26, §28, §31.5; #262)
 
@@ -5348,7 +5348,7 @@ Conventions this subsection relies on:
       `crates/ono-cli/tests/live_security.rs::should_close_a_crashed_plugin_view_and_keep_the_deck`.
 - [x] **No manifest field and no plugin UI API is added** (§26.6, §42.14) (#262) —
       `xtask/tests/live_evidence.rs::should_add_no_manifest_field_for_live_views`.
-- [ ] **Case 695** — hostile live content in a real terminal (#262) — 695-live-hostile-content.
+- [x] **Case 695** — hostile live content in a real terminal (#262) — `695-live-hostile-content`.
 
 #### 4.15.10 Release proof (§29.6, §29.7, §34, §36, §37, §38, §43, §45; #263)
 
@@ -5356,9 +5356,9 @@ Conventions this subsection relies on:
       subscriptions, render queues, retained formatted bytes or job artifacts; the harness runs
       briefly in the gate and the dated multi-hour run is recorded (§29.6, §37.3) (#263) —
       xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
-- [ ] **The compatibility matrix of §34** — tmux, GNU screen, SSH, `TERM=dumb`, redirected
+- [x] **The compatibility matrix of §34** — tmux, GNU screen, SSH, `TERM=dumb`, redirected
       output, standard input that is no terminal, no colour, ASCII, a narrow terminal, a slow
-      terminal, a child TUI (#263) — 700-live-compatibility-matrix.
+      terminal, a child TUI (#263) — `700-live-compatibility-matrix`.
 - [x] **§45 criteria 1–20 each link to evidence** in the release note (#263) —
       `xtask/tests/live_evidence.rs::should_link_every_release_criterion_to_evidence`.
 
@@ -5366,7 +5366,7 @@ Conventions this subsection relies on:
 
 - [x] **The guide covers every §39 topic and troubleshooting entry, with commands that parse**
       (#264) — `xtask/tests/live_evidence.rs::should_document_live_views_for_users`.
-- [ ] **Case 715** — the guide's examples run (#264) — 715-live-documentation-examples.
+- [x] **Case 715** — the guide's examples run (#264) — `715-live-documentation-examples`.
 
 #### 4.15.12 Reassessment (§46, §21.6, §47.4; #265)
 

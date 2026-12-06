@@ -1,0 +1,77 @@
+# Issue #257, v0.9 §4.7, §4.8, §8.6–§8.8, §13.3, §15.3, §16.8, §22, §28.4, §32.4 (ADR-1473): the
+# real binary in a real tmux pane, configured with `deck.live.max_records = 20`, follows a file
+# that receives 200 records. The view keeps the newest 20; at the oldest record it keeps it says
+# in words that it let 180 go — a statement about the screen, never called a gap or a coverage
+# loss — and the provenance side view states the records kept against their limit.
+case: a long append stream in a real terminal stays bounded and says so
+timeout: 180
+run: |
+  export TERM=xterm-256color LANG=C.UTF-8
+  unset NO_COLOR COLORTERM
+  work="$HOME/live-$$"; mkdir -p "$work/cfg" && cd "$work"
+  export ONO_CONFIG_DIR="$work/cfg"
+  printf 'set config deck.live.max_records = 20\n' > "$ONO_CONFIG_DIR/config.ono"
+  : > "$work/log.txt"
+  T="tmux -S $work/tmux.sock -f /dev/null"
+  PANE=d
+  text() { $T capture-pane -p -t "$PANE" 2>/dev/null; }
+  type_text() { $T send-keys -t "$PANE" -l "$1"; }
+  key() { $T send-keys -t "$PANE" "$1"; }
+  await() {
+    local pattern="$1" limit="${2:-30}" waited=0
+    until text | grep -qF -- "$pattern"; do
+      sleep 0.5; waited=$((waited + 1))
+      [ "$waited" -ge $((limit * 2)) ] && return 1
+    done
+    return 0
+  }
+  run_line() { type_text "$1"; key Enter; }
+  prove() { if eval "$3" > /dev/null 2>&1; then echo "PROVED $1: $2"; else echo "FAILED $1: $2"; text | sed "s/^/        /" | grep -v "^ *│ *$"; fi; }
+  deck() {
+    local columns="$1" rows="$2"; shift 2
+    $T kill-server 2>/dev/null; sleep 0.2
+    $T new-session -d -s "$PANE" -x "$columns" -y "$rows" "$* ono deck; echo DECK-ENDED status=\$?; sleep 600"
+    await 'No result yet' 40
+  }
+  show_side() {
+    local title="$1" round
+    for round in 1 2 3 4 5 6 7; do text | grep -qF -- "$title" && return 0; key F2; sleep 0.6; done
+    text | grep -qF -- "$title"
+  }
+
+  deck 140 40 || { echo "FAILED start"; text | tail -8; exit 0; }
+  run_line 'tail file log.txt &'
+  await 'job #' || true
+  seq -f 'entry %04g' 1 200 >> "$work/log.txt"
+  await 'entry 0200' || true
+  prove newest "the newest of 200 records is shown, LIVE" "text | grep -q 'entry 0200' && text | grep -q '· LIVE ·'"
+
+  key F6; sleep 0.3; key Home
+  await 'older records were not kept by this view' 15 || true
+  sleep 0.5
+  prove landmark "at the oldest record kept the view says it let 180 go" \
+    "text | grep -qF -- '--- older records were not kept by this view (180 let go) ---' || text | grep -qF 'older records were not kept by this view (180 let go)'"
+  prove oldest-kept "the oldest record kept follows the landmark and nothing older is shown" \
+    "text | grep -q 'entry 0181' && ! text | grep -q 'entry 0180'"
+  prove not-a-gap "view truncation is never called a gap or a coverage loss" \
+    "! text | grep -qi 'gap' && ! text | grep -qi 'coverage'"
+
+  key C-g; sleep 0.3
+  show_side 'Where this result comes from' || true
+  await 'Display history: 20 of 20 records' 10 || true
+  prove provenance "the provenance side view states the records kept against their limit" \
+    "text | grep -q 'Display history: 20 of 20 records' && text | grep -q 'deck.live.max_records' && text | grep -q 'Let go by this view: 180'"
+
+  run_line 'kill %1'
+  await 'CANCELLED' || true
+  run_line 'exit'
+  await 'DECK-ENDED' 20 || true
+  $T kill-server 2>/dev/null
+  true
+exit: 0
+stdout-contains: PROVED newest
+stdout-contains: PROVED landmark
+stdout-contains: PROVED oldest-kept
+stdout-contains: PROVED not-a-gap
+stdout-contains: PROVED provenance
+stdout-not-contains: FAILED
