@@ -147,9 +147,11 @@ fn should_show_a_live_jobs_frames_on_fg_where_the_terminal_cannot_be_repainted()
             .unwrap_or_default();
         shell.write_all(&[0x03]).expect("Ctrl-C");
         shell.write_all(b"echo \"after-fg-$?\"\r").expect("input");
+        // The status itself, not the marker: the terminal echoes the typed line while the job
+        // may still print, so "after-fg-" alone can match the echo of the command.
         seen.push_str(&read_until(
             &mut shell,
-            "\nafter-fg-",
+            "after-fg-130",
             Duration::from_secs(20),
         ));
         seen.push_str(&read_until(&mut shell, "\n", Duration::from_secs(2)));
