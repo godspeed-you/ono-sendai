@@ -350,6 +350,22 @@ gh issue list --label class-c    # the large ones, a tranche each
   status line and the side views still join their parts with U+00B7, which an ASCII terminal shows
   as a replacement glyph; the words stay legible, so §36.16 holds (case 700 says so). Closes by
   joining with ` - ` (or `|`) where `render.unicode` is off, as ADR-1303 does for the place view.
+- **An interactive, following `tail file` prints nothing at the plain prompt.** `tail file app.log`
+  (it follows by default) shows neither the file's last lines nor what is appended, until Ctrl-C;
+  `ono 0.6.0` behaves the same, so it predates v0.9 (found by the run's UX review). In a pipe and in
+  the Deck the records arrive. Closes by drawing an unbounded stream of strings as it arrives.
+- **Reviews of the v0.9 tranche, minor, left as follow-ups (ADR-1480).** Severity minor unless said:
+  an appended record is redacted while the display buffer's lock is held, before its size is
+  checked (`deck/feed.rs` `appended`); a small keystroke frame overwrites the measured write cost and
+  resets the slow-terminal back-off (`deck/schedule.rs`); the Deck's 16 ms input poll costs about 5 %
+  of a core while idle, with or without a live view (v0.8 host loop; §29.4's wording); an event is
+  parsed twice on its way to a view; a view shows a value before the job's capture ceiling refuses
+  it (§23.4); `EventSink::fail` on a cloned sink, and an agent that does not forward a subscription's
+  failure over a second hop (no provider affected today); a polled table's `+N updates` counts every
+  changed row (+2,595 in ten seconds with nothing visibly new); the gone-row note shows the raw
+  identity record (UTC time, no name); the browse keys are named in no help page and `F6 Focus` drops
+  off the status line at 80×24; reopening a job while a foreground live command runs drops that
+  command's view (note). The core build's text stands 285 bytes short of its next page (#343).
 
 **Found during the v0.8 run (2026-12-05, `implementation-v080`).**
 
