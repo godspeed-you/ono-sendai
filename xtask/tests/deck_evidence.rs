@@ -156,7 +156,7 @@ fn should_find_every_proof_a_ticked_v08_box_names() {
 #[test]
 fn should_report_a_ticked_v08_box_whose_proof_nobody_wrote() {
     let tree = mutated(
-        "- [ ] **Release is idempotent.**",
+        "- [x] **Release is idempotent.**",
         "- [x] **Release is idempotent.** `crates/ono-editor/tests/nobody_wrote_this.rs` —",
     );
     let mutated = checklist_of(tree.path(), HEADING, &ENDS).unwrap();
@@ -179,8 +179,8 @@ fn should_keep_the_v08_checklist_in_shape() {
         report(&problems)
     );
     let broken = passage().replacen(
-        "\n- [ ] **Release is idempotent.**",
-        "\n  - [ ] **Release is idempotent.**",
+        "\n- [x] **Release is idempotent.**",
+        "\n  - [x] **Release is idempotent.**",
         1,
     );
     assert!(
