@@ -5153,6 +5153,301 @@ Conventions this subsection relies on:
 - [x] **§46.13** No hidden reruns (#240) — §4.14.7: `crates/ono-cli/tests/deck_auxiliary.rs::should_reopen_a_retained_result_without_running_anything`, `crates/ono-cli/tests/deck_auxiliary.rs::should_switch_auxiliary_views_without_effect`, `crates/ono-cli/tests/deck_auxiliary.rs::should_leave_the_temporal_context_alone_while_browsing`, `crates/ono-cli/tests/deck_auxiliary.rs::should_show_an_expired_result_without_a_provider_call`, `626-deck-auxiliary-views`, `crates/ono-cli/tests/deck_auxiliary.rs::should_show_history_under_its_own_retention_rules`.
 - [x] **§46.14** No fake cyberpunk behaviour (#240) — `xtask/tests/deck_evidence.rs`.
 
+### 4.15 The v0.9 tranche — Live View Integration & Long-Running Workspace Ergonomics
+
+`docs/specs/ono_sendai_shell_spec_v0.9_live_view_integration.md` keeps the live semantics Ono
+already has — `Stream<T>`, `watch`, job control, `map --live`, the v0.5 temporal cursor — usable,
+honest and responsive inside the v0.8 Deck for minutes or hours. It is an integration release: no
+`Live<T>`, no second observation, gap, backpressure, reconnect or jobs model, no dashboard and no
+pinning (§0.2–§0.5, §42). This subsection is its definition of done, written from §36's sixteen
+acceptance items, §37's six performance and soak scenarios, §42's nineteen anti-requirements, §45's
+twenty release criteria and the acceptance criteria of the milestone `v0.9.0`'s issues #254–#265,
+each of which a box below cites.
+
+**A box is ticked by a named automated proof** — a test that runs un-ignored in `scripts/gate.sh`,
+or a case that runs in `scripts/acceptance.sh` — or, for the boxes §29.6, §37.3 and §46 make a matter
+of elapsed time or of use, by the dated record it names; never by judgement. `xtask/tests/live_evidence.rs`
+holds this subsection to the tree: every proof a ticked box names must exist and not be `#[ignore]`d;
+every box sits at column 0 and cites an issue of #254–#265; §36, §37, §42 and §45 each keep one box
+per item, counted from the specification.
+
+Conventions this subsection relies on:
+
+- **ADR-1469 is the map**: the crosswalk names the one owner of every concept v0.9 touches, the
+  canonical live path, the live-path inventory and the deletion list. ADR-1471 onwards are the
+  decisions the boxes build on.
+- The case numbers **660–719** belong to this tranche, blocked by the issue that writes them:
+  660–664 #255, 665–669 #256, 670–674 #257, 675–679 #258, 680–684 #259, 685–689 #260, 690–694
+  #261, 695–699 #262, 700–714 #263 and 715–719 #264.
+- A proof that does not exist yet is named in plain text without backticks (ADR-0401); it gains its
+  backticks in the increment that writes it.
+- **§29.2's figures are targets on reference local hardware** ("SHOULD"): `cargo run -p xtask --
+  perf --deck --live` measures them and reports p95 and p99 on every run; a figure missed on the
+  reference host is reported in the release note, not hidden.
+
+#### 4.15.1 Consolidation and the referee (§0.2–§0.7, §3, §36.1, §40 L1, §42, §43; #254)
+
+- [ ] **This subsection is held to the tree.** Every proof a ticked box names resolves; every box
+      sits at column 0 and cites an issue of #254–#265; the case numbers stay inside 660–719 and
+      inside the block of an issue the box cites; §36, §37, §42 and §45 each keep one box per item
+      (#254) — xtask/tests/live_evidence.rs.
+- [ ] **One canonical live path and one owner for every concept v0.9 touches.** ADR-1469 writes the
+      path from provider to `Stream<T>` to view to Deck, and its crosswalk names one owner, or
+      "absent" with the issue that creates it, for every concept of §3 and §4 (#254) —
+      xtask/tests/live_evidence.rs::should_name_one_owner_for_every_concept_v09_touches.
+- [ ] **The deletion and migration list exists, and its deletion happened.** ADR-1469 lists what
+      v0.9 deletes, migrates or keeps; the Deck's painted-frame path for live streams is gone
+      (#254) — xtask/tests/live_evidence.rs::should_keep_one_presentation_path_for_a_live_stream_in_the_deck.
+- [ ] **No forbidden live concept exists.** No shipped source or contract declares `Live<T>`,
+      `Observable<T>`, `StateObservation`, `EventObservation`, `Observation<T>`, `StreamGeneration`,
+      `Watermark`, `LiveExecution`, `LiveSessionHistory`, `LiveView` as a type, or a universal
+      `stale` field (§0.5, §4.10, §36.1, §42.1–§42.4) (#254) —
+      xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [ ] **Providers and the evaluator do not know how a view is followed or painted.** No provider,
+      command or evaluator module refers to follow state, browsing, frames or the Deck's live
+      binding; the hooks that report to a feed only report (§2 invariant 17, §5.2, §5.3) (#254) —
+      xtask/tests/live_evidence.rs::should_keep_follow_state_and_frames_out_of_the_evaluator_and_the_providers.
+- [ ] **v0.9 adds nothing to the core build.** The feed, the binding and their hooks are in the
+      `deck` tier (ADR-1453) (#254) —
+      xtask/tests/live_evidence.rs::should_keep_the_live_binding_out_of_the_core_build, `613-core-build-has-no-deck`.
+
+#### 4.15.2 Live-view binding (§4.2, §5, §6.1, §6.2, §11, §21, §23, §30.5, §30.6; #255)
+
+- [ ] **One background watch is mounted, replaced, reopened and cancelled** without re-execution
+      or a leak: the job keeps its number, history gains no entry, no thread or descriptor stays
+      behind (L2 gate) (#255) — crates/ono-cli/tests/live_binding.rs::should_mount_replace_reopen_and_cancel_a_background_watch_without_running_it_again.
+- [ ] **A live line backgrounded in the Deck becomes the primary view; one that is not live never
+      does** (§6.1, §11.4, §35.1) (#255) — crates/ono-cli/tests/live_binding.rs::should_show_a_backgrounded_watch_as_the_primary_view,
+      crates/ono-cli/tests/live_binding.rs::should_never_show_a_backgrounded_static_line_as_live.
+- [ ] **The jobs view lists the shell's own jobs and reopens a live one** (§11.7, §21.4, §21.5)
+      (#255) — crates/ono-cli/tests/live_binding.rs::should_reopen_a_live_job_from_the_jobs_view.
+- [ ] **Reopening says when earlier display history is gone** (§11.7, §22.6) (#255) —
+      crates/ono-cli/tests/live_binding.rs::should_say_that_earlier_display_history_is_gone_after_a_reopen.
+- [ ] **The Deck never backgrounds a foreground live command**, and a foreground live command
+      shows that it holds the foreground and how to stop it (§11.2, §11.3) (#255) —
+      crates/ono-cli/tests/live_binding.rs::should_keep_a_foreground_watch_in_the_foreground.
+- [ ] **Late updates never resurrect a closed view or overwrite a newer primary view** (§30.5,
+      §30.6) (#255) — crates/ono-cli/src/deck/host.rs::should_drop_updates_of_a_binding_no_longer_shown.
+- [ ] **A static result never refreshes** (§6.2, §14.10) (#255) —
+      `crates/ono-cli/tests/deck_views.rs::should_never_refresh_a_static_result`,
+      crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes.
+- [ ] **The binding is a Deck view of the job's own state**: it starts no provider call, keeps no
+      copy of the job's rows and is not serialisable (§4.2, §5.5–§5.7) (#255) —
+      xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution.
+- [ ] **Case 660** — a background watch in a real terminal, replaced and reopened (#255) —
+      660-live-job-replaced-and-reopened.
+
+#### 4.15.3 Follow and browse (§1.6, §4.3–§4.6, §8.2–§8.5, §10, §16.3–§16.7, §27.6; #256)
+
+- [ ] **§36.3's sequence**: an append view starts following; scrolling enters browsing; records
+      that arrive do not move the viewport; the unseen indicator grows; returning to latest moves
+      the viewport without restarting the source; no subscription is added (#256) —
+      crates/ono-cli/tests/live_follow.rs::should_browse_while_records_arrive_and_return_to_latest.
+- [ ] **Following and browsing never change the execution or the context stack** (property, §38.2)
+      (#256) — crates/ono-cli/src/deck/binding.rs::should_keep_the_execution_and_the_context_through_any_navigation.
+- [ ] **A resize keeps the anchored record** (§10.4, §16.4) (#256) —
+      crates/ono-cli/tests/live_follow.rs::should_keep_the_anchored_record_across_a_resize.
+- [ ] **Returning to latest is not `now`**: the temporal context stays as it was (§15.6) (#256) —
+      crates/ono-cli/tests/live_follow.rs::should_leave_the_temporal_context_alone_when_returning_to_latest.
+- [ ] **The unseen indicator says updates, saturates and never takes the focus** (§4.6, §8.4)
+      (#256) — crates/ono-cli/src/deck/binding.rs::should_count_unseen_updates_without_overflow.
+- [ ] **No key pauses a stream** (§10.2, §42.10) (#256) —
+      xtask/tests/live_evidence.rs::should_offer_no_key_that_pauses_a_stream.
+- [ ] **Case 665** — browse and return in a real terminal (#256) — 665-live-follow-and-browse.
+
+#### 4.15.4 Bounded display retention (§4.7, §4.8, §8.6–§8.8, §13.3, §15.3, §16.8, §22, §28.4, §32.4; #257)
+
+- [ ] **A tiny limit evicts older records and shows the truncation landmark; no gap is made**
+      (§36.6) (#257) — crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap.
+- [ ] **Retention never exceeds its record or byte ceiling** beyond the documented slack (property,
+      §38.2) (#257) — crates/ono-cli/src/deck/retention.rs::should_never_hold_more_than_the_ceilings.
+- [ ] **A view that is no longer shown releases its buffer** (§22.6) (#257) —
+      crates/ono-cli/src/deck/feed.rs::should_release_the_display_buffer_when_the_view_goes.
+- [ ] **What the view retains is already redacted** (§16.8, §28.4) (#257) —
+      crates/ono-cli/tests/live_retention.rs::should_retain_only_redacted_values.
+- [ ] **The limits are settings with a hard ceiling, inspectable in the provenance view, and they
+      change no provider or recorder** (§8.6, §22.5, §32.4) (#257) —
+      crates/ono-cli/tests/live_retention.rs::should_show_the_retention_limits_and_counts.
+- [ ] **Case 670** — a long append stream in a real terminal stays bounded and says so (#257) —
+      670-live-retention-is-bounded.
+
+#### 4.15.5 Identity-stable live state tables (§7, §17, §24, §29.8; #258)
+
+- [ ] **Selection follows identity through reordering, not the row number** (§36.4) (#258) —
+      crates/ono-cli/src/deck/binding.rs::should_keep_the_selected_identity_through_any_reorder.
+- [ ] **Selection never crosses a lifetime, also when a PID is reused** (§36.5, §24.4) (#258) —
+      crates/ono-cli/src/deck/binding.rs::should_clear_the_selection_when_its_lifetime_ends.
+- [ ] **A 100,000-row table stays navigable, and only the rows shown are formatted** (§7.10, §29.8)
+      (#258) — crates/ono-cli/src/deck/binding.rs::should_format_only_the_rows_shown.
+- [ ] **No earlier version of a row is retained** (§17.1, §22.3) (#258) —
+      crates/ono-cli/src/deck/binding.rs::should_retain_no_earlier_version_of_a_row.
+- [ ] **Columns keep their widths while values change** (§17.5, §17.6) (#258) —
+      crates/ono-cli/src/deck/binding.rs::should_keep_column_widths_while_values_change.
+- [ ] **Case 675** — a live process table in a real terminal keeps its selection (#258) —
+      675-live-table-keeps-its-selection.
+
+#### 4.15.6 Render scheduler (§1.7, §4.9, §5.4, §12, §13, §29, §30, §31.1, §31.4, §32.3, §33.4, §33.5; #259)
+
+- [ ] **A burst of 10,000 updates is processed, painted in far fewer frames and ends on the
+      canonical state; the diagnostics say coalesced** (§36.8) (#259) —
+      crates/ono-cli/tests/live_scheduler.rs::should_coalesce_a_burst_into_few_frames_ending_on_the_canonical_state.
+- [ ] **An idle live view writes nothing** (§12.8, §29.4) (#259) —
+      crates/ono-cli/tests/live_scheduler.rs::should_write_nothing_while_nothing_changes.
+- [ ] **A slow terminal gets fewer frames and bytes and the same values** (§12.9, §37.5) (#259) —
+      crates/ono-cli/tests/live_scheduler.rs::should_paint_less_on_a_slow_terminal_with_the_same_values.
+- [ ] **Pending render work is bounded** for state and append bursts (§12.7, §13.2, §37.1, §37.2)
+      (#259) — crates/ono-cli/src/deck/schedule.rs::should_hold_at_most_one_pending_frame.
+- [ ] **The frame ceiling is a setting with a safe range** (§12.3, §32.3) (#259) —
+      crates/ono-cli/src/deck/schedule.rs::should_keep_the_frame_rate_within_its_ceiling.
+- [ ] **Typing outranks repainting**: p95 and p99 of the echo of a typed key under a heavy live
+      view are measured and reported (§12.4, §29.2, §36.9) (#259) — xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
+- [ ] **Case 680** — a high-rate stream in a real terminal keeps the command line usable (#259) —
+      680-live-burst-keeps-typing.
+
+#### 4.15.7 Currentness, continuity and gaps (§4.10, §4.11, §9, §14, §15, §19.2, §19.5, §20, §31.2, §31.6; #260)
+
+- [ ] **A real gap from a canonical v0.5 record is shown apart from display truncation** (§36.7,
+      §38.5) (#260) — crates/ono-cli/tests/live_continuity.rs::should_show_a_coverage_gap_apart_from_view_truncation.
+- [ ] **A remote stream whose link stays up and one whose link is lost are told apart; a lost link
+      is a failure with continuity unknown, never a clean end** (§14.9, §20, §36.15, §44.4) (#260) —
+      crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one.
+- [ ] **Ended, failed and cancelled views stop claiming live; cancelled is not failed** (§14.6–§14.8)
+      (#260) — crates/ono-cli/tests/live_continuity.rs::should_stop_claiming_live_when_the_execution_ends.
+- [ ] **A view keeps the link it was started on when the shell's context changes** (§20.3, §20.4,
+      §28.5) (#260) — crates/ono-cli/tests/live_continuity.rs::should_keep_the_source_of_a_view_when_the_context_changes.
+- [ ] **`map --live` in the Deck pauses its temporal cursor, rewinds, shows a gap and returns to
+      now while providers and the recorder go on** (§9.2, §44.5) (#260) —
+      crates/ono-cli/tests/live_continuity.rs::should_keep_the_live_map_temporal_controls_in_the_deck.
+- [ ] **Currentness is stated from facts only**: the last update's time, the source's kind, how the
+      execution ended; no universal staleness (§14.2–§14.5) (#260) —
+      crates/ono-cli/src/deck/binding.rs::should_state_currentness_from_facts_only.
+- [ ] **Case 685** — an ended and a failed live job in a real terminal (#260) — 685-live-currentness.
+
+#### 4.15.8 Terminal handoff, suspend and resize under live load (§18, §19, §30.7, §30.8; #261)
+
+- [ ] **Repeated child handoff with a background live job writes no Deck byte while the child owns
+      the terminal, and the first frame after return is coherent** (§36.10, §44.3) (#261) —
+      crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load.
+- [ ] **Suspend and resume during a live job restore the terminal, redraw fully and keep follow
+      state** (§36.11, §19.3, §19.4) (#261) —
+      crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state.
+- [ ] **A resize storm under load ends in the final geometry without a stale cell** (§37.4, §30.7)
+      (#261) — crates/ono-cli/tests/live_handoff.rs::should_converge_after_a_resize_storm_under_load.
+- [ ] **Case 690** — vim while a watch runs, in a real terminal (#261) — 690-live-handoff.
+
+#### 4.15.9 KUANG/11 live views and live-content security (§6.5, §9.4, §13.6, §26, §28, §31.5; #262)
+
+- [ ] **A plugin view that exceeds its memory accounting is bounded or degraded** (§26.4, §28.6)
+      (#262) — crates/ono-cli/tests/live_security.rs::should_bound_a_plugin_view_past_its_accounting.
+- [ ] **Hostile content at a high rate never reaches the terminal as a control sequence, and never
+      looks like the Deck's own chrome** (§28.1–§28.3, §28.5) (#262) —
+      crates/ono-cli/tests/live_security.rs::should_neutralise_hostile_live_content_at_any_rate.
+- [ ] **Plugin stream and view cancellation conform** (§26.1, §26.2) (#262) —
+      crates/ono-cli/tests/live_security.rs::should_cancel_a_plugin_stream_and_view_through_the_existing_contract.
+- [ ] **A plugin crash closes its view and the Deck goes on** (§31.5) (#262) —
+      crates/ono-cli/tests/live_security.rs::should_close_a_crashed_plugin_view_and_keep_the_deck.
+- [ ] **No manifest field and no plugin UI API is added** (§26.6, §42.14) (#262) —
+      xtask/tests/live_evidence.rs::should_add_no_manifest_field_for_live_views.
+- [ ] **Case 695** — hostile live content in a real terminal (#262) — 695-live-hostile-content.
+
+#### 4.15.10 Release proof (§29.6, §29.7, §34, §36, §37, §38, §43, §45; #263)
+
+- [ ] **A multi-hour soak shows no unbounded growth** in heap, descriptors, threads, view handles,
+      subscriptions, render queues, retained formatted bytes or job artifacts; the harness runs
+      briefly in the gate and the dated multi-hour run is recorded (§29.6, §37.3) (#263) —
+      xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
+- [ ] **The compatibility matrix of §34** — tmux, GNU screen, SSH, `TERM=dumb`, redirected
+      output, standard input that is no terminal, no colour, ASCII, a narrow terminal, a slow
+      terminal, a child TUI (#263) — 700-live-compatibility-matrix.
+- [ ] **§45 criteria 1–20 each link to evidence** in the release note (#263) —
+      xtask/tests/live_evidence.rs::should_link_every_release_criterion_to_evidence.
+
+#### 4.15.11 Documentation (§39; #264)
+
+- [ ] **The guide covers every §39 topic and troubleshooting entry, with commands that parse**
+      (#264) — xtask/tests/live_evidence.rs::should_document_live_views_for_users.
+- [ ] **Case 715** — the guide's examples run (#264) — 715-live-documentation-examples.
+
+#### 4.15.12 Reassessment (§46, §21.6, §47.4; #265)
+
+- [ ] **A dated reassessment record answers every §46.2 question, carries §46.3's comparison
+      table and §46.4, says which answers are measured and which wait for people, and is linked
+      from `docs/STATE.md`** (#265) — docs/dogfood/v0.9-2026-12-06.md,
+      xtask/tests/live_evidence.rs::should_keep_the_reassessment_complete.
+
+#### 4.15.13 §36 acceptance matrix, one box per item (#263)
+
+- [ ] **§36.1 No new live semantic types** (#254) — §4.15.1: xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [ ] **§36.2 Existing `watch` parity** — the same deterministic watch in Rich TTY, the Deck and a pipe carries the same values in the same order (#255) — crates/ono-cli/tests/live_binding.rs::should_carry_the_same_values_in_every_presentation.
+- [ ] **§36.3 Follow/browse** (#256) — §4.15.3: crates/ono-cli/tests/live_follow.rs::should_browse_while_records_arrive_and_return_to_latest.
+- [ ] **§36.4 State selection stability** (#258) — §4.15.5: crates/ono-cli/src/deck/binding.rs::should_keep_the_selected_identity_through_any_reorder.
+- [ ] **§36.5 PID reuse** (#258) — §4.15.5: crates/ono-cli/src/deck/binding.rs::should_clear_the_selection_when_its_lifetime_ends.
+- [ ] **§36.6 Display truncation** (#257) — §4.15.4: crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap.
+- [ ] **§36.7 Real gap** (#260) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_show_a_coverage_gap_apart_from_view_truncation.
+- [ ] **§36.8 Frame coalescing** (#259) — §4.15.6: crates/ono-cli/tests/live_scheduler.rs::should_coalesce_a_burst_into_few_frames_ending_on_the_canonical_state.
+- [ ] **§36.9 Input latency** (#259) — §4.15.6: xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
+- [ ] **§36.10 Child handoff** (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load.
+- [ ] **§36.11 Suspend/resume** (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state.
+- [ ] **§36.12 Replace-primary race** (#255) — §4.15.2: crates/ono-cli/src/deck/host.rs::should_drop_updates_of_a_binding_no_longer_shown.
+- [ ] **§36.13 Background reopen** (#255) — §4.15.2: crates/ono-cli/tests/live_binding.rs::should_mount_replace_reopen_and_cancel_a_background_watch_without_running_it_again.
+- [ ] **§36.14 Static result remains static** (#255) — §4.15.2: crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes.
+- [ ] **§36.15 Remote reconnect** (#260) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one.
+- [ ] **§36.16 No-color/ASCII** (#256) — crates/ono-cli/tests/live_follow.rs::should_keep_every_live_state_readable_without_colour_and_unicode.
+
+#### 4.15.14 §37 performance and soak matrix, one box per item (#263)
+
+- [ ] **§37.1 State-table burst** — 100,000 objects, 10,000 updates per second, 120×40 (#263) — xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
+- [ ] **§37.2 Append burst** (#263) — xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
+- [ ] **§37.3 Eight-hour soak** — a state watch and an append source for eight hours each, recorded (#263) — xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
+- [ ] **§37.4 Resize storm under load** (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_converge_after_a_resize_storm_under_load.
+- [ ] **§37.5 Slow SSH simulation** (#259) — §4.15.6: crates/ono-cli/tests/live_scheduler.rs::should_paint_less_on_a_slow_terminal_with_the_same_values.
+- [ ] **§37.6 View open/close churn** (#255) — crates/ono-cli/tests/live_binding.rs::should_reopen_a_live_job_a_thousand_times_without_growing.
+
+#### 4.15.15 §45 release acceptance criteria, one box per item (#263)
+
+- [ ] **§45.1** No new `Live<T>`/parallel observation/gap type (#254) — §4.15.1: xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [ ] **§45.2** Existing `watch` semantics unchanged outside presentation (#255) — §4.15.13: crates/ono-cli/tests/live_binding.rs::should_carry_the_same_values_in_every_presentation, `crates/ono-cli/tests/watch_live.rs`.
+- [ ] **§45.3** Live Deck views use existing stream/job/view identities (#255) — §4.15.2: xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution.
+- [ ] **§45.4** A live append/state view can be browsed without stopping its source (#256) — §4.15.3: crates/ono-cli/tests/live_follow.rs::should_browse_while_records_arrive_and_return_to_latest.
+- [ ] **§45.5** Returning to latest does not rerun the command (#256) — §4.15.3: crates/ono-cli/tests/live_follow.rs::should_browse_while_records_arrive_and_return_to_latest.
+- [ ] **§45.6** Display retention is explicitly bounded (#257) — §4.15.4: crates/ono-cli/src/deck/retention.rs::should_never_hold_more_than_the_ceilings.
+- [ ] **§45.7** View truncation is distinguishable from source/temporal gaps (#257) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_show_a_coverage_gap_apart_from_view_truncation.
+- [ ] **§45.8** Selection survives reorder by identity and never crosses lifetimes (#258) — §4.15.5: crates/ono-cli/src/deck/binding.rs::should_keep_the_selected_identity_through_any_reorder, crates/ono-cli/src/deck/binding.rs::should_clear_the_selection_when_its_lifetime_ends.
+- [ ] **§45.9** Frame rate far below update rate without unbounded frame queues (#259) — §4.15.6: crates/ono-cli/tests/live_scheduler.rs::should_coalesce_a_burst_into_few_frames_ending_on_the_canonical_state, crates/ono-cli/src/deck/schedule.rs::should_hold_at_most_one_pending_frame.
+- [ ] **§45.10** Command editor responsiveness within target under load (#259) — §4.15.6: xtask/tests/perf.rs::should_measure_the_live_deck_scenarios.
+- [ ] **§45.11** Static results never auto-refresh (#255) — §4.15.2: crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes.
+- [ ] **§45.12** Background live jobs survive replacement and reopen without duplicate subscriptions (#255) — §4.15.2: crates/ono-cli/tests/live_binding.rs::should_mount_replace_reopen_and_cancel_a_background_watch_without_running_it_again, crates/ono-cli/tests/live_binding.rs::should_reopen_a_live_job_a_thousand_times_without_growing.
+- [ ] **§45.13** `map --live` keeps v0.5 pause/rewind/coverage semantics (#260) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_keep_the_live_map_temporal_controls_in_the_deck.
+- [ ] **§45.14** Child terminal handoff under live jobs is correct (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_write_nothing_while_a_child_owns_the_terminal_under_live_load.
+- [ ] **§45.15** Suspend/resume: coherent full redraw and honest continuity status (#261) — §4.15.8: crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state.
+- [ ] **§45.16** Remote reconnect does not imply unproven continuity (#260) — §4.15.7: crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one.
+- [ ] **§45.17** KUANG/11 live views bounded through existing host/view contracts (#262) — §4.15.9: crates/ono-cli/tests/live_security.rs::should_bound_a_plugin_view_past_its_accounting.
+- [ ] **§45.18** Long-running soak shows no unbounded resource growth (#263) — §4.15.10: xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
+- [ ] **§45.19** No dashboard/layout/pinning subsystem (#254) — xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning.
+- [ ] **§45.20** The architecture is conceptually smaller than the abandoned live-data reinvention (#254) — §4.15.1: xtask/tests/live_evidence.rs::should_keep_one_presentation_path_for_a_live_stream_in_the_deck, xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+
+#### 4.15.16 §42 anti-requirements, one box per item (#254)
+
+- [ ] **§42.1** No `Live<T>` (#254) — xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [ ] **§42.2** No second Observation model (#254) — xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [ ] **§42.3** No second gap model (#254) — §4.15.4: crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap.
+- [ ] **§42.4** No Watermark/Generation ontology for UI convenience (#254) — xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [ ] **§42.5** No new semantic backpressure policy (#259) — xtask/tests/live_evidence.rs::should_keep_follow_state_and_frames_out_of_the_evaluator_and_the_providers.
+- [ ] **§42.6** No automatic static refresh (#255) — crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes.
+- [ ] **§42.7** No hidden recording (#257) — crates/ono-cli/src/deck/feed.rs::should_release_the_display_buffer_when_the_view_goes.
+- [ ] **§42.8** No dashboard grid (#254) — xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning.
+- [ ] **§42.9** No pinning/layout persistence (#254) — xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning.
+- [ ] **§42.10** No universal pause-stream key (#256) — xtask/tests/live_evidence.rs::should_offer_no_key_that_pauses_a_stream.
+- [ ] **§42.11** No new reconnect protocol (#260) — xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [ ] **§42.12** No renderer-triggered automation (#254) — xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution.
+- [ ] **§42.13** No second jobs model (#255) — crates/ono-cli/tests/live_binding.rs::should_reopen_a_live_job_from_the_jobs_view.
+- [ ] **§42.14** No plugin raw terminal ownership (#262) — xtask/tests/live_evidence.rs::should_add_no_manifest_field_for_live_views.
+- [ ] **§42.15** No fake liveness (#260) — crates/ono-cli/src/deck/binding.rs::should_state_currentness_from_facts_only.
+- [ ] **§42.16** No fake continuity (#260) — crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one.
+- [ ] **§42.17** No infinite scroll promise (#257) — crates/ono-cli/src/deck/retention.rs::should_never_hold_more_than_the_ceilings.
+- [ ] **§42.18** No semantic use of screen coordinates (#258) — crates/ono-cli/src/deck/binding.rs::should_clear_the_selection_when_its_lifetime_ends.
+- [ ] **§42.19** No cyberpunk terminology that hides operational truth (#256) — crates/ono-cli/tests/live_follow.rs::should_keep_every_live_state_readable_without_colour_and_unicode.
+
 ## 5. Stopping rule
 
 An agent stops when `scripts/release-check.sh` prints `release-check: the shell is
@@ -5170,7 +5465,7 @@ Hardening, Trust & Release Integrity tranche, section 4.9 is the KUANG/11 plugin
 resolution and permission layer, section 4.10 its acquisition and system-distribution addendum,
 section 4.11 is the v0.5 Temporal & Causal Systems Interface, section 4.12 is v0.6 Prospective
 Change, Protection & Recovery, section 4.13 is v0.7 Presentation Consolidation & Rich TTY
-Interface, and section 4.14 is v0.8 Deck Workspace Composition & Terminal Ownership. Patch releases carry no subsection of their own. A tranche whose
+Interface, section 4.14 is v0.8 Deck Workspace Composition & Terminal Ownership, and section 4.15 is v0.9 Live View Integration & Long-Running Workspace Ergonomics. Patch releases carry no subsection of their own. A tranche whose
 subsection still holds an unticked box is an unfinished product, however green the gate and the
 acceptance suite are on their own, and the run continues into it.
 

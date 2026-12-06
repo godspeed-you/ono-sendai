@@ -191,6 +191,14 @@ showcase: a live view of the machine should feel like instrumentation, not like 
 
 ## In progress
 
+- [orchestrator (Claude Opus 5.5 session) | 2026-12-06 12:27 UTC] **v0.9.0 — Live View Integration**
+  (milestone `v0.9.0`, #254–#265) on the branch `implementation-v090` from `4bd87e61`: the whole
+  tranche up to a qualified release candidate; publication is the owner's. Files: `crates/ono-cli/src/deck/`,
+  the `deck`-tier hooks in `crates/ono-cli/src/{live,context_jobs,session}.rs` and
+  `crates/ono-cli/src/eval/native/`, `crates/ono-remote/src/client.rs`, `xtask/src/perf/`,
+  `xtask/tests/live_evidence.rs`, `docs/ACCEPTANCE.md` §4.15, `docs/adr/ADR-1469`…, `docs/guides/deck.md`,
+  `docker/acceptance/cases/66x`–`71x`. Ledger: `docs/runs/v0.9.0-2026-12-06.md`.
+
 ## What is left, and why
 
 **v0.7 — Presentation Consolidation & Rich TTY — is released** as `v0.7.0` (2026-12-04, tag
