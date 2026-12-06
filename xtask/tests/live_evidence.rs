@@ -1028,3 +1028,230 @@ fn should_add_no_manifest_field_for_live_views() {
         live_manifest_fields(&planted)
     );
 }
+
+/// The sources of the evaluator, the commands, the providers and the semantic types, which must
+/// not know how a view is followed or painted (§2 invariant 17, §5.2, §5.3).
+const SEMANTIC_TREES: [&str; 9] = [
+    "crates/ono-cli/src/eval/",
+    "crates/ono-command/",
+    "crates/ono-value/",
+    "crates/ono-pipeline/",
+    "crates/ono-provider-",
+    "crates/ono-history/",
+    "crates/ono-spatial-core/",
+    "crates/ono-temporal-core/",
+    "crates/ono-change-core/",
+];
+
+/// What a semantic source would name if it knew the Deck's live presentation.
+const PRESENTATION_WORDS: [&str; 10] = [
+    "crate::deck",
+    "deck::binding",
+    "deck::schedule",
+    "deck::feed",
+    "Follow::Following",
+    "follow_latest",
+    "Browsing",
+    "max_fps",
+    "deck.live.",
+    "frames_coalesced",
+];
+
+fn presentation_mentions(sources: &[(String, String)]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|(file, _)| SEMANTIC_TREES.iter().any(|tree| file.starts_with(tree)))
+        .filter_map(|(file, text)| {
+            PRESENTATION_WORDS
+                .iter()
+                .find(|word| text.contains(*word))
+                .map(|word| format!("{file} names `{word}`"))
+        })
+        .collect()
+}
+
+#[test]
+fn should_keep_follow_state_and_frames_out_of_the_evaluator_and_the_providers() {
+    // §2 invariant 17, §5.2, §5.3, §42.5: the evaluator reports to a passive watcher of the live
+    // presentation module (`crate::live::Watcher`, ADR-1471) and nothing more; no semantic source
+    // knows following, browsing, frames or the Deck.
+    let found = presentation_mentions(&shipped_rust(&repo()));
+    assert!(
+        found.is_empty(),
+        "semantic sources know the presentation:\n{}",
+        found.join("\n")
+    );
+    let planted = vec![(
+        "crates/ono-command/src/impls/watch.rs".to_owned(),
+        "if binding.follow_latest() {}".to_owned(),
+    )];
+    assert_eq!(
+        presentation_mentions(&planted).len(),
+        1,
+        "the scan sees a planted one"
+    );
+}
+
+/// The remains of the painted-frame path ADR-1469 item 2 deletes.
+fn painted_frame_path(sources: &[(String, String)]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|(_, text)| {
+            text.contains("ToHost::Live")
+                || text.contains("Primary::Live")
+                || text.contains("deck::output::live(")
+        })
+        .map(|(file, _)| file.clone())
+        .collect()
+}
+
+#[test]
+fn should_keep_one_presentation_path_for_a_live_stream_in_the_deck() {
+    // ADR-1469 item 2, §0.7's subtraction test, §45.20: in the Deck a live stream reaches the
+    // screen through its execution's feed and a binding — the painted frames of the live region
+    // are gone, and the live region draws nothing for the Deck.
+    let sources = shipped_rust(&repo());
+    let found = painted_frame_path(&sources);
+    assert!(
+        found.is_empty(),
+        "the painted-frame path is still there:\n{}",
+        found.join("\n")
+    );
+    let region = read("crates/ono-cli/src/live.rs");
+    let draw = &region[region.find("pub(crate) fn draw").expect("the region draws")..];
+    let draw = &draw[..draw.find("\n    }\n").expect("its end")];
+    assert!(
+        !draw.contains("deck"),
+        "the live region's draw hands nothing to the Deck"
+    );
+    let planted = vec![(
+        "crates/ono-cli/src/deck/host.rs".to_owned(),
+        "ToHost::Live { lines }".to_owned(),
+    )];
+    assert_eq!(
+        painted_frame_path(&planted).len(),
+        1,
+        "the scan sees a planted one"
+    );
+}
+
+/// Lines outside the `deck` tier that reach into it without the tier's `cfg`.
+fn ungated_deck_references(sources: &[(String, String)]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (file, text) in sources {
+        if file.starts_with("crates/ono-cli/src/deck/") || !file.starts_with("crates/ono-cli/src/")
+        {
+            continue;
+        }
+        let lines: Vec<&str> = text.lines().collect();
+        for (at, line) in lines.iter().enumerate() {
+            if !line.contains("crate::deck::") || line.trim_start().starts_with("//") {
+                continue;
+            }
+            // The reference, or the item or block it sits in, is gated a few lines above.
+            let gated = lines[at.saturating_sub(12)..=at].iter().any(|above| {
+                above.contains("#[cfg(feature = \"deck\")]")
+                    || above.contains("#![cfg(feature = \"deck\")]")
+            });
+            if !gated {
+                found.push(format!("{file}:{}", at + 1));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn should_keep_the_live_binding_out_of_the_core_build() {
+    // ADR-1453, #343: the feed, the binding, the display buffer and the schedule are modules of the
+    // `deck` tier, and every hook that reaches them from outside it is gated by the tier, so the
+    // core build compiles none of it (its size is held by `scripts/build-core.sh`).
+    let deck = read("crates/ono-cli/src/deck/mod.rs");
+    for module in ["binding", "feed", "retention", "schedule"] {
+        assert!(
+            deck.contains(&format!("mod {module};")),
+            "`{module}` is a module of the deck tier"
+        );
+    }
+    let lib = read("crates/ono-cli/src/lib.rs");
+    let at = lib.find("pub mod deck;").expect("the deck module");
+    assert!(
+        lib[..at]
+            .lines()
+            .last()
+            .is_some_and(|line| line.contains("feature = \"deck\"")),
+        "the deck module is gated by its tier"
+    );
+    let found = ungated_deck_references(&shipped_rust(&repo()));
+    assert!(
+        found.is_empty(),
+        "ungated references into the deck tier:\n{}",
+        found.join("\n")
+    );
+    let planted = vec![(
+        "crates/ono-cli/src/live.rs".to_owned(),
+        "fn hook() {\n    crate::deck::feed::register();\n}".to_owned(),
+    )];
+    assert_eq!(
+        ungated_deck_references(&planted).len(),
+        1,
+        "the scan sees a planted one"
+    );
+}
+
+/// What a binding or a feed would name if it executed, asked a provider, persisted or acted.
+const EXECUTION_WORDS: [&str; 9] = [
+    "ProviderRegistry",
+    "Session",
+    "run_source",
+    "Serialize",
+    "serde",
+    "std::process::Command",
+    "signal::kill",
+    "ToShell::Submit",
+    "std::fs::",
+];
+
+fn execution_mentions(sources: &[(String, String)]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|(file, _)| {
+            ["binding.rs", "feed.rs", "retention.rs", "schedule.rs"]
+                .iter()
+                .any(|name| *file == format!("crates/ono-cli/src/deck/{name}"))
+        })
+        .filter_map(|(file, text)| {
+            let code: String = text
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            EXECUTION_WORDS
+                .iter()
+                .find(|word| code.contains(*word))
+                .map(|word| format!("{file} names `{word}`"))
+        })
+        .collect()
+}
+
+#[test]
+fn should_keep_the_binding_a_view_of_the_execution() {
+    // §4.2, §5.5–§5.7, §25.2, §42.12, §45.3: the binding and the feed hold references to an
+    // execution's own state — they ask no provider, run nothing, signal nothing, write no file and
+    // are not serialisable.
+    let found = execution_mentions(&shipped_rust(&repo()));
+    assert!(
+        found.is_empty(),
+        "the live view does more than show:\n{}",
+        found.join("\n")
+    );
+    let planted = vec![(
+        "crates/ono-cli/src/deck/binding.rs".to_owned(),
+        "#[derive(serde::Serialize)]\nstruct Binding;".to_owned(),
+    )];
+    assert_eq!(
+        execution_mentions(&planted).len(),
+        1,
+        "the scan sees a planted one"
+    );
+}

@@ -5195,21 +5195,21 @@ Conventions this subsection relies on:
       path from provider to `Stream<T>` to view to Deck, and its crosswalk names one owner, or
       "absent" with the issue that creates it, for every concept of §3 and §4 (#254) —
       `xtask/tests/live_evidence.rs::should_name_one_owner_for_every_concept_v09_touches`.
-- [ ] **The deletion and migration list exists, and its deletion happened.** ADR-1469 lists what
+- [x] **The deletion and migration list exists, and its deletion happened.** ADR-1469 lists what
       v0.9 deletes, migrates or keeps; the Deck's painted-frame path for live streams is gone
-      (#254) — xtask/tests/live_evidence.rs::should_keep_one_presentation_path_for_a_live_stream_in_the_deck.
+      (#254) — `xtask/tests/live_evidence.rs::should_keep_one_presentation_path_for_a_live_stream_in_the_deck`.
 - [x] **No forbidden live concept exists.** No shipped source or contract declares `Live<T>`,
       `Observable<T>`, `StateObservation`, `EventObservation`, `Observation<T>`, `StreamGeneration`,
       `Watermark`, `LiveExecution`, `LiveSessionHistory`, `LiveView` as a type, or a universal
       `stale` field (§0.5, §4.10, §36.1, §42.1–§42.4) (#254) —
       `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
-- [ ] **Providers and the evaluator do not know how a view is followed or painted.** No provider,
+- [x] **Providers and the evaluator do not know how a view is followed or painted.** No provider,
       command or evaluator module refers to follow state, browsing, frames or the Deck's live
       binding; the hooks that report to a feed only report (§2 invariant 17, §5.2, §5.3) (#254) —
-      xtask/tests/live_evidence.rs::should_keep_follow_state_and_frames_out_of_the_evaluator_and_the_providers.
-- [ ] **v0.9 adds nothing to the core build.** The feed, the binding and their hooks are in the
+      `xtask/tests/live_evidence.rs::should_keep_follow_state_and_frames_out_of_the_evaluator_and_the_providers`.
+- [x] **v0.9 adds nothing to the core build.** The feed, the binding and their hooks are in the
       `deck` tier (ADR-1453) (#254) —
-      xtask/tests/live_evidence.rs::should_keep_the_live_binding_out_of_the_core_build, `613-core-build-has-no-deck`.
+      `xtask/tests/live_evidence.rs::should_keep_the_live_binding_out_of_the_core_build`, `613-core-build-has-no-deck`.
 
 #### 4.15.2 Live-view binding (§4.2, §5, §6.1, §6.2, §11, §21, §23, §30.5, §30.6; #255)
 
@@ -5231,9 +5231,9 @@ Conventions this subsection relies on:
 - [x] **A static result never refreshes** (§6.2, §14.10) (#255) —
       `crates/ono-cli/tests/deck_views.rs::should_never_refresh_a_static_result`,
       `crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes`.
-- [ ] **The binding is a Deck view of the job's own state**: it starts no provider call, keeps no
+- [x] **The binding is a Deck view of the job's own state**: it starts no provider call, keeps no
       copy of the job's rows and is not serialisable (§4.2, §5.5–§5.7) (#255) —
-      xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution.
+      `xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution`.
 - [ ] **Case 660** — a background watch in a real terminal, replaced and reopened (#255) —
       660-live-job-replaced-and-reopened.
 
@@ -5407,7 +5407,7 @@ Conventions this subsection relies on:
 
 - [x] **§45.1** No new `Live<T>`/parallel observation/gap type (#254) — §4.15.1: `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 - [x] **§45.2** Existing `watch` semantics unchanged outside presentation (#255) — §4.15.13: `crates/ono-cli/tests/live_binding.rs::should_carry_the_same_values_in_every_presentation`, `crates/ono-cli/tests/watch_live.rs`.
-- [ ] **§45.3** Live Deck views use existing stream/job/view identities (#255) — §4.15.2: xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution.
+- [x] **§45.3** Live Deck views use existing stream/job/view identities (#255) — §4.15.2: `xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution`.
 - [x] **§45.4** A live append/state view can be browsed without stopping its source (#256) — §4.15.3: `crates/ono-cli/tests/live_follow.rs::should_browse_while_records_arrive_and_return_to_latest`.
 - [x] **§45.5** Returning to latest does not rerun the command (#256) — §4.15.3: `crates/ono-cli/tests/live_follow.rs::should_browse_while_records_arrive_and_return_to_latest`.
 - [x] **§45.6** Display retention is explicitly bounded (#257) — §4.15.4: `crates/ono-cli/src/deck/retention.rs::should_never_hold_more_than_the_ceilings`.
@@ -5424,7 +5424,7 @@ Conventions this subsection relies on:
 - [ ] **§45.17** KUANG/11 live views bounded through existing host/view contracts (#262) — §4.15.9: crates/ono-cli/tests/live_security.rs::should_bound_a_plugin_view_past_its_accounting.
 - [ ] **§45.18** Long-running soak shows no unbounded resource growth (#263) — §4.15.10: xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
 - [x] **§45.19** No dashboard/layout/pinning subsystem (#254) — `xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning`.
-- [ ] **§45.20** The architecture is conceptually smaller than the abandoned live-data reinvention (#254) — §4.15.1: xtask/tests/live_evidence.rs::should_keep_one_presentation_path_for_a_live_stream_in_the_deck, xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept.
+- [x] **§45.20** The architecture is conceptually smaller than the abandoned live-data reinvention (#254) — §4.15.1: `xtask/tests/live_evidence.rs::should_keep_one_presentation_path_for_a_live_stream_in_the_deck`, `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 
 #### 4.15.16 §42 anti-requirements, one box per item (#254)
 
@@ -5432,14 +5432,14 @@ Conventions this subsection relies on:
 - [x] **§42.2** No second Observation model (#254) — `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 - [x] **§42.3** No second gap model (#254) — §4.15.4: `crates/ono-cli/tests/live_retention.rs::should_mark_view_truncation_and_never_call_it_a_gap`.
 - [x] **§42.4** No Watermark/Generation ontology for UI convenience (#254) — `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
-- [ ] **§42.5** No new semantic backpressure policy (#259) — xtask/tests/live_evidence.rs::should_keep_follow_state_and_frames_out_of_the_evaluator_and_the_providers.
+- [x] **§42.5** No new semantic backpressure policy (#259) — `xtask/tests/live_evidence.rs::should_keep_follow_state_and_frames_out_of_the_evaluator_and_the_providers`.
 - [x] **§42.6** No automatic static refresh (#255) — `crates/ono-cli/tests/live_binding.rs::should_keep_a_static_result_unchanged_while_the_system_changes`.
 - [x] **§42.7** No hidden recording (#257) — `crates/ono-cli/src/deck/feed.rs::should_release_the_display_buffer_when_the_view_goes`.
 - [x] **§42.8** No dashboard grid (#254) — `xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning`.
 - [x] **§42.9** No pinning/layout persistence (#254) — `xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning`.
 - [x] **§42.10** No universal pause-stream key (#256) — `xtask/tests/live_evidence.rs::should_offer_no_key_that_pauses_a_stream`.
 - [x] **§42.11** No new reconnect protocol (#260) — `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
-- [ ] **§42.12** No renderer-triggered automation (#254) — xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution.
+- [x] **§42.12** No renderer-triggered automation (#254) — `xtask/tests/live_evidence.rs::should_keep_the_binding_a_view_of_the_execution`.
 - [x] **§42.13** No second jobs model (#255) — `crates/ono-cli/tests/live_binding.rs::should_mount_replace_reopen_and_cancel_a_background_watch_without_running_it_again`.
 - [x] **§42.14** No plugin raw terminal ownership (#262) — `xtask/tests/live_evidence.rs::should_add_no_manifest_field_for_live_views`.
 - [x] **§42.15** No fake liveness (#260) — `crates/ono-cli/src/deck/binding.rs::should_state_currentness_from_facts_only`.
