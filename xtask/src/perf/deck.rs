@@ -471,9 +471,9 @@ fn millis(elapsed: Duration) -> f64 {
 
 /// `ono deck` at a pseudo-terminal, its bytes counted and replayed onto a screen model that
 /// answers a cursor-position question as a terminal would.
-struct Pty {
+pub(crate) struct Pty {
     session: Guarded<PtySession>,
-    screen: Screen,
+    pub(crate) screen: Screen,
     /// Every byte the Deck wrote.
     received: usize,
     /// Synchronized frames completed.
@@ -492,7 +492,11 @@ struct Pty {
 }
 
 impl Pty {
-    fn start(binary: &Path, home: &Path, environment: &[(&str, &str)]) -> Result<Self, String> {
+    pub(crate) fn start(
+        binary: &Path,
+        home: &Path,
+        environment: &[(&str, &str)],
+    ) -> Result<Self, String> {
         let mut command = Command::new(binary)
             .arg("deck")
             .env("HOME", home.display().to_string())
@@ -533,7 +537,7 @@ impl Pty {
     }
 
     /// Waits for the empty Deck and returns the editor's prompt, as the editor row shows it.
-    fn opened(&mut self) -> Result<String, String> {
+    pub(crate) fn opened(&mut self) -> Result<String, String> {
         self.wait_text("No result yet")?;
         self.wait("the editor row", |screen| editor_row(screen).contains("> "))?;
         self.settle(QUIET);
@@ -554,17 +558,17 @@ impl Pty {
         Ok(())
     }
 
-    fn pid(&self) -> u32 {
+    pub(crate) fn pid(&self) -> u32 {
         self.session.pid()
     }
 
-    fn send(&mut self, text: &str) -> Result<(), String> {
+    pub(crate) fn send(&mut self, text: &str) -> Result<(), String> {
         self.session
             .write_all(text.as_bytes())
             .map_err(|error| format!("cannot type into the pty: {error}"))
     }
 
-    fn resize(&mut self, rows: u16, columns: u16) -> Result<(), String> {
+    pub(crate) fn resize(&mut self, rows: u16, columns: u16) -> Result<(), String> {
         self.session
             .resize(WindowSize::new(rows, columns))
             .map_err(|error| format!("cannot resize the pty: {error}"))?;
@@ -573,7 +577,7 @@ impl Pty {
     }
 
     /// Whether the process is still running.
-    fn alive(&mut self) -> bool {
+    pub(crate) fn alive(&mut self) -> bool {
         matches!(self.session.try_wait(), Ok(None))
     }
 
@@ -675,7 +679,11 @@ impl Pty {
     }
 
     /// Reads until `ready` holds for the screen, or fails naming `what` and the screen.
-    fn wait(&mut self, what: &str, ready: impl Fn(&Screen) -> bool) -> Result<(), String> {
+    pub(crate) fn wait(
+        &mut self,
+        what: &str,
+        ready: impl Fn(&Screen) -> bool,
+    ) -> Result<(), String> {
         let deadline = Instant::now() + self.patience;
         loop {
             if ready(&self.screen) {
@@ -694,14 +702,14 @@ impl Pty {
         }
     }
 
-    fn wait_text(&mut self, needle: &str) -> Result<(), String> {
+    pub(crate) fn wait_text(&mut self, needle: &str) -> Result<(), String> {
         self.wait(&format!("`{needle}`"), |screen| {
             screen.text().contains(needle)
         })
     }
 
     /// Reads for `budget`, whatever arrives.
-    fn pump_for(&mut self, budget: Duration) {
+    pub(crate) fn pump_for(&mut self, budget: Duration) {
         let deadline = Instant::now() + budget;
         while Instant::now() < deadline {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -712,7 +720,7 @@ impl Pty {
     }
 
     /// Reads until nothing has arrived for `quiet`.
-    fn settle(&mut self, quiet: Duration) {
+    pub(crate) fn settle(&mut self, quiet: Duration) {
         let deadline = Instant::now() + self.patience;
         let mut last = self.received;
         let mut since = Instant::now();

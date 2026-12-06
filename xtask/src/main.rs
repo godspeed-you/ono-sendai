@@ -37,6 +37,7 @@ fn main() -> ExitCode {
         Some("checksums") => checksums(&rest),
         Some("provenance") => provenance_task(&rest),
         Some("perf") => perf(&rest),
+        Some("soak") => soak_task(&rest),
         Some("baseline") => frozen_baseline(&rest),
         Some("docs") => generate_docs(),
         Some("licenses") => licenses(&rest),
@@ -410,6 +411,170 @@ fn compare_builds(args: &[String]) -> ExitCode {
             );
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Runs v0.9 §29.6's and §37.3's soak: the built `ono deck` at a pseudo-terminal, one live view
+/// kept mounted while a person's interactions go on around it, the process sampled throughout;
+/// writes `<out>/<scenario>.csv` and `<out>/<scenario>-summary.txt` and exits non-zero when a
+/// dimension grew without bound.
+///
+/// `soak --scenario state|append --minutes M [--seconds S] [--cycle-seconds C]
+/// [--sample-seconds X] [--rate L] [--out DIR] [--binary PATH]`
+fn soak_task(args: &[String]) -> ExitCode {
+    use std::io::Write as _;
+    use std::time::Duration;
+    use xtask::soak::{self, Scenario, SoakPlan};
+
+    let mut scenario: Option<Scenario> = None;
+    let mut minutes: Option<u64> = None;
+    let mut seconds: Option<u64> = None;
+    let mut cycle: Option<f64> = None;
+    let mut sample: Option<f64> = None;
+    let mut rate: Option<u32> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut binary: Option<PathBuf> = None;
+    let positive = |value: Option<&String>| {
+        value
+            .and_then(|text| text.parse::<f64>().ok())
+            .filter(|number| number.is_finite() && *number > 0.0)
+    };
+    let mut rest = args.iter();
+    while let Some(argument) = rest.next() {
+        match argument.as_str() {
+            "--scenario" => match rest.next().and_then(|name| Scenario::parse(name)) {
+                Some(named) => scenario = Some(named),
+                None => return usage_error("soak: --scenario needs `state` or `append`"),
+            },
+            "--minutes" => match rest.next().and_then(|count| count.parse::<u64>().ok()) {
+                Some(count) if count > 0 => minutes = Some(count),
+                _ => return usage_error("soak: --minutes needs a positive number"),
+            },
+            "--seconds" => match rest.next().and_then(|count| count.parse::<u64>().ok()) {
+                Some(count) if count > 0 => seconds = Some(count),
+                _ => return usage_error("soak: --seconds needs a positive number"),
+            },
+            "--cycle-seconds" => match positive(rest.next()) {
+                Some(value) => cycle = Some(value),
+                None => return usage_error("soak: --cycle-seconds needs a positive number"),
+            },
+            "--sample-seconds" => match positive(rest.next()) {
+                Some(value) => sample = Some(value),
+                None => return usage_error("soak: --sample-seconds needs a positive number"),
+            },
+            "--rate" => match rest.next().and_then(|count| count.parse::<u32>().ok()) {
+                Some(count) if count > 0 => rate = Some(count),
+                _ => return usage_error("soak: --rate needs a positive number of lines a second"),
+            },
+            "--out" => match rest.next() {
+                Some(path) => out = Some(PathBuf::from(path)),
+                None => return usage_error("soak: --out needs a directory"),
+            },
+            "--binary" => match rest.next() {
+                Some(path) => binary = Some(PathBuf::from(path)),
+                None => return usage_error("soak: --binary needs the `ono` to drive"),
+            },
+            other => return usage_error(&format!("soak: unknown argument `{other}`")),
+        }
+    }
+    let Some(scenario) = scenario else {
+        return usage_error("soak: --scenario state|append is required");
+    };
+    let duration = match (seconds, minutes) {
+        (Some(seconds), _) => Duration::from_secs(seconds),
+        (None, Some(minutes)) => Duration::from_secs(minutes * 60),
+        (None, None) => return usage_error("soak: --minutes M or --seconds S is required"),
+    };
+    let root = repo_root();
+    // The more recently built of the two, so a stale release build is not soaked by accident.
+    let binary = binary.or_else(|| {
+        ["debug", "release"]
+            .iter()
+            .map(|build| root.join("target").join(build).join("ono"))
+            .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
+            .max()
+            .map(|(_, path)| path)
+    });
+    let Some(binary) = binary.filter(|path| path.is_file()) else {
+        return usage_error(
+            "soak: no `ono` binary is built; run `cargo build -p ono-cli` or pass --binary",
+        );
+    };
+    let mut plan = SoakPlan::new(scenario, duration);
+    if let Some(cycle) = cycle {
+        plan.cycle = Duration::from_secs_f64(cycle);
+    }
+    if let Some(sample) = sample {
+        plan.sample_every = Duration::from_secs_f64(sample);
+    }
+    if let Some(rate) = rate {
+        plan.rate = rate;
+    }
+    let out = out.unwrap_or_else(|| root.join("target").join("soak"));
+    if let Err(error) = std::fs::create_dir_all(&out) {
+        eprintln!("soak: cannot create {}: {error}", out.display());
+        return ExitCode::FAILURE;
+    }
+    // Samples are appended as they are taken, so an interrupted run of hours keeps its data;
+    // the finished run rewrites the file whole.
+    let csv = out.join(format!("{}.csv", scenario.name()));
+    let mut live = std::fs::File::create(&csv).ok();
+    if let Some(file) = live.as_mut() {
+        let _ = writeln!(file, "{}", soak::CSV_HEADER);
+    }
+    println!(
+        "soak: scenario {} for {} s against {}; samples to {}",
+        scenario.name(),
+        duration.as_secs(),
+        binary.display(),
+        csv.display()
+    );
+    let mut progress = |sample: &soak::Sample| {
+        if let Some(file) = live.as_mut() {
+            let _ = writeln!(file, "{}", sample.csv_row());
+        }
+        println!(
+            "soak: {:>8.0} s  rss {}  fds {}  threads {}  jobs {}  updates {}  records {}",
+            sample.seconds,
+            sample.vm_rss.map_or_else(
+                || "?".to_owned(),
+                |bytes| format!("{:.1} MiB", bytes as f64 / 1_048_576.0)
+            ),
+            sample.fds.map_or_else(|| "?".to_owned(), |n| n.to_string()),
+            sample
+                .threads
+                .map_or_else(|| "?".to_owned(), |n| n.to_string()),
+            sample
+                .job_threads
+                .map_or_else(|| "?".to_owned(), |n| n.to_string()),
+            sample
+                .updates
+                .map_or_else(|| "-".to_owned(), |n| n.to_string()),
+            sample
+                .records
+                .map_or_else(|| "-".to_owned(), |n| n.to_string()),
+        );
+    };
+    let outcome = match soak::run_soak(&binary, &plan, &mut progress) {
+        Ok(outcome) => outcome,
+        Err(problem) => {
+            eprintln!("soak: the Deck could not be soaked: {problem}");
+            return ExitCode::FAILURE;
+        }
+    };
+    drop(live);
+    print!("{}", outcome.summary());
+    match outcome.write(&out) {
+        Ok((csv, summary)) => println!("soak: wrote {} and {}", csv.display(), summary.display()),
+        Err(problem) => {
+            eprintln!("soak: {problem}");
+            return ExitCode::FAILURE;
+        }
+    }
+    if outcome.verdict.passed() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
