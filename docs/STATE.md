@@ -221,7 +221,10 @@ and the recorded runs — the full gate, every acceptance group in both profiles
 workflow's non-publishing run on both architectures, the relative performance gate on the reference
 host (12 held) and two eight-hour soaks. Publication, the tag and the milestone's issues wait for the
 owner, and so does the reassessment's proposal to defer its human part (`docs/dogfood/v0.9-2026-12-06.md`).
-The ledger is `docs/runs/v0.9.0-2026-12-06.md`.
+**One mandatory gate is red and waits for the owner: the core binary's budget.** serde_json 1.0.157,
+the fix of RUSTSEC-2026-0649 and RUSTSEC-2026-0650, makes the static core build 8,002,144 bytes against
+`build.ono_core_stripped_bytes` = 7,999,999 (#343); no size work was found that keeps the fix and every
+v0.9 fix, and a budget change is the owner's (ADR-0863). The ledger is `docs/runs/v0.9.0-2026-12-06.md`.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
 met, and released. The known problems are in the tracker,
