@@ -79,10 +79,18 @@ fn should_show_a_backgrounded_watch_as_the_primary_view() {
     let home = ono_testkit::scratch();
     let mut terminal = deck(home.path(), 40, 140);
     terminal.send("watch process --every 200ms &\r");
+    // The line that backgrounds the watch runs for a moment itself — the status line says so and
+    // how to stop it — and the view may be mounted before it returns. Once it has, the status line
+    // counts the job, and then nothing may say a command holds the command line.
     wait(
         &mut terminal,
-        |text| text.contains("Live view") && text.contains("job #") && text.contains("LIVE"),
-        "the backgrounded watch is the primary view, named by its job",
+        |text| {
+            text.contains("Live view")
+                && text.contains("job #")
+                && text.contains("LIVE")
+                && text.contains("1 job")
+        },
+        "the backgrounded watch is the primary view, named by its job, and the line has returned",
     );
     let text = terminal.screen().text();
     assert!(
