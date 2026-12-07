@@ -215,8 +215,11 @@ outside the milestone. The full binary's budget grew by ADR-1466. The ledger is
 `docs/runs/v0.8.0-2026-12-05.md`; what the run found and left is under *Found during the v0.8
 run*. Next is v0.9, Live View Integration, then v0.10.
 
-**v0.9 — Live View Integration — is qualified for release** as `v0.9.0` (milestone `v0.9.0`,
-#254–#265, closed on publication). All 125 boxes of `docs/ACCEPTANCE.md` §4.15 are ticked on tests,
+**v0.9 — Live View Integration — is released** (2026-12-07): tag `v0.9.0` (object `179220b6`) =
+`main` = `bd50cfd7`, CI green in all 27 jobs on that commit (on `main`, `implementation` and the run's
+branch), release run 47915532913 green — started on the tag by hand after the tag push's run never
+left GitHub's queue — the published assets verified as a reader verifies them, exact tag identity
+included; the milestone `v0.9.0` (#254–#265) is closed, #343 with it, and the Wiki updated. All 125 boxes of `docs/ACCEPTANCE.md` §4.15 are ticked on tests,
 container cases and the recorded runs — the full gate, every acceptance group in both profiles, CI,
 the release workflow's non-publishing run on both architectures, the relative performance gate on
 the reference host (12 held), two eight-hour soaks on `9c161116` and 90-minute soaks of both scenarios
