@@ -223,7 +223,8 @@ the reference host (12 held), two eight-hour soaks on `9c161116` and 90-minute s
 on the released code. The reassessment's human part is deferred by the owner (ADR-1482, #346), and
 the core binary's budget is raised by the owner to 8,040,000 bytes (ADR-1481): serde_json 1.0.157,
 the fix of RUSTSEC-2026-0649 and RUSTSEC-2026-0650, carried the static core build to 8,002,144
-bytes, and the pseudoterminal fix b35f13c3 to 8,010,336. The ledger is
+bytes in CI (8,010,336 in the size record's local build, which is not CI's byte for byte and crosses
+two more pages after the pseudoterminal fix b35f13c3). The ledger is
 `docs/runs/v0.9.0-2026-12-06.md`; what the run found and left is under *Found during the v0.9 run*.
 Next is v0.10, Native AI Assistance.
 
@@ -370,7 +371,9 @@ gh issue list --label class-c    # the large ones, a tranche each
   off the status line at 80×24; reopening a job while a foreground live command runs drops that
   command's view (note); a job started on the same line as another, which no view shows, keeps a
   display buffer from its start (re-review). The core build's page-granular size: a small
-  addition can cost a whole 4 KiB page; ADR-1481's budget leaves 29,664 bytes at 8,010,336.
+  addition can cost a whole 4 KiB page, and two builds of the same tree that differ slightly (the local
+one embeds longer absolute source paths) can land on different pages; ADR-1481's budget leaves 37,856 bytes at CI's 8,002,144 and 29,664 at
+the local record's 8,010,336.
 - **`ono_testkit::ono_binary` ignores `CARGO_TARGET_DIR`.** `crates/ono-testkit/src/lib.rs` derives
   `target/` from the manifest directory, so a test run with a separate target directory finds no
   binary ("not built") — every PTY test of a reviewer's own build failed until a symlink stood in
