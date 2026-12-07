@@ -8,9 +8,10 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::{Duration, Instant};
 
 use nix::errno::Errno;
-use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+use nix::fcntl::{OFlag, open};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-use nix::pty::openpty;
+use nix::pty::{grantpt, posix_openpt, ptsname_r, unlockpt};
+use nix::sys::stat::Mode;
 use nix::sys::termios::{SetArg, Termios, cfmakeraw, tcgetattr, tcsetattr};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::{Pid, isatty, write as write_fd};
@@ -38,17 +39,7 @@ pub struct PtySession {
 
 impl PtySession {
     pub(crate) fn start(command: &Command, size: WindowSize) -> Result<Self> {
-        let winsize = size.to_winsize();
-        let pty = openpty(&winsize, None::<&Termios>)
-            .map_err(|errno| spawn::system("allocating a pseudoterminal", errno))?;
-        // `openpty` hands back two ordinary descriptors, and an ordinary descriptor survives
-        // `exec`. Without this the program started below inherits the *master* side of the very
-        // terminal it is reading from, so the last reference to that master is held by the
-        // program itself: closing it in the shell can never produce end of file, and a shell
-        // started this way waits for input that nobody can ever send (ADR-0160). The slave is
-        // closed for the same reason — the child gets its own duplicates on 0, 1 and 2.
-        close_on_exec(&pty.master, "the terminal")?;
-        close_on_exec(&pty.slave, "the terminal")?;
+        let (master, slave) = open_terminal(size)?;
 
         let env = command.resolved_env();
         let path = resolve::effective_path(env.as_deref(), command.clears_env());
@@ -69,7 +60,7 @@ impl PtySession {
             }
         };
 
-        let fd_plan = plan::prepare_pty(&pty.slave)?;
+        let fd_plan = plan::prepare_pty(&slave)?;
         let request = SpawnRequest {
             program: &program,
             args: command.args_slice(),
@@ -84,10 +75,10 @@ impl PtySession {
         let pid = spawn::spawn(&request, &fd_plan)
             .map_err(|error| spawn::cannot_run(&program, &error))?;
         drop(fd_plan);
-        drop(pty.slave);
+        drop(slave);
 
         Ok(Self {
-            master: pty.master,
+            master,
             pid,
             status: None,
         })
@@ -372,10 +363,25 @@ impl PtySession {
 }
 
 /// Marks `fd` close-on-exec, so no program the shell starts inherits it.
-fn close_on_exec(fd: &impl AsFd, what: &str) -> Result<()> {
-    fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))
-        .map(|_| ())
-        .map_err(|errno| spawn::system(&format!("closing {what} on exec"), errno))
+/// Opens a pseudoterminal whose two descriptors are close-on-exec from the moment they exist.
+///
+/// An ordinary descriptor survives `exec`: a program started from the terminal would inherit its
+/// *master* side, hold the last reference to it, and never see end of file when the shell closes
+/// it (ADR-0160). The slave is close-on-exec for the same reason — the child gets its own
+/// duplicates on 0, 1 and 2. Setting the flag after the fact is too late in a process with more
+/// than one thread: a program another thread starts in between inherits both. So the master is
+/// opened with `O_CLOEXEC` by `posix_openpt` and the slave with `O_CLOEXEC` by `open`.
+fn open_terminal(size: WindowSize) -> Result<(OwnedFd, OwnedFd)> {
+    let allocating = |errno| spawn::system("allocating a pseudoterminal", errno);
+    let flags = OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_CLOEXEC;
+    let master = posix_openpt(flags).map_err(allocating)?;
+    grantpt(&master).map_err(allocating)?;
+    unlockpt(&master).map_err(allocating)?;
+    let name = ptsname_r(&master).map_err(allocating)?;
+    let slave = open(name.as_str(), flags, Mode::empty()).map_err(allocating)?;
+    let master = OwnedFd::from(master);
+    set_window_size(master.as_fd(), size)?;
+    Ok((master, slave))
 }
 
 /// Waits until `fd` has something to read, or `timeout` passes.

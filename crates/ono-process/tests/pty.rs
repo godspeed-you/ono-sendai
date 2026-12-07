@@ -329,3 +329,45 @@ fn should_leave_no_stale_output_when_the_child_writes_a_lot_through_the_pty() {
     assert!(seen.contains("line0"), "saw {}", text(seen.as_bytes()));
     assert!(seen.contains("line199"), "the pty must not lose the tail");
 }
+
+#[test]
+fn should_let_no_other_program_inherit_a_terminal_being_opened() {
+    // ADR-0160: nothing a shell starts may hold the master side of a pseudoterminal, or its input
+    // can never end. A terminal opened while another thread of the same process starts a program
+    // is the hard case: the terminal's descriptors must be close-on-exec from the moment they
+    // exist, not from a moment later. One thread opens terminals as fast as it can; another starts
+    // programs that list their own descriptors; none of them may see /dev/ptmx.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let opener = {
+        let stop = std::sync::Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut executor = Executor::detached();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                if let Ok(session) = executor.run_pty(&sh("exit 0"), WindowSize::new(24, 80)) {
+                    drop(session);
+                }
+            }
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut seen = Vec::new();
+    let mut started = 0;
+    while Instant::now() < deadline && seen.is_empty() {
+        let listing = std::process::Command::new("ls")
+            .args(["-l", "/proc/self/fd"])
+            .output()
+            .expect("ls runs");
+        started += 1;
+        let listing = String::from_utf8_lossy(&listing.stdout).into_owned();
+        if listing.contains("ptmx") {
+            seen.push(listing);
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    opener.join().expect("the opener ends");
+    assert!(
+        seen.is_empty(),
+        "a program started beside a terminal being opened inherited its master ({started} \
+         programs started): {seen:?}"
+    );
+}
