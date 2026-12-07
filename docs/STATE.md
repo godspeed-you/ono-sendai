@@ -372,6 +372,31 @@ gh issue list --label class-c    # the large ones, a tranche each
   binary ("not built") — every PTY test of a reviewer's own build failed until a symlink stood in
   (the re-review of the v0.9 run). Closes by honouring `CARGO_TARGET_DIR` as cargo does.
 
+**Found while adopting the KUANG/11 plugin specification guidelines (2026-12-06,
+`implementation-plugin-guidelines`, ADR-1500).**
+
+- **`docs/plugins/` is outside `xtask::affected::HARNESS`.** A change confined to the guidelines
+  selects every package in the local gate (ADR-0853's fourth rule), although only xtask reads
+  them. Closes by adding the directory to `HARNESS` in `xtask/src/affected.rs`, with
+  `xtask/tests/affected.rs` proving nothing outside xtask reads it.
+- **No gate checks the guidelines.** Their consistency (unique PSG/profile IDs, every PSG ID in the
+  template and the checklist, resolving links and contract paths) and the v0.4.1 §19.1
+  terminology rule were checked at adoption by a script outside the repository; `docs/plugins/`
+  is not among `xtask::terminology`'s user-facing documents. Closes with an xtask check of both.
+- **The Wiki's Plugins-KUANG-11 page does not point to the guidelines.** Closes once the branch is
+  on `implementation`, with a link pinned to that commit.
+- **The Kubernetes provider's baseline gaps** (`docs/plugins/reviews/ono-sendai-kubernetes-v0.2.3-baseline.md`
+  §3) belong to that repository's tracker, not this one. The high ones: credential material held
+  in the plugin process while its SECURITY.md and manifest describe brokered handles (`secret.use`
+  and `state.persist` requested, never used); README scopes presented as boundaries without the
+  native-tier statement; `set`/`remove` without `--context` reuse the last named endpoint
+  (`query.rs` `remember_endpoint`); no plugin threat model. Medium: the manifest declares
+  `linux-arm64` while `scripts/package.sh` packs one host-built binary.
+- **Guidelines 0.3.0 candidates** from the same review (§4 F1, F2, F4 rest, F5, F6, F8–F10): a
+  status for pre-guideline obligations, as-built vs. baseline-Core evaluation, unused
+  capabilities, overlapping VIS/ANA triggers, a "not evaluable" outcome, evidence forms, per-clause
+  status and a severity scale.
+
 **Found during the v0.8 run (2026-12-05, `implementation-v080`).**
 
 - **`multiplexer_pty`'s picker test sees fixture processes of another run.**
