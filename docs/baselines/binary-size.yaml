@@ -15,4 +15,4 @@ stripped_bytes:
   ono:
     aarch64-unknown-linux-gnu: 21529904
     x86_64-unknown-linux-gnu: 24453376
-    x86_64-unknown-linux-musl: 8002144
+    x86_64-unknown-linux-musl: 8010336

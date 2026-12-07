@@ -222,7 +222,8 @@ workflow's non-publishing run on both architectures, the relative performance ga
 host (12 held) and two eight-hour soaks. Publication, the tag and the milestone's issues wait for the
 owner; the reassessment's human part is deferred by the owner (ADR-1482, #346), and the core
 binary's budget is raised by the owner to 8,040,000 bytes (ADR-1481): serde_json 1.0.157, the fix of
-RUSTSEC-2026-0649 and RUSTSEC-2026-0650, carried the static core build to 8,002,144 bytes. The ledger
+RUSTSEC-2026-0649 and RUSTSEC-2026-0650, carried the static core build to 8,002,144 bytes, and the
+pseudoterminal fix b35f13c3 to 8,010,336. The ledger
 is `docs/runs/v0.9.0-2026-12-06.md`.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
@@ -368,7 +369,7 @@ gh issue list --label class-c    # the large ones, a tranche each
   off the status line at 80×24; reopening a job while a foreground live command runs drops that
   command's view (note); a job started on the same line as another, which no view shows, keeps a
   display buffer from its start (re-review). The core build's page-granular size: a small
-  addition can cost a whole 4 KiB page; ADR-1481 leaves it a stated margin of 37,856 bytes.
+  addition can cost a whole 4 KiB page; ADR-1481's budget leaves 29,664 bytes at 8,010,336.
 - **`ono_testkit::ono_binary` ignores `CARGO_TARGET_DIR`.** `crates/ono-testkit/src/lib.rs` derives
   `target/` from the manifest directory, so a test run with a separate target directory finds no
   binary ("not built") — every PTY test of a reviewer's own build failed until a symlink stood in

@@ -580,7 +580,7 @@ built.
 ```text
 crates=49
 workspace_members=51
-tests=8972
+tests=8973
 tests_that_can_skip=137
 expected_ci_skips=17
 acceptance_cases=419
@@ -591,7 +591,7 @@ stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5645224
 stripped_bytes.kuang-compile.x86_64-unknown-linux-gnu=7440288
 stripped_bytes.ono.aarch64-unknown-linux-gnu=21529904
 stripped_bytes.ono.x86_64-unknown-linux-gnu=24453376
-stripped_bytes.ono.x86_64-unknown-linux-musl=8002144
+stripped_bytes.ono.x86_64-unknown-linux-musl=8010336
 ```
 
 <!-- end generated -->
