@@ -215,16 +215,17 @@ outside the milestone. The full binary's budget grew by ADR-1466. The ledger is
 `docs/runs/v0.8.0-2026-12-05.md`; what the run found and left is under *Found during the v0.8
 run*. Next is v0.9, Live View Integration, then v0.10.
 
-**v0.9 — Live View Integration — is a release candidate, not released** (2026-12-07): the branch
-`implementation-v090`, all 125 boxes of `docs/ACCEPTANCE.md` §4.15 ticked on tests, container cases
-and the recorded runs — the full gate, every acceptance group in both profiles, CI, the release
-workflow's non-publishing run on both architectures, the relative performance gate on the reference
-host (12 held) and two eight-hour soaks. Publication, the tag and the milestone's issues wait for the
-owner; the reassessment's human part is deferred by the owner (ADR-1482, #346), and the core
-binary's budget is raised by the owner to 8,040,000 bytes (ADR-1481): serde_json 1.0.157, the fix of
-RUSTSEC-2026-0649 and RUSTSEC-2026-0650, carried the static core build to 8,002,144 bytes, and the
-pseudoterminal fix b35f13c3 to 8,010,336. The ledger
-is `docs/runs/v0.9.0-2026-12-06.md`.
+**v0.9 — Live View Integration — is qualified for release** as `v0.9.0` (milestone `v0.9.0`,
+#254–#265, closed on publication). All 125 boxes of `docs/ACCEPTANCE.md` §4.15 are ticked on tests,
+container cases and the recorded runs — the full gate, every acceptance group in both profiles, CI,
+the release workflow's non-publishing run on both architectures, the relative performance gate on
+the reference host (12 held), two eight-hour soaks on `9c161116` and 90-minute soaks of both scenarios
+on the released code. The reassessment's human part is deferred by the owner (ADR-1482, #346), and
+the core binary's budget is raised by the owner to 8,040,000 bytes (ADR-1481): serde_json 1.0.157,
+the fix of RUSTSEC-2026-0649 and RUSTSEC-2026-0650, carried the static core build to 8,002,144
+bytes, and the pseudoterminal fix b35f13c3 to 8,010,336. The ledger is
+`docs/runs/v0.9.0-2026-12-06.md`; what the run found and left is under *Found during the v0.9 run*.
+Next is v0.10, Native AI Assistance.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
 met, and released. The known problems are in the tracker,
