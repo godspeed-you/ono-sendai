@@ -223,6 +223,14 @@ outside the milestone. The full binary's budget grew by ADR-1466. The ledger is
 `docs/runs/v0.8.0-2026-12-05.md`; what the run found and left is under *Found during the v0.8
 run*. Next is v0.9, Live View Integration, then v0.10.
 
+**v0.9 — Live View Integration — is a release candidate, not released** (2026-12-07): the branch
+`implementation-v090`, all 125 boxes of `docs/ACCEPTANCE.md` §4.15 ticked on tests, container cases
+and the recorded runs — the full gate, every acceptance group in both profiles, CI, the release
+workflow's non-publishing run on both architectures, the relative performance gate on the reference
+host (12 held) and two eight-hour soaks. Publication, the tag and the milestone's issues wait for the
+owner, and so does the reassessment's proposal to defer its human part (`docs/dogfood/v0.9-2026-12-06.md`).
+The ledger is `docs/runs/v0.9.0-2026-12-06.md`.
+
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
 met, and released. The known problems are in the tracker,
 and most of them by release milestone (`v0.7.0` … `v0.10.0`). What v0.6.6 found outside its issues

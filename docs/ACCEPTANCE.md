@@ -5352,10 +5352,10 @@ Conventions this subsection relies on:
 
 #### 4.15.10 Release proof (§29.6, §29.7, §34, §36, §37, §38, §43, §45; #263)
 
-- [ ] **A multi-hour soak shows no unbounded growth** in heap, descriptors, threads, view handles,
+- [x] **A multi-hour soak shows no unbounded growth** in heap, descriptors, threads, view handles,
       subscriptions, render queues, retained formatted bytes or job artifacts; the harness runs
       briefly in the gate and the dated multi-hour run is recorded (§29.6, §37.3) (#263) —
-      xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
+      `xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth`, `docs/runs/v0.9.0-2026-12-06.md`.
 - [x] **The compatibility matrix of §34** — tmux, GNU screen, SSH, `TERM=dumb`, redirected
       output, standard input that is no terminal, no colour, ASCII, a narrow terminal, a slow
       terminal, a child TUI (#263) — `700-live-compatibility-matrix`.
@@ -5400,7 +5400,7 @@ Conventions this subsection relies on:
       same table with rows leaving and joining while keys are typed; the harness runs briefly in
       the gate and asserts convergence, the dated full-size run is recorded (#263) — `xtask/tests/perf.rs::should_measure_the_live_deck_scenarios`, `docs/runs/v0.9.0-2026-12-06.md`.
 - [x] **§37.2 Append burst** (#263) — `xtask/tests/perf.rs::should_measure_the_live_deck_scenarios`.
-- [ ] **§37.3 Eight-hour soak** — a state watch and an append source for eight hours each, recorded (#263) — xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
+- [x] **§37.3 Eight-hour soak** — a state watch and an append source for eight hours each, recorded (#263) — `xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth`, `docs/runs/v0.9.0-2026-12-06.md`.
 - [x] **§37.4 Resize storm under load** (#261) — §4.15.8: `crates/ono-cli/tests/live_handoff.rs::should_converge_after_a_resize_storm_under_load`.
 - [x] **§37.5 Slow SSH simulation** (#259) — §4.15.6: `crates/ono-cli/tests/live_scheduler.rs::should_paint_less_on_a_slow_terminal_with_the_same_values`.
 - [x] **§37.6 View open/close churn** (#255) — `crates/ono-cli/tests/live_binding.rs::should_reopen_a_live_job_a_thousand_times_without_growing`.
@@ -5424,7 +5424,7 @@ Conventions this subsection relies on:
 - [x] **§45.15** Suspend/resume: coherent full redraw and honest continuity status (#261) — §4.15.8: `crates/ono-cli/tests/live_handoff.rs::should_redraw_fully_after_resume_keeping_follow_state`.
 - [x] **§45.16** Remote reconnect does not imply unproven continuity (#260) — §4.15.7: `crates/ono-cli/tests/live_continuity.rs::should_tell_an_uninterrupted_link_from_a_lost_one`.
 - [x] **§45.17** KUANG/11 live views bounded through existing host/view contracts (#262) — §4.15.9: `crates/ono-cli/tests/live_security.rs::should_bound_a_plugin_view_past_its_accounting`.
-- [ ] **§45.18** Long-running soak shows no unbounded resource growth (#263) — §4.15.10: xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth, docs/runs/v0.9.0-2026-12-06.md.
+- [x] **§45.18** Long-running soak shows no unbounded resource growth (#263) — §4.15.10: `xtask/tests/soak.rs::should_measure_a_live_soak_and_find_no_growth`, `docs/runs/v0.9.0-2026-12-06.md`.
 - [x] **§45.19** No dashboard/layout/pinning subsystem (#254) — `xtask/tests/live_evidence.rs::should_find_no_dashboard_layout_or_pinning`.
 - [x] **§45.20** The architecture is conceptually smaller than the abandoned live-data reinvention (#254) — §4.15.1: `xtask/tests/live_evidence.rs::should_keep_one_presentation_path_for_a_live_stream_in_the_deck`, `xtask/tests/live_evidence.rs::should_find_no_forbidden_live_concept`.
 
