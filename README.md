@@ -118,7 +118,7 @@ install -m 0755 target/release/ono target/release/kuang-compile ~/.local/bin/   
 
 For container images and embedded Linux there is a **core build**: the language, the evaluator,
 typed pipelines, the native commands and the Linux and network providers, as one static binary of
-about 7 MB, without the systemd, container, remote, spatial, temporal, change, graph, adapter and
+about 8 MB, without the systemd, container, remote, spatial, temporal, change, graph, adapter and
 KUANG/11 tiers. A command of a tier it leaves out answers `resolve.not_in_build`; a provider it
 leaves out answers `provider.unavailable`, as a full build does on a host without that service.
 `scripts/build-core.sh` builds and checks it (ADR-0910 … ADR-0913).
@@ -584,14 +584,14 @@ tests=8972
 tests_that_can_skip=137
 expected_ci_skips=17
 acceptance_cases=419
-adrs=999
+adrs=1001
 command_contract_files=16
 commands=229
-stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5591976
+stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5645224
 stripped_bytes.kuang-compile.x86_64-unknown-linux-gnu=7440288
-stripped_bytes.ono.aarch64-unknown-linux-gnu=19418112
-stripped_bytes.ono.x86_64-unknown-linux-gnu=24379648
-stripped_bytes.ono.x86_64-unknown-linux-musl=7998048
+stripped_bytes.ono.aarch64-unknown-linux-gnu=21529904
+stripped_bytes.ono.x86_64-unknown-linux-gnu=24453376
+stripped_bytes.ono.x86_64-unknown-linux-musl=8002144
 ```
 
 <!-- end generated -->

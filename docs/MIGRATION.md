@@ -1343,7 +1343,9 @@ In the Deck:
   relied on every frame being drawn never had that guarantee (v0.2 §31.28, v0.9 §26.3).
 
 Outside the Deck nothing else changes: the Rich TTY live region, plain output, pipes and scripts
-write what v0.8.0 wrote.
+write what v0.8.0 wrote. For a container image built on the core build: its static binary is now
+8,002,144 bytes, just over 8 MB in decimal megabytes, because the serde_json security update adds
+code to it (ADR-1481); nothing else about the core build changes.
 
 ## What to read next
 

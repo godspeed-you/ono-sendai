@@ -220,11 +220,10 @@ run*. Next is v0.9, Live View Integration, then v0.10.
 and the recorded runs — the full gate, every acceptance group in both profiles, CI, the release
 workflow's non-publishing run on both architectures, the relative performance gate on the reference
 host (12 held) and two eight-hour soaks. Publication, the tag and the milestone's issues wait for the
-owner, and so does the reassessment's proposal to defer its human part (`docs/dogfood/v0.9-2026-12-06.md`).
-**One mandatory gate is red and waits for the owner: the core binary's budget.** serde_json 1.0.157,
-the fix of RUSTSEC-2026-0649 and RUSTSEC-2026-0650, makes the static core build 8,002,144 bytes against
-`build.ono_core_stripped_bytes` = 7,999,999 (#343); no size work was found that keeps the fix and every
-v0.9 fix, and a budget change is the owner's (ADR-0863). The ledger is `docs/runs/v0.9.0-2026-12-06.md`.
+owner; the reassessment's human part is deferred by the owner (ADR-1482, #346), and the core
+binary's budget is raised by the owner to 8,040,000 bytes (ADR-1481): serde_json 1.0.157, the fix of
+RUSTSEC-2026-0649 and RUSTSEC-2026-0650, carried the static core build to 8,002,144 bytes. The ledger
+is `docs/runs/v0.9.0-2026-12-06.md`.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
 met, and released. The known problems are in the tracker,
@@ -368,8 +367,8 @@ gh issue list --label class-c    # the large ones, a tranche each
   identity record (UTC time, no name); the browse keys are named in no help page and `F6 Focus` drops
   off the status line at 80×24; reopening a job while a foreground live command runs drops that
   command's view (note); a job started on the same line as another, which no view shows, keeps a
-  display buffer from its start (re-review). The core build's text stands 285 bytes short of its
-  next page (#343).
+  display buffer from its start (re-review). The core build's page-granular size: a small
+  addition can cost a whole 4 KiB page; ADR-1481 leaves it a stated margin of 37,856 bytes.
 - **`ono_testkit::ono_binary` ignores `CARGO_TARGET_DIR`.** `crates/ono-testkit/src/lib.rs` derives
   `target/` from the manifest directory, so a test run with a separate target directory finds no
   binary ("not built") — every PTY test of a reviewer's own build failed until a symlink stood in
@@ -1361,12 +1360,12 @@ issue.
   to the infrastructure rollout after v0.10.0. v0.8.0 rests on the agents' record and the owner's
   short evaluation (`docs/dogfood/v0.8-2026-12-05.md`). **Exit test:** a dated record of sustained
   real use answering every §44.10 question (#253).
-- **v0.9's reassessment, the part only people can answer (v0.9 §46.2, #265).** The technical
+- **v0.9's reassessment, the part only people can answer (v0.9 §46.2).** The technical
   reassessment is `docs/dogfood/v0.9-2026-12-06.md`: every §46.2 question answered as far as the
-  run's evidence goes, each marked measured, observed by agents, or waiting for people. It proposes
-  — for the owner's decision, not decided — to defer the human part with v0.8's (ADR-1467) and to
-  approve no further Deck-oriented release before it. **Exit test:** the owner's decision, and then
-  a dated record of sustained use answering the questions marked waiting for people.
+  run's evidence goes, each marked measured, observed by agents, or waiting for people. ADR-1482:
+  the owner deferred the human part to the rollout after v0.10.0, with v0.8's (ADR-1467); no further
+  Deck-oriented release is approved before it. **Exit test** (#346): a dated record of sustained use
+  answering the questions marked waiting for people.
 
 ---
 

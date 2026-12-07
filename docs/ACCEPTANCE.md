@@ -5372,7 +5372,8 @@ Conventions this subsection relies on:
 
 - [x] **A dated reassessment record answers every §46.2 question, carries §46.3's comparison
       table and §46.4, says which answers are measured and which wait for people, and is linked
-      from `docs/STATE.md`** (#265) — `docs/dogfood/v0.9-2026-12-06.md`,
+      from `docs/STATE.md`** (#265); the questions it marks as waiting for people are deferred by the owner
+      to the rollout after v0.10.0 and tracked by #346 (ADR-1482), not answered — `docs/dogfood/v0.9-2026-12-06.md`,
       `xtask/tests/live_evidence.rs::should_keep_the_reassessment_complete`.
 
 #### 4.15.13 §36 acceptance matrix, one box per item (#263)
