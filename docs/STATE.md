@@ -356,8 +356,7 @@ gh issue list --label class-c    # the large ones, a tranche each
   the Deck the records arrive. Closes by drawing an unbounded stream of strings as it arrives.
 - **Reviews of the v0.9 tranche, minor, left as follow-ups (ADR-1480).** Severity minor unless said:
   an appended record is redacted while the display buffer's lock is held, before its size is
-  checked (`deck/feed.rs` `appended`); a small keystroke frame overwrites the measured write cost and
-  resets the slow-terminal back-off (`deck/schedule.rs`); the Deck's 16 ms input poll costs about 5 %
+  checked (`deck/feed.rs` `appended`); the Deck's 16 ms input poll costs about 5 %
   of a core while idle, with or without a live view (v0.8 host loop; §29.4's wording); an event is
   parsed twice on its way to a view; a view shows a value before the job's capture ceiling refuses
   it (§23.4); `EventSink::fail` on a cloned sink, and an agent that does not forward a subscription's

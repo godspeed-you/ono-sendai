@@ -141,6 +141,9 @@ struct Host {
     theme: Theme,
     shell: Sender<ToShell>,
     dirty: bool,
+    /// The schedule let a live frame through: the next draw may take in what changed in the
+    /// execution, and only that draw counts as the live frame (§12.4, §12.6).
+    live_frame: bool,
     /// Why the terminal could not be taken back, when it could not: the Deck then ends.
     refused: Option<String>,
     /// What the last program the terminal was handed to did, for its note.
@@ -227,6 +230,7 @@ pub fn run(setup: Setup) -> Ended {
         theme,
         shell,
         dirty: true,
+        live_frame: false,
         refused: None,
         handed: None,
         redraw_later: false,
@@ -1117,6 +1121,7 @@ impl Host {
             let focused = self.focus.current() == Surface::Primary;
             if self.schedule.due(Instant::now(), focused) {
                 self.dirty = true;
+                self.live_frame = true;
             }
         }
     }
@@ -1329,7 +1334,10 @@ impl Host {
         let writing = Instant::now();
         let bytes = self.screen.flush(&mut self.out, cursor)?;
         let now = Instant::now();
-        let live = matches!(self.primary, Primary::Bound(_));
+        // Only a live frame the schedule let through paints the pending state; a frame drawn
+        // for a key leaves it pending, and its write cost is not the live frames' (§12.4, §12.9).
+        let live =
+            matches!(self.primary, Primary::Bound(_)) && std::mem::take(&mut self.live_frame);
         if live {
             self.schedule
                 .painted(now, bytes, now.saturating_duration_since(writing));
@@ -1741,6 +1749,7 @@ impl Host {
                 unicode: self.unicode,
                 presentation: self.presentation,
                 theme: &self.theme,
+                live: self.live_frame,
             }),
             Primary::Text {
                 provenance,
@@ -2109,6 +2118,7 @@ mod tests {
             theme: Theme::default(),
             shell,
             dirty: false,
+            live_frame: false,
             refused: None,
             handed: None,
             redraw_later: false,

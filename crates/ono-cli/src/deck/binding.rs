@@ -70,6 +70,10 @@ pub struct Frame<'a> {
     pub presentation: Presentation,
     /// The theme.
     pub theme: &'a Theme,
+    /// Whether this is a live frame the schedule let through — one that may take in what changed
+    /// in the execution's rows and order them again. A frame drawn for a key is not: it draws the
+    /// order the last live frame built, because typing outranks repainting (§12.4).
+    pub live: bool,
 }
 
 /// How a live view's rows are counted and shown.
@@ -103,6 +107,8 @@ pub struct Binding {
     pub(super) frames: u64,
     /// Rows and records formatted, for the proof that only those shown are (§7.10).
     pub(super) formatted: u64,
+    /// How often the display order was built — never on a key or a key's frame (§12.4).
+    pub(super) ordered: u64,
     /// The display order of a state table (§7.6).
     order: Order,
     /// Where the first row shown stood last: where the view stays when its anchor leaves.
@@ -193,6 +199,7 @@ impl Binding {
             frames: 0,
             formatted: 0,
             order: Order::default(),
+            ordered: 0,
             last_top: 0,
             vacated: None,
             widest: (Vec::new(), 0),
@@ -334,7 +341,8 @@ impl Binding {
                 // What changed since the last frame is taken in before the key moves: a selected
                 // row that left meanwhile is a place to move from, not a row to find (§7.7).
                 self.absorb_changes();
-                self.refresh_order(true);
+                // A key moves over the order the last live frame built (§12.4).
+                self.refresh_order(false);
                 let count = self.order.keys.len();
                 if count == 0 {
                     return false;
@@ -354,6 +362,37 @@ impl Binding {
                     (KeyCode::PageDown, at) => (at.unwrap_or(0) + page).min(count - 1),
                     (KeyCode::PageUp, at) => at.unwrap_or(0).saturating_sub(page),
                     _ => return false,
+                };
+                // The order is the last live frame's: a row that left since is still in it, and a
+                // key passes over it in its own direction to a row that is there.
+                let downward = !matches!(code, KeyCode::Up | KeyCode::PageUp);
+                let landed = {
+                    let rows = self
+                        .feed
+                        .rows()
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    let mut at = position;
+                    loop {
+                        if self
+                            .order
+                            .keys
+                            .get(at)
+                            .is_some_and(|key| rows.contains_key(key))
+                        {
+                            break Some(at);
+                        }
+                        if downward && at + 1 < count {
+                            at += 1;
+                        } else if !downward && at > 0 {
+                            at -= 1;
+                        } else {
+                            break None;
+                        }
+                    }
+                };
+                let Some(position) = landed else {
+                    return true;
                 };
                 let top = self.top_position();
                 self.note = None;
@@ -476,7 +515,7 @@ impl Binding {
     /// field whose values change, at most once a second, so rows do not jump on every update
     /// (§7.6). Ties are broken by identity: the same rows give the same order. A frame or a key
     /// without a change in membership builds nothing (§12.4, §29.8).
-    fn refresh_order(&mut self, membership_changed: bool) {
+    fn refresh_order(&mut self, may_reorder: bool) {
         let now = std::time::Instant::now();
         // Read before the rows: a change that lands in between is seen again at the next look.
         let membership = self.feed.membership();
@@ -486,12 +525,13 @@ impl Binding {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let stale = self.order.built.is_none()
-            || membership_changed && membership != self.order.membership
-            || self.order.sort.is_some()
-                && self
-                    .order
-                    .built
-                    .is_some_and(|built| now.duration_since(built) >= REORDER_AT_MOST);
+            || may_reorder
+                && (membership != self.order.membership
+                    || self.order.sort.is_some()
+                        && self
+                            .order
+                            .built
+                            .is_some_and(|built| now.duration_since(built) >= REORDER_AT_MOST));
         if !stale {
             return;
         }
@@ -539,6 +579,7 @@ impl Binding {
             .collect();
         self.order.built = Some(now);
         self.order.membership = membership;
+        self.ordered = self.ordered.saturating_add(1);
     }
 
     /// The value of the selected row, for its details — through the history policy, as every
@@ -721,7 +762,7 @@ impl Binding {
     fn state_body(&mut self, frame: Frame<'_>, room: usize) -> Vec<String> {
         let rows_room = room.saturating_sub(2).max(1);
         self.page = rows_room;
-        self.refresh_order(true);
+        self.refresh_order(frame.live);
         let total = self.order.keys.len();
         let top = self.top_position();
         let shown: Vec<String> = self
@@ -1072,6 +1113,7 @@ mod tests {
             unicode: false,
             presentation: Presentation::Plain,
             theme,
+            live: true,
         }
     }
 
@@ -1460,6 +1502,50 @@ mod tests {
             binding.selected(),
             Some(identity_of(pid + 1, 1_000).as_str()),
             "Down highlights the row that followed the one that left, frame or no frame"
+        );
+    }
+
+    #[test]
+    fn should_order_rows_only_in_live_frames_never_for_a_key() {
+        // §12.4, §29.2: building a large table's order is the live frame's work, never a key's —
+        // keys and the frames drawn for them use the order the last live frame built, so typing
+        // beside a table whose rows come and go costs no reordering.
+        let theme = Theme::default();
+        let (feed, mut binding) = bound();
+        for pid in 1..=2_000 {
+            deliver(&feed, &event("snapshot", pid, 1_000, "p", 1.0));
+        }
+        binding.lines(frame(&theme, 30));
+        let built = binding.ordered;
+        deliver(&feed, &event("removed", 3, 1_000, "p", 1.0));
+        deliver(&feed, &event("added", 5_000, 1_000, "newcomer", 1.0));
+        for _ in 0..5 {
+            binding.key(KeyCode::Down);
+            binding.lines(Frame {
+                live: false,
+                ..frame(&theme, 30)
+            });
+        }
+        assert_eq!(
+            binding.ordered, built,
+            "no key and no key's frame built an order"
+        );
+        assert!(
+            binding
+                .selected()
+                .is_some_and(|selected| selected != identity_of(3, 1_000)),
+            "a key passes over a row that left: {:?}",
+            binding.selected()
+        );
+        let lines = binding.lines(frame(&theme, 30));
+        assert_eq!(
+            binding.ordered,
+            built + 1,
+            "the next live frame built it once"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("of 2000")),
+            "and counts the rows there are: {lines:?}"
         );
     }
 
