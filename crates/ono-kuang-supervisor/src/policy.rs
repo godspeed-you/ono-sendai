@@ -644,11 +644,16 @@ pub fn address_refusal(grant: &Grant, requested: &str, address: std::net::IpAddr
              the grant does not reach"
         ),
     )
-    .with_help(
+    .with_help(format!(
         "a name reaches the addresses it resolves to except loopback, link-local, unspecified, \
-         multicast and broadcast ones; grant such an address by naming it, e.g. `--scope \
-         hosts=127.0.0.1` (ADR-1485)",
-    )
+         multicast and broadcast ones; to reach this one, grant it beside the name: `--scope \
+         hosts={}` (ADR-1485)",
+        if literal_address(requested).is_some() {
+            address.to_string()
+        } else {
+            format!("{requested},{address}")
+        }
+    ))
     .with_metadata("attempted", Json::String(address.to_string()))
     .with_metadata("requested", Json::String(requested.to_owned()));
     if let Some(scope) = &grant.scope {

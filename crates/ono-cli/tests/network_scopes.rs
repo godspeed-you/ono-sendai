@@ -305,3 +305,31 @@ fn should_record_the_address_a_connection_was_refused_at() {
         run.output()
     );
 }
+
+#[test]
+fn should_name_the_grant_that_reaches_a_names_loopback_answer() {
+    // A-3: a name the system resolves to loopback (Docker Desktop's `kubernetes.docker.internal`)
+    // is reached by granting the name and the address together; the refusal says so.
+    let home = plugin_home();
+    let refused_at = Destination::open();
+    let run = granted_connect(
+        &home,
+        &["hosts=127.1", &format!("ports={}", refused_at.port)],
+        "127.1",
+        refused_at.port,
+    );
+    assert!(
+        run.stderr().contains("hosts=127.1,127.0.0.1"),
+        "the remedy names the name and the address: {:?}",
+        run.stderr()
+    );
+    let reached = Destination::open();
+    let run = granted_connect(
+        &home,
+        &["hosts=127.1,127.0.0.1", &format!("ports={}", reached.port)],
+        "127.1",
+        reached.port,
+    );
+    run.assert_success();
+    assert!(run.stdout().contains("pong"), "{:?}", run.output());
+}
