@@ -258,6 +258,95 @@ impl Host {
             .collect()
     }
 
+    /// The grants `descriptor` minted for `package` that a runtime-derived template of it holds
+    /// to no concrete value — no grant at all under ADR-1483 §5.
+    fn unresolved_grants_of_permission(
+        &self,
+        package: &Installed,
+        descriptor: &PermissionDescriptor,
+    ) -> Vec<ono_value::Uuid> {
+        let id = package.manifest.package.id.as_str();
+        self.standing_grants(id)
+            .filter(|grant| grant.permission.as_deref() == Some(descriptor.id.as_str()))
+            .filter(|grant| {
+                descriptor.derives_at_use(grant.capability)
+                    && !grant
+                        .capability
+                        .concrete_scope_gaps(grant.scope.as_ref())
+                        .is_empty()
+            })
+            .map(|grant| grant.id)
+            .collect()
+    }
+
+    /// Retires what an earlier release stored for a runtime-derived permission without a value
+    /// (ADR-1486): for every installed package, each standing grant a runtime-derived template
+    /// minted with no concrete scope is revoked, and the decision of a permission decided at use
+    /// only that now holds nothing is forgotten, so the next use asks. Classified by the grant's
+    /// permission and the installed manifest, never by an empty scope alone: manual grants and
+    /// grants of templates that ask unscoped are not touched. A second call finds nothing.
+    pub(crate) fn retire_unresolved_runtime_derived(&mut self) {
+        let correlation = "migration:runtime-derived-unresolved";
+        if !self
+            .grants()
+            .iter()
+            .any(|grant| grant.revoked_at.is_none() && grant.permission.is_some())
+        {
+            return;
+        }
+        let (installed, _) = self.installed();
+        let mut retired = 0usize;
+        for package in &installed {
+            let id = package.manifest.package.id.clone();
+            let set = package.manifest.permission_set();
+            // A grant minted by a permission the package no longer declares cannot be classified;
+            // one that names no concrete value fails closed and is asked for again (review S-5).
+            let stale: Vec<ono_value::Uuid> = self
+                .standing_grants(&id)
+                .filter(|grant| {
+                    grant
+                        .permission
+                        .as_deref()
+                        .is_some_and(|permission| set.descriptor(permission).is_none())
+                        && !grant.capability.scope_keys().is_empty()
+                        && !grant
+                            .capability
+                            .concrete_scope_gaps(grant.scope.as_ref())
+                            .is_empty()
+                })
+                .map(|grant| grant.id)
+                .collect();
+            for grant in stale {
+                if self.revoke_correlated(grant, correlation).is_some() {
+                    retired += 1;
+                }
+            }
+            for descriptor in &set.descriptors {
+                let unresolved = self.unresolved_grants_of_permission(package, descriptor);
+                if unresolved.is_empty() {
+                    continue;
+                }
+                for grant in unresolved {
+                    if self.revoke_correlated(grant, correlation).is_some() {
+                        retired += 1;
+                    }
+                }
+                if descriptor.decided_at_use_only()
+                    && self.grants_of_permission(&id, &descriptor.id).is_empty()
+                    && self
+                        .decision(&id, &descriptor.id)
+                        .is_some_and(|decision| decision.record.decision == "allow")
+                {
+                    self.forget_decision(&id, &descriptor.id);
+                }
+            }
+        }
+        if retired > 0 {
+            let _ = self.write_policy();
+            let _ = self.persist_permissions();
+        }
+    }
+
     /// The `ono.permission/1` records of `package` (K11P §16.1), or of every installed package.
     ///
     /// # Errors
@@ -323,9 +412,19 @@ impl Host {
         let mut held = true;
         let mut exact = true;
         for template in &descriptor.grants {
+            // A grant this permission minted for a runtime-derived template that names no
+            // concrete value is no grant (ADR-1483 §5), and is not shown as one.
             let standing: Vec<&Grant> = self
                 .standing_grants(id)
                 .filter(|grant| grant.capability == template.capability)
+                .filter(|grant| {
+                    !(template.derives_at_use()
+                        && grant.permission.as_deref() == Some(descriptor.id.as_str())
+                        && !grant
+                            .capability
+                            .concrete_scope_gaps(grant.scope.as_ref())
+                            .is_empty())
+                })
                 .collect();
             let expected = resolve_scope(package, template, None);
             let by_permission = standing
@@ -347,8 +446,16 @@ impl Host {
             }
             chosen.push((template, grant));
         }
+        // Decided for exact values at first use until one is (ADR-1483 §6), whatever the phase.
+        let at_use_open = descriptor.decided_at_use_only()
+            && !held
+            && matches!(
+                descriptor.phase,
+                PermissionPhase::Jit | PermissionPhase::Install
+            );
         let (state, when) = match decision.map(|decision| decision.record.decision.as_str()) {
             Some("deny") => ("denied", "always"),
+            _ if at_use_open => ("ask", "when-needed"),
             Some("ask") => ("ask", "when-needed"),
             // An automatic permission the install included is `included`, not a decision the
             // user made (K11P §7.1, §16.1).
@@ -405,7 +512,7 @@ impl Host {
         // ADR-0857). `custom` implies every template is held, so each has a grant to read.
         let enforced = |template: &GrantTemplate, grant: Option<&Grant>| -> Option<ScopeTemplate> {
             match grant {
-                Some(grant) if state == "custom" => {
+                Some(grant) if state == "custom" || template.derives_at_use() => {
                     grant.scope.clone().map(ScopeTemplate::Concrete)
                 }
                 _ => template.scope.clone(),
@@ -767,15 +874,88 @@ pub fn allow(
     override_scope: Option<&JsonMap<String, Json>>,
     correlation: &str,
 ) -> Vec<Grant> {
+    allow_with(
+        host,
+        package,
+        descriptor,
+        None,
+        duration,
+        source,
+        profile,
+        override_scope,
+        correlation,
+    )
+}
+
+/// [`allow`], for the templates of `only` alone when it names a capability: a just-in-time
+/// answer is about the one capability the call used, and grants nothing for the others the
+/// permission maps (review S-1, K11P §14.3).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a decision names its package, permission, capability, duration, source, profile, scope and request"
+)]
+fn allow_with(
+    host: &mut Host,
+    package: &Installed,
+    descriptor: &PermissionDescriptor,
+    only: Option<Capability>,
+    duration: &str,
+    source: &'static str,
+    profile: Option<&str>,
+    override_scope: Option<&JsonMap<String, Json>>,
+    correlation: &str,
+) -> Vec<Grant> {
+    let narrowed;
+    let descriptor = match only {
+        Some(capability) => {
+            let mut answered = descriptor.clone();
+            answered
+                .grants
+                .retain(|template| template.capability == capability);
+            narrowed = answered;
+            &narrowed
+        }
+        None => descriptor,
+    };
     let id = package.manifest.package.id.clone();
-    for grant in host.grants_of_permission(&id, &descriptor.id) {
+    // A permission decided for exact values only, given none: nothing is decided ahead of its use
+    // (ADR-1483 §2). It is set back to asking — a deny is forgotten, a grant that names no value
+    // is retired — and an exact answer given earlier stands.
+    if descriptor.decided_at_use_only()
+        && descriptor
+            .grants
+            .iter()
+            .all(|template| concrete_scope(package, template, override_scope).is_none())
+    {
+        for grant in host.unresolved_grants_of_permission(package, descriptor) {
+            host.revoke_correlated(grant, correlation);
+        }
+        if host
+            .decision(&id, &descriptor.id)
+            .is_some_and(|decision| decision.record.decision == "deny")
+        {
+            host.forget_decision(&id, &descriptor.id);
+        }
+        host.forget_denials(&id, &descriptor.id);
+        return Vec::new();
+    }
+    let revoked: Vec<ono_value::Uuid> = host
+        .standing_grants(&id)
+        .filter(|grant| grant.permission.as_deref() == Some(descriptor.id.as_str()))
+        .filter(|grant| only.is_none_or(|capability| grant.capability == capability))
+        .map(|grant| grant.id)
+        .collect();
+    for grant in revoked {
         host.revoke_correlated(grant, correlation);
     }
     host.forget_denials(&id, &descriptor.id);
     let duration = duration_word(duration);
     let mut minted = Vec::new();
     for template in &descriptor.grants {
-        let scope = resolve_scope(package, template, override_scope);
+        // A runtime-derived template without a concrete value mints nothing (ADR-1483 §2).
+        let Some(scope) = concrete_scope(package, template, override_scope) else {
+            continue;
+        };
         let grant = host.grant(
             &id,
             template.capability,
@@ -814,6 +994,63 @@ pub fn allow(
         Some(correlation.to_owned()),
     );
     minted
+}
+
+/// The scope `template` grants under this decision, or `None` when it derives its scope at use
+/// and the decision names no concrete value for it — which then mints nothing (ADR-1483 §2).
+fn concrete_scope(
+    package: &Installed,
+    template: &GrantTemplate,
+    override_scope: Option<&JsonMap<String, Json>>,
+) -> Option<Option<JsonMap<String, Json>>> {
+    let scope = resolve_scope(package, template, override_scope);
+    if template.derives_at_use()
+        && !template
+            .capability
+            .concrete_scope_gaps(scope.as_ref())
+            .is_empty()
+    {
+        return None;
+    }
+    Some(scope)
+}
+
+/// The refusal of `set permission … --decision allow` on a runtime-derived permission that names
+/// no concrete value for `gaps` (ADR-1483 §4).
+fn undecidable_ahead(
+    name: &str,
+    descriptor: &PermissionDescriptor,
+    gaps: &[(Capability, Vec<&'static str>)],
+) -> ErrorValue {
+    let keys: Vec<&str> = gaps
+        .iter()
+        .flat_map(|(_, keys)| keys.iter().copied())
+        .collect();
+    let example = keys
+        .iter()
+        .map(|key| format!("--scope {key}=<value>"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    ErrorValue::new(
+        ErrorCode::KuangPermissionScopeUnavailable,
+        format!(
+            "`{name}` {} is decided for exact values ({}), and this decision names none for {}",
+            descriptor.id,
+            gaps.iter()
+                .map(|(capability, _)| capability.id())
+                .collect::<Vec<_>>()
+                .join(", "),
+            keys.iter()
+                .map(|key| format!("`{key}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    )
+    .with_help(format!(
+        "nothing was changed; name the values to allow ahead of use: `set permission {name} {} \
+         --decision allow {example}`, or leave it to be asked at first use (K11P §19.3)",
+        descriptor.id
+    ))
 }
 
 /// Executes a `deny`: revokes what the permission minted and records a deny the broker
@@ -951,7 +1188,9 @@ pub fn ensure_automatic(host: &mut Host, package: &Installed) {
             continue;
         }
         for template in &descriptor.grants {
-            let scope = resolve_scope(package, template, None);
+            let Some(scope) = concrete_scope(package, template, None) else {
+                continue;
+            };
             host.grant(
                 &id,
                 template.capability,
@@ -984,7 +1223,8 @@ pub fn undecided(host: &Host, package: &Installed, management: &Management) -> V
     let mut missing = Vec::new();
     if let Some(profile) = set.profile(profile) {
         for descriptor in set.profile_descriptors(profile) {
-            if descriptor.phase != PermissionPhase::Install {
+            // Decided for exact values at use, never by the install (ADR-1483 §6).
+            if descriptor.phase != PermissionPhase::Install || descriptor.decided_at_use_only() {
                 continue;
             }
             let held = descriptor.grants.iter().all(|template| {
@@ -1184,6 +1424,24 @@ pub fn set_permission(session: &mut Session, request: &SetPermission) -> Eval<Pr
                 ));
             }
             let scope = scope_from_words(&descriptor, &request.scopes).map_err(Flow::Failed)?;
+            // A runtime-derived permission is decided for exact values: allowing it ahead of its
+            // use names them, and a confirmation is not a value (ADR-1483 §4, K11308).
+            if decision == "allow" {
+                let gaps: Vec<(Capability, Vec<&'static str>)> = descriptor
+                    .grants
+                    .iter()
+                    .filter(|template| template.derives_at_use())
+                    .filter_map(|template| {
+                        let gaps = template.capability.concrete_scope_gaps(
+                            resolve_scope(&package, template, scope.as_ref()).as_ref(),
+                        );
+                        (!gaps.is_empty()).then_some((template.capability, gaps))
+                    })
+                    .collect();
+                if !gaps.is_empty() {
+                    return Err(Flow::Failed(undecidable_ahead(&name, &descriptor, &gaps)));
+                }
+            }
             // A just-in-time permission allowed for a named program is the `always` answer of
             // K11P §14.4 written down — the remedy `permission.required` itself names — and not
             // a widening; the same permission allowed for every program is.
@@ -1585,10 +1843,11 @@ impl ShellConsent {
         let descriptor = request.permission.clone();
         let word = duration.word();
         self.with_host(|host| {
-            allow(
+            allow_with(
                 host,
                 &package,
                 &descriptor,
+                Some(request.capability),
                 word,
                 "prompt",
                 None,

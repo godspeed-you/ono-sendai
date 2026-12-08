@@ -238,6 +238,7 @@ impl Supervisor {
         // The human layer over the capabilities, read once here: which families are decided just
         // in time is what the broker needs to know before it can ask (ADR-0600, ADR-0603).
         let permissions = manifest.permission_set();
+        let policy = deriving(policy, &permissions);
         let package_name = manifest.package.name.clone();
         // Negotiation before code: a denied required capability means nothing is spawned.
         let contract = negotiate(&manifest, &policy, &limits)?;
@@ -2233,7 +2234,7 @@ impl Actor {
                 LoopStep::Continue
             }
             ActorMsg::SetPolicy { policy, respond } => {
-                self.policy = policy;
+                self.policy = deriving(policy, &self.permissions);
                 let _ = respond.send(());
                 LoopStep::Continue
             }
@@ -2450,13 +2451,14 @@ impl Actor {
             let Some(capability) = ono_kuang_protocol::Capability::from_id(capability_id) else {
                 continue;
             };
-            let evaluation = self.policy.evaluate(capability, &[]);
-            // A family the package's permission layer decides just in time is decided at the
-            // host call, where the concrete scope is known — not here, where it is not
-            // (K11P §14, ADR-0603). The invocation proceeds; the call asks or refuses.
+            let evaluation = self.policy.evaluate_family(capability);
+            // A family the package's permission layer decides just in time, or derives at use,
+            // is decided at the host call, where the concrete scope is known — not here, where it
+            // is not (K11P §14, §19.3, ADR-0603, ADR-1483). The invocation proceeds; the call
+            // asks or refuses.
             if !matches!(evaluation, Evaluation::Allowed(_))
                 && matches!(evaluation, Evaluation::Denied(DenialSource::Default))
-                && self.permissions.jit_permission(capability).is_some()
+                && self.asked_at_call(capability)
             {
                 continue;
             }
@@ -3206,9 +3208,7 @@ impl Actor {
                 .permission
                 .as_deref()
                 .and_then(|permission| self.permissions.descriptor(permission))
-                .is_some_and(|descriptor| {
-                    descriptor.phase == ono_kuang_protocol::PermissionPhase::Jit
-                }),
+                .is_some_and(|descriptor| descriptor.asks_at_use(capability)),
             _ => false,
         };
         let (evaluation, refusal) = if undecided {
@@ -3340,6 +3340,19 @@ impl Actor {
         }
     }
 
+    /// Whether a use of `capability` nothing covers is asked about at the host call: a
+    /// just-in-time permission's family, or an install-phase runtime-derived one the broker
+    /// actually checks at a call (ADR-1483 §3). A family no call checks is never asked about, so
+    /// it is not let past the invocation gate undecided (re-review R-1).
+    fn asked_at_call(&self, capability: ono_kuang_protocol::Capability) -> bool {
+        self.permissions
+            .at_use_permission(capability)
+            .is_some_and(|descriptor| {
+                descriptor.phase == ono_kuang_protocol::PermissionPhase::Jit
+                    || DECIDED_AT_CALL.contains(&capability)
+            })
+    }
+
     /// Who answers a just-in-time question now (ADR-1023).
     ///
     /// A host call names no invocation, so it is the open invocation's own source only while
@@ -3369,7 +3382,7 @@ impl Actor {
         used: &[ScopeUse],
         label: &str,
     ) -> Consent {
-        let Some(permission) = self.permissions.jit_permission(capability).cloned() else {
+        let Some(permission) = self.permissions.at_use_permission(capability).cloned() else {
             return Consent::NotAsked;
         };
         let mut scope: JsonMap<String, Json> = JsonMap::new();
@@ -3395,6 +3408,20 @@ impl Actor {
                 items.push(Json::String(exact));
             }
             uses.push((key.to_owned(), value));
+        }
+        // A runtime-derived permission is decided for exact values only: a call that names no
+        // value for a key the answer would have to hold to is refused, never answered for the
+        // whole family (ADR-1483 §3, K11308).
+        if permission.derives_at_use(capability) {
+            let gaps = capability.concrete_scope_gaps(Some(&scope));
+            if !gaps.is_empty() {
+                return Consent::Refused(crate::consent::scope_unavailable(
+                    &self.package_id,
+                    capability,
+                    &permission,
+                    &gaps,
+                ));
+            }
         }
         let scope = (!scope.is_empty()).then_some(scope);
         self.consents += 1;
@@ -3716,10 +3743,10 @@ impl Actor {
                 if matches!(evaluation, Evaluation::Allowed(_)) {
                     CheckAnswer::Granted
                 } else if matches!(evaluation, Evaluation::Denied(DenialSource::Default))
-                    && self.permissions.jit_permission(capability).is_some()
+                    && self.asked_at_call(capability)
                 {
                     // Nothing has decided it and the package's permission layer decides this
-                    // family just in time: a call would ask (ADR-0603 §4). Not a grant.
+                    // family at use: a call would ask (ADR-0603 §4, ADR-1483). Not a grant.
                     CheckAnswer::Ask
                 } else {
                     if check.scope.is_some() {
@@ -5965,7 +5992,7 @@ impl Actor {
         let providers = self.models.providers();
         let within_scope = match self
             .policy
-            .evaluate(ono_kuang_protocol::Capability::ModelInfer, &[])
+            .evaluate_family(ono_kuang_protocol::Capability::ModelInfer)
         {
             Evaluation::Allowed(grant) => Some(grant),
             _ => None,
@@ -6369,6 +6396,38 @@ fn coalescing_identity(value: &Json) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// The families a runtime-derived permission is asked about at the call are exactly the
+    /// families this file checks at a host call (ADR-1483 §3, re-review R-1): a family added to a
+    /// `broker_check` call, or removed from every one, is a decision the list must follow.
+    #[test]
+    fn decided_at_call_names_every_family_a_call_checks() {
+        let source = include_str!("supervisor.rs");
+        let mut checked = std::collections::BTreeSet::new();
+        let lines: Vec<&str> = source.lines().collect();
+        for (index, line) in lines.iter().enumerate() {
+            let trimmed = line.trim();
+            let calls =
+                trimmed.contains("broker_check(") || trimmed.contains("broker_check_auditing(");
+            if !calls || trimmed.contains("fn ") {
+                continue;
+            }
+            let window = lines[index..(index + 3).min(lines.len())].join(" ");
+            if let Some(at) = window.find("Capability::") {
+                let name: String = window[at + "Capability::".len()..]
+                    .chars()
+                    .take_while(char::is_ascii_alphanumeric)
+                    .collect();
+                checked.insert(name);
+            }
+        }
+        let listed: std::collections::BTreeSet<String> = super::DECIDED_AT_CALL
+            .iter()
+            .map(|capability| format!("{capability:?}"))
+            .collect();
+        assert!(!checked.is_empty(), "the scan found the call sites");
+        assert_eq!(listed, checked);
+    }
+
     use super::{at_memory_ceiling, next_deadline};
 
     use std::time::Duration;
@@ -6475,6 +6534,49 @@ fn next_deadline(requested: Option<&Json>, ceiling: Duration) -> Duration {
 #[derive(Debug, serde::Deserialize)]
 struct ModelsInferParams {
     request: ono_model_broker::ModelRequest,
+}
+
+/// The families the broker checks at a host call, with the values the call uses — where a
+/// runtime-derived permission can be decided for an exact value (ADR-1483 §3). Held to the
+/// `broker_check` call sites of this file by `decided_at_call_names_every_family_a_call_checks`.
+const DECIDED_AT_CALL: &[ono_kuang_protocol::Capability] = {
+    use ono_kuang_protocol::Capability as C;
+    &[
+        C::ClockRead,
+        C::ContextRead,
+        C::FilesystemRead,
+        C::HistoryRead,
+        C::HistoryWrite,
+        C::ModelInfer,
+        C::NetworkConnect,
+        C::NetworkListen,
+        C::ObjectRead,
+        C::ProcessExec,
+        C::ProcessSignal,
+        C::RelationRead,
+        C::RelationWrite,
+        C::SchemaRead,
+        C::SecretUse,
+        C::StatePersist,
+        C::TemporalContributeCausality,
+        C::TemporalContributeEvents,
+        C::TemporalReadCurrent,
+        C::TemporalReadEvidence,
+        C::TemporalReadHistory,
+        C::TemporalRecorderManage,
+        C::UiView,
+    ]
+};
+
+/// `policy` with every grant a runtime-derived permission of the package mints held to the
+/// values it names (ADR-1483 §5) — applied to every policy the broker evaluates, however it
+/// arrived.
+fn deriving(policy: Policy, permissions: &ono_kuang_protocol::PermissionSet) -> Policy {
+    permissions
+        .derived_at_use()
+        .fold(policy, |policy, (capability, permission)| {
+            policy.derive_at_use(capability, permission)
+        })
 }
 
 /// Whether `name` is inside the `key` name-list of `grant`'s scope: an absent scope or key

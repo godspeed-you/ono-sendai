@@ -740,3 +740,332 @@ async fn should_ask_the_source_of_an_invocation_that_waited_for_a_slot_while_ano
         .shutdown(ono_kuang_protocol::ShutdownReason::Unload)
         .await;
 }
+
+// --- ADR-1483: a runtime-derived permission is decided for the exact value at its use -----------
+
+/// The declared manifest with two more runtime-derived permissions: the reference provider's
+/// install-phase `cluster-access` and a just-in-time `object-lookup` over `object.read`.
+fn derived_at_use_manifest() -> String {
+    declared_manifest()
+        .replace(
+            "    - process.exec\n",
+            "    - process.exec\n    - network.connect\n    - object.read\n",
+        )
+        .replace(
+            "  requests:\n",
+            "  requests:
+    - id: cluster-access
+      kind: external-observe
+      title: Connect to clusters
+      phase: install
+      recommended: true
+      grants:
+        - capability: network.connect
+          scope: runtime-derived
+    - id: object-lookup
+      kind: external-observe
+      title: Look objects up
+      phase: jit
+      recommended: false
+      grants:
+        - capability: object.read
+          scope: runtime-derived
+",
+        )
+}
+
+async fn run_connect(
+    plugin: &ono_kuang_supervisor::LoadedPlugin,
+    port: u16,
+) -> ono_kuang_protocol::InvokeResult {
+    let invocation = plugin
+        .invoke(
+            "dev.example.echo.command.connect",
+            args(&[("host", json!("127.0.0.1")), ("port", json!(port))]),
+        )
+        .await
+        .expect("starts");
+    invocation.collect().await.1
+}
+
+#[tokio::test]
+async fn should_not_let_a_stored_grant_for_no_value_stand_for_a_runtime_derived_permission() {
+    // What 0.9.0 stored for an install decision on `cluster-access`: no scope at all.
+    let consent = ScriptedConsent::answering([]);
+    let plugin = TestHost::new(PLUGIN, &derived_at_use_manifest())
+        .grant_minted(Capability::NetworkConnect, None, "cluster-access")
+        .consent(consent)
+        .load()
+        .await
+        .expect("loads");
+    let result = run_connect(&plugin, 8080).await;
+    assert_eq!(result.status, InvokeStatus::Failed);
+    assert_eq!(
+        result.error.expect("structured").name,
+        "permission.required",
+        "undecided, so asked — and nobody answered (ADR-1483 §5)"
+    );
+    assert!(
+        plugin
+            .audit()
+            .iter()
+            .any(|event| event.action == "permission.ask"),
+        "the use was asked about, not allowed"
+    );
+}
+
+#[tokio::test]
+async fn should_ask_an_install_phase_runtime_derived_permission_at_the_call_for_exactly_its_value()
+{
+    let consent = ScriptedConsent::answering([allow(ConsentDuration::Session)]);
+    let plugin = TestHost::new(PLUGIN, &derived_at_use_manifest())
+        .consent(consent)
+        .load()
+        .await
+        .expect("loads");
+    // Allowed for 127.0.0.1:8080; the host serves no network, so the call then fails there —
+    // after the decision, which is what this asserts.
+    let first = run_connect(&plugin, 8080).await;
+    assert_eq!(
+        first.error.expect("the host has no network").name,
+        "provider.unavailable"
+    );
+    let allowed = plugin
+        .audit()
+        .into_iter()
+        .find(|event| event.action == "permission.allow")
+        .expect("the answer is in the trail");
+    assert_eq!(
+        allowed.scope,
+        Some(json!({"hosts": ["127.0.0.1"], "ports": ["8080"]})),
+        "the answer covers exactly the destination shown"
+    );
+    let second = run_connect(&plugin, 9090).await;
+    assert_eq!(
+        second.error.expect("structured").name,
+        "permission.required",
+        "another port is another question (K11P §14.3)"
+    );
+}
+
+#[tokio::test]
+async fn should_refuse_without_asking_a_runtime_derived_use_that_names_no_value() {
+    // `objects.get` names no `schemas` or `targets` value: an answer could only grant the family.
+    let consent = ScriptedConsent::answering([allow(ConsentDuration::Session)]);
+    let plugin = TestHost::new(PLUGIN, &derived_at_use_manifest())
+        .consent(consent)
+        .load()
+        .await
+        .expect("loads");
+    let invocation = plugin
+        .invoke(
+            "dev.example.echo.command.object",
+            args(&[("id", json!({"schema": "ono.process/1", "values": [1]}))]),
+        )
+        .await
+        .expect("starts");
+    let (_, result) = invocation.collect().await;
+    assert_eq!(result.status, InvokeStatus::Failed);
+    let error = result.error.expect("structured");
+    assert_eq!(
+        error.name, "permission.scope_unavailable",
+        "K11308: {error:?}"
+    );
+    assert!(
+        !plugin
+            .audit()
+            .iter()
+            .any(|event| event.action == "permission.ask" || event.action == "permission.allow"),
+        "nothing was asked and nothing was granted (ADR-1483 §3)"
+    );
+}
+
+// --- review B-1, S-4: an explicit permission stays explicit, runtime-derived or not -------------
+
+/// The declared manifest with explicit-phase, runtime-derived permissions over a family checked
+/// only when an invocation starts (`provider.mutate`) and one checked at the host call
+/// (`network.listen`).
+fn explicit_derived_manifest() -> String {
+    declared_manifest()
+        .replace(
+            "    - process.exec\n",
+            "    - process.exec\n    - provider.mutate\n    - network.listen\n",
+        )
+        .replace(
+            "  requests:\n",
+            "  requests:
+    - id: provider-change
+      kind: external-change
+      title: Change resources
+      phase: explicit
+      recommended: false
+      grants:
+        - capability: provider.mutate
+          scope: runtime-derived
+    - id: serve
+      kind: host-change
+      title: Accept connections
+      phase: explicit
+      recommended: false
+      grants:
+        - capability: network.listen
+          scope: runtime-derived
+",
+        )
+}
+
+#[tokio::test]
+async fn should_never_run_an_explicit_runtime_derived_permission_without_a_concrete_grant() {
+    let consent = ScriptedConsent::answering([allow(ConsentDuration::Always)]);
+    let plugin = TestHost::new(PLUGIN, &explicit_derived_manifest())
+        .consent(consent)
+        .load()
+        .await
+        .expect("loads");
+    let error = plugin
+        .invoke("dev.example.echo.command.mutate", args(&[]))
+        .await
+        .expect_err("nothing decided it, so the mutation is refused, not run");
+    assert_eq!(
+        error.name, "permission.denied",
+        "an explicit permission nobody enabled (K11305): {error:?}"
+    );
+    assert!(
+        !plugin
+            .audit()
+            .iter()
+            .any(|event| event.action == "permission.ask" || event.action == "permission.allow"),
+        "an explicit permission is never asked at the call"
+    );
+}
+
+#[tokio::test]
+async fn should_not_ask_about_an_explicit_runtime_derived_permission_at_the_call() {
+    let consent = ScriptedConsent::answering([allow(ConsentDuration::Always)]);
+    let plugin = TestHost::new(PLUGIN, &explicit_derived_manifest())
+        .consent(consent)
+        .load()
+        .await
+        .expect("loads");
+    let result = match plugin
+        .invoke(
+            "dev.example.echo.command.listen",
+            args(&[("port", json!(9090))]),
+        )
+        .await
+    {
+        Ok(invocation) => invocation.collect().await.1,
+        Err(error) => {
+            assert_eq!(
+                error.name, "permission.denied",
+                "refused before it runs, not asked: {error:?}"
+            );
+            assert!(
+                !plugin
+                    .audit()
+                    .iter()
+                    .any(|event| event.action == "permission.ask"),
+                "nobody was asked"
+            );
+            return;
+        }
+    };
+    assert_eq!(result.status, InvokeStatus::Failed);
+    assert_eq!(
+        result.error.expect("structured").name,
+        "permission.denied",
+        "refused, not asked (permissions.v1.yaml: this class is decided explicitly)"
+    );
+    assert!(
+        !plugin
+            .audit()
+            .iter()
+            .any(|event| event.action == "permission.ask"),
+        "nobody was asked"
+    );
+}
+
+// --- re-review N-1, R-1 ------------------------------------------------------------------------
+
+#[tokio::test]
+async fn should_run_an_explicit_runtime_derived_permission_once_a_concrete_grant_stands() {
+    // N-1: decided with a concrete value, the command that declares the family runs.
+    let mut listen = JsonMap::new();
+    listen.insert("ports".to_owned(), json!(["9090"]));
+    let plugin = TestHost::new(PLUGIN, &explicit_derived_manifest())
+        .grant_minted(Capability::NetworkListen, Some(listen), "serve")
+        .load()
+        .await
+        .expect("loads");
+    let invocation = plugin
+        .invoke(
+            "dev.example.echo.command.listen",
+            args(&[("port", json!(9090))]),
+        )
+        .await
+        .expect("the gate lets a command whose family holds a concrete grant start");
+    let (_, result) = invocation.collect().await;
+    let error = result.error.map(|error| error.name).unwrap_or_default();
+    assert_ne!(
+        error, "permission.denied",
+        "decided, so not refused as undecided"
+    );
+    assert_ne!(error, "capability.denied");
+    assert_ne!(
+        error, "capability.scope_violation",
+        "port 9090 is the one granted"
+    );
+}
+
+/// A manifest whose install-phase, runtime-derived permission covers `process.read`, a family the
+/// broker checks at no host call.
+fn uncallable_derived_manifest() -> String {
+    declared_manifest()
+        .replace(
+            "    - process.exec\n",
+            "    - process.exec\n    - process.read\n",
+        )
+        .replace(
+            "  requests:\n",
+            "  requests:
+    - id: process-view
+      kind: external-observe
+      title: See processes
+      phase: install
+      recommended: true
+      grants:
+        - capability: process.read
+          scope: runtime-derived
+",
+        )
+}
+
+#[tokio::test]
+async fn should_not_let_a_runtime_derived_family_no_call_decides_pass_the_gate_undecided() {
+    // R-1: nothing would ever ask, so the command is refused rather than run undecided.
+    let consent = ScriptedConsent::answering([allow(ConsentDuration::Always)]);
+    let plugin = TestHost::new(PLUGIN, &uncallable_derived_manifest())
+        .consent(consent)
+        .load()
+        .await
+        .expect("loads");
+    // Probed through the package's own check, which shares the gate's rule: `process.read` is
+    // not something a call would ask about.
+    let invocation = plugin
+        .invoke(
+            "dev.example.echo.command.check",
+            args(&[("capability", json!("process.read"))]),
+        )
+        .await
+        .expect("starts");
+    let (events, _) = invocation.collect().await;
+    let shown = support::values_of(&events)
+        .into_iter()
+        .map(|value| value.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        !shown.contains("ask"),
+        "a family no call decides is never `ask`: {shown}"
+    );
+}

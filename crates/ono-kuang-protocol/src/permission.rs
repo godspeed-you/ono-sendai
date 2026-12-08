@@ -217,6 +217,13 @@ pub struct GrantTemplate {
 }
 
 impl GrantTemplate {
+    /// Whether the template's scope is decided for the exact value at the use
+    /// (`runtime-derived`, K11P §19.3, ADR-1483).
+    #[must_use]
+    pub fn derives_at_use(&self) -> bool {
+        matches!(self.scope, Some(ScopeTemplate::RuntimeDerived))
+    }
+
     /// The consent class this grant falls in: the family's, narrowed for a bounded
     /// `relation.write` (ADR-0600 §2).
     #[must_use]
@@ -273,6 +280,40 @@ pub struct PermissionDescriptor {
 }
 
 impl PermissionDescriptor {
+    /// The grant template the permission maps `capability` to, if it maps it.
+    #[must_use]
+    pub fn template_for(&self, capability: Capability) -> Option<&GrantTemplate> {
+        self.grants
+            .iter()
+            .find(|template| template.capability == capability)
+    }
+
+    /// Whether the permission derives the scope of `capability` at its use (ADR-1483): any of
+    /// its templates for the family does.
+    #[must_use]
+    pub fn derives_at_use(&self, capability: Capability) -> bool {
+        self.grants
+            .iter()
+            .any(|template| template.capability == capability && template.derives_at_use())
+    }
+
+    /// Whether a use of `capability` nothing covers is asked about at the call: a just-in-time
+    /// permission (ADR-0603), or an install-phase one that derives the capability's scope at use
+    /// (ADR-1483 §3). An explicit permission is decided explicitly, never at the call, whatever
+    /// its scope (review B-1, `permissions.v1.yaml` → classes).
+    #[must_use]
+    pub fn asks_at_use(&self, capability: Capability) -> bool {
+        self.phase == PermissionPhase::Jit
+            || (self.phase == PermissionPhase::Install && self.derives_at_use(capability))
+    }
+
+    /// Whether every capability the permission maps is derived at use: such a permission is
+    /// decided for exact values only, never by a profile or an install (ADR-1483 §2, §6).
+    #[must_use]
+    pub fn decided_at_use_only(&self) -> bool {
+        !self.grants.is_empty() && self.grants.iter().all(GrantTemplate::derives_at_use)
+    }
+
     /// The families the permission resolves to, in declaration order, without repeats.
     pub fn capabilities(&self) -> impl Iterator<Item = Capability> + '_ {
         let mut seen = BTreeSet::new();
@@ -391,6 +432,28 @@ impl PermissionSet {
                 .grants
                 .iter()
                 .any(|grant| grant.capability == capability)
+        })
+    }
+
+    /// The permission a use of `capability` is asked about when nothing covers it: the
+    /// just-in-time one (ADR-0603 §1), or else one that derives the capability's scope at use,
+    /// whatever its phase (ADR-1483 §3).
+    #[must_use]
+    pub fn at_use_permission(&self, capability: Capability) -> Option<&PermissionDescriptor> {
+        self.jit_permission(capability).or_else(|| {
+            self.for_capability(capability)
+                .find(|descriptor| descriptor.asks_at_use(capability))
+        })
+    }
+
+    /// The pairs of capability and permission id whose grants derive their scope at use.
+    pub fn derived_at_use(&self) -> impl Iterator<Item = (Capability, &str)> + '_ {
+        self.descriptors.iter().flat_map(|descriptor| {
+            descriptor
+                .grants
+                .iter()
+                .filter(|template| template.derives_at_use())
+                .map(move |template| (template.capability, descriptor.id.as_str()))
         })
     }
 
@@ -778,9 +841,7 @@ pub fn describe_scope(capability: Capability, scope: Option<&ScopeTemplate>) -> 
             true => String::new(),
             false => "unscoped".to_owned(),
         },
-        Some(ScopeTemplate::RuntimeDerived) => {
-            "the exact value in use, derived at the time".to_owned()
-        }
+        Some(ScopeTemplate::RuntimeDerived) => "each exact value, asked at first use".to_owned(),
         Some(ScopeTemplate::PackageContributions) => {
             "the package's own declared relationships".to_owned()
         }
@@ -1282,7 +1343,11 @@ fn compare(old: &PermissionDescriptor, new: &PermissionDescriptor) -> Vec<DeltaE
         else {
             continue;
         };
-        if let Some(why) = widened(previous.scope.as_ref(), grant.scope.as_ref()) {
+        if let Some(why) = widened(
+            grant.capability,
+            previous.scope.as_ref(),
+            grant.scope.as_ref(),
+        ) {
             entries.push(entry(
                 DeltaKind::ScopeWidened,
                 format!("+ {} — {why}", new.title),
@@ -1319,12 +1384,29 @@ fn compare(old: &PermissionDescriptor, new: &PermissionDescriptor) -> Vec<DeltaE
 }
 
 /// Whether `after` covers more than `before`, and how.
-fn widened(before: Option<&ScopeTemplate>, after: Option<&ScopeTemplate>) -> Option<String> {
+fn widened(
+    capability: Capability,
+    before: Option<&ScopeTemplate>,
+    after: Option<&ScopeTemplate>,
+) -> Option<String> {
     use ScopeTemplate as S;
     match (before, after) {
         (None, _) => None,
         (Some(_), None) => Some("no longer bounded by a scope".to_owned()),
         (Some(S::Concrete(old)), Some(S::Concrete(new))) => {
+            // A host, port or signal key a scope did not name reached none (ADR-1484): naming one
+            // now reaches what it did not.
+            for key in new.keys().filter(|key| !old.contains_key(*key)) {
+                if capability
+                    .scope_keys()
+                    .iter()
+                    .any(|scope_key| scope_key.name == key && scope_key.kind.absent_means_none())
+                {
+                    return Some(format!(
+                        "`{key}` is now named, which reaches what it did not"
+                    ));
+                }
+            }
             for (key, old_value) in old {
                 let Some(new_value) = new.get(key) else {
                     return Some(format!("`{key}` is no longer bounded"));
@@ -1360,7 +1442,9 @@ fn widened(before: Option<&ScopeTemplate>, after: Option<&ScopeTemplate>) -> Opt
         (Some(S::PackageContributions | S::ProviderInstance), Some(S::Concrete(_))) => {
             Some("the scope is now written out rather than bounded to the package".to_owned())
         }
-        (Some(S::RuntimeDerived), Some(S::Concrete(_))) => None,
+        (Some(S::RuntimeDerived), Some(S::Concrete(_))) => Some(
+            "the scope is now written out rather than decided for each value at use".to_owned(),
+        ),
         (Some(S::RuntimeDerived), Some(S::RuntimeDerived))
         | (Some(S::PackageContributions), Some(S::PackageContributions))
         | (Some(S::ProviderInstance), Some(S::ProviderInstance)) => None,
@@ -1389,6 +1473,49 @@ fn list_of(value: &Json) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_count_naming_a_key_whose_absence_meant_none_as_a_widening() {
+        // Re-review N-4, ADR-1484: `hosts` alone reached no port; naming `ports` reaches some.
+        let record = |value: serde_json::Value| {
+            ScopeTemplate::Concrete(value.as_object().cloned().expect("a record"))
+        };
+        let before = record(serde_json::json!({"hosts": ["db"]}));
+        let after = record(serde_json::json!({"hosts": ["db"], "ports": ["*"]}));
+        assert!(widened(Capability::NetworkConnect, Some(&before), Some(&after)).is_some());
+        // A key whose absence leaves the use open narrows when it is named.
+        let programs = record(serde_json::json!({"programs": ["/usr/bin/aws"]}));
+        let named =
+            record(serde_json::json!({"programs": ["/usr/bin/aws"], "executables": ["aws"]}));
+        assert!(widened(Capability::ProcessExec, Some(&programs), Some(&named)).is_none());
+    }
+
+    #[test]
+    fn should_count_a_runtime_derived_scope_written_out_as_a_widening() {
+        // Review S-2: a value decided at use only, replaced by a record, covers more.
+        let written = ScopeTemplate::Concrete(
+            serde_json::json!({"hosts": ["*"], "ports": ["*"]})
+                .as_object()
+                .cloned()
+                .expect("a record"),
+        );
+        assert!(
+            widened(
+                Capability::NetworkConnect,
+                Some(&ScopeTemplate::RuntimeDerived),
+                Some(&written)
+            )
+            .is_some()
+        );
+        assert!(
+            widened(
+                Capability::NetworkConnect,
+                Some(&ScopeTemplate::RuntimeDerived),
+                Some(&ScopeTemplate::RuntimeDerived)
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn should_place_every_family_in_exactly_one_class_when_classified() {

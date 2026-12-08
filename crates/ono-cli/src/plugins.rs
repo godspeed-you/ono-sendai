@@ -231,6 +231,15 @@ pub fn load_plugin_with(
         crate::kuang_permissions::ensure_automatic(host, &package);
         host.policy_for(id)
     });
+    // The shell's own checks hold a runtime-derived permission's grants to the values they name,
+    // as the broker does (ADR-1483 §5; re-review R-2).
+    let policy = package
+        .manifest
+        .permission_set()
+        .derived_at_use()
+        .fold(policy, |policy, (capability, permission)| {
+            policy.derive_at_use(capability, permission)
+        });
 
     // A declarative adapter package (spec v0.3 §1.45): packs, no runtime — or packs beside one.
     let contributes_adapters = package

@@ -3,6 +3,8 @@
 # every decision; one that widens a scope under a reused permission id needs renewed consent and
 # leaves the installed version intact when it does not get it; and a package signed by an
 # unrelated key is not an update. Gates N, O, U.
+# ADR-1483: `cluster-access` derives its scope at use, so the install leaves it `ask` until an
+# exact destination is decided.
 case: an install is a transaction, and an upgrade keeps authority only by consent
 timeout: 240
 run: |
@@ -134,6 +136,7 @@ run: |
   lay_out "$home/next" dev.example.echo echo 0.1.1 "$home/home/.kube/config"
   ono -c "install plugin path:$home/next/dev.example.echo --confirm | select status | to json; get plugin echo | select version readiness | to json"
   ono -c 'get permission echo | where id == "cluster-access" | select state | to json'
+  ono -c 'get permission echo | where id == "kubeconfig-read" | select id state | to json'
 
   echo "== a widened scope under the same permission id is new consent (K11P §34.5, Gate O) =="
   lay_out "$home/wide" dev.example.echo echo 0.1.2 "$home/home/**"
@@ -155,7 +158,8 @@ exit: 0
 stdout-contains: rollback=clean
 stdout-contains: [0]
 stdout-contains: {"version":"0.1.1","readiness":"ready"}
-stdout-contains: {"state":"allowed"}
+stdout-contains: {"state":"ask"}
+stdout-contains: {"id":"kubeconfig-read","state":"allowed"}
 stdout-contains: Ono-Sendai-E0701
 stdout-contains: delta=shown
 stdout-contains: {"version":"0.1.1"}

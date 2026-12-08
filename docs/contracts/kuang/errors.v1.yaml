@@ -239,7 +239,9 @@ errors:
     help: >-
       A runtime-derived scope is granted for the exact value in use; where that value cannot be
       established or the broker cannot enforce it, the permission is refused rather than granted
-      wider (K11P §19.3).
+      wider (K11P §19.3). Also the answer to `set permission … --decision allow` on a
+      runtime-derived permission that names no concrete `--scope`, `--confirm` or not
+      (ADR-1483 §4).
   - code: Ono-Sendai-K11309
     name: permission.escalation_requires_confirmation
     kind: safety

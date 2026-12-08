@@ -289,11 +289,16 @@ impl Host {
         self.plugin_path = plugin_path;
         self.state_dir = state_dir;
         self.config_dir = config_dir;
-        self.read_policy();
+        let policy_read = self.read_policy();
         self.read_decisions();
         self.read_models();
         self.read_trust(system_trust);
         self.read_audit();
+        // Once per store read, after the decisions: what an earlier release stored for a
+        // runtime-derived permission without a value is retired (ADR-1486).
+        if policy_read {
+            self.retire_unresolved_runtime_derived();
+        }
     }
 
     /// Tells the host which artifact stores the session's environment names (ADR-0917).
@@ -435,22 +440,23 @@ impl Host {
     /// A stored grant enters the session as `always`, sourced `user-policy`: §31.19's precedence
     /// distinguishes the layer a decision came from, and an operator asking why a package they
     /// never granted anything to holds a capability is asking exactly that question.
-    fn read_policy(&mut self) {
+    /// Answers whether a store was read into the session by this call.
+    fn read_policy(&mut self) -> bool {
         let Some(path) = self.policy_path() else {
-            return;
+            return false;
         };
         if self.policy_read.as_ref() == Some(&path) {
-            return;
+            return false;
         }
         self.policy_read = Some(path.clone());
         let Ok(text) = std::fs::read_to_string(&path) else {
-            return;
+            return false;
         };
         if ono_value::yaml_depth(&text) > ono_value::MAX_YAML_DEPTH {
-            return;
+            return false;
         }
         let Ok(stored) = serde_yaml_ng::from_str::<StoredPolicy>(&text) else {
-            return;
+            return false;
         };
         for (plugin, decisions) in stored.plugins {
             for (capability, decision) in decisions {
@@ -478,6 +484,7 @@ impl Host {
                 });
             }
         }
+        true
     }
 
     /// Writes the `always` grants that stand back to the policy store (spec §31.18, §31.19).

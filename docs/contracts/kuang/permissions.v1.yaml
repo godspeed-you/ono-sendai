@@ -189,7 +189,7 @@ descriptor:
       `scope` is a record of scope keys the capability declares (`capabilities.v1.yaml`), or one
       of three words. A word is not a wildcard: the host resolves it to an exact value.
     words:
-      - {word: runtime-derived, families: any-scoped, doc: "The host derives the concrete value from validated data at the time of use and grants only that value (K11P §19.3)."}
+      - {word: runtime-derived, families: any-scoped, doc: "The host derives the concrete value from validated data at the time of use and grants only that value (K11P §19.3). Decided at the use for a `jit` or `install` permission over a family the broker checks at a host call; an `explicit` one is decided only by `set permission` naming a concrete `--scope`. An install, a profile or a confirmation decides no value and mints no grant, a decision ahead of use names the exact `--scope`, a call that names no value is refused (`permission.scope_unavailable`), and a stored grant that names none is no grant (ADR-1483, ADR-1486)."}
       - {word: package-contributions, families: [relation.write], doc: "The relation ids derived from the package's own `contributions.relations` (K11P §7.1)."}
       - {word: provider-instance, families: [provider.mutate], doc: "The provider instance the package fronts."}
   derived:

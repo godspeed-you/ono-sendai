@@ -5,6 +5,8 @@
 # its digest, and an `apt upgrade` under the root changes a candidate rather than the package;
 # removal leaves the package manager's files where they are; a root ordinary users can write to
 # is set aside and said.
+# ADR-1483: `cluster-access` derives its scope at use, so the install leaves it `ask` until an
+# exact destination is decided.
 case: a system package is a source, and installing by root grants nothing
 timeout: 180
 run: |
@@ -183,7 +185,7 @@ stdout-contains: source=shown
 stdout-contains: {"status":"success"}
 stdout-contains: {"id":"dev.example.echo","version":"0.1.0","readiness":"ready"}
 stdout-contains: [1,2]
-stdout-contains: {"id":"cluster-access","state":"allowed"}
+stdout-contains: {"id":"cluster-access","state":"ask"}
 stdout-contains: {"id":"cluster-mutation","state":"denied"}
 stdout-contains: lineage=recorded
 stdout-contains: origin=available

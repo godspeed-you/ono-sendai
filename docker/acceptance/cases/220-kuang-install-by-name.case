@@ -3,6 +3,8 @@
 # `grant capability` — with its recommended access decided in human terms, the exact
 # capabilities inspectable underneath, the decision and its grants stored and correlated, and
 # the native tier described honestly. Gates A, C, D, E, G, M, V.
+# ADR-1483: `cluster-access` derives its scope at use, so the install leaves it `ask` until an
+# exact destination is decided.
 case: a plugin is installed by its short name and is ready to use with its recommended access
 timeout: 180
 run: |
@@ -149,7 +151,7 @@ stdout-contains: Ono-Sendai-E0701
 stdout-contains: {"status":"success","changed":true}
 stdout-contains: {"id":"dev.example.echo","readiness":"ready","state":"installed","enabled":true}
 stdout-contains: [1,2,3]
-stdout-contains: {"id":"cluster-access","state":"allowed","when":"always"}
+stdout-contains: {"id":"cluster-access","state":"ask","when":"when-needed"}
 stdout-contains: {"id":"spatial-relations","state":"included","when":"automatic"}
 stdout-contains: {"id":"login-helper","state":"ask","when":"when-needed"}
 stdout-contains: {"id":"cluster-mutation","state":"denied","when":"explicit"}

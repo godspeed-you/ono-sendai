@@ -169,6 +169,21 @@ impl TestHost {
         self
     }
 
+    /// Grants one capability as a permission's decision minted it (ADR-0604) — the shape a
+    /// stored policy holds, `scope` and all, including one an earlier release wrote (ADR-1486).
+    #[must_use]
+    pub fn grant_minted(
+        mut self,
+        capability: Capability,
+        scope: Option<JsonMap<String, Json>>,
+        permission: &str,
+    ) -> Self {
+        self.policy = self
+            .policy
+            .grant_for(capability, scope, None, Some(permission.to_owned()));
+        self
+    }
+
     /// The operator's home directory `~` resolves against, in a path scope and in a path the
     /// package asks for (ADR-0593).
     ///

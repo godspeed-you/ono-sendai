@@ -1,5 +1,7 @@
 # K11P §22, §34.8 (ADR-0604 §4): removing a package removes its decisions and the grants they
 # minted, so a reinstall asks again; `--keep-grants` keeps them on request. Gate P.
+# ADR-1483: `cluster-access` derives its scope at use, so the install leaves it `ask` until an
+# exact destination is decided.
 case: removal takes the permissions with it and a reinstall asks again
 timeout: 180
 run: |
@@ -130,6 +132,7 @@ run: |
   ono -c 'install plugin echo' 2>&1 | head -1
   ono -c 'install plugin echo --confirm | count' > /dev/null
   ono -c 'get permission echo | where id == "cluster-access" | select state | to json'
+  ono -c 'get permission echo | where id == "kubeconfig-read" | select id state | to json'
 
   echo "== kept on request, for provisioning (K11P §22.2) =="
   ono -c 'remove plugin echo --keep-grants | select status | to json'
@@ -140,6 +143,7 @@ stdout-contains: {"status":"success"}
 stdout-contains: decisions=gone
 stdout-contains: grants=gone
 stdout-contains: Ono-Sendai-E0701
-stdout-contains: {"state":"allowed"}
+stdout-contains: {"state":"ask"}
+stdout-contains: {"id":"kubeconfig-read","state":"allowed"}
 stdout-contains: kept=yes
 stdout-not-contains: panicked

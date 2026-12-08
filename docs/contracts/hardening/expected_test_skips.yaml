@@ -51,6 +51,9 @@ declared:
   - id: "crates/ono-kuang-sdk/tests/conformance.rs::should_hold_a_component_to_the_capability_broker_like_a_process"
     category: external_tool_unavailable
     prerequisite: "the `wasm32-wasip2` target of the pinned toolchain, so the example package can be built as a component (ADR-0569)"
+  - id: "crates/ono-cli/tests/runtime_derived_permissions.rs::should_hold_a_component_package_to_the_destination_decided_at_use"
+    category: external_tool_unavailable
+    prerequisite: "the `wasm32-wasip2` target of the pinned toolchain, so the example package can be built as a component (ADR-0569, ADR-1483)"
   - id: "crates/ono-cli/tests/adapters.rs::should_compose_a_familiar_command_with_ono_semantics"
     category: external_tool_unavailable
     prerequisite: "a util-linux `lsns` that enumerates on this kernel, so the adapter has namespaces to compose; a build whose namespace ioctls the running kernel does not answer exits non-zero before Ono is involved"

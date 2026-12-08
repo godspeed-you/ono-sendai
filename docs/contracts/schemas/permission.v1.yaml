@@ -53,8 +53,9 @@ fields:
     values: [allowed, denied, ask, included, custom, legacy]
     doc: >-
       The standing decision. `included` is an automatic permission the host grants without a
-      question; `ask` is a just-in-time permission nothing has decided, or one set back to
-      asking; `custom` is a permission whose capabilities are held by grants that do not match
+      question; `ask` is a just-in-time permission nothing has decided, one set back to
+      asking, or a permission whose scope is `runtime-derived` while no exact value has been
+      decided — a `jit` or `install` one is asked at first use (ADR-1483); `custom` is a permission whose capabilities are held by grants that do not match
       its mapping exactly — wider, narrower, or made by hand with `grant capability`; `legacy`
       is a standing grant no descriptor maps (K11P §28.3, Gate L).
   when:

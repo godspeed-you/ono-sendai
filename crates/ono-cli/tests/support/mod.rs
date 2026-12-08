@@ -1267,3 +1267,17 @@ impl Destination {
         self.accepted.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
+
+/// A run that failed and named `code` on stderr; `why` is the contract the assertion holds.
+pub fn assert_refused_with(run: &ono_testkit::Run, code: &str, why: &str) {
+    assert!(
+        !run.status().is_success(),
+        "{why}: the run must fail, got {:?}",
+        run.output()
+    );
+    assert!(
+        run.stderr().contains(code),
+        "{why}: stderr names {code}, got {:?}",
+        run.stderr()
+    );
+}

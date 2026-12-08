@@ -33,6 +33,9 @@ pub struct Policy {
     system_denies: Vec<Capability>,
     user_denies: Vec<Capability>,
     grants: Vec<Grant>,
+    /// The `(family, permission)` pairs whose grants derive their scope at use (ADR-1483): a
+    /// grant one of them minted covers a call only for the concrete values it names.
+    derived_at_use: Vec<(Capability, String)>,
     /// The operator's home directory, which is what `~` means in a path scope and in a path a
     /// package asks for (ADR-0593). `None` where the host has none, in which case `~` expands to
     /// nothing and matches nothing.
@@ -269,6 +272,26 @@ impl Policy {
         self
     }
 
+    /// Says that the grants `permission` mints for `capability` derive their scope at use
+    /// (`runtime-derived`, K11P §19.3).
+    #[must_use]
+    pub fn derive_at_use(mut self, capability: Capability, permission: &str) -> Self {
+        let pair = (capability, permission.to_owned());
+        if !self.derived_at_use.contains(&pair) {
+            self.derived_at_use.push(pair);
+        }
+        self
+    }
+
+    /// Whether `grant` was minted by a permission that derives its family's scope at use.
+    fn derives_at_use(&self, grant: &Grant) -> bool {
+        grant.permission.as_deref().is_some_and(|permission| {
+            self.derived_at_use
+                .iter()
+                .any(|(capability, id)| *capability == grant.capability && id == permission)
+        })
+    }
+
     /// Adds an operator deny. Overrides any grant for the family.
     #[must_use]
     pub fn deny(mut self, capability: Capability) -> Self {
@@ -291,7 +314,25 @@ impl Policy {
             && self
                 .grants
                 .iter()
-                .any(|grant| grant.capability == capability)
+                .any(|grant| grant.capability == capability && !self.unresolved(grant))
+    }
+
+    /// Whether `grant` was minted by a runtime-derived permission and names no concrete value —
+    /// no grant at all (ADR-1483 §5).
+    fn unresolved(&self, grant: &Grant) -> bool {
+        self.derives_at_use(grant)
+            && !grant
+                .capability
+                .concrete_scope_gaps(grant.scope.as_ref())
+                .is_empty()
+    }
+
+    /// Evaluates the family as a whole, as an invocation's declared capability is checked
+    /// before any call names a value: a grant a runtime-derived permission minted counts when it
+    /// is concrete and not when it is unresolved (ADR-1483 §5; re-review N-1).
+    #[must_use]
+    pub fn evaluate_family(&self, capability: Capability) -> Evaluation {
+        self.evaluate_inner(capability, &[], jiff::Timestamp::now(), true)
     }
 
     /// Evaluates one concrete use in precedence order (spec §31.19), as of now.
@@ -311,6 +352,17 @@ impl Policy {
         capability: Capability,
         used: &[ScopeUse],
         now: jiff::Timestamp,
+    ) -> Evaluation {
+        self.evaluate_inner(capability, used, now, false)
+    }
+
+    /// [`Self::evaluate_at`]; `family` evaluates the family as a whole rather than one call.
+    fn evaluate_inner(
+        &self,
+        capability: Capability,
+        used: &[ScopeUse],
+        now: jiff::Timestamp,
+        family: bool,
     ) -> Evaluation {
         if self.system_denies.contains(&capability) {
             return Evaluation::Denied(DenialSource::System);
@@ -332,6 +384,18 @@ impl Policy {
                     grant: grant.clone(),
                     expired_at: expires_at,
                 });
+                continue;
+            }
+            // A grant a runtime-derived permission minted stands for the concrete values it
+            // names, and nothing else: with no scope, or none of the keys this call uses, it is
+            // no grant at all, and the use is undecided (ADR-1483 §5).
+            if self.unresolved(grant)
+                || (!family
+                    && self.derives_at_use(grant)
+                    && !grant.scope.as_ref().is_some_and(|scope| {
+                        used.iter().any(|use_| scope.contains_key(use_.key()))
+                    }))
+            {
                 continue;
             }
             match scope_covers(grant, used, self.home.as_deref()) {
@@ -907,5 +971,123 @@ mod tests {
                 );
             }
         }
+    }
+
+    // --- ADR-1483: a runtime-derived grant covers only the concrete values it names ------------
+
+    fn minted_by(
+        policy: Policy,
+        capability: Capability,
+        scope: Option<JsonMap<String, Json>>,
+    ) -> Policy {
+        policy.grant_for(capability, scope, None, Some("cluster-access".to_owned()))
+    }
+
+    #[test]
+    fn should_treat_an_unscoped_runtime_derived_grant_as_no_grant() {
+        // What 0.9.0 stored for an install decision on a runtime-derived template: no scope.
+        let policy = minted_by(
+            Policy::deny_all().derive_at_use(Capability::NetworkConnect, "cluster-access"),
+            Capability::NetworkConnect,
+            None,
+        );
+        assert_eq!(
+            policy.evaluate(Capability::NetworkConnect, &connect("db", 5432)),
+            Evaluation::Denied(DenialSource::Default),
+            "undecided — asked at use, never an allow for the whole family"
+        );
+    }
+
+    #[test]
+    fn should_treat_a_runtime_derived_grant_naming_none_of_the_calls_keys_as_no_grant() {
+        let policy = minted_by(
+            Policy::deny_all().derive_at_use(Capability::ProcessExec, "cluster-access"),
+            Capability::ProcessExec,
+            scope(&[("argv_policy", &["no-shell"])]),
+        );
+        let evaluation = policy.evaluate(
+            Capability::ProcessExec,
+            &[ScopeUse::Path {
+                key: "programs",
+                value: "/bin/sh".to_owned(),
+            }],
+        );
+        assert_eq!(evaluation, Evaluation::Denied(DenialSource::Default));
+    }
+
+    #[test]
+    fn should_treat_a_runtime_derived_grant_as_no_grant_for_a_call_that_carries_no_value() {
+        // Nothing in the call to hold the grant to.
+        let policy = minted_by(
+            Policy::deny_all().derive_at_use(Capability::ModelInfer, "cluster-access"),
+            Capability::ModelInfer,
+            scope(&[("providers", &["local"])]),
+        );
+        assert_eq!(
+            policy.evaluate(Capability::ModelInfer, &[]),
+            Evaluation::Denied(DenialSource::Default)
+        );
+    }
+
+    #[test]
+    fn should_cover_the_concrete_values_a_runtime_derived_grant_names_and_nothing_else() {
+        let policy = minted_by(
+            Policy::deny_all().derive_at_use(Capability::NetworkConnect, "cluster-access"),
+            Capability::NetworkConnect,
+            scope(&[("hosts", &["db"]), ("ports", &["5432"])]),
+        );
+        assert!(reaches(&policy, "db", 5432));
+        assert!(!reaches(&policy, "db", 22));
+        assert!(!reaches(&policy, "other", 5432));
+    }
+
+    #[test]
+    fn should_leave_a_grant_no_runtime_derived_permission_minted_as_it_was() {
+        // An operator's unscoped grant is a decision, whatever another permission derives.
+        let policy = Policy::deny_all()
+            .derive_at_use(Capability::NetworkConnect, "cluster-access")
+            .grant(Capability::NetworkConnect, None);
+        assert!(reaches(&policy, "db", 5432));
+    }
+
+    // --- review fixes: S-3, M-1, S-7, M-4 ---------------------------------------------------------
+
+    #[test]
+    fn should_not_count_an_unresolved_runtime_derived_grant_as_holding_the_family() {
+        let policy = minted_by(
+            Policy::deny_all().derive_at_use(Capability::NetworkConnect, "cluster-access"),
+            Capability::NetworkConnect,
+            None,
+        );
+        assert!(!policy.grants_capability(Capability::NetworkConnect));
+        let concrete = minted_by(
+            Policy::deny_all().derive_at_use(Capability::NetworkConnect, "cluster-access"),
+            Capability::NetworkConnect,
+            scope(&[("hosts", &["db"]), ("ports", &["5432"])]),
+        );
+        assert!(concrete.grants_capability(Capability::NetworkConnect));
+    }
+
+    #[test]
+    fn should_not_let_a_runtime_derived_exec_grant_naming_only_a_basename_run_any_path() {
+        let policy = minted_by(
+            Policy::deny_all().derive_at_use(Capability::ProcessExec, "cluster-access"),
+            Capability::ProcessExec,
+            scope(&[("executables", &["aws"])]),
+        );
+        let evaluation = policy.evaluate(
+            Capability::ProcessExec,
+            &[
+                ScopeUse::Path {
+                    key: "programs",
+                    value: "/tmp/elsewhere/aws".to_owned(),
+                },
+                ScopeUse::Name {
+                    key: "executables",
+                    value: "aws".to_owned(),
+                },
+            ],
+        );
+        assert_eq!(evaluation, Evaluation::Denied(DenialSource::Default));
     }
 }

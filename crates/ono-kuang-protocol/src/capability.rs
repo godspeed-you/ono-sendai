@@ -330,6 +330,52 @@ impl Capability {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|family| family.id() == id)
     }
+
+    /// The keys a runtime-derived scope for this family still has to name before it is a
+    /// concrete value (ADR-1483 §2); empty when `scope` is concrete.
+    ///
+    /// Concrete means: every broker-enforced key that bounds *where* the family reaches — a path,
+    /// a host, a port, a signal — is named; a family with none of those has at least one of its
+    /// broker-enforced keys named. A family whose keys the broker cannot enforce at all is never
+    /// concrete (K11308: refused rather than granted wider), and no scope names nothing.
+    #[must_use]
+    pub fn concrete_scope_gaps(
+        self,
+        scope: Option<&serde_json::Map<String, serde_json::Value>>,
+    ) -> Vec<&'static str> {
+        let broker: Vec<&ScopeKey> = self
+            .scope_keys()
+            .iter()
+            .filter(|key| key.enforcement == Enforcement::Broker)
+            .collect();
+        if broker.is_empty() {
+            return self.scope_keys().iter().map(|key| key.name).collect();
+        }
+        let named = |key: &ScopeKey| scope.is_some_and(|scope| scope.contains_key(key.name));
+        let bounding: Vec<&&ScopeKey> = broker
+            .iter()
+            .filter(|key| {
+                matches!(
+                    key.kind,
+                    ScopeKind::PathGlob
+                        | ScopeKind::HostList
+                        | ScopeKind::PortList
+                        | ScopeKind::SignalList
+                )
+            })
+            .collect();
+        if bounding.is_empty() {
+            if broker.iter().any(|key| named(key)) {
+                return Vec::new();
+            }
+            return broker.iter().map(|key| key.name).collect();
+        }
+        bounding
+            .iter()
+            .filter(|key| !named(key))
+            .map(|key| key.name)
+            .collect()
+    }
 }
 
 impl fmt::Display for Capability {
@@ -422,6 +468,51 @@ pub struct Lease {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scope_of(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        value.as_object().cloned().expect("a scope record")
+    }
+
+    #[test]
+    fn should_call_a_runtime_derived_scope_concrete_only_when_it_names_what_bounds_the_family() {
+        use serde_json::json;
+        // ADR-1483 §2, review B-2 and M-1.
+        let connect = Capability::NetworkConnect;
+        assert!(
+            connect
+                .concrete_scope_gaps(Some(&scope_of(json!({"hosts": ["db"], "ports": ["5432"]}))))
+                .is_empty()
+        );
+        assert_eq!(
+            connect.concrete_scope_gaps(Some(&scope_of(json!({"hosts": ["db"]})))),
+            vec!["ports"]
+        );
+        assert!(!connect.concrete_scope_gaps(None).is_empty());
+        let exec = Capability::ProcessExec;
+        assert!(
+            exec.concrete_scope_gaps(Some(&scope_of(json!({"programs": ["/usr/bin/aws"]}))))
+                .is_empty()
+        );
+        assert_eq!(
+            exec.concrete_scope_gaps(Some(&scope_of(json!({"executables": ["aws"]})))),
+            vec!["programs"],
+            "a basename does not bound which program runs"
+        );
+        // A family whose keys the broker cannot enforce is never concrete (K11308).
+        let mutate = Capability::ProviderMutate;
+        assert!(!mutate.concrete_scope_gaps(None).is_empty());
+        assert!(
+            !mutate
+                .concrete_scope_gaps(Some(&scope_of(json!({"instances": ["k8s:prod"]}))))
+                .is_empty()
+        );
+        // No path, host, port or signal key: any broker-enforced key bounds it.
+        assert!(
+            Capability::ModelInfer
+                .concrete_scope_gaps(Some(&scope_of(json!({"providers": ["local"]}))))
+                .is_empty()
+        );
+    }
 
     #[test]
     fn should_carry_all_47_families_of_the_registry_when_enumerated() {

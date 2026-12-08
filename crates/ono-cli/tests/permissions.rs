@@ -28,8 +28,8 @@ use serde_yaml_ng::Value;
 
 mod support;
 use support::{
-    COMMANDS, catalog, declared_manifest, items, key, kuang_shell as ono, kubeconfig_of,
-    last_json_document, lay_out, sign,
+    COMMANDS, assert_refused_with, catalog, declared_manifest, items, key, kuang_shell as ono,
+    kubeconfig_of, last_json_document, lay_out, sign,
 };
 
 const ECHO: &str = "dev.example.echo";
@@ -79,19 +79,6 @@ fn str_field<'a>(record: &'a Value, name: &str) -> &'a str {
     field(record, name)
         .as_str()
         .unwrap_or_else(|| panic!("`{name}` is a string, got {record:?}"))
-}
-
-fn assert_refused_with(run: &ono_testkit::Run, code: &str, why: &str) {
-    assert!(
-        !run.status().is_success(),
-        "{why}: the run must fail, got {:?}",
-        run.output()
-    );
-    assert!(
-        run.stderr().contains(code),
-        "{why}: stderr names {code}, got {:?}",
-        run.stderr()
-    );
 }
 
 /// The `ono.permission/1` rows of one package, by id.
@@ -174,8 +161,11 @@ fn should_decide_the_recommended_access_in_human_terms_with_the_capabilities_und
     ono(&home, "install plugin echo --confirm").assert_success();
     let rows = permissions(&home, "echo", false);
     let access = permission(&rows, "cluster-access");
-    assert_eq!(str_field(access, "state"), "allowed");
-    assert_eq!(str_field(access, "when"), "always");
+    // `runtime-derived`: decided for the exact destination at first use, never by the install
+    // (ADR-1483 §6) — this read `allowed` while the install minted a grant for every host and
+    // port; `runtime_derived_permissions.rs` holds the refusals and the exact grants.
+    assert_eq!(str_field(access, "state"), "ask");
+    assert_eq!(str_field(access, "when"), "when-needed");
     assert_eq!(str_field(access, "title"), "Connect to clusters");
     assert_eq!(
         items(field(access, "capabilities")),
@@ -853,8 +843,14 @@ fn should_upgrade_without_a_new_decision_when_nothing_widened() {
     assert_eq!(str_field(&record, "readiness"), "ready");
     let rows = permissions(&home, "echo", false);
     assert_eq!(
+        str_field(permission(&rows, "kubeconfig-read"), "state"),
+        "allowed",
+        "Gate N: the upgrade kept the decision it had nothing new to ask about"
+    );
+    assert_eq!(
         str_field(permission(&rows, "cluster-access"), "state"),
-        "allowed"
+        "ask",
+        "a runtime-derived permission stays decided at use across an upgrade (ADR-1483 §6)"
     );
     assert_eq!(
         str_field(permission(&rows, "cluster-mutation"), "state"),
@@ -967,8 +963,14 @@ fn should_remove_the_decisions_and_grants_with_the_package_so_a_reinstall_asks_a
     ono(&home, "install plugin echo --confirm").assert_success();
     let rows = permissions(&home, "echo", false);
     assert_eq!(
+        str_field(permission(&rows, "kubeconfig-read"), "state"),
+        "allowed",
+        "the reinstall decided the recommended access again"
+    );
+    assert_eq!(
         str_field(permission(&rows, "cluster-access"), "state"),
-        "allowed"
+        "ask",
+        "a runtime-derived permission is decided at use, after a reinstall too (ADR-1483 §6)"
     );
 }
 

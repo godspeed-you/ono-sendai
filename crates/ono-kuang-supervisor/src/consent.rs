@@ -186,6 +186,47 @@ impl ConsentAnswer {
     }
 }
 
+/// The refusal of a use a runtime-derived permission cannot be decided for: the call names no
+/// value for `missing`, so an answer could only grant the whole family (ADR-1483 §3, K11P §19.3).
+pub(crate) fn scope_unavailable(
+    package: &str,
+    capability: Capability,
+    permission: &PermissionDescriptor,
+    missing: &[&str],
+) -> KuangError {
+    KuangError::new(
+        KuangErrorCode::PermissionScopeUnavailable,
+        format!(
+            "{} asked to use `{}` without a value for {}; permission `{}` is decided for exact \
+             values only, so this use is refused rather than granted wider",
+            package_display(package),
+            capability.id(),
+            missing
+                .iter()
+                .map(|key| format!("`{key}`"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            permission.id
+        ),
+    )
+    .with_help(
+        "nothing was asked and nothing was granted (K11P §19.3); a call that names the value is \
+         asked about as usual",
+    )
+    .with_metadata("plugin", Json::String(package.to_owned()))
+    .with_metadata("permission", Json::String(permission.id.clone()))
+    .with_metadata("capability", Json::String(capability.id().to_owned()))
+    .with_metadata(
+        "missing",
+        Json::Array(
+            missing
+                .iter()
+                .map(|key| Json::String((*key).to_owned()))
+                .collect(),
+        ),
+    )
+}
+
 /// The refusal of a use nobody is asked about, because its value carries a pattern character
 /// that a `name-list` entry cannot say literally (issue #323, ADR-1411).
 ///

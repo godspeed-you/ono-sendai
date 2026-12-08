@@ -1,0 +1,158 @@
+# ADR-1483, ADR-1486, K11P §19.3: a permission whose scope is `runtime-derived` is decided for the
+# exact value at its use. An install decides no value and mints no grant for it; a script that
+# meets the use gets `permission.required` naming the exact destination; a decision ahead of use
+# must name the value, and a confirmation is not one; and a store in the shape an earlier release
+# wrote — a grant for no value — is retired when it is read, leaving every other grant as it was.
+case: a runtime-derived permission is decided for the exact value at its use
+timeout: 180
+run: |
+  home=$(mktemp -d)
+  export ONO_PLUGIN_PATH="$home/plugins"
+  export ONO_PLUGIN_SOURCES="$home/sources"
+  export ONO_SYSTEM_CONFIG_DIR="$home/system"
+  export HOME="$home/home"
+  export XDG_STATE_HOME="$home/state"
+  export XDG_CONFIG_HOME="$home/config"
+  export XDG_CACHE_HOME="$home/cache"
+  export ONO_CONFIG_DIR="$home/config/ono"
+  mkdir -p "$home/plugins" "$home/home/.kube" "$home/config/ono/kuang/catalogs"
+  src="$home/sources/dev.example.echo"
+  mkdir -p "$src/runtime" "$src/contributions"
+  cp /usr/local/bin/kuang-example-plugin "$src/runtime/echo"
+  cat > "$src/manifest.yaml" <<MANIFEST
+  format: kuang-package/2
+  package:
+    id: dev.example.echo
+    name: echo
+    version: 0.1.0
+    description: Emits what it is asked to emit.
+    publisher: dev.example
+    license: MIT
+  compatibility:
+    kuang_api: ">=11.2 <12"
+    ono_language: ">=0.2"
+    platforms: [linux-amd64, linux-arm64]
+  runtime:
+    kind: native-process
+    entry: runtime/echo
+    memory_max: 64MiB
+    cpu_budget: interactive
+    startup: lazy
+  roles: [provider]
+  capabilities:
+    optional:
+      - network.connect
+      - filesystem.read: {paths: ["$home/home/.kube/config"]}
+      - secret.use
+      - process.exec
+  network:
+    outbound: none
+  contributions:
+    commands: [contributions/commands.yaml]
+  permissions:
+    profiles:
+      minimal: {title: Minimal, permissions: []}
+      recommended: {title: Recommended, permissions: [cluster-access, kubeconfig-read, credential-use]}
+    requests:
+      - {id: cluster-access, kind: external-observe, title: Connect to clusters, phase: install, recommended: true, grants: [{capability: network.connect, scope: runtime-derived}]}
+      - {id: kubeconfig-read, kind: filesystem-read, title: Read cluster configuration, phase: install, recommended: true, grants: [{capability: filesystem.read, scope: {paths: ["$home/home/.kube/config"]}}]}
+      - {id: credential-use, kind: secret-use, title: Use credentials without exposing their values, phase: install, recommended: true, grants: [{capability: secret.use}]}
+      - {id: login-helper, kind: execute-helper, title: Run an external login helper, purpose: authenticate, phase: jit, recommended: false, grants: [{capability: process.exec, scope: runtime-derived}]}
+  MANIFEST
+  cat > "$src/contributions/commands.yaml" <<'CONTRIB'
+  commands:
+    - id: dev.example.echo.command.connect
+      verb: get
+      target: echo-connect
+      summary: Open a brokered connection, send a line, and report what came back.
+      output: stream<string>
+      argument_mode: expression
+      capabilities: [network.connect]
+      risk: mutate
+      examples:
+        - get echo-connect --host 127.0.0.1 --port 1
+    - id: dev.example.echo.command.exec
+      verb: get
+      target: echo-exec
+      summary: Run a program through the host and report its output.
+      output: stream<string>
+      argument_mode: expression
+      capabilities: [process.exec]
+      risk: mutate
+      examples:
+        - get echo-exec --program /bin/true
+  CONTRIB
+  cat > "$home/config/ono/kuang/catalogs/test.yaml" <<'CATALOG'
+  format: kuang-catalog/1
+  catalog:
+    name: test
+    description: A test catalog.
+  entries:
+    - id: dev.example.echo
+      name: echo
+      description: A package from the catalog.
+      publisher: dev.example
+      releases:
+        - version: 0.1.0
+          platforms: [linux-amd64, linux-arm64]
+          kuang_api: ">=11.1 <12"
+          artifact: "git:https://example.invalid/echo#v0.1.0"
+  CATALOG
+  # A loopback destination that answers `pong` to every connection.
+  perl -MIO::Socket::INET -e '
+    my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 41571, Listen => 5, ReuseAddr => 1) or die;
+    while (my $c = $s->accept) { my $b = ""; sysread($c, $b, 64); syswrite($c, "pong"); close $c }' &
+  sleep 0.5
+
+  echo "== the install decides no value and mints no network grant (ADR-1483 §2) =="
+  ono -c 'install plugin echo --confirm | count' > /dev/null
+  ono -c 'get plugin echo | select readiness | to json'
+  ono -c 'get permission echo | where id == "cluster-access" | select state when | to json'
+  ono -c 'get capability --plugin dev.example.echo | where capability == "network.connect" | where decision == "allow" | count | to json' | sed 's/^\[0\]$/network-grants=none/'
+
+  echo "== a script meets the use: refused, with the exact destination to decide (K11P §20.3) =="
+  ono -c 'echo:connect --host 127.0.0.1 --port 41571 | to json' 2>&1 | head -1
+  ono -c 'echo:connect --host 127.0.0.1 --port 41571 | to json' 2>&1 | grep -q 'set permission echo cluster-access --decision allow --scope hosts=127.0.0.1 --scope ports=41571' && echo "remedy=exact"
+
+  echo "== a confirmation is not a value (ADR-1483 §4) =="
+  ono -c 'set permission echo cluster-access --decision allow --confirm' 2>&1 | head -1
+  ono -c 'set permission echo login-helper --decision allow --confirm' 2>&1 | head -1
+  ono -c "echo:exec --program /usr/bin/id | to json" 2>&1 | grep -q 'Ono-Sendai-K11304' && echo "helper=undecided"
+
+  echo "== the decided destination, and only that one =="
+  ono -c 'set permission echo cluster-access --decision allow --scope hosts=127.0.0.1 --scope ports=41571 | count' > /dev/null
+  ono -c 'echo:connect --host 127.0.0.1 --port 41571 | to json'
+  ono -c 'echo:connect --host 127.0.0.1 --port 41572 | to json' 2>&1 | grep -q 'Ono-Sendai-K11304' && echo "other-port=asked"
+  ono -c 'get permission echo | where id == "cluster-access" | select state scope | to json'
+
+  echo "== a store an earlier release wrote: the grant for no value is retired on read (ADR-1486) =="
+  cat > "$home/config/ono/kuang/policy.yaml" <<POLICY
+  plugins:
+    dev.example.echo:
+      filesystem.read: {decision: allow, scope: {paths: ["$home/home/.kube/config"]}, permission: kubeconfig-read, profile: recommended}
+      network.connect: {decision: allow, permission: cluster-access, profile: recommended}
+      process.exec: {decision: allow, permission: login-helper}
+      secret.use: {decision: allow, permission: credential-use, profile: recommended}
+  POLICY
+  ono -c 'echo:connect --host 127.0.0.1 --port 41571 | to json' 2>&1 | grep -q 'Ono-Sendai-K11304' && echo "stored-grant=not-honoured"
+  grep -q 'network.connect' "$home/config/ono/kuang/policy.yaml" || echo "stored-network=retired"
+  grep -q 'process.exec' "$home/config/ono/kuang/policy.yaml" || echo "stored-exec=retired"
+  grep -q 'filesystem.read' "$home/config/ono/kuang/policy.yaml" && grep -q 'secret.use' "$home/config/ono/kuang/policy.yaml" && echo "others=kept"
+  ono -c 'get audit --plugin dev.example.echo | where action == "capability.revoke" | select correlation | to json' | grep -q 'migration:runtime-derived-unresolved' && echo "retirement=audited"
+exit: 0
+stdout-contains: [{"readiness":"ready"}]
+stdout-contains: [{"state":"ask","when":"when-needed"}]
+stdout-contains: network-grants=none
+stdout-contains: Ono-Sendai-K11304
+stdout-contains: remedy=exact
+stdout-contains: Ono-Sendai-K11308
+stdout-contains: helper=undecided
+stdout-contains: ["pong"]
+stdout-contains: other-port=asked
+stdout-contains: "state":"allowed"
+stdout-contains: stored-grant=not-honoured
+stdout-contains: stored-network=retired
+stdout-contains: stored-exec=retired
+stdout-contains: others=kept
+stdout-contains: retirement=audited
+stdout-not-contains: panicked
