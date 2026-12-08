@@ -838,12 +838,12 @@ host_calls:
     direction: plugin->host
     capability: network.connect
     params:
-      host: {type: string, required: true, doc: "Must match the granted `hosts` scope, and so must the address it resolves to."}
+      host: {type: string, required: true, doc: "Must match the granted `hosts` scope, and so must every address it resolves to: the host resolves it once, decides each address — an address entry names it, or a name entry reaches it unless it is special-use (loopback, unspecified, link-local, multicast, broadcast), or `localhost` reaches loopback — and connects only to an address it decided (ADR-1485)."}
       port: {type: port, required: true, doc: "Must be in the granted `ports` scope."}
       protocol: {type: enum, required: true, values: [tcp, udp, tls], doc: "`tls` means the host performs the handshake and applies the operator's trust store."}
     returns: {type: handle<connection>, doc: "A brokered connection. The plugin never receives a socket descriptor."}
     errors: [io.permission_denied, remote.unreachable]
-    doc: Spec §31.21's `network.connect(host, port, protocol)`. Every destination is audited.
+    doc: Spec §31.21's `network.connect(host, port, protocol)`. Every destination is audited, with the requested host and the address connected to or refused (ADR-1485).
 
   - id: network.request
     domain: network

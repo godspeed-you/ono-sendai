@@ -7,7 +7,7 @@
 //! (`docs/contracts/kuang/capabilities.v1.yaml` → `grant.decisions`).
 
 use globset::{Glob, GlobSetBuilder};
-use ono_kuang_protocol::{Capability, KuangError, KuangErrorCode};
+use ono_kuang_protocol::{Capability, KuangError, KuangErrorCode, ScopeKind};
 use serde_json::{Map as JsonMap, Value as Json};
 
 /// One standing grant: a capability, optionally bounded by a scope and by a window.
@@ -456,6 +456,9 @@ fn scope_covers(
         };
         let covered = match use_ {
             ScopeUse::Path { value, .. } => path_covered(&allowed_list, value, home),
+            ScopeUse::Name { key, value } if is_host_key(grant.capability, key) => allowed_list
+                .iter()
+                .any(|pattern| host_matches(pattern, value)),
             ScopeUse::Name { value, .. } => allowed_list
                 .iter()
                 .any(|pattern| name_matches(pattern, value)),
@@ -530,6 +533,128 @@ fn name_matches(pattern: &str, value: &str) -> bool {
     } else {
         pattern == value
     }
+}
+
+/// The address `text` names, when it is an IP literal in `std::net`'s own canonical syntax, as
+/// its canonical form (an IPv4-mapped IPv6 address is its IPv4 address). Anything else — a
+/// name, or a numeric spelling a resolver would read as an address — is a name (ADR-1485 §1).
+#[must_use]
+pub fn literal_address(text: &str) -> Option<std::net::IpAddr> {
+    text.parse::<std::net::IpAddr>()
+        .ok()
+        .map(|address| address.to_canonical())
+}
+
+/// Whether `key` is a `host-list` key of `capability`.
+fn is_host_key(capability: Capability, key: &str) -> bool {
+    capability
+        .scope_keys()
+        .iter()
+        .any(|scope_key| scope_key.name == key && scope_key.kind == ScopeKind::HostList)
+}
+
+/// Whether a `host-list` entry names the requested host, as `capabilities.v1.yaml` writes host
+/// entries (ADR-1485 §2): two IP literals are the same address in canonical form; `*` names
+/// every host; `*.example.com` names every name below `example.com` (not `example.com` itself);
+/// any other entry names exactly one host, compared without regard to case or a final dot. A
+/// trailing `*` is not a pattern here: a host entry is never a prefix.
+fn host_matches(pattern: &str, value: &str) -> bool {
+    match (literal_address(pattern), literal_address(value)) {
+        (Some(pattern), Some(value)) => return pattern == value,
+        (Some(_), None) | (None, Some(_)) => return pattern == "*",
+        (None, None) => {}
+    }
+    let normal = |name: &str| name.trim_end_matches('.').to_ascii_lowercase();
+    let (pattern, value) = (normal(pattern), normal(value));
+    if pattern == "*" {
+        return true;
+    }
+    match pattern.strip_prefix("*.") {
+        Some(domain) => value
+            .strip_suffix(domain)
+            .is_some_and(|head| head.len() > 1 && head.ends_with('.')),
+        None => pattern == value,
+    }
+}
+
+/// Whether `address` is special-use: reached only through an entry that names it (ADR-1485 §2).
+/// Loopback, unspecified (`0.0.0.0/8`, `::`), link-local (`169.254.0.0/16`, `fe80::/10`),
+/// multicast and broadcast.
+#[must_use]
+pub fn special_use(address: std::net::IpAddr) -> bool {
+    match address.to_canonical() {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.octets()[0] == 0
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+        }
+        std::net::IpAddr::V6(v6) => {
+            let segments = v6.segments();
+            // An IPv4 address carried inside an IPv6 one — IPv4-compatible (`::a.b.c.d`),
+            // IPv4-translated (`::ffff:0:a.b.c.d`) or NAT64 (`64:ff9b::/96`) — is what it carries.
+            let embedded =
+                std::net::Ipv4Addr::from((u32::from(segments[6]) << 16) | u32::from(segments[7]));
+            let carries_v4 =
+                (segments[..6] == [0, 0, 0, 0, 0, 0] && !v6.is_unspecified() && !v6.is_loopback())
+                    || segments[..6] == [0, 0, 0, 0, 0xffff, 0]
+                    || segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (segments[0] & 0xffc0) == 0xfe80
+                || v6.is_multicast()
+                || (carries_v4 && special_use(std::net::IpAddr::V4(embedded)))
+        }
+    }
+}
+
+/// Whether `grant`, which covered a connection to `requested`, authorises it to go to `address`
+/// (ADR-1485 §2): an address entry naming it; or a name entry the request matched, for any
+/// address that is not special-use; or `localhost`, for loopback. An unscoped grant authorises
+/// every address.
+#[must_use]
+pub fn address_authorised(grant: &Grant, requested: &str, address: std::net::IpAddr) -> bool {
+    let Some(scope) = &grant.scope else {
+        return true;
+    };
+    let entries: Vec<&str> = match scope.get("hosts") {
+        Some(Json::Array(items)) => items.iter().filter_map(Json::as_str).collect(),
+        Some(Json::String(entry)) => vec![entry.as_str()],
+        _ => return false,
+    };
+    let address = address.to_canonical();
+    entries.iter().any(|entry| match literal_address(entry) {
+        Some(named) => named == address,
+        None => {
+            host_matches(entry, requested)
+                && ((entry.eq_ignore_ascii_case("localhost") && address.is_loopback())
+                    || !special_use(address))
+        }
+    })
+}
+
+/// The refusal of a connection whose name was covered and whose `address` was not (ADR-1485).
+#[must_use]
+pub fn address_refusal(grant: &Grant, requested: &str, address: std::net::IpAddr) -> KuangError {
+    let mut error = KuangError::new(
+        KuangErrorCode::CapabilityScopeViolation,
+        format!(
+            "`network.connect` is granted for `{requested}`, but it resolves to {address}, which \
+             the grant does not reach"
+        ),
+    )
+    .with_help(
+        "a name reaches the addresses it resolves to except loopback, link-local, unspecified, \
+         multicast and broadcast ones; grant such an address by naming it, e.g. `--scope \
+         hosts=127.0.0.1` (ADR-1485)",
+    )
+    .with_metadata("attempted", Json::String(address.to_string()))
+    .with_metadata("requested", Json::String(requested.to_owned()));
+    if let Some(scope) = &grant.scope {
+        error = error.with_metadata("granted_scope", Json::Object(scope.clone()));
+    }
+    error
 }
 
 /// The structured denial for an evaluation that did not allow the call, carrying the metadata
@@ -1089,5 +1214,52 @@ mod tests {
             ],
         );
         assert_eq!(evaluation, Evaluation::Denied(DenialSource::Default));
+    }
+
+    #[test]
+    fn should_match_host_entries_as_the_contract_writes_them() {
+        let domain = Policy::deny_all().grant(
+            Capability::NetworkConnect,
+            scope(&[("hosts", &["*.example.com"]), ("ports", &["443"])]),
+        );
+        assert!(reaches(&domain, "api.example.com", 443));
+        assert!(reaches(&domain, "a.b.example.com", 443));
+        assert!(
+            reaches(&domain, "API.Example.COM.", 443),
+            "case and a final dot do not matter"
+        );
+        assert!(
+            !reaches(&domain, "example.com", 443),
+            "`*.` names subdomains"
+        );
+        assert!(!reaches(&domain, "evilexample.com", 443));
+        let trailing = Policy::deny_all().grant(
+            Capability::NetworkConnect,
+            scope(&[("hosts", &["10.0.0.*"]), ("ports", &["443"])]),
+        );
+        assert!(
+            !reaches(&trailing, "10.0.0.attacker.example", 443),
+            "a host entry is not a prefix"
+        );
+        let exact = Policy::deny_all().grant(
+            Capability::NetworkConnect,
+            scope(&[("hosts", &["Api.Example.com"]), ("ports", &["443"])]),
+        );
+        assert!(reaches(&exact, "api.example.com.", 443));
+    }
+
+    #[test]
+    fn should_treat_an_embedded_ipv4_address_as_what_it_embeds() {
+        for (address, special) in [
+            ("::127.0.0.1", true),
+            ("::ffff:0:127.0.0.1", true),
+            ("64:ff9b::7f00:1", true),
+            ("64:ff9b::a9fe:a9fe", true),
+            ("64:ff9b::cb00:7107", false),
+            ("::ffff:203.0.113.7", false),
+        ] {
+            let parsed: std::net::IpAddr = address.parse().expect("an address");
+            assert_eq!(special_use(parsed), special, "{address}");
+        }
     }
 }

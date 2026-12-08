@@ -1,6 +1,11 @@
 //! What a `network.connect` grant reaches through the real binary: a scoped grant that names no
-//! ports or no hosts reaches none (ADR-1484), while a grant naming both, or no scope at all,
-//! reaches what it says. Every destination is a loopback listener the test owns and counts.
+//! ports or no hosts reaches none (ADR-1484), and the broker decides the address a connection
+//! goes to, not only the name it was asked for (ADR-1485).
+//!
+//! Every destination is a loopback listener the test owns and counts. Names that a resolver
+//! turns into loopback addresses without any DNS (`localhost`, and numeric spellings such as
+//! `127.1` that the C library reads as addresses) stand in for a name whose answer points
+//! somewhere the grant never named; no external resolver or host is contacted.
 
 // The core build of #127 leaves this tier out (ADR-0910, ADR-0913).
 #![cfg(feature = "kuang")]
@@ -175,5 +180,128 @@ fn should_reach_any_destination_with_a_deliberately_unscoped_grant() {
         &run,
         &destination,
         "an unscoped grant of a package that asks unscoped is the whole family (ADR-1484)",
+    );
+}
+
+// --- ADR-1485 ------------------------------------------------------------------------------------
+
+#[test]
+fn should_refuse_a_granted_name_that_resolves_to_a_loopback_address() {
+    let home = plugin_home();
+    for name in ["127.1", "2130706433", "0x7f.1"] {
+        let destination = Destination::open();
+        let run = granted_connect(
+            &home,
+            &[
+                &format!("hosts={name}"),
+                &format!("ports={}", destination.port),
+            ],
+            name,
+            destination.port,
+        );
+        assert_not_reached(
+            &run,
+            &destination,
+            &format!(
+                "`{name}` is a name whose answer is loopback, which only an address entry reaches"
+            ),
+        );
+        assert!(
+            run.stderr().contains("127.0.0.1"),
+            "the refusal names the address: {:?}",
+            run.stderr()
+        );
+    }
+}
+
+#[test]
+fn should_refuse_loopback_through_a_wildcard_host_entry() {
+    let home = plugin_home();
+    let destination = Destination::open();
+    let run = granted_connect(
+        &home,
+        &["hosts=*", &format!("ports={}", destination.port)],
+        "127.0.0.1",
+        destination.port,
+    );
+    assert_not_reached(
+        &run,
+        &destination,
+        "`*` names every name, not the machine's own services",
+    );
+}
+
+#[test]
+fn should_reach_loopback_through_an_address_entry_or_localhost() {
+    let home = plugin_home();
+    let by_address = Destination::open();
+    let run = granted_connect(
+        &home,
+        &["hosts=127.0.0.1", &format!("ports={}", by_address.port)],
+        "127.0.0.1",
+        by_address.port,
+    );
+    assert_reached(&run, &by_address, "an address entry names the address");
+
+    let mapped = Destination::open();
+    let run = granted_connect(
+        &home,
+        &["hosts=127.0.0.1", &format!("ports={}", mapped.port)],
+        "::ffff:127.0.0.1",
+        mapped.port,
+    );
+    assert_reached(
+        &run,
+        &mapped,
+        "an IPv4-mapped spelling of a granted address is that address",
+    );
+
+    let local = Destination::open();
+    let run = granted_connect(
+        &home,
+        &["hosts=localhost", &format!("ports={}", local.port)],
+        "localhost",
+        local.port,
+    );
+    assert_reached(&run, &local, "`localhost` means the loopback interface");
+}
+
+#[test]
+fn should_record_the_address_a_connection_went_to() {
+    let home = plugin_home();
+    let destination = Destination::open();
+    let run = ono(
+        &home,
+        &format!(
+            "grant capability network.connect --plugin dev.example.echo --scope hosts=localhost --scope ports={port} | count; load plugin dev.example.echo; echo:connect --host localhost --port {port} | count; get audit --plugin dev.example.echo | where action == \"network.connect\" | select target | to json",
+            port = destination.port
+        ),
+    );
+    run.assert_success();
+    assert!(
+        run.stdout().contains("\"host\":\"localhost\"")
+            && run.stdout().contains("\"address\":\"127.0.0.1\""),
+        "the trail names the name and the address (ADR-1485 §4): {:?}",
+        run.output()
+    );
+}
+
+#[test]
+fn should_record_the_address_a_connection_was_refused_at() {
+    // Review M-3: a destination that refuses the connection is still named in the trail.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = closed.local_addr().expect("an address").port();
+    drop(closed);
+    let home = plugin_home();
+    let run = ono(
+        &home,
+        &format!(
+            "grant capability network.connect --plugin dev.example.echo --scope hosts=127.0.0.1 --scope ports={port} | count; load plugin dev.example.echo; echo:connect --host 127.0.0.1 --port {port} | count; get audit --plugin dev.example.echo | where action == \"network.connect\" | where result == \"failed\" | select target | to json"
+        ),
+    );
+    assert!(
+        run.stdout().contains("\"address\":\"127.0.0.1\""),
+        "the failed attempt names its address: {:?}",
+        run.output()
     );
 }

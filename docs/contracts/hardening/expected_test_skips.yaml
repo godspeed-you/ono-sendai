@@ -51,6 +51,12 @@ declared:
   - id: "crates/ono-kuang-sdk/tests/conformance.rs::should_hold_a_component_to_the_capability_broker_like_a_process"
     category: external_tool_unavailable
     prerequisite: "the `wasm32-wasip2` target of the pinned toolchain, so the example package can be built as a component (ADR-0569)"
+  - id: "crates/ono-kuang-sdk/tests/conformance.rs::should_hold_a_component_to_the_addresses_and_ports_its_grant_reaches"
+    category: external_tool_unavailable
+    prerequisite: "the `wasm32-wasip2` target of the pinned toolchain, so the example package can be built as a component (ADR-0569, ADR-1485)"
+  - id: "crates/ono-kuang-sdk/tests/conformance.rs::should_reach_no_port_from_a_component_whose_grant_names_hosts_only"
+    category: external_tool_unavailable
+    prerequisite: "the `wasm32-wasip2` target of the pinned toolchain, so the example package can be built as a component (ADR-0569, ADR-1484)"
   - id: "crates/ono-cli/tests/runtime_derived_permissions.rs::should_hold_a_component_package_to_the_destination_decided_at_use"
     category: external_tool_unavailable
     prerequisite: "the `wasm32-wasip2` target of the pinned toolchain, so the example package can be built as a component (ADR-0569, ADR-1483)"

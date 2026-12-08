@@ -64,7 +64,12 @@ scope_types:
     type: list<string>
     doc: >-
       Host names or addresses, with a leading `*.` allowed for a domain. Checked against the
-      *resolved address* at connect time, not only against the name that was asked for.
+      *resolved address* at connect time, not only against the name that was asked for: the host
+      resolves the name once and every address must be reached — an address entry reaches the
+      address it names (compared canonically), a name entry the request matched reaches every
+      address that is not special-use (loopback, unspecified, link-local, multicast, broadcast),
+      and `localhost` reaches loopback — and the connection goes only to an address so decided
+      (ADR-1485). A scoped grant that names no `host-list` key reaches no host (ADR-1484).
   - id: port-list
     type: list<port>
     doc: >-

@@ -990,7 +990,7 @@ impl HostServices for ShellHost {
     async fn network_connect(
         &self,
         host: String,
-        port: u16,
+        address: std::net::SocketAddr,
         protocol: String,
     ) -> Result<ono_kuang_supervisor::Connection, HostError> {
         if protocol != "tcp" {
@@ -998,18 +998,19 @@ impl HostServices for ShellHost {
                 "`{protocol}` connections: `tcp` is the brokered transport this build carries"
             )));
         }
+        // To the address the broker decided, never to the name again (ADR-1485 §3).
         let stream = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            tokio::net::TcpStream::connect((host.as_str(), port)),
+            tokio::net::TcpStream::connect(address),
         )
         .await
         .map_err(|_| HostError {
             code: ono_core::ErrorCode::ProviderUnavailable,
-            message: format!("`{host}:{port}` did not answer within 10 s"),
+            message: format!("`{host}` ({address}) did not answer within 10 s"),
         })?
         .map_err(|error| HostError {
             code: ono_core::ErrorCode::ProviderUnavailable,
-            message: format!("`{host}:{port}` could not be reached: {error}"),
+            message: format!("`{host}` ({address}) could not be reached: {error}"),
         })?;
         Ok(brokered(stream))
     }

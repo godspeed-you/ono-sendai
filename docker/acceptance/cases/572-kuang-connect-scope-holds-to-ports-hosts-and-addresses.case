@@ -1,7 +1,10 @@
-# ADR-1484: a scoped `network.connect` grant that names no ports reaches no port, and one that
-# names no hosts reaches no host; a grant naming both reaches what it names. The destination is a
-# loopback listener.
-case: a connection grant holds to the ports and hosts it names
+# ADR-1484, ADR-1485: a scoped `network.connect` grant that names no ports reaches no port, and
+# one that names no hosts reaches no host; the broker decides the address a connection goes to,
+# so a granted name whose answer is a loopback address does not reach the machine's own services,
+# while an address entry or `localhost` does; and the trail names the address used. Every
+# destination is a loopback listener; numeric spellings such as `127.1` stand in for a name whose
+# answer points somewhere the grant never named, with no resolver contacted.
+case: a connection grant holds to the ports, hosts and addresses it names
 timeout: 180
 run: |
   home=$(mktemp -d)
@@ -51,8 +54,18 @@ run: |
   connect 127.0.0.1 "hosts=127.0.0.1" | grep -q 'Ono-Sendai-K11302' && echo "hosts-only=refused"
   connect 127.0.0.1 "ports=41572" | grep -q 'Ono-Sendai-K11302' && echo "ports-only=refused"
   connect 127.0.0.1 "hosts=127.0.0.1" "ports=41572"
+
+  echo "== a name that resolves to loopback, and the wildcard entry (ADR-1485) =="
+  connect 127.1 "hosts=127.1" "ports=41572" | grep 'Ono-Sendai-K11302' | grep -q '127.0.0.1' && echo "name-to-loopback=refused"
+  connect 127.0.0.1 "hosts=*" "ports=41572" | grep -q 'Ono-Sendai-K11302' && echo "wildcard-to-loopback=refused"
+
+  echo "== localhost, and the address in the trail =="
+  ono -c 'grant capability network.connect --plugin dev.example.echo --scope hosts=localhost --scope ports=41572 | count; load plugin dev.example.echo; echo:connect --host localhost --port 41572 | count; get audit --plugin dev.example.echo | where action == "network.connect" | where result == "success" | select target | to json' | grep -q '"address":"127.0.0.1"' && echo "localhost=reached-and-audited"
 exit: 0
 stdout-contains: hosts-only=refused
 stdout-contains: ports-only=refused
 stdout-contains: ["pong"]
+stdout-contains: name-to-loopback=refused
+stdout-contains: wildcard-to-loopback=refused
+stdout-contains: localhost=reached-and-audited
 stdout-not-contains: panicked

@@ -1651,6 +1651,34 @@ struct FakeHost {
     recovery_reports: std::sync::Mutex<Vec<(String, String, Json)>>,
     /// Verification results the package observed (v0.6 §23, §25.1).
     verifications: std::sync::Mutex<Vec<(String, Json)>>,
+    /// The controlled resolver (ADR-1485): each name answers the next of its queued answers, the
+    /// last one repeating; a name with none resolves to nothing.
+    names: std::sync::Mutex<std::collections::HashMap<String, Vec<Vec<std::net::IpAddr>>>>,
+}
+
+impl FakeHost {
+    /// A host whose resolver answers `name` with `answers`, one per lookup.
+    fn resolving(entries: &[(&str, &[&[&str]])]) -> Self {
+        let host = Self::default();
+        {
+            let mut names = host.names.lock().expect("the resolver");
+            for (name, answers) in entries {
+                names.insert(
+                    (*name).to_owned(),
+                    answers
+                        .iter()
+                        .map(|answer| {
+                            answer
+                                .iter()
+                                .map(|address| address.parse().expect("an address"))
+                                .collect()
+                        })
+                        .collect(),
+                );
+            }
+        }
+        host
+    }
 }
 
 fn item(seq: i64, label: &str) -> Json {
@@ -1815,18 +1843,34 @@ impl ono_kuang_supervisor::HostServices for FakeHost {
             json!({"exited": 0}),
         ]))
     }
+    async fn resolve(
+        &self,
+        host: &str,
+        _port: u16,
+    ) -> Result<Vec<std::net::IpAddr>, ono_kuang_supervisor::HostError> {
+        let mut names = self.names.lock().expect("the resolver");
+        let answers = names.get_mut(host).ok_or_else(|| {
+            ono_kuang_supervisor::HostError::unavailable(&format!("name `{host}`"))
+        })?;
+        Ok(if answers.len() > 1 {
+            answers.remove(0)
+        } else {
+            answers.first().cloned().unwrap_or_default()
+        })
+    }
     async fn network_connect(
         &self,
-        host: String,
-        port: u16,
+        _host: String,
+        address: std::net::SocketAddr,
         _protocol: String,
     ) -> Result<ono_kuang_supervisor::Connection, ono_kuang_supervisor::HostError> {
-        // A loopback echo: what the package sends comes back, prefixed with where it went.
+        // A loopback echo: what the package sends comes back, prefixed with the address it went
+        // to — the one the broker decided (ADR-1485).
         let (in_tx, incoming) = tokio::sync::mpsc::channel(8);
         let (outgoing, mut out_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
         tokio::spawn(async move {
             while let Some(bytes) = out_rx.recv().await {
-                let mut reply = format!("{host}:{port} echoes ").into_bytes();
+                let mut reply = format!("{address} echoes ").into_bytes();
                 reply.extend(bytes);
                 let chunk = Value::Bytes(bytes::Bytes::from(reply));
                 if in_tx
@@ -2665,6 +2709,342 @@ async fn should_carry_out_a_shutdown_asked_for_during_a_century_long_streams_nex
     tokio::time::timeout(std::time::Duration::from_secs(10), invocation.collect())
         .await
         .expect("the invocation ended with the instance");
+}
+
+// --- the address a connection goes to (ADR-1485), with a controlled resolver ----------------------
+
+fn connect_scope(hosts: &[&str], ports: &[&str]) -> JsonMap<String, Json> {
+    let mut scope = JsonMap::new();
+    scope.insert("hosts".to_owned(), json!(hosts));
+    scope.insert("ports".to_owned(), json!(ports));
+    scope
+}
+
+/// The test host for a `network.connect` test: `scope` granted (or unscoped for `None`) over a
+/// host whose resolver answers `names`.
+fn connect_host(
+    test_host: TestHost,
+    scope: Option<JsonMap<String, Json>>,
+    names: &[(&str, &[&[&str]])],
+) -> TestHost {
+    let test_host = test_host.host(std::sync::Arc::new(FakeHost::resolving(names)));
+    match scope {
+        Some(scope) => test_host.grant_scoped(Capability::NetworkConnect, scope),
+        None => test_host.grant(Capability::NetworkConnect),
+    }
+}
+
+/// The example package as a process, under [`connect_host`].
+async fn connecting(
+    scope: Option<JsonMap<String, Json>>,
+    names: &[(&str, &[&[&str]])],
+) -> ono_kuang_supervisor::LoadedPlugin {
+    connect_host(TestHost::new(PLUGIN, &manifest()), scope, names)
+        .load()
+        .await
+        .expect("loads")
+}
+
+/// The example package as a component, under [`connect_host`], or `None` with the skip announced.
+async fn component_connecting(
+    scope: Option<JsonMap<String, Json>>,
+    names: &[(&str, &[&[&str]])],
+) -> Option<ono_kuang_supervisor::LoadedPlugin> {
+    let component = match support::component_fixture() {
+        Ok(path) => path,
+        Err(why) => {
+            ono_testkit::skipped(ono_testkit::SkipReason::ExternalToolUnavailable, &why);
+            return None;
+        }
+    };
+    let (scratch, store) = support::compile_into_scratch(&component);
+    let test_host = TestHost::new(component, &component_manifest()).compiled(store);
+    let loaded = connect_host(test_host, scope, names)
+        .load()
+        .await
+        .expect("loads");
+    // The store is mapped at load; the scratch directory may go once it is.
+    drop(scratch);
+    Some(loaded)
+}
+
+/// Connects to `host:port`: the status, the structured error and what came back.
+async fn connect_to(
+    plugin: &ono_kuang_supervisor::LoadedPlugin,
+    host: &str,
+    port: u16,
+) -> (
+    InvokeStatus,
+    Option<ono_kuang_protocol::WireError>,
+    Vec<String>,
+) {
+    let invocation = plugin
+        .invoke(
+            "dev.example.echo.command.connect",
+            args(&[
+                ("host", json!(host)),
+                ("port", json!(port)),
+                ("send", json!("ping")),
+            ]),
+        )
+        .await
+        .expect("starts");
+    let (events, result) = invocation.collect().await;
+    (result.status, result.error, strings(&events))
+}
+
+fn connect_audits(plugin: &ono_kuang_supervisor::LoadedPlugin) -> Vec<(AuditResult, Json)> {
+    plugin
+        .audit()
+        .into_iter()
+        .filter(|event| event.action == "network.connect")
+        .map(|event| (event.result, event.target.clone().unwrap_or(Json::Null)))
+        .collect()
+}
+
+#[tokio::test]
+async fn should_connect_a_granted_name_to_the_address_it_resolves_to() {
+    let plugin = connecting(
+        Some(connect_scope(&["api.example"], &["443"])),
+        &[("api.example", &[&["203.0.113.7"]])],
+    )
+    .await;
+    let (status, error, shown) = connect_to(&plugin, "api.example", 443).await;
+    assert_eq!(status, InvokeStatus::Completed, "{error:?}");
+    assert_eq!(
+        shown,
+        ["203.0.113.7:443 echoes ping"],
+        "to the address decided"
+    );
+    let audits = connect_audits(&plugin);
+    assert!(
+        audits
+            .iter()
+            .any(|(result, target)| *result == AuditResult::Success
+                && target["host"] == "api.example"
+                && target["address"] == "203.0.113.7"),
+        "the trail names the name and the address (ADR-1485 §4): {audits:?}"
+    );
+}
+
+#[tokio::test]
+async fn should_refuse_a_granted_name_that_resolves_to_a_special_use_address() {
+    for (address, what) in [
+        ("127.0.0.1", "loopback"),
+        ("::1", "IPv6 loopback"),
+        ("169.254.169.254", "link-local, where cloud metadata lives"),
+        ("fe80::1", "IPv6 link-local"),
+        ("0.0.0.0", "unspecified"),
+        ("::", "IPv6 unspecified"),
+        ("224.0.0.1", "multicast"),
+        ("255.255.255.255", "broadcast"),
+        ("::ffff:127.0.0.1", "loopback, spelled as IPv4-mapped IPv6"),
+    ] {
+        let plugin = connecting(
+            Some(connect_scope(&["rebind.example"], &["443"])),
+            &[("rebind.example", &[&[address]])],
+        )
+        .await;
+        let (status, error, shown) = connect_to(&plugin, "rebind.example", 443).await;
+        assert_eq!(
+            status,
+            InvokeStatus::Failed,
+            "{what}: refused, got {shown:?}"
+        );
+        assert_eq!(
+            error.expect("structured").name,
+            "capability.scope_violation",
+            "{what}: a name does not reach it"
+        );
+        assert!(shown.is_empty(), "{what}: nothing was connected");
+        assert!(
+            connect_audits(&plugin)
+                .iter()
+                .any(|(result, target)| *result == AuditResult::Denied
+                    && target["address"].as_str().is_some()),
+            "{what}: the refusal names the address in the trail"
+        );
+    }
+}
+
+#[tokio::test]
+async fn should_refuse_a_name_when_any_address_it_resolves_to_is_not_reached() {
+    let plugin = connecting(
+        Some(connect_scope(&["mixed.example"], &["443"])),
+        &[("mixed.example", &[&["203.0.113.7", "169.254.169.254"]])],
+    )
+    .await;
+    let (status, error, shown) = connect_to(&plugin, "mixed.example", 443).await;
+    assert_eq!(status, InvokeStatus::Failed, "got {shown:?}");
+    assert_eq!(
+        error.expect("structured").name,
+        "capability.scope_violation"
+    );
+}
+
+#[tokio::test]
+async fn should_reach_a_private_address_through_a_granted_name() {
+    // The owner's choice (ADR-1485): a LAN endpoint by name is the ordinary case.
+    let plugin = connecting(
+        Some(connect_scope(&["pve.lan"], &["8006"])),
+        &[("pve.lan", &[&["192.168.0.10"]])],
+    )
+    .await;
+    let (status, error, shown) = connect_to(&plugin, "pve.lan", 8006).await;
+    assert_eq!(status, InvokeStatus::Completed, "{error:?}");
+    assert_eq!(shown, ["192.168.0.10:8006 echoes ping"]);
+}
+
+#[tokio::test]
+async fn should_connect_to_the_address_decided_even_when_the_answer_changes_afterwards() {
+    // One resolution per connection: an answer that changes after the decision does not change
+    // where this connection goes, and the next connection is decided afresh (ADR-1485 §3).
+    let plugin = connecting(
+        Some(connect_scope(&["flip.example"], &["443"])),
+        &[("flip.example", &[&["203.0.113.7"], &["127.0.0.1"]])],
+    )
+    .await;
+    let (status, error, shown) = connect_to(&plugin, "flip.example", 443).await;
+    assert_eq!(status, InvokeStatus::Completed, "{error:?}");
+    assert_eq!(shown, ["203.0.113.7:443 echoes ping"]);
+    let (status, error, _) = connect_to(&plugin, "flip.example", 443).await;
+    assert_eq!(
+        status,
+        InvokeStatus::Failed,
+        "the next answer is decided too"
+    );
+    assert_eq!(
+        error.expect("structured").name,
+        "capability.scope_violation"
+    );
+}
+
+#[tokio::test]
+async fn should_reach_loopback_only_through_an_address_entry_or_localhost() {
+    let plugin = connecting(Some(connect_scope(&["127.0.0.1"], &["8080"])), &[]).await;
+    let (status, error, shown) = connect_to(&plugin, "::ffff:127.0.0.1", 8080).await;
+    assert_eq!(status, InvokeStatus::Completed, "{error:?}");
+    assert_eq!(
+        shown,
+        ["127.0.0.1:8080 echoes ping"],
+        "an IPv4-mapped spelling of a granted address is that address"
+    );
+
+    let plugin = connecting(
+        Some(connect_scope(&["localhost"], &["8080"])),
+        &[("localhost", &[&["::1", "127.0.0.1"]])],
+    )
+    .await;
+    let (status, error, shown) = connect_to(&plugin, "localhost", 8080).await;
+    assert_eq!(status, InvokeStatus::Completed, "{error:?}");
+    assert_eq!(
+        shown,
+        ["[::1]:8080 echoes ping"],
+        "`localhost` is the loopback interface"
+    );
+
+    let plugin = connecting(Some(connect_scope(&["*"], &["8080"])), &[]).await;
+    let (status, error, _) = connect_to(&plugin, "127.0.0.1", 8080).await;
+    assert_eq!(
+        status,
+        InvokeStatus::Failed,
+        "`*` is every name, not loopback"
+    );
+    assert_eq!(
+        error.expect("structured").name,
+        "capability.scope_violation"
+    );
+}
+
+#[tokio::test]
+async fn should_connect_nothing_when_a_granted_name_does_not_resolve() {
+    let plugin = connecting(Some(connect_scope(&["gone.example"], &["443"])), &[]).await;
+    let (status, error, shown) = connect_to(&plugin, "gone.example", 443).await;
+    assert_eq!(status, InvokeStatus::Failed);
+    assert_eq!(error.expect("structured").name, "provider.unavailable");
+    assert!(shown.is_empty());
+}
+
+#[tokio::test]
+async fn should_reach_any_address_through_a_deliberately_unscoped_grant() {
+    let plugin = connecting(None, &[("rebind.example", &[&["127.0.0.1"]])]).await;
+    let (status, error, shown) = connect_to(&plugin, "rebind.example", 443).await;
+    assert_eq!(status, InvokeStatus::Completed, "{error:?}");
+    assert_eq!(
+        shown,
+        ["127.0.0.1:443 echoes ping"],
+        "unscoped is the whole family (ADR-1484)"
+    );
+}
+
+#[tokio::test]
+async fn should_hold_a_component_to_the_addresses_and_ports_its_grant_reaches() {
+    // The component tier has no network of its own; the broker is its only way out.
+    let Some(plugin) = component_connecting(
+        Some(connect_scope(&["api.example", "rebind.example"], &["443"])),
+        &[
+            ("api.example", &[&["203.0.113.7"]]),
+            ("rebind.example", &[&["127.0.0.1"]]),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    assert_eq!(
+        plugin.confinement().tier(),
+        ono_kuang_protocol::ExecutionTier::Wasm
+    );
+    let (status, error, shown) = connect_to(&plugin, "api.example", 443).await;
+    assert_eq!(status, InvokeStatus::Completed, "{error:?}");
+    assert_eq!(shown, ["203.0.113.7:443 echoes ping"]);
+    let (status, error, _) = connect_to(&plugin, "rebind.example", 443).await;
+    assert_eq!(
+        status,
+        InvokeStatus::Failed,
+        "a name's loopback answer, refused"
+    );
+    assert_eq!(
+        error.expect("structured").name,
+        "capability.scope_violation"
+    );
+    let (status, error, _) = connect_to(&plugin, "api.example", 22).await;
+    assert_eq!(
+        status,
+        InvokeStatus::Failed,
+        "a port the grant does not name"
+    );
+    assert_eq!(
+        error.expect("structured").name,
+        "capability.scope_violation"
+    );
+    plugin
+        .shutdown(ono_kuang_protocol::ShutdownReason::Unload)
+        .await;
+}
+
+#[tokio::test]
+async fn should_reach_no_port_from_a_component_whose_grant_names_hosts_only() {
+    let mut scope = JsonMap::new();
+    scope.insert("hosts".to_owned(), json!(["api.example"]));
+    let Some(plugin) =
+        component_connecting(Some(scope), &[("api.example", &[&["203.0.113.7"]])]).await
+    else {
+        return;
+    };
+    let (status, error, shown) = connect_to(&plugin, "api.example", 443).await;
+    assert_eq!(
+        status,
+        InvokeStatus::Failed,
+        "absent ports mean no port, got {shown:?}"
+    );
+    assert_eq!(
+        error.expect("structured").name,
+        "capability.scope_violation"
+    );
+    plugin
+        .shutdown(ono_kuang_protocol::ShutdownReason::Unload)
+        .await;
 }
 
 #[tokio::test]

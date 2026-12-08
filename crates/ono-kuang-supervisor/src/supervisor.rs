@@ -3173,6 +3173,21 @@ impl Actor {
         used: &[ScopeUse],
         target: Option<Json>,
     ) -> Result<crate::policy::Grant, KuangError> {
+        self.broker_check_auditing(capability, action, used, target, true)
+            .await
+    }
+
+    /// [`Self::broker_check`], with the success record left to the caller when
+    /// `audit_success` is false: a call that decides more after the policy — the address a
+    /// connection goes to (ADR-1485) — records the outcome once, with what it decided.
+    async fn broker_check_auditing(
+        &mut self,
+        capability: ono_kuang_protocol::Capability,
+        action: &str,
+        used: &[ScopeUse],
+        target: Option<Json>,
+        audit_success: bool,
+    ) -> Result<crate::policy::Grant, KuangError> {
         let label = self.invocation_label();
         // A destructive capability is used only by a command that declared it: its declaration is
         // what its risk and its confirmation were decided on (ADR-1000, ADR-1001), so a
@@ -3222,18 +3237,20 @@ impl Actor {
         };
         match evaluation {
             Evaluation::Allowed(grant) => {
-                self.audit.record(
-                    &self.package_id,
-                    &label,
-                    capability.id(),
-                    grant.scope.clone().map(Json::Object),
-                    Enforcement::Broker,
-                    action,
-                    target,
-                    self.now(),
-                    AuditResult::Success,
-                    None,
-                );
+                if audit_success {
+                    self.audit.record(
+                        &self.package_id,
+                        &label,
+                        capability.id(),
+                        grant.scope.clone().map(Json::Object),
+                        Enforcement::Broker,
+                        action,
+                        target,
+                        self.now(),
+                        AuditResult::Success,
+                        None,
+                    );
+                }
                 Ok(grant)
             }
             refused => {
@@ -5771,9 +5788,15 @@ impl Actor {
             .and_then(Json::as_str)
             .unwrap_or("tcp")
             .to_owned();
-        let target = Some(json!({"host": host_name, "port": port, "protocol": protocol}));
-        if let Err(error) = self
-            .broker_check(
+        let target = |address: Option<std::net::IpAddr>| {
+            let mut target = json!({"host": host_name, "port": port, "protocol": protocol});
+            if let Some(address) = address {
+                target["address"] = Json::String(address.to_string());
+            }
+            Some(target)
+        };
+        let grant = match self
+            .broker_check_auditing(
                 ono_kuang_protocol::Capability::NetworkConnect,
                 "network.connect",
                 &[
@@ -5786,27 +5809,121 @@ impl Actor {
                         value: port,
                     },
                 ],
-                target.clone(),
+                target(None),
+                false,
             )
             .await
         {
+            Ok(grant) => grant,
+            Err(error) => {
+                self.reply_err(seq, error.into()).await;
+                return Ok(());
+            }
+        };
+        // The name is covered; now the addresses it stands for (ADR-1485). One resolution, every
+        // address decided, and the connection only ever to an address that was.
+        let host = Arc::clone(&self.host);
+        let resolved = match crate::policy::literal_address(&host_name) {
+            Some(address) => Ok(vec![address]),
+            None => host.resolve(&host_name, port).await,
+        };
+        let addresses: Vec<std::net::IpAddr> = match resolved {
+            Ok(found) if !found.is_empty() => found
+                .into_iter()
+                .map(|address| address.to_canonical())
+                .collect(),
+            Ok(_) => {
+                let error = crate::host::HostError {
+                    code: ono_core::ErrorCode::ProviderUnavailable,
+                    message: format!("`{host_name}` resolves to no address"),
+                };
+                self.reply_service(
+                    seq,
+                    ono_kuang_protocol::Capability::NetworkConnect,
+                    "network.connect",
+                    target(None),
+                    Err(error),
+                )
+                .await;
+                return Ok(());
+            }
+            Err(error) => {
+                self.reply_service(
+                    seq,
+                    ono_kuang_protocol::Capability::NetworkConnect,
+                    "network.connect",
+                    target(None),
+                    Err(error),
+                )
+                .await;
+                return Ok(());
+            }
+        };
+        if let Some(refused) = addresses
+            .iter()
+            .copied()
+            .find(|address| !crate::policy::address_authorised(&grant, &host_name, *address))
+        {
+            let error = crate::policy::address_refusal(&grant, &host_name, refused);
+            let label = self.invocation_label();
+            self.audit.record(
+                &self.package_id,
+                &label,
+                ono_kuang_protocol::Capability::NetworkConnect.id(),
+                grant.scope.clone().map(Json::Object),
+                Enforcement::Broker,
+                "network.connect",
+                target(Some(refused)),
+                self.now(),
+                AuditResult::Denied,
+                Some((&error).into()),
+            );
             self.reply_err(seq, error.into()).await;
             return Ok(());
         }
-        let host = Arc::clone(&self.host);
-        let outcome = host
-            .network_connect(host_name, port, protocol)
-            .await
-            .map(|connection| {
-                let handle = self.open_connection(connection);
-                json!({"handle": handle})
-            });
+        let mut failure = None;
+        let mut attempted = None;
+        for address in addresses {
+            attempted = Some(address);
+            match host
+                .network_connect(
+                    host_name.clone(),
+                    std::net::SocketAddr::new(address, port),
+                    protocol.clone(),
+                )
+                .await
+            {
+                Ok(connection) => {
+                    let label = self.invocation_label();
+                    self.audit.record(
+                        &self.package_id,
+                        &label,
+                        ono_kuang_protocol::Capability::NetworkConnect.id(),
+                        grant.scope.clone().map(Json::Object),
+                        Enforcement::Broker,
+                        "network.connect",
+                        target(Some(address)),
+                        self.now(),
+                        AuditResult::Success,
+                        None,
+                    );
+                    let handle = self.open_connection(connection);
+                    self.reply_ok(seq, json!({"handle": handle})).await;
+                    return Ok(());
+                }
+                Err(error) => failure = Some(error),
+            }
+        }
+        let error = failure.unwrap_or_else(|| crate::host::HostError {
+            code: ono_core::ErrorCode::ProviderUnavailable,
+            message: format!("`{host_name}:{port}` could not be reached"),
+        });
         self.reply_service(
             seq,
             ono_kuang_protocol::Capability::NetworkConnect,
             "network.connect",
-            target,
-            outcome,
+            target(attempted),
+            Err(error),
         )
         .await;
         Ok(())

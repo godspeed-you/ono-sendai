@@ -127,12 +127,32 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
         arguments: Vec<String>,
         environment: Vec<(String, String)>,
     ) -> Result<LiveStream, HostError>;
-    /// `network.connect`: a brokered connection to `host:port` over `protocol`; the package
-    /// never receives a descriptor.
+    /// The addresses `host` resolves to, for a `network.connect` the broker is about to decide
+    /// (ADR-1485). Asked once per connection; the broker decides every address and connects only
+    /// to one it decided. The default is the system's resolver; a test host answers its own.
+    async fn resolve(&self, host: &str, port: u16) -> Result<Vec<std::net::IpAddr>, HostError> {
+        let found = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            tokio::net::lookup_host((host, port)),
+        )
+        .await
+        .map_err(|_| HostError {
+            code: ono_core::ErrorCode::ProviderUnavailable,
+            message: format!("`{host}` did not resolve within 10 s"),
+        })?
+        .map_err(|error| HostError {
+            code: ono_core::ErrorCode::ProviderUnavailable,
+            message: format!("`{host}` could not be resolved: {error}"),
+        })?;
+        Ok(found.map(|address| address.ip()).collect())
+    }
+    /// `network.connect`: a brokered connection to `address` — one the broker decided for the
+    /// requested `host` (ADR-1485) — over `protocol`; the package never receives a descriptor.
+    /// `host` is the name the package asked for, for messages only: nothing resolves it again.
     async fn network_connect(
         &self,
         host: String,
-        port: u16,
+        address: std::net::SocketAddr,
         protocol: String,
     ) -> Result<Connection, HostError>;
     /// `network.listen`: a brokered listener on `port`; every accepted connection arrives on
@@ -346,7 +366,7 @@ impl HostServices for NoHost {
     async fn network_connect(
         &self,
         _host: String,
-        _port: u16,
+        _address: std::net::SocketAddr,
         _protocol: String,
     ) -> Result<Connection, HostError> {
         Err(HostError::unavailable("network"))

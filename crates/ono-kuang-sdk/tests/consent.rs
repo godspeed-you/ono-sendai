@@ -250,11 +250,11 @@ impl ono_kuang_supervisor::HostServices for ExecHost {
     async fn network_connect(
         &self,
         host: String,
-        port: u16,
+        address: std::net::SocketAddr,
         protocol: String,
     ) -> Result<ono_kuang_supervisor::Connection, ono_kuang_supervisor::HostError> {
         ono_kuang_supervisor::NoHost
-            .network_connect(host, port, protocol)
+            .network_connect(host, address, protocol)
             .await
     }
     async fn network_listen(
