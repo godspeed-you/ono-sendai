@@ -580,11 +580,11 @@ built.
 ```text
 crates=49
 workspace_members=51
-tests=9035
+tests=9042
 tests_that_can_skip=140
 expected_ci_skips=17
 acceptance_cases=421
-adrs=1005
+adrs=1006
 command_contract_files=16
 commands=229
 stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5645224

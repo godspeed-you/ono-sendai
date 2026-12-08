@@ -14,6 +14,8 @@
 #
 # usage: scripts/publish-release.sh --tag <tag> [--dir <dir>]
 set -euo pipefail
+# A function run inside `$(…)` stops at its first failure too, rather than answering half a state.
+shopt -s inherit_errexit
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -88,14 +90,64 @@ else
   draft+=(--generate-notes --title "$tag")
 fi
 
+# Which releases carry this tag, and whether each is still a draft — asked of the API, which lists
+# drafts as well, and never inferred from a failed `gh release view`, which reads the same for "no
+# such release" and for an outage or a missing token. A state this script cannot read is a state
+# it does not write into (ADR-1487).
+releases_of_tag() {
+  gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+    --jq ".[] | select(.tag_name == \"$tag\") | \"\(.id) \(.draft)\""
+}
+release_state() {
+  local listed
+  if ! listed="$(releases_of_tag)"; then
+    echo "publish-release: the releases of $GH_REPO could not be read; the state of $tag is unknown," >&2
+    echo "publish-release: and a release whose state is unknown is not written to (ADR-1487)" >&2
+    exit 1
+  fi
+  printf '%s' "$listed" | sed '/^$/d'
+}
+# The one draft this run may write into: refuses a published release (a delayed or duplicate run
+# of the workflow must never replace what was published and verified), and more than one release
+# under the tag (what two runs drafting at once leave behind; which one a call reaches is not
+# defined).
+the_draft() {
+  local state count
+  state="$(release_state)" || exit 1
+  count="$(printf '%s' "$state" | grep -c . || true)"
+  if [[ "$count" -gt 1 ]]; then
+    echo "publish-release: $count releases carry $tag; another run may be publishing it. Nothing is" >&2
+    echo "publish-release: written; a person decides which draft to keep (ADR-1487)" >&2
+    exit 1
+  fi
+  if [[ "$count" -eq 1 && "${state#* }" != "true" ]]; then
+    echo "publish-release: $tag is already published; a published release is never replaced (ADR-1487)" >&2
+    exit 1
+  fi
+  printf '%s' "${state%% *}"
+}
+
 step "drafting $tag"
-if gh release view "$tag" >/dev/null 2>&1; then
-  echo "publish-release: $tag already exists; uploading into it"
-else
+release_id="$(the_draft)"
+if [[ -z "$release_id" ]]; then
   gh release create "$tag" "${draft[@]}"
+  release_id="$(the_draft)"
+  if [[ -z "$release_id" ]]; then
+    echo "publish-release: the draft of $tag is not listed after it was created; nothing more is written" >&2
+    exit 1
+  fi
+else
+  echo "publish-release: $tag exists as a draft; completing it"
 fi
 
-# --- 3. upload everything --------------------------------------------------------------------
+# --- 3. upload what is not there yet, and never replace ---------------------------------------
+#
+# An asset the draft already holds is compared by digest: byte-identical — an earlier run of this
+# release that stopped half-way, whose builds are reproducible — it stays and is not uploaded
+# again; different bytes are not replaced, because which of the two is right is a person's
+# judgement and a release run cannot make it. Nothing is uploaded with `--clobber`: if another run
+# attaches the same name between the check and the upload, the upload fails rather than
+# overwriting it (ADR-1487).
 
 step "uploading the assets of $tag"
 mapfile -t assets < <(find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
@@ -103,7 +155,30 @@ if [[ ${#assets[@]} -eq 0 ]]; then
   echo "publish-release: $dir holds nothing to publish" >&2
   exit 1
 fi
-gh release upload "$tag" "${assets[@]}" --clobber
+present="$(mktemp -d)"
+trap 'rm -rf "$present"' EXIT
+if ! held="$(gh api --paginate "repos/$GH_REPO/releases/$release_id/assets?per_page=100" --jq '.[] | "\(.id) \(.name)"')"; then
+  echo "publish-release: the assets of the draft of $tag could not be read; nothing is uploaded" >&2
+  exit 1
+fi
+for asset in "${assets[@]}"; do
+  id="$(printf '%s\n' "$held" | awk -v name="$asset" '$2 == name { print $1 }')"
+  if [[ -n "$id" ]]; then
+    gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' > "$present/$asset"
+    if [[ "$(sha256sum < "$present/$asset")" != "$(sha256sum < "$dir/$asset")" ]]; then
+      echo "publish-release: the draft of $tag holds $asset with other bytes than were verified here;" >&2
+      echo "publish-release: it is not replaced, and the draft stays a draft (ADR-1487)" >&2
+      exit 1
+    fi
+    echo "publish-release: $asset is already attached, byte-identical"
+  else
+    if ! gh release upload "$tag" "$asset"; then
+      echo "publish-release: $asset could not be attached — another run may have attached it; nothing" >&2
+      echo "publish-release: was replaced, and the draft stays a draft (ADR-1487)" >&2
+      exit 1
+    fi
+  fi
+done
 
 # --- 4. the asset inventory ------------------------------------------------------------------
 #
@@ -112,14 +187,14 @@ gh release upload "$tag" "${assets[@]}" --clobber
 
 step "checking the asset inventory of $tag"
 published="$(mktemp -d)"
-trap 'rm -rf "$published"' EXIT
+trap 'rm -rf "$present" "$published"' EXIT
 mapfile -t attached < <(gh release view "$tag" --json assets --jq '.assets[].name' | LC_ALL=C sort)
 if [[ "${assets[*]}" != "${attached[*]}" ]]; then
   echo "publish-release: the release holds [${attached[*]}] and $dir holds [${assets[*]}]" >&2
   echo "publish-release: the draft stays a draft (spec §49.4)" >&2
   exit 1
 fi
-gh release download "$tag" --dir "$published" --clobber
+gh release download "$tag" --dir "$published"
 for asset in "${assets[@]}"; do
   here="$(sha256sum "$dir/$asset" | cut -d' ' -f1)"
   there="$(sha256sum "$published/$asset" | cut -d' ' -f1)"
@@ -134,6 +209,12 @@ echo "publish-release: ${#attached[@]} assets, each byte-identical to what was v
 
 # --- 5. and only now is it a release ---------------------------------------------------------
 
+# The release is read once more: still the one draft this run filled. Another run that published it
+# or drafted a second one meanwhile leaves this run nothing to do but stop (ADR-1487).
 step "publishing $tag"
+if [[ "$(the_draft)" != "$release_id" ]]; then
+  echo "publish-release: the draft of $tag changed while it was being filled; it is not published" >&2
+  exit 1
+fi
 gh release edit "$tag" --draft=false
 printf '\033[1;32mpublish-release: %s published, %d assets\033[0m\n' "$tag" "${#attached[@]}"

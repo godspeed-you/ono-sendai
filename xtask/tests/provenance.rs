@@ -1223,3 +1223,366 @@ fn should_draft_the_commit_range_when_no_note_was_written_for_the_tag() {
         "the fallback happens silently, so nobody notices a note that was never written:\n{report}"
     );
 }
+
+/// A stand-in for `gh` that keeps the releases of one repository in a directory: each release is
+/// `<state>/<id>/` with its `tag`, whether it is a `draft`, and its `assets/`. It answers the calls
+/// `scripts/publish-release.sh` makes the way GitHub does — an upload under a name the release
+/// already holds fails unless `--clobber` says to replace it — so a test can set up a release in
+/// any state and read afterwards what the script did to it (ADR-1487).
+///
+/// `ONO_GH_FAIL=list` makes listing the releases fail, as an outage or a missing token does.
+/// `ONO_GH_RACE` plays another run of the workflow between two calls of this one: `published:<n>`
+/// publishes the release before the `<n>`th listing is answered, `duplicate:<n>` creates a second
+/// draft under the tag before it, and `attach:<asset>` attaches different bytes under `<asset>`
+/// just before this run uploads it.
+fn stateful_gh_stub(scratch: &Scratch) -> (PathBuf, PathBuf) {
+    let bin = scratch.path().join("stateful-bin");
+    let state = scratch.path().join("releases");
+    std::fs::create_dir_all(&bin).expect("a scratch bin directory");
+    std::fs::create_dir_all(&state).expect("a scratch release store");
+    ono_testkit::executable_script(&bin, "gh", STATEFUL_GH);
+    (bin, state)
+}
+
+const STATEFUL_GH: &str = r#"#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$ONO_GH_LOG"
+S="$ONO_GH_STATE"
+calls="$S/.calls"; touch "$calls"
+releases_of() { for d in "$S"/*/; do [ -f "$d/tag" ] && [ "$(cat "$d/tag")" = "$1" ] && basename "$d"; done; }
+new_release() { n=$(( $(ls -d "$S"/*/ 2>/dev/null | wc -l) + 1 )); mkdir -p "$S/$n/assets"; printf '%s' "$1" > "$S/$n/tag"; printf true > "$S/$n/draft"; echo "$n"; }
+race() { # $1 = event kind, $2 = count
+  case "${ONO_GH_RACE:-}" in
+    published:"$2") [ "$1" = list ] && for r in $(releases_of "$RACE_TAG"); do printf false > "$S/$r/draft"; done ;;
+    duplicate:"$2") [ "$1" = list ] && new_release "$RACE_TAG" >/dev/null ;;
+  esac
+}
+if [ "$1" = api ]; then
+  shift; method=GET; jq=""; path=""; fields=""
+  while [ $# -gt 0 ]; do case "$1" in
+    -X) method=$2; shift 2 ;; --jq) jq=$2; shift 2 ;; -H) shift 2 ;; -F|-f) fields="$fields $2"; shift 2 ;;
+    --paginate) shift ;; *) path=$1; shift ;; esac; done
+  case "$path" in
+    repos/*/releases\?*)
+      [ "${ONO_GH_FAIL:-}" = list ] && { echo 'gh: HTTP 502: Bad Gateway' >&2; exit 1; }
+      tag=$(printf '%s' "$jq" | sed -n 's/.*tag_name == "\([^"]*\)".*/\1/p'); RACE_TAG=$tag
+      echo list >> "$calls"; race list "$(grep -c list "$calls")"
+      for r in $(releases_of "$tag"); do echo "$r $(cat "$S/$r/draft")"; done ;;
+    repos/*/releases/assets/*)
+      a=${path#*releases/assets/}; cat "$S/${a%%:*}/assets/${a#*:}" ;;
+    repos/*/releases/*/assets*)
+      r=${path#*releases/}; r=${r%%/*}; for f in "$S/$r/assets"/*; do [ -f "$f" ] && echo "$r:$(basename "$f") $(basename "$f")"; done ;;
+    repos/*/releases/*)
+      r=${path##*/}; [ "$method" = PATCH ] && case "$fields" in *draft=false*) printf false > "$S/$r/draft" ;; esac ;;
+  esac
+  exit 0
+fi
+sub=$2; tag=$3
+one() { set -- $(releases_of "$tag"); [ $# -eq 1 ] || { echo "release not found" >&2; exit 1; }; echo "$1"; }
+case "$sub" in
+  create) r=$(new_release "$tag"); case " $* " in *" --draft "*) ;; *) printf false > "$S/$r/draft" ;; esac ;;
+  view)
+    r=$(one) || exit 1
+    case " $* " in *" assets "*) for f in "$S/$r/assets"/*; do [ -f "$f" ] && basename "$f"; done ;; esac ;;
+  upload)
+    r=$(one) || exit 1; shift 3; clobber=0; files=()
+    for a in "$@"; do case "$a" in --clobber) clobber=1 ;; -*) ;; *) files+=("$a") ;; esac; done
+    for f in "${files[@]}"; do
+      name=$(basename "$f")
+      [ "${ONO_GH_RACE:-}" = "attach:$name" ] && printf 'attached by another run' > "$S/$r/assets/$name"
+      if [ -e "$S/$r/assets/$name" ] && [ $clobber = 0 ]; then echo "HTTP 422: asset under the same name already exists" >&2; exit 1; fi
+      cp "$f" "$S/$r/assets/$name"
+    done ;;
+  download)
+    r=$(one) || exit 1; shift 3; dir=.
+    while [ $# -gt 0 ]; do case "$1" in --dir) dir=$2; shift 2 ;; *) shift ;; esac; done
+    cp "$S/$r/assets"/* "$dir"/ ;;
+  edit)
+    r=$(one) || exit 1; case " $* " in *" --draft=false "*) printf false > "$S/$r/draft" ;; esac ;;
+esac
+exit 0
+"#;
+
+/// Places a release in the stand-in's store: its tag, whether it is still a draft, and its assets
+/// as `(name, bytes)`.
+fn seed_release(state: &Path, id: u32, tag: &str, draft: bool, assets: &[(&str, &[u8])]) {
+    let release = state.join(id.to_string());
+    std::fs::create_dir_all(release.join("assets")).expect("a seeded release");
+    std::fs::write(release.join("tag"), tag).expect("its tag");
+    std::fs::write(release.join("draft"), if draft { "true" } else { "false" }).expect("its state");
+    for (name, bytes) in assets {
+        std::fs::write(release.join("assets").join(name), bytes).expect("its asset");
+    }
+}
+
+/// What the store holds for release `id`: whether it is a draft, and each asset's bytes.
+fn release_in_store(state: &Path, id: u32) -> (bool, BTreeMap<String, Vec<u8>>) {
+    let release = state.join(id.to_string());
+    let draft = std::fs::read_to_string(release.join("draft")).unwrap_or_default() == "true";
+    let mut assets = BTreeMap::new();
+    if let Ok(entries) = std::fs::read_dir(release.join("assets")) {
+        for entry in entries.flatten() {
+            assets.insert(
+                entry.file_name().to_string_lossy().into_owned(),
+                std::fs::read(entry.path()).expect("an asset in the store"),
+            );
+        }
+    }
+    (draft, assets)
+}
+
+/// Runs `scripts/publish-release.sh` for `v9.9.9` against the stateful stand-in, with `extra`
+/// environment, and answers whether it succeeded and what it printed.
+fn publish_against_store(
+    scratch: &Scratch,
+    directory: &Path,
+    path: &str,
+    state: &Path,
+    extra: &[(&str, &str)],
+) -> (bool, String) {
+    let mut command = Command::new("bash");
+    command
+        .arg(this_repository().join("scripts/publish-release.sh"))
+        .args(["--tag", "v9.9.9", "--dir"])
+        .arg(directory)
+        .current_dir(scratch.path())
+        .env("PATH", path)
+        .env("ONO_GH_LOG", scratch.path().join("gh.log"))
+        .env("ONO_GH_STATE", state)
+        .env("ONO_COSIGN_LOG", scratch.path().join("cosign.log"))
+        .env("GITHUB_REPOSITORY", "godspeed-you/ono-sendai")
+        .env_remove("GH_REPO")
+        .env_remove("ONO_GH_FAIL")
+        .env_remove("ONO_GH_RACE");
+    for (key, value) in extra {
+        command.env(key, value);
+    }
+    let output = command
+        .output()
+        .unwrap_or_else(|error| panic!("bash must be runnable in the gate: {error}"));
+    let mut report = String::from_utf8_lossy(&output.stdout).into_owned();
+    report.push_str(&String::from_utf8_lossy(&output.stderr));
+    (output.status.success(), report)
+}
+
+/// A publishable directory and a store, with the stateful stand-in first on `PATH`.
+fn publication(scratch: &Scratch, name: &str) -> (PathBuf, String, PathBuf) {
+    let (directory, path) = publishable(scratch, name);
+    let (bin, state) = stateful_gh_stub(scratch);
+    (directory, format!("{}:{path}", bin.display()), state)
+}
+
+/// Every file of the directory being published, by name — what a complete release holds.
+fn directory_assets(directory: &Path) -> BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(directory)
+        .expect("the directory being published")
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .map(|entry| {
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                std::fs::read(entry.path()).expect("an asset"),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn should_publish_a_new_release_with_exactly_the_verified_assets() {
+    // The ordinary case the guard must not break: no release yet, so one is drafted, filled and
+    // published.
+    let scratch = scratch();
+    let (directory, path, state) = publication(&scratch, "fresh");
+    let (succeeded, report) = publish_against_store(&scratch, &directory, &path, &state, &[]);
+    assert!(succeeded, "a first publication failed:\n{report}");
+    let (draft, assets) = release_in_store(&state, 1);
+    assert!(!draft, "the release was left a draft:\n{report}");
+    assert_eq!(
+        assets,
+        directory_assets(&directory),
+        "the release holds other bytes than were verified"
+    );
+}
+
+#[test]
+fn should_refuse_to_touch_a_release_that_is_already_published() {
+    // A delayed or duplicate run of the workflow for a tag whose release is out — v0.9.0's tag push
+    // run sat queued for days after the release it would have overwritten was published.
+    let scratch = scratch();
+    let (directory, path, state) = publication(&scratch, "published");
+    seed_release(
+        &state,
+        1,
+        "v9.9.9",
+        false,
+        &[("SHA256SUMS", b"what was published")],
+    );
+    let (succeeded, report) = publish_against_store(&scratch, &directory, &path, &state, &[]);
+    assert!(
+        !succeeded,
+        "a run published into a release that was already out:\n{report}"
+    );
+    let (draft, assets) = release_in_store(&state, 1);
+    assert!(!draft);
+    assert_eq!(
+        assets.get("SHA256SUMS").map(Vec::as_slice),
+        Some(&b"what was published"[..]),
+        "a published asset was replaced:\n{report}"
+    );
+    assert_eq!(
+        assets.len(),
+        1,
+        "assets were added to a published release:\n{report}"
+    );
+    assert!(
+        report.contains("already published"),
+        "the refusal does not say why:\n{report}"
+    );
+}
+
+#[test]
+fn should_resume_a_draft_whose_upload_was_interrupted() {
+    // Recovery from an incomplete publication: a draft holds some of the assets, byte-identical to
+    // the verified ones (the builds are reproducible). The rest is attached and the release goes
+    // out; nothing already there is uploaded again.
+    let scratch = scratch();
+    let (directory, path, state) = publication(&scratch, "resume");
+    let all = directory_assets(&directory);
+    let (first, bytes) = all.iter().next().expect("at least one asset");
+    seed_release(
+        &state,
+        1,
+        "v9.9.9",
+        true,
+        &[(first.as_str(), bytes.as_slice())],
+    );
+    let (succeeded, report) = publish_against_store(&scratch, &directory, &path, &state, &[]);
+    assert!(
+        succeeded,
+        "an interrupted publication could not be completed:\n{report}"
+    );
+    let (draft, assets) = release_in_store(&state, 1);
+    assert!(!draft, "the completed draft was not published:\n{report}");
+    assert_eq!(assets, all);
+    let calls = std::fs::read_to_string(scratch.path().join("gh.log")).unwrap_or_default();
+    assert!(
+        !calls.lines().any(|call| call.starts_with("release upload")
+            && call.split_whitespace().any(|word| word == first.as_str())),
+        "an asset already attached was uploaded again:\n{calls}"
+    );
+}
+
+#[test]
+fn should_refuse_to_replace_a_draft_asset_whose_bytes_differ() {
+    let scratch = scratch();
+    let (directory, path, state) = publication(&scratch, "differs");
+    seed_release(
+        &state,
+        1,
+        "v9.9.9",
+        true,
+        &[("SHA256SUMS", b"not what was verified")],
+    );
+    let (succeeded, report) = publish_against_store(&scratch, &directory, &path, &state, &[]);
+    assert!(
+        !succeeded,
+        "a draft asset with other bytes was accepted:\n{report}"
+    );
+    let (draft, assets) = release_in_store(&state, 1);
+    assert!(
+        draft,
+        "a release holding unverified bytes was published:\n{report}"
+    );
+    assert_eq!(
+        assets.get("SHA256SUMS").map(Vec::as_slice),
+        Some(&b"not what was verified"[..]),
+        "the differing asset was replaced rather than left for a person to judge:\n{report}"
+    );
+}
+
+#[test]
+fn should_refuse_when_two_releases_carry_the_tag() {
+    // Two drafts under one tag is what two runs drafting at once leave behind; which one a later
+    // call reaches is not defined, so neither is written to.
+    let scratch = scratch();
+    let (directory, path, state) = publication(&scratch, "two");
+    seed_release(&state, 1, "v9.9.9", true, &[]);
+    seed_release(&state, 2, "v9.9.9", true, &[]);
+    let (succeeded, report) = publish_against_store(&scratch, &directory, &path, &state, &[]);
+    assert!(
+        !succeeded,
+        "a run published while two releases carried the tag:\n{report}"
+    );
+    for id in [1, 2] {
+        let (draft, assets) = release_in_store(&state, id);
+        assert!(
+            draft && assets.is_empty(),
+            "release {id} was written to:\n{report}"
+        );
+    }
+}
+
+#[test]
+fn should_refuse_when_the_state_of_the_release_cannot_be_read() {
+    // An outage or a missing token must not read as "no release yet": drafting then would create a
+    // second release beside one that exists.
+    let scratch = scratch();
+    let (directory, path, state) = publication(&scratch, "unknown");
+    seed_release(&state, 1, "v9.9.9", false, &[("SHA256SUMS", b"published")]);
+    let (succeeded, report) = publish_against_store(
+        &scratch,
+        &directory,
+        &path,
+        &state,
+        &[("ONO_GH_FAIL", "list")],
+    );
+    assert!(
+        !succeeded,
+        "a run went on without knowing the release's state:\n{report}"
+    );
+    let calls = std::fs::read_to_string(scratch.path().join("gh.log")).unwrap_or_default();
+    assert!(
+        !calls.contains("release create") && !calls.contains("release upload"),
+        "a run wrote to the repository without knowing the release's state:\n{calls}"
+    );
+}
+
+#[test]
+fn should_not_write_when_another_run_attaches_or_publishes_meanwhile() {
+    // Runs that overlap: another run attaches an asset under the same name just before this one
+    // uploads it, publishes the release while this one is filling it, or drafts a second release.
+    // None of them may end with this run replacing or publishing anything.
+    for (race, what) in [
+        (
+            "attach:SHA256SUMS",
+            "another run attached the manifest first",
+        ),
+        ("published:2", "another run published the release meanwhile"),
+        (
+            "duplicate:2",
+            "another run drafted a second release meanwhile",
+        ),
+    ] {
+        let scratch = scratch();
+        let (directory, path, state) = publication(&scratch, "race");
+        let (succeeded, report) = publish_against_store(
+            &scratch,
+            &directory,
+            &path,
+            &state,
+            &[("ONO_GH_RACE", race)],
+        );
+        assert!(
+            !succeeded,
+            "{what}, and this run still succeeded:\n{report}"
+        );
+        let calls = std::fs::read_to_string(scratch.path().join("gh.log")).unwrap_or_default();
+        assert!(
+            !calls.contains("--clobber"),
+            "{what}, and this run replaced an asset:\n{calls}"
+        );
+        assert!(
+            !calls.contains("--draft=false"),
+            "{what}, and this run published anyway:\n{calls}"
+        );
+    }
+}
