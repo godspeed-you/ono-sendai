@@ -1,0 +1,58 @@
+# ADR-1484: a scoped `network.connect` grant that names no ports reaches no port, and one that
+# names no hosts reaches no host; a grant naming both reaches what it names. The destination is a
+# loopback listener.
+case: a connection grant holds to the ports and hosts it names
+timeout: 180
+run: |
+  home=$(mktemp -d)
+  export ONO_PLUGIN_PATH="$home/plugins"
+  export XDG_STATE_HOME="$home/state"
+  export XDG_CONFIG_HOME="$home/config"
+  mkdir -p "$home/plugins/dev.example.echo/runtime"
+  cp /usr/local/bin/kuang-example-plugin "$home/plugins/dev.example.echo/runtime/echo"
+  cat > "$home/plugins/dev.example.echo/manifest.yaml" <<'MANIFEST'
+  format: kuang-package/1
+  package:
+    id: dev.example.echo
+    name: echo
+    version: 0.1.0
+    description: Emits what it is asked to emit.
+    publisher: dev.example
+    license: MIT
+  compatibility:
+    kuang_api: ">=11.1 <12"
+    ono_language: ">=0.2"
+    platforms: [linux-amd64, linux-arm64]
+  runtime:
+    kind: native-process
+    entry: runtime/echo
+    memory_max: 64MiB
+    cpu_budget: interactive
+    startup: lazy
+  roles: [provider]
+  capabilities:
+    optional:
+      - network.connect
+  network:
+    outbound: none
+  MANIFEST
+  perl -MIO::Socket::INET -e '
+    my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 41572, Listen => 5, ReuseAddr => 1) or die;
+    while (my $c = $s->accept) { my $b = ""; sysread($c, $b, 64); syswrite($c, "pong"); close $c }' &
+  sleep 0.5
+  connect() { # scopes… host
+    host=$1; shift
+    scope=""
+    for s in "$@"; do scope="$scope --scope \"$s\""; done
+    ono -c "grant capability network.connect --plugin dev.example.echo$scope | count; load plugin dev.example.echo; echo:connect --host \"$host\" --port 41572 | to json" 2>&1 | grep -v '^\(VALUE\|1\|loaded \|  answerable\)'
+  }
+
+  echo "== hosts without ports, ports without hosts (ADR-1484) =="
+  connect 127.0.0.1 "hosts=127.0.0.1" | grep -q 'Ono-Sendai-K11302' && echo "hosts-only=refused"
+  connect 127.0.0.1 "ports=41572" | grep -q 'Ono-Sendai-K11302' && echo "ports-only=refused"
+  connect 127.0.0.1 "hosts=127.0.0.1" "ports=41572"
+exit: 0
+stdout-contains: hosts-only=refused
+stdout-contains: ports-only=refused
+stdout-contains: ["pong"]
+stdout-not-contains: panicked

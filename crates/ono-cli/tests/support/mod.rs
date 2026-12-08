@@ -1232,3 +1232,38 @@ pub fn example_binary() -> PathBuf {
         .expect("the target directory")
         .join("kuang-example-plugin")
 }
+
+/// A loopback destination that answers every connection with `pong` and counts the connections it
+/// accepted, so a test that says "refused" can show that nothing arrived (ADR-1484, ADR-1485).
+pub struct Destination {
+    /// The port it listens on, on `127.0.0.1`.
+    pub port: u16,
+    accepted: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Destination {
+    /// Listens on a free loopback port until the test process ends.
+    pub fn open() -> Self {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = std::sync::Arc::clone(&accepted);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut socket) = stream else { break };
+                // Counted before answering: a client that saw the answer was counted.
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut buffer = [0u8; 64];
+                let _ = socket.read(&mut buffer);
+                let _ = socket.write_all(b"pong");
+            }
+        });
+        Self { port, accepted }
+    }
+
+    /// How many connections it accepted.
+    pub fn reached(&self) -> usize {
+        self.accepted.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}

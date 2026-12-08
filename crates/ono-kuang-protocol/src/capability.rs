@@ -76,6 +76,20 @@ pub enum ScopeKind {
     ClassList,
 }
 
+impl ScopeKind {
+    /// Whether a scoped grant that does not name a key of this kind covers no use of it
+    /// (ADR-1484): `ports` "Absent means no port" and `signals` "Absent means none"
+    /// (`capabilities.v1.yaml`), and a `hosts` list is what makes a connection's destination a
+    /// scope at all. Every other kind, absent from a scoped grant, leaves the key unconstrained.
+    #[must_use]
+    pub const fn absent_means_none(self) -> bool {
+        matches!(
+            self,
+            ScopeKind::HostList | ScopeKind::PortList | ScopeKind::SignalList
+        )
+    }
+}
+
 /// One scope key a capability declares: its name, its value shape and its enforcement level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScopeKey {

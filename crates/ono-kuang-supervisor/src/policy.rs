@@ -353,7 +353,8 @@ impl Policy {
 /// Whether the grant's scope covers every concrete value the call uses.
 ///
 /// A grant with no scope covers everything the capability permits. A grant that scopes a key
-/// covers only uses whose value matches; a scope key the grant does not carry leaves that key
+/// covers only uses whose value matches; a host, port or signal key a scoped grant does not carry
+/// covers no use of it (ADR-1484), and any other key it does not carry leaves that key
 /// unconstrained. "A scoped grant covers a request only if the request's scope is a subset of
 /// the grant's. Overlap is not coverage" (`capabilities.v1.yaml` → `grant.precedence`).
 fn scope_covers(
@@ -366,7 +367,16 @@ fn scope_covers(
     };
     for use_ in used {
         let Some(allowed) = scope.get(use_.key()) else {
-            // The grant does not bound this key; the use is inside the grant.
+            // A scoped grant that does not name a host, port or signal key covers none
+            // (ADR-1484); any other key it does not name leaves the use unconstrained.
+            if grant
+                .capability
+                .scope_keys()
+                .iter()
+                .any(|key| key.name == use_.key() && key.kind.absent_means_none())
+            {
+                return Err(use_.display());
+            }
             continue;
         };
         let allowed_list: Vec<String> = match allowed {
@@ -738,5 +748,164 @@ mod tests {
             policy.evaluate_at(Capability::ClockRead, &[], after),
             Evaluation::Allowed(_)
         ));
+    }
+
+    // --- ADR-1484: a scoped grant without hosts, ports or signals covers none --------------------
+
+    fn scope(pairs: &[(&str, &[&str])]) -> Option<JsonMap<String, Json>> {
+        let mut scope = JsonMap::new();
+        for (key, values) in pairs {
+            scope.insert(
+                (*key).to_owned(),
+                Json::Array(
+                    values
+                        .iter()
+                        .map(|v| Json::String((*v).to_owned()))
+                        .collect(),
+                ),
+            );
+        }
+        Some(scope)
+    }
+
+    fn connect(host: &str, port: u16) -> [ScopeUse; 2] {
+        [
+            ScopeUse::Name {
+                key: "hosts",
+                value: host.to_owned(),
+            },
+            ScopeUse::Port {
+                key: "ports",
+                value: port,
+            },
+        ]
+    }
+
+    fn reaches(policy: &Policy, host: &str, port: u16) -> bool {
+        matches!(
+            policy.evaluate(Capability::NetworkConnect, &connect(host, port)),
+            Evaluation::Allowed(_)
+        )
+    }
+
+    #[test]
+    fn should_reach_no_port_when_a_scoped_connect_grant_names_no_ports() {
+        // capabilities.v1.yaml: `ports` "Absent means no port, which denies the capability".
+        let policy =
+            Policy::deny_all().grant(Capability::NetworkConnect, scope(&[("hosts", &["db"])]));
+        assert!(
+            !reaches(&policy, "db", 5432),
+            "a hosts-only grant names no port"
+        );
+        assert!(!reaches(&policy, "db", 22), "nor any other");
+    }
+
+    #[test]
+    fn should_reach_no_host_when_a_scoped_connect_grant_names_no_hosts() {
+        let policy =
+            Policy::deny_all().grant(Capability::NetworkConnect, scope(&[("ports", &["443"])]));
+        assert!(
+            !reaches(&policy, "anywhere.example", 443),
+            "a ports-only grant names no host"
+        );
+    }
+
+    #[test]
+    fn should_send_no_signal_when_a_scoped_signal_grant_names_no_signals() {
+        // capabilities.v1.yaml: `signals` "Absent means none".
+        let policy = Policy::deny_all().grant(
+            Capability::ProcessSignal,
+            scope(&[("selector", &["user == current-user"])]),
+        );
+        let evaluation = policy.evaluate(
+            Capability::ProcessSignal,
+            &[ScopeUse::Name {
+                key: "signals",
+                value: "KILL".to_owned(),
+            }],
+        );
+        assert!(
+            !matches!(evaluation, Evaluation::Allowed(_)),
+            "a selector-only grant sends no signal, got {evaluation:?}"
+        );
+    }
+
+    #[test]
+    fn should_reach_every_destination_with_an_unscoped_connect_grant() {
+        // An unscoped grant is a decision for the whole family (manifest.v1.yaml: null asks
+        // unscoped); ADR-1484 leaves it as it was.
+        let policy = Policy::deny_all().grant(Capability::NetworkConnect, None);
+        assert!(reaches(&policy, "db", 5432));
+        assert!(reaches(&policy, "203.0.113.9", 22));
+    }
+
+    #[test]
+    fn should_leave_the_executable_name_open_when_an_exec_grant_names_only_programs() {
+        // The documented remedy scopes `process.exec` by `programs` alone (K11P §14.4): the
+        // rule is per key kind, not the subset rule applied to every key.
+        let policy = Policy::deny_all().grant(
+            Capability::ProcessExec,
+            scope(&[("programs", &["/usr/bin/aws"])]),
+        );
+        let evaluation = policy.evaluate(
+            Capability::ProcessExec,
+            &[
+                ScopeUse::Path {
+                    key: "programs",
+                    value: "/usr/bin/aws".to_owned(),
+                },
+                ScopeUse::Name {
+                    key: "executables",
+                    value: "aws".to_owned(),
+                },
+            ],
+        );
+        assert!(
+            matches!(evaluation, Evaluation::Allowed(_)),
+            "{evaluation:?}"
+        );
+    }
+
+    #[test]
+    fn should_cover_a_port_range_inclusively_and_nothing_outside_it() {
+        let policy = Policy::deny_all().grant(
+            Capability::NetworkConnect,
+            scope(&[("hosts", &["db"]), ("ports", &["40000-40010"])]),
+        );
+        assert!(reaches(&policy, "db", 40000), "the low bound is inside");
+        assert!(reaches(&policy, "db", 40010), "the high bound is inside");
+        assert!(!reaches(&policy, "db", 39999));
+        assert!(!reaches(&policy, "db", 40011));
+        let every = Policy::deny_all().grant(
+            Capability::NetworkConnect,
+            scope(&[("hosts", &["db"]), ("ports", &["*"])]),
+        );
+        assert!(
+            reaches(&every, "db", 1) && reaches(&every, "db", 65535),
+            "`*` is every port"
+        );
+    }
+
+    #[test]
+    fn should_cover_nothing_with_an_empty_or_malformed_port_entry() {
+        for entries in [
+            &[][..],
+            &["abc"][..],
+            &["70000"][..],
+            &["10-5"][..],
+            &[""][..],
+            &["-"][..],
+        ] {
+            let policy = Policy::deny_all().grant(
+                Capability::NetworkConnect,
+                scope(&[("hosts", &["db"]), ("ports", entries)]),
+            );
+            for port in [0, 5, 10, 80, 65535] {
+                assert!(
+                    !reaches(&policy, "db", port),
+                    "ports {entries:?} cover no port, yet {port} was reached"
+                );
+            }
+        }
     }
 }

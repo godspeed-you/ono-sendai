@@ -67,7 +67,10 @@ scope_types:
       *resolved address* at connect time, not only against the name that was asked for.
   - id: port-list
     type: list<port>
-    doc: TCP/UDP port numbers. An empty list denies every port and is not the same as absence.
+    doc: >-
+      TCP/UDP port numbers, each a number, a `low-high` range or `*` for every port; any other
+      entry covers nothing. An empty list denies every port, and so does absence from a scoped
+      grant (ADR-1484); only a grant with no scope at all reaches every port.
   - id: name-list
     type: list<string>
     doc: Exact names or `*`-globs of a named resource — a unit, a container, a link, a package.
@@ -76,7 +79,9 @@ scope_types:
     doc: Exact ids or `*`-globs of a namespaced id — a schema id, a target name, a provider id.
   - id: signal-list
     type: list<string>
-    doc: Signal names without the `SIG` prefix, e.g. `[TERM, HUP]`, as spec §31.16 writes them.
+    doc: >-
+      Signal names without the `SIG` prefix, e.g. `[TERM, HUP]`, as spec §31.16 writes them. A
+      scoped grant that names no `signal-list` key sends no signal (ADR-1484).
   - id: predicate
     type: string
     doc: >-
