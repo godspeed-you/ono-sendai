@@ -588,10 +588,10 @@ adrs=1005
 command_contract_files=16
 commands=229
 stripped_bytes.kuang-compile.aarch64-unknown-linux-gnu=5645224
-stripped_bytes.kuang-compile.x86_64-unknown-linux-gnu=7440288
+stripped_bytes.kuang-compile.x86_64-unknown-linux-gnu=7440304
 stripped_bytes.ono.aarch64-unknown-linux-gnu=21529904
-stripped_bytes.ono.x86_64-unknown-linux-gnu=24453376
-stripped_bytes.ono.x86_64-unknown-linux-musl=8010336
+stripped_bytes.ono.x86_64-unknown-linux-gnu=24496640
+stripped_bytes.ono.x86_64-unknown-linux-musl=8006240
 ```
 
 <!-- end generated -->
