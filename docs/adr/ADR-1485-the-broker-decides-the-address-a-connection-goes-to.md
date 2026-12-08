@@ -75,9 +75,23 @@ end. TLS, SSH host keys and cluster identity remain the package's and the protoc
   `100.100.100.200`, `192.0.0.192`); an operator who must exclude them grants addresses.
 - Host entries that relied on a trailing `*` as a prefix (`hosts=10.0.0.*`) match nothing now;
   they were never a documented form and admitted unrelated names.
-- The host API changes: `Host::network_connect` receives the decided socket addresses rather
-  than a name, and `Host::resolve` answers the resolution (a test host fakes the resolver; the
-  shell uses the system's).
+- The host API changes: `HostServices::network_connect` receives one decided socket address (the
+  broker tries each decided address in turn), and `HostServices::resolve` — a defaulted method
+  using the system resolver — answers the resolution. Implementers of `HostServices` (test hosts
+  in plugin repositories) adapt the signature, and override `resolve` if they serve fake names:
+  the default performs a real lookup. This breaks the source compatibility ADR-0722 aimed for,
+  once, because a host that connects by name is exactly what this ADR removes. Packages, the SDK,
+  the protocol crate and the wire protocol are unchanged.
+- A name the operator's own system resolves to loopback — Docker Desktop's
+  `kubernetes.docker.internal`, Debian's `127.0.1.1` host name — is not reached through the name
+  alone: the grant names the name and the address together (`--scope
+  hosts=kubernetes.docker.internal,127.0.0.1`), and the refusal prints exactly that. A
+  just-in-time answer stores the name only, so such an endpoint is decided with `set permission`
+  or `grant capability`.
+- A connection may take the resolver's time (bounded at 10 s) plus up to 10 s per address tried.
+- Security Specification 01 §13.2 (governed execution) pins the authorised destination; when
+  protected execution uses `network.connect`, that pin is applied there rather than this per-call
+  resolution.
 - Tests: the conformance cases with a controlled resolver for the native and the component tier
   (`crates/ono-kuang-sdk/tests/conformance.rs`); `crates/ono-cli/tests/network_scopes.rs` for
   numeric names, literals and `localhost` through the real binary.

@@ -30,11 +30,13 @@ standing `always` grants. The store records, per grant, the permission that mint
    installed package, it revokes them (retained as revoked, `capability.grant/1`), forgets the
    decision of each permission whose every template is runtime-derived and now holds nothing,
    rewrites the store, and records `capability.revoke` with correlation
-   `migration:runtime-derived-unresolved` in the audit trail. A second read finds nothing to do.
+   `migration:runtime-derived-unresolved` in the audit trail. A second read finds nothing to do
+   once the store was rewritten; where it cannot be (a read-only configuration directory), every
+   session retires the same grants in memory again and records them again.
 3. **Inert before and regardless.** The broker ignores such a grant whatever the store says
    (ADR-1483 §5), so a store that cannot be rewritten (read-only configuration, a package not
-   installed yet) stays safe; a grant retained for a removed package is classified when the
-   package is installed again, and an install re-decides its permissions anyway.
+   installed yet) stays safe; a grant retained with `remove --keep-grants` is classified at the
+   first read after the package is installed again.
 4. **Reauthorisation is explicit.** The next use asks for the exact value at a terminal, or fails
    with K11304 naming the `set permission … --scope` line; nothing is re-granted on anybody's
    behalf.
@@ -48,8 +50,12 @@ standing `always` grants. The store records, per grant, the permission that mint
 - A running shell of an earlier release keeps what it loaded until it ends: there is no live
   revocation across processes (#338 is separate). Operators restart open `ono` sessions after
   upgrading (`MIGRATION.md`).
-- Downgrading to 0.9.0 or earlier after the store was rewritten re-creates nothing by itself; a
-  new install or profile decision under that release would mint the wide grant again.
+- A session of 0.9.0 still running while 0.9.1 retires the grants can write them back when it
+  next writes the store: restart such sessions.
+- Downgrading to 0.9.0 or earlier after the store was rewritten re-creates nothing by itself: the
+  reference provider then shows `needs-permission`. A new install or `set permission … --profile
+  recommended` under that release would mint the wide grant again; `grant capability
+  network.connect --plugin <id> --scope hosts=… --scope ports=… --duration always` does not.
 - Tests: `crates/ono-cli/tests/runtime_derived_permissions.rs` with stores in the exact shape
   0.9.0 writes.
 

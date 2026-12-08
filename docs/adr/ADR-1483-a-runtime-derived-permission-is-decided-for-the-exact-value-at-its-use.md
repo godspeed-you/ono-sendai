@@ -39,9 +39,8 @@ The interactive just-in-time prompt itself was exact (ADR-1411). A package decla
    Only the last two are new words for old states; an unresolved one is never a grant.
 2. **Nothing is minted for an unresolved template.** `allow` mints a grant for a
    `runtime-derived` template only when the decision supplies a concrete scope for it — the
-   exact values a just-in-time answer covers, or an operator's `--scope`. A scope is concrete
-   when it names at least one broker-enforced key of the family and every key whose absence the
-   contract reads as "none" (ADR-1484). An install or profile decision records nothing for a
+   exact values a just-in-time answer covers, or an operator's `--scope` (concrete as defined
+   below). An install or profile decision records nothing for a
    permission whose every template is runtime-derived and unresolved, and mints nothing for such a
    template beside concrete ones.
 
@@ -77,9 +76,12 @@ The interactive just-in-time prompt itself was exact (ADR-1411). A package decla
    its family is `runtime-derived` covers a call only if its scope is concrete for the keys the
    call uses; otherwise it is ignored as if absent, and the call is asked about or refused as in
    (3). This holds for grants read from an earlier release's store, whatever path minted them.
-6. **Shown as what it is.** `get permission` shows such a permission `ask` / `when-needed` with
-   the scope "each exact value, asked at first use" until a concrete grant stands, and then the
-   concrete scope that grant carries; readiness does not wait for it (ADR-0602 §2).
+6. **Shown as what it is.** The install dialogue lists such a permission under "Asked only when
+   needed", never under the access it grants. `get permission` shows a `jit` or `install` one
+   `ask` / `when-needed` with the scope "each exact value, asked at first use" until a concrete
+   grant stands, and then the concrete scope that grant carries; an `explicit` one reads "an exact
+   value, enabled with `set permission … --scope`", and one over a family the host cannot enforce
+   reads "not decidable". Readiness waits only for the templates an install grants (ADR-0602 §2).
 
 ## Consequences
 
@@ -100,6 +102,30 @@ The interactive just-in-time prompt itself was exact (ADR-1411). A package decla
   them inert before the store is rewritten.
 - Tests: `crates/ono-cli/tests/runtime_derived_permissions.rs`, the policy unit tests, and the
   conformance cases for the native and the component tier in `crates/ono-kuang-sdk/tests`.
+
+## Spec deviation
+
+- Section: K11P §26.1 and §26.2 (with §6.5's `install` phase and §20.2's unattended form)
+- Text: §26.1 maps "Connect to Kubernetes clusters | `network.connect` | install | allow in
+  recommended"; §26.2: "After `install plugin kubernetes` with recommended access accepted, this
+  MUST work without additional relation grants: `get k8s-pod --context prod` … provided the
+  context does not require an unapproved exec helper and network/filesystem/credential access
+  succeeds."
+- Instead: an install-phase permission whose scope is `runtime-derived` is decided for the exact
+  value at its first use — asked at a terminal, refused with K11304 and the exact `set permission
+  … --scope` line where nobody can be asked. Accepting recommended access grants nothing wider. An
+  unattended deployment decides the endpoint once: `set permission <plugin> <permission>
+  --decision allow --scope hosts=<host> --scope ports=<port>`.
+- Why: K11P §19.3, normative for the word, says the host "derives the concrete scope from validated
+  invocation/configuration data at the time of use and grants only that concrete value", and
+  K11308 refuses rather than granting wider. The reference provider's endpoint comes from a
+  kubeconfig the package reads, which the host cannot validate. Granting at install made the grant
+  the whole network family — the defect this ADR closes — and minting an exact grant
+  automatically at each use would be a wider grant in instalments that nobody decided. The owner's
+  v0.9.1 security order directs this resolution: "Install-time approval of a template must not
+  mint a broad effective grant. A noninteractive unresolved request must fail closed with a useful
+  remediation … No automatic authorization on behalf of an absent human." §26.2 still holds at a
+  terminal after one question per cluster endpoint.
 
 ## Alternatives considered
 
