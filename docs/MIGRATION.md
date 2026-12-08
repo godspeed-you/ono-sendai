@@ -28,7 +28,10 @@ a ledger that says what happened and bounds its work, and package names held to 
 Section 17 is v0.7: no recompile and no required step, and what the presentation tranche changes
 for a script, a file and a person at a terminal. Section 19 is v0.8: no recompile and no required
 step; `ono deck` and two settings are new. Section 20 is v0.9: no recompile and no required step;
-a remote `watch` whose link is lost now fails, and three Deck settings are new.
+a remote `watch` whose link is lost now fails, and three Deck settings are new. Section 21 is
+v0.9.1, a security release: no recompile; KUANG/11 grants hold to what their consent showed, a
+`runtime-derived` permission is decided at its first use, a connection grant names hosts and ports,
+and grants an earlier release stored for no value are retired on the first read.
 
 ## 1. Ordinary local use — nothing to do
 
@@ -1346,6 +1349,81 @@ Outside the Deck nothing else changes: the Rich TTY live region, plain output, p
 write what v0.8.0 wrote. For a container image built on the core build: its static binary is now
 8,002,144 bytes as CI builds it, just over 8 MB in decimal megabytes, because the serde_json security update adds
 code to it (ADR-1481); nothing else about the core build changes.
+
+## 21. What changes with v0.9.1
+
+*(ADR-1483 … ADR-1486; `docs/releases/v0.9.1.md`)*
+
+What v0.9.1 changes for someone upgrading from v0.9.0. It is a security release for KUANG/11
+capability grants: every entry closes a defect, and each can make something that worked before ask
+or refuse, and says what to do instead. Native packages gain or lose no reach they had at the OS
+level; the change is what the broker enforces and what consent and the audit say.
+
+- **A `runtime-derived` permission is decided at its first use** (ADR-1483). A permission whose
+  scope a package declares `runtime-derived` — the reference Kubernetes provider's
+  `cluster-access`, for example — is no longer granted by an install or an access profile. At a
+  terminal, the first use asks for the exact value (host and port, or the program); `always`
+  remembers exactly that value. In a script the use fails with
+  `Ono-Sendai-K11304 permission.required`, and the message carries the line to run once:
+  `set permission <plugin> <permission> --decision allow --scope hosts=<host> --scope ports=<port>`.
+  `get permission` shows such a permission `ask` / `when-needed` until a value is decided, and the
+  package is `ready` without it. An answer covers the one capability the call used; a later answer
+  for another endpoint replaces it. An `explicit` permission stays explicit: it is never asked at
+  the call, and is enabled with `set permission … --scope …` naming the value. A package that
+  *requires* such a capability does not load until the value is decided.
+- **Deciding one ahead of use names the value** (ADR-1483 §4). `set permission … --decision allow`
+  on such a permission without a concrete `--scope` — with or without `--confirm` — is refused with
+  `Ono-Sendai-K11308 permission.scope_unavailable` and changes nothing. Name the values instead.
+- **Grants an earlier release stored for no value are retired** (ADR-1486). The first `ono` session
+  after the upgrade that reads `~/.config/ono/kuang/policy.yaml` revokes every grant a
+  runtime-derived permission minted without a value, forgets that permission's decision so it asks
+  again, rewrites the store and records `capability.revoke` with correlation
+  `migration:runtime-derived-unresolved` in `get audit`. Concrete grants, manual grants and grants
+  of permissions that ask unscoped are kept byte for byte; a grant minted by a permission the
+  package no longer declares is kept only when it names concrete values. A grant such a permission
+  minted with `hosts` alone is retired as well. A grant kept with `remove plugin … --keep-grants` is
+  classified at the first read after the package is installed again. When the configuration
+  directory is read-only, the grants are ignored and retired again in every session, each time with
+  its audit record, until the store can be written. **Restart open `ono` sessions** after
+  upgrading: a running session of an earlier release keeps what it loaded until it ends, and can
+  write a retired grant back when it saves the store.
+- **A scoped `network.connect` grant must name both hosts and ports** (ADR-1484). A grant scoped
+  `hosts=…` alone now reaches no port, one scoped `ports=…` alone reaches no host, and a
+  `process.signal` grant without `signals` sends none; the call is refused with
+  `Ono-Sendai-K11302 capability.scope_violation`. Re-grant naming both:
+  `grant capability network.connect --plugin <id> --scope hosts=<host> --scope ports=<port>
+  --duration always` (`ports=*` is every port, deliberately). A grant with no scope at all is
+  unchanged.
+- **Host entries match as the contract writes them** (ADR-1485). An entry is an exact name
+  (compared without regard to case or a final dot), `*.example.com` for the names below
+  `example.com`, `*` for every name, or an address. A trailing `*` is no longer read as a prefix:
+  an entry such as `hosts=10.0.0.*` matches nothing — grant the addresses or the names meant.
+- **A granted name no longer reaches the machine's own services** (ADR-1485). The host resolves a
+  granted name once, decides every address and connects only to one it decided. A name entry reaches
+  every address except loopback, unspecified, link-local (which holds cloud metadata), multicast and
+  broadcast ones; a name whose answer is one of those is refused with `K11302` naming the address.
+  To reach a local service, grant its address (`--scope hosts=127.0.0.1`) or `localhost`; for a
+  name your system resolves to loopback (Docker Desktop's `kubernetes.docker.internal`), grant the
+  name and the address together: `--scope hosts=kubernetes.docker.internal,127.0.0.1`. A just-in-time
+  answer stores the name alone, so such an endpoint is decided with `set permission` or
+  `grant capability`; the refusal prints the line. A private
+  LAN address stays reachable through its name. `get audit` now names the address a connection
+  went to.
+- **Downgrading** to 0.9.0 after the store was rewritten re-creates nothing by itself: the
+  reference provider then shows `needs-permission`. Deciding it there with `set permission …
+  --profile recommended`, or a new install, grants the runtime-derived permission for every value
+  again; prefer `grant capability network.connect --plugin <id> --scope hosts=<host> --scope
+  ports=<port> --duration always`.
+- **Packages:** the Kubernetes provider needs no change; its `cluster-access` asks once per cluster
+  endpoint (or is decided with `set permission kubernetes cluster-access --decision allow --scope
+  hosts=<api-server> --scope ports=<port>`). Its `get k8s-cluster` reports a refusal of the new
+  rules as the cluster being unreachable until the provider passes `permission.required` through.
+  Packages that declared `hosts` without `ports` in a manifest or permission request should declare
+  both. Packages need no recompile; the SDK, the protocol crate and the wire protocol are unchanged.
+- **Plugin authors** whose test hosts implement `HostServices` (the supervisor crate) adapt when
+  they move their pinned revision: `network_connect(host, address, protocol)` receives one decided
+  `SocketAddr`, and the defaulted `resolve` performs a real system lookup — a test host that serves
+  fake names overrides it.
 
 ## What to read next
 

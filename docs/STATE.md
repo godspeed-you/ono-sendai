@@ -34,7 +34,7 @@ request.
 git push origin implementation && git push origin --tags
 ```
 
-**The workspace declares `0.7.1`**: `v0.7.1`, Security Fixes, is **tagged and released** (2026-12-05, tag `v0.7.1` = `main` = `5359dfbe`; see *In progress*). Before it, it declared `0.7.0`. `v0.7.0`, Presentation Consolidation & Rich TTY, is **tagged,
+**The workspace declares `0.9.1`**: `v0.9.1`, a security patch release that restores three KUANG/11 capability boundaries (ADR-1483 … ADR-1486, `docs/releases/v0.9.1.md`), is being prepared on the branch `implementation-v091`; it is not tagged or published, and its publication is the owner's decision (AGENTS.md §12.1). Before it, it declared `0.9.0` (released 2026-12-07). `v0.7.1`, Security Fixes, is **tagged and released** (2026-12-05, tag `v0.7.1` = `main` = `5359dfbe`). Before it, it declared `0.7.0`. `v0.7.0`, Presentation Consolidation & Rich TTY, is **tagged,
 published (2026-12-04) and on `main`** (`b5c9180b`; release run 47303615265), promoted on the
 owner's instruction (AGENTS.md §12.1): `scripts/release-check.sh` printed `the shell is
 release-ready` on `44d21988`, and the milestone is closed with all 15 issues met. Its note is
@@ -229,7 +229,14 @@ the fix of RUSTSEC-2026-0649 and RUSTSEC-2026-0650, carried the static core buil
 bytes in CI (8,010,336 in the size record's local build, which is not CI's byte for byte and crosses
 two more pages after the pseudoterminal fix b35f13c3). The ledger is
 `docs/runs/v0.9.0-2026-12-06.md`; what the run found and left is under *Found during the v0.9 run*.
-Next is v0.10, Native AI Assistance.
+
+**v0.9.1 — a KUANG/11 security patch release — is in preparation** on `implementation-v091`: a
+permission whose scope is `runtime-derived` is decided for the exact value at its use (ADR-1483), a
+scoped connection or signal grant names its hosts, ports and signals (ADR-1484), the broker decides
+the address a connection goes to (ADR-1485), and grants an earlier release stored for no value are
+retired when the store is read (ADR-1486). `docs/MIGRATION.md` §21 says what changes for an upgrade.
+Its gates, its publication and its advisories follow the owner's decisions; nothing is tagged.
+Next after it is v0.10, Native AI Assistance.
 
 `v0.6.6` — Remote and Change Stabilization — is implemented, every one of its 22 issues
 met, and released. The known problems are in the tracker,
@@ -332,6 +339,16 @@ gh issue list --limit 100        # the backlog
 gh issue view <NN>               # the evidence for one problem
 gh issue list --label class-c    # the large ones, a tranche each
 ```
+
+**Found during the v0.9.1 run (2026-12-08, `implementation-v091`).**
+
+- **A consent-prompt width test depends on the git branch the checkout is on.**
+  `crates/ono-cli/tests/permissions.rs::should_keep_a_padded_argument_of_the_consent_prompt_on_one_row_at_every_width`
+  runs the shell with a scratch home under the worktree, so the prompt shows the checkout's git
+  branch, and the row it measures moves with the branch name's length: it passes on
+  `implementation-v091` and fails deterministically on a branch named `v091-wip2`. Closed by a
+  scratch home outside any git checkout (or a prompt fixed by the test), so the test measures only
+  the consent prompt.
 
 **Found during the v0.9 run (2026-12-06, `implementation-v090`).**
 
