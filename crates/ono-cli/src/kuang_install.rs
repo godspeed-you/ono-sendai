@@ -96,6 +96,10 @@ impl PermissionPlan {
         for descriptor in &set.descriptors {
             if descriptor.is_automatic() {
                 automatic.push(descriptor.clone());
+            } else if selected.contains(&descriptor.id) && descriptor.decided_at_use_only() {
+                // Selected, and decided for the exact value at its first use: the install
+                // grants nothing for it, so it is listed as asked, not as granted (ADR-1483 §6).
+                jit.push(descriptor.clone());
             } else if selected.contains(&descriptor.id) {
                 granted.push(descriptor.clone());
             } else if descriptor.phase == PermissionPhase::Jit {

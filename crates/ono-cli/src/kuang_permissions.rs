@@ -432,6 +432,9 @@ impl Host {
                 .find(|grant| grant.permission.as_deref() == Some(descriptor.id.as_str()));
             let grant = by_permission.or_else(|| standing.first()).copied();
             match grant {
+                // A runtime-derived template waits for its use; it does not make the permission
+                // undecided (ADR-1483 §6) — unless it is all the permission maps (`at_use_open`).
+                None if template.derives_at_use() && !descriptor.decided_at_use_only() => {}
                 None => held = false,
                 Some(grant) => {
                     // A runtime-derived scope has no expected value: the grant the permission
@@ -548,8 +551,23 @@ impl Host {
             .collect();
         let scope_text = chosen
             .iter()
-            .map(|&(template, grant)| {
-                describe_scope(template.capability, enforced(template, grant).as_ref())
+            .map(|&(template, grant)| match grant {
+                // Undecided and runtime-derived: say when, and whether, a value is decided.
+                None if template.derives_at_use()
+                    && template
+                        .capability
+                        .scope_keys()
+                        .iter()
+                        .all(|key| key.enforcement != Enforcement::Broker) =>
+                {
+                    "not decidable: the host cannot enforce this scope".to_owned()
+                }
+                None if template.derives_at_use()
+                    && descriptor.phase == PermissionPhase::Explicit =>
+                {
+                    "an exact value, enabled with `set permission … --scope`".to_owned()
+                }
+                _ => describe_scope(template.capability, enforced(template, grant).as_ref()),
             })
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
@@ -1022,6 +1040,28 @@ fn undecidable_ahead(
     descriptor: &PermissionDescriptor,
     gaps: &[(Capability, Vec<&'static str>)],
 ) -> ErrorValue {
+    // A family whose scope the broker cannot enforce has no concrete value to name: say so,
+    // rather than name keys that would be refused again (K11P §19.3, K11308).
+    if let Some((capability, _)) = gaps.iter().find(|(capability, _)| {
+        capability
+            .scope_keys()
+            .iter()
+            .all(|key| key.enforcement != Enforcement::Broker)
+    }) {
+        return ErrorValue::new(
+            ErrorCode::KuangPermissionScopeUnavailable,
+            format!(
+                "`{name}` {} derives its scope for `{}` at use, and the host cannot enforce any \
+                 scope of that family, so no value of it can be decided",
+                descriptor.id,
+                capability.id()
+            ),
+        )
+        .with_help(
+            "nothing was changed; such a permission is refused rather than granted wider (K11P \
+             §19.3). The package would have to declare it with a concrete scope",
+        );
+    }
     let keys: Vec<&str> = gaps
         .iter()
         .flat_map(|(_, keys)| keys.iter().copied())
@@ -1223,14 +1263,19 @@ pub fn undecided(host: &Host, package: &Installed, management: &Management) -> V
     let mut missing = Vec::new();
     if let Some(profile) = set.profile(profile) {
         for descriptor in set.profile_descriptors(profile) {
-            // Decided for exact values at use, never by the install (ADR-1483 §6).
+            // A runtime-derived template is decided for exact values at use, never by the
+            // install (ADR-1483 §6): only the templates the install grants are waited for.
             if descriptor.phase != PermissionPhase::Install || descriptor.decided_at_use_only() {
                 continue;
             }
-            let held = descriptor.grants.iter().all(|template| {
-                host.standing_grants(id)
-                    .any(|grant| grant.capability == template.capability)
-            });
+            let held = descriptor
+                .grants
+                .iter()
+                .filter(|template| !template.derives_at_use())
+                .all(|template| {
+                    host.standing_grants(id)
+                        .any(|grant| grant.capability == template.capability)
+                });
             if !held {
                 missing.push(descriptor.id.clone());
             }

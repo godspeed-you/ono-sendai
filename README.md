@@ -580,7 +580,7 @@ built.
 ```text
 crates=49
 workspace_members=51
-tests=9030
+tests=9034
 tests_that_can_skip=140
 expected_ci_skips=17
 acceptance_cases=421

@@ -280,14 +280,6 @@ pub struct PermissionDescriptor {
 }
 
 impl PermissionDescriptor {
-    /// The grant template the permission maps `capability` to, if it maps it.
-    #[must_use]
-    pub fn template_for(&self, capability: Capability) -> Option<&GrantTemplate> {
-        self.grants
-            .iter()
-            .find(|template| template.capability == capability)
-    }
-
     /// Whether the permission derives the scope of `capability` at its use (ADR-1483): any of
     /// its templates for the family does.
     #[must_use]

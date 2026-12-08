@@ -641,3 +641,154 @@ fn should_retire_a_stored_unscoped_grant_whose_permission_the_package_no_longer_
     assert_eq!(destination.reached(), 0);
     assert_eq!(entry(&home, "network.connect"), None);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Architecture review: the install dialogue, readiness and refusals say what is decided
+// ---------------------------------------------------------------------------------------------
+
+/// Rewrites the source manifest of `home` through `edit`.
+fn edit_manifest(home: &ono_testkit::Scratch, edit: impl FnOnce(String) -> String) {
+    let manifest = home.path().join("sources").join(ECHO).join("manifest.yaml");
+    let text = std::fs::read_to_string(&manifest).expect("the manifest");
+    let edited = edit(text.clone());
+    assert_ne!(edited, text, "the fixture changed as meant");
+    std::fs::write(&manifest, edited).expect("the manifest");
+}
+
+#[test]
+fn should_list_a_runtime_derived_permission_as_asked_when_needed_in_the_install_dialogue() {
+    // A-2: the install grants nothing for it, so the dialogue must not say it does.
+    let home = root();
+    let mut executor = ono_process::Executor::detached();
+    let root = home.path();
+    let command = ono_process::Command::new(ono_testkit::ono_binary())
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1")
+        .env(
+            "ONO_PLUGIN_PATH",
+            root.join("plugins").display().to_string(),
+        )
+        .env(
+            "ONO_PLUGIN_SOURCES",
+            root.join("sources").display().to_string(),
+        )
+        .env(
+            "ONO_SYSTEM_CONFIG_DIR",
+            root.join("system").display().to_string(),
+        )
+        .env("HOME", root.join("home").display().to_string())
+        .env("XDG_STATE_HOME", root.join("state").display().to_string())
+        .env("XDG_CONFIG_HOME", root.join("config").display().to_string())
+        .env(
+            "ONO_CONFIG_DIR",
+            root.join("config/ono").display().to_string(),
+        )
+        .current_dir(root.join("home"));
+    let mut session = executor
+        .run_pty(&command, ono_process::WindowSize::new(40, 120))
+        .map(|session| ono_testkit::Guarded::new(session, ono_process::PtySession::pid))
+        .expect("a pseudo-terminal must be available");
+    support::read_until(&mut session, ">", std::time::Duration::from_secs(20));
+    session.write_all(b"install plugin echo\n").expect("typed");
+    let shown = support::read_until(
+        &mut session,
+        "access? [Y/n/details]",
+        std::time::Duration::from_secs(20),
+    );
+    session.write_all(b"n\n").expect("answered");
+    session.write_all(b"exit\n").expect("left");
+    let granted = shown
+        .split("Recommended access:")
+        .nth(1)
+        .and_then(|rest| rest.split("Asked only when needed:").next())
+        .unwrap_or_default();
+    let asked = shown
+        .split("Asked only when needed:")
+        .nth(1)
+        .and_then(|rest| rest.split("Not granted:").next())
+        .unwrap_or_default();
+    assert!(
+        !granted.contains("Connect to clusters"),
+        "the install grants no destination, so it is not listed as granted: {shown:?}"
+    );
+    assert!(
+        asked.contains("Connect to clusters"),
+        "it is asked at first use: {shown:?}"
+    );
+}
+
+#[test]
+fn should_be_ready_when_an_install_permission_mixes_a_runtime_derived_and_a_concrete_grant() {
+    let home = root();
+    edit_manifest(&home, |text| {
+        text.replacen(
+            "        - capability: network.connect\n          scope: runtime-derived\n",
+            "        - capability: network.connect\n          scope: runtime-derived\n        - capability: secret.use\n",
+            1,
+        )
+    });
+    ono(&home, "install plugin echo --confirm").assert_success();
+    let ready = ono(&home, "get plugin echo | select readiness | to json");
+    ready.assert_success();
+    assert!(
+        ready.stdout().contains("\"ready\""),
+        "the concrete part is granted and the runtime-derived part waits for its use: {:?}",
+        ready.output()
+    );
+    assert_eq!(standing(&home, "network.connect"), Vec::<Value>::new());
+}
+
+/// The fixture with an explicit permission over a family the broker cannot enforce a scope for.
+fn with_explicit_runtime_derived(home: &ono_testkit::Scratch) {
+    edit_manifest(home, |text| {
+        text.replacen(
+            "    - process.exec\nnetwork:",
+            "    - process.exec\n    - provider.mutate\nnetwork:",
+            1,
+        )
+        .replacen(
+            "  requests:\n",
+            "  requests:\n    - id: provider-change\n      kind: external-change\n      title: Change provider resources\n      phase: explicit\n      recommended: false\n      grants:\n        - capability: provider.mutate\n          scope: runtime-derived\n",
+            1,
+        )
+    });
+}
+
+#[test]
+fn should_not_call_an_explicit_runtime_derived_permission_asked_at_first_use() {
+    let home = root();
+    with_explicit_runtime_derived(&home);
+    ono(&home, "install plugin echo --confirm").assert_success();
+    let shown = permission(&home, "provider-change");
+    assert_eq!(text(&shown, "state"), "denied", "{shown:?}");
+    assert!(
+        !text(&shown, "scope").contains("first use"),
+        "an explicit permission is never asked at its use: {shown:?}"
+    );
+}
+
+#[test]
+fn should_say_a_runtime_derived_permission_the_broker_cannot_enforce_cannot_be_decided() {
+    let home = root();
+    with_explicit_runtime_derived(&home);
+    ono(&home, "install plugin echo --confirm").assert_success();
+    let refused = ono(
+        &home,
+        "set permission echo provider-change --decision allow --scope instances=kubernetes:prod --confirm",
+    );
+    assert_refused_with(
+        &refused,
+        "Ono-Sendai-K11308",
+        "no scope of this family is a boundary",
+    );
+    assert!(
+        !refused.stderr().contains("--scope instances=<value>"),
+        "the remedy does not send the operator round the same refusal: {:?}",
+        refused.stderr()
+    );
+    assert!(
+        refused.stderr().contains("cannot enforce"),
+        "it says why: {:?}",
+        refused.stderr()
+    );
+}
